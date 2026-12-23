@@ -6,7 +6,7 @@ import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
-import { compose, wardrobe, dress, facts, lettering, spots } from '../../composed.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -94,20 +94,20 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  const c = composition && compose({ star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' }, ...composition });
+  const c = composition && composeFor('celestial', composition, { star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' } }), look = c ? letter(c.parts) : null;
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
-  made = c || null; P = next ? { ...plain, ...next } : plain; if (made) letter(); setTheme(condition(), true); return true;
+  made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }
-/** The names are written so that they can be read on this sky, and the other lines keep to its light. */
-function letter() {
-  const sky = made.parts.sky, grounds = spots(80, 1).filter(([x, y]) => Math.hypot(x, y) < 0.88).map(([x, y]) => {   // where names stand
+/** Names that can be read on this sky, now and whenever it changes, and the other lines, which keep to its light. */
+function letter(parts) {
+  const sky = parts.sky, grounds = moments(sky, reduceMotion).flatMap((time) => spots(80, 1).filter(([x, y]) => Math.hypot(x, y) < 0.88).map(([x, y]) => {   // where names stand
      const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
-    return sky.value('colour', { x, y, time: 20, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); });
-  const l = made.letters = lettering(grounds), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
-  made.col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
+    return sky.value('colour', { x, y, time, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); }));
+  const l = lettering(grounds), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
+  const col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
   const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
-  made.chart = line(made.parts.chart, {}, 0.4);
-  made.ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(made.parts.ties, { strength, agent }, 0.8))));
+  const ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(parts.ties, { strength, agent }, 0.8))));
+  return { parts, letters: l, col, chart: line(parts.chart, {}, 0.4), ties };
 }
 const condition = () => (made ? +!made.letters.dark : st.userTheme);
 

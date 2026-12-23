@@ -178,6 +178,10 @@ export function createLabels(host, S) {
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
+    const ink = (rec, light, best, halo) => {
+      if (rec.light !== light || rec.halo !== halo) { rec.el.classList.toggle('light', light); rec.el.classList.toggle('ink', !light); rec.el.classList.toggle('halo', halo); rec.light = light; rec.halo = halo; }
+      rec.ratio = best; stats.n++; if (halo) stats.haloed++; else stats.minRatio = Math.min(stats.minRatio, best);
+    };
     stats.n = 0; stats.minRatio = 99; stats.haloed = 0;
     const nowMs = performance.now();
     for (const it of sorted) {
@@ -249,18 +253,15 @@ export function createLabels(host, S) {
           halo = cDirect < 5.5;
           best = halo ? (0.775 + 0.05) / (0.00655 + 0.05) : cDirect;
         }
-        if (S.oneInk) {
-          // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
-          rec.leans = light;
-          let most = 0; for (const q of shown.values()) if (q.leans !== undefined) most += q.leans ? 1 : -1;
-          light = most === 0 ? light : most > 0;
-          best = light ? (L_LIGHT + 0.05) / (ok[5][1] + 0.05) : (ok[5][0] + 0.05) / (L_INK + 0.05); halo = best < 4.5;
-        }
-        if (rec.light !== light || rec.halo !== halo) { e.classList.toggle('light', light); e.classList.toggle('ink', !light); e.classList.toggle('halo', halo); rec.light = light; rec.halo = halo; }
-        rec.g = ok[5]; rec.ratio = best;
-        stats.n++; if (halo) stats.haloed++; else stats.minRatio = Math.min(stats.minRatio, best);
+        rec.g = ok[5]; rec.leans = light;
+        if (!S.oneInk) ink(rec, light, best, halo);
       }
       accepted.set(it.id, rec);
+    }
+    if (S.oneInk) {
+      // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
+      const measured = [...accepted.values()].filter((rec) => rec.g), light = 2 * measured.filter((rec) => rec.leans).length >= measured.length;
+      for (const rec of measured) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }

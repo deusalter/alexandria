@@ -3,7 +3,7 @@
 // nothing an agent wrote reaches the shader as it was written.
 import assert from 'node:assert/strict';
 import { FormulaError } from '../ui/graphs/formula.js';
-import { compose, into, facts, lettering, numbered, spots, PARTS } from '../ui/graphs/composed.js';
+import { compose, composeFor, into, facts, lettering, numbered, spots, tiesOf, PARTS } from '../ui/graphs/composed.js';
 
 let failed = 0;
 const test = (name, fn) => {
@@ -48,8 +48,8 @@ test('a composition is refused with the place that is wrong', () => {
   no({ colours: { time: '#112233' } }, /^time: that name has a meaning already/);
   no({ names: { ember: '1' } }, /^names\.ember: a colour has that name/);
   no({ names: { heat: '1 +' } }, /^names\.heat: It ends too early/);
-  no({ bird: { light: 'wave(time * 9)' } }, /beats 9\.0 times a second; at most 3/);
-  no({ names: { heat: 'wave(time * 9)' } }, /^bird\.colour: it beats 9\.0 times a second/);
+  no({ bird: { light: 'wave(time * 9)' } }, /could flash 9\.0 times a second, and at most 3 is allowed/);
+  no({ names: { heat: 'wave(time * 9)' } }, /^bird\.colour: it could flash \d/);
   no({ bird: { light: '1; discard' } }, /is not expected here|character/);
 });
 test('names may stand in any order, and be about another part only', () => {
@@ -65,10 +65,7 @@ test('names may stand in any order, and be about another part only', () => {
   no({ names: { far: 'high * 0.5' }, bird: { light: 'far' } }, /^bird\.light: in “far”: There is no “high” here/);
 });
 test('a part may cost only so much to draw', () => {
-  no(
-    { bird: { light: Array.from({ length: 24 }, (_, i) => `clouds(x * ${i}, y, time * 0.01)`).join(' + ') } },
-    /^bird: it is too much to draw/,
-  );
+  no({ bird: { light: Array.from({ length: 24 }, (_, i) => `clouds(x * ${i}, y, 0.01)`).join(' + ') } }, /^bird: it is too much to draw/);
 });
 test('whatever is sent, it is read or refused in words', () => {
   const junk = [
@@ -145,7 +142,59 @@ test('nothing an agent wrote reaches the shader as it was written', () => {
   const c = compose(made({ title: '*/ void hidden(){}', reason: '$& $1 #define X', names: { heat: '(1 - age)^2', unused_secret: 'age' } }));
   const out = into(source, c);
   for (const word of ['hidden', 'unused_secret', '$&', '#ff7a2f', 'ember', 'define X']) assert.ok(!out.includes(word), word);
-  assert.ok(out.includes('n_heat') && out.includes('#define HAS_BIRD') && !out.includes('MADE_BIRD'));
+  assert.ok(out.includes('float n_0 = ') && out.includes('#define HAS_BIRD') && !out.includes('MADE_BIRD'));
+});
+test('no name an agent chose becomes a word of the shader', () => {
+  const source = '#version 300 es\nMADE_TOOLS\nvoid main(){\nMADE_BIRD\n}';
+  const c = compose(
+    made({
+      colours: { my__ink: '#ff7a2f', gl_Position: '#112233' },
+      names: { _heat: '1 - age', a__b: '_heat * 0.5', main: 'a__b + 0.1' },
+      bird: { colour: 'mix(my__ink, gl_Position, main)', light: '_heat' },
+    }),
+  );
+  const mine = into(source, c).replace(/MADE_TOOLS[\s\S]*?void main/, '');
+  for (const word of ['__', '_heat', 'my_', 'gl_Position', 'USES_MAIN', 'USES_A_']) assert.ok(!mine.includes(word), word);
+  assert.ok(mine.includes('#define USES_AGE'));
+  near(c.parts.bird.value('light', { age: 0.25 }), 0.75);
+});
+test('a graph wears what it was given, and its own colours where nothing was said', () => {
+  const plain = { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } },
+    on = m => composeFor('murmuration', m, plain);
+  for (const sky of [undefined, {}]) {
+    const c = on(made({ sky }));
+    assert.deepEqual(Object.keys(c.parts).sort(), ['bird', 'sky']);
+    near(c.parts.sky.value('colour', {})[0], ((0x20 / 255 + 0.055) / 1.055) ** 2.4, 1e-3);
+    near(c.parts.bird.value('light', { age: 0.5 }), 0.25);
+    assert.equal(c.title, 'Embers');
+  }
+  assert.throws(() => on({ graph: 'murmuration', sky: {} }), /says nothing about/);
+  assert.throws(
+    () => on({ graph: 'planet', land: { light: '1' } }),
+    /graph: this is the murmuration, and the composition is for the planet/,
+  );
+  assert.throws(() => on(null), FormulaError);
+});
+test('what is found about a formula is true wherever it is drawn', () => {
+  no({ bird: { light: 'wave(time * x)' } }, /flash 4\.0 times a second/); // at the side of a picture four times as wide as high
+  compose(made({ bird: { light: 'wave(time * x / 2)' } }));
+  assert.match(compose(made({ bird: { light: 'x' } })).parts.bird.code, /clamp\(here\.x, -4\.0, 4\.0\)/);
+});
+test('ties are drawn by how many they are and whose', () => {
+  const c = compose(made({ ties: { colour: 'agent ? #000000 : mix(ash, #ffffff, strength)', seen: 'agent ? 0.2 : strength' } })),
+    all = tiesOf(c, [1, 0, 0], 1),
+    at = i => [...all.subarray(i * 4, i * 4 + 4)].map(v => +v.toFixed(2));
+  assert.equal(all.length, 22 * 4);
+  assert.deepEqual(
+    [at(10), at(11), at(21)],
+    [
+      [1, 1, 1, 1],
+      [0, 0, 0, 0.2],
+      [0, 0, 0, 0.2],
+    ],
+  );
+  near(at(3)[3], 0.3);
+  assert.deepEqual([...tiesOf(compose(made()), [1, 0, 0], 0.5).subarray(40, 44)], [1, 0, 0, 0.5]);
 });
 test('what is true of a thing is true', () => {
   const nodes = [
@@ -183,6 +232,12 @@ test('what is true of a thing is true', () => {
   assert.deepEqual([f.of(0).crowd, f.of(2).crowd], [1, 0]);
   assert.equal(f.groups.of(0).age, 1);
   assert.equal(f.groups.of(2).yours, 1);
+  // whose a group is: whose most of its things are, never something between two of them
+  const whose = hands => facts({ nodes: hands.map(provenance => ({ type: 'note', cluster: 0, provenance })), edges: [] }).groups.of(0),
+    is = ({ book, yours, agent }) => [book, yours, agent];
+  assert.deepEqual(is(whose(['book', 'book', 'book', 'codex', 'codex'])), [1, 0, 0]);
+  assert.deepEqual(is(whose(['book', 'antigravity', 'claude', 'codex'])), [0, 0, 1]);
+  assert.deepEqual(is(whose(['human', 'human', 'antigravity'])), [0, 1, 0]);
 });
 test('a group keeps the number it was given, whatever comes and goes', () => {
   const group = id => ({ id: `c-${id}` }),
