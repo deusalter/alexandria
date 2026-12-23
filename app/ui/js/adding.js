@@ -96,6 +96,10 @@ async function show() {
   if (shown === added.length && !hlDirty) return;
   const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
+  await bring(first);
+}
+/** Draws the shelf with what has come. first: the book that is taken in hand, if one is. */
+export async function bring(first) {
   const from = state.route.arg, leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.

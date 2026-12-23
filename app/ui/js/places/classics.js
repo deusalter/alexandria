@@ -1,6 +1,6 @@
 /* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
-import { addFrom, addingLine, chooseFiles, howMany, urlLine } from '../adding.js';
+import { addFrom, addingLine, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';
@@ -55,7 +55,7 @@ export function mountClassics(page, app, fitTitle) {
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
   const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
-  const web = urlLine(() => { if (ctx) draw(); }), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
+  const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
   page.dataset.empty = '';
 
@@ -65,8 +65,10 @@ export function mountClassics(page, app, fitTitle) {
     if (gone || !ctx) return;
     for (const b of books) { b.workId = b.workId || added.get(b.name) || null; b.offered = !b.workId; }
     for (const b of books) if (here(b)) Object.assign(b, A.get(b.workId), { id: b.id, workId: b.workId, offered: false }); // drawn as it is in your library
-    // The books you add stand here beside the others for as long as you stay.
-    if (yours() && state.route.hash === '#library') replace('#library/classics');
+    // A book of your own takes you to your shelf, whether this page hears of it first or what adds it does. Those of the ten stand here beside the others for as long as you stay.
+    const { arg, hash } = state.route, first = arg !== 'classics' && !adding.size && A.works.find(w => !w.guide && !books.some(b => b.workId === w.id));
+    if (first) { bring(arg ? null : first.id); if (gone) return; } // not yet, while a menu is open or you write an address
+    else if (yours() && hash === '#library') replace('#library/classics');
     const b = chosen(), left = books.filter(x => x.offered), mine = yours(), busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
