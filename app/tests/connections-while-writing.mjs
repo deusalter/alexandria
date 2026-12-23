@@ -6,6 +6,7 @@
 //   - The agent path (a stand-in runner): search terms, local shortlist, one passage or none
 //   - Nothing invented is shown; a doubtful choice is silence
 //   - Yes, No and not answered yet; its own daily ceiling; one question at a time, never twice the same
+//   - A yes is given to one agent: nothing leaves for another before a yes of its own
 //   - Exclusions on the draft and every passage, outbound log, No while a question is under way
 //   - POST /api/connections/while-writing, and speed with 500 books
 
@@ -38,6 +39,7 @@ import {
   whileWritingTrouble,
 } from '../server/connections/while-writing.mjs';
 import { MIN_FIT } from '../server/connections/bearing.mjs';
+import { JUDGE_AGENT_IDS } from '../server/connections/judge.mjs';
 import {
   resetConnectionsTestHooks,
   setConnectionsTestHooks,
@@ -508,6 +510,10 @@ async function run() {
     };
     const usedToday = async () => (await getDiscoverySettings(tmpArch)).whileWriting.usedToday;
 
+    await check('a note to yourself does not count as your paragraph, also when its end is not in it', () => {
+      for (const note of ['<!-- SELF-NOTE of mine -->', '<!-- SELF-NOTE of mine,\nnever closed']) assert.equal(parseDraftParagraph(`${IDEA} ${note}`).clean, parseDraftParagraph(IDEA).clean);
+    });
+
     await check('nothing goes out before a yes: it says when it would have asked, and only then', async () => {
       const a = agentThat();
       const res = await ask(a);
@@ -535,7 +541,7 @@ async function run() {
       await updateDiscoverySettings(tmpArch, { whileWriting: { allowed: true } });
       const date = '2026-01-01';
       const day = () => getDiscoverySettings(tmpArch, { date });
-      assert.deepEqual((await day()).whileWriting, { allowed: true, ceiling: 60, usedToday: 0, remainingToday: 60 });
+      assert.deepEqual((await day()).whileWriting, { allowed: true, agent: 'claude', ceiling: 60, usedToday: 0, remainingToday: 60 });
       for (let i = 0; i < 10; i++) assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, true);
       assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, false, 'The ten are used up');
       assert.equal((await ask(a, { date })).judged, true, 'and that changes nothing here');
@@ -549,6 +555,54 @@ async function run() {
         await assert.rejects(updateDiscoverySettings(tmpArch, { whileWriting: bad }), { statusCode: 400 });
       }
       await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 200 } });
+    });
+
+    await check('a yes is given to one agent: with another chosen nothing leaves until it has its own', async () => {
+      const file = path.join(tmpArch, 'discoveries', 'settings.json');
+      const before = await fs.readFile(file, 'utf8');
+      const state = async () => { const { allowed, agent } = (await getDiscoverySettings(tmpArch)).whileWriting; return [allowed, agent]; };
+      const set = (patch) => updateDiscoverySettings(tmpArch, patch);
+      const sent = async () => (await listOutbound(tmpArch, { limit: 500 })).filter((r) => r.agent === 'codex').length;
+      const asked = [];
+      const date = '2026-01-02'; // a day of its own
+      const a = agentThat();
+      const told = { runner: async (call) => { asked.push(call.agent); return a.runner(call); } };
+      JUDGE_AGENT_IDS.push('codex'); // only one agent can be chosen today
+      try {
+        assert.deepEqual(await state(), [true, 'claude']);
+        await set({ agent: 'codex' });
+        const res = await ask(told, { date });
+        assert.deepEqual([res.asks, res.agentSkippedReason, res.judged], [true, 'not-answered', false]);
+        assert.deepEqual([asked, await sent(), (await getDiscoverySettings(tmpArch, { date })).whileWriting.usedToday], [[], 0, 0], 'Nothing left');
+        await set({ whileWriting: { ceiling: 100 } });
+        assert.deepEqual(await state(), [null, undefined], 'A number is no answer');
+
+        await assert.rejects(set({ whileWriting: { allowed: true, agent: 'claude' } }), { statusCode: 409 }, 'The question named another agent');
+        assert.equal((await ask(told, { date })).asks, true);
+        await set({ whileWriting: { allowed: true, agent: 'codex' } });
+        assert.equal((await ask(told, { date })).judged, true);
+        assert.deepEqual([asked, await sent()], [['codex', 'codex'], 2]);
+
+        // Chosen, and even given its own yes, between the two calls for one paragraph
+        asked.length = 0;
+        const changing = { runner: async (call) => { asked.push(call.agent); await set({ agent: 'claude' }); await set({ whileWriting: { allowed: true } }); return a.runner(call); } };
+        assert.equal((await ask(changing, { date })).agentSkippedReason, 'off');
+        assert.deepEqual(asked, ['codex'], 'The second call goes to neither');
+
+        await set({ whileWriting: { allowed: false } });
+        await set({ agent: 'codex' });
+        assert.deepEqual(await state(), [false, undefined], 'A no is a no to all of them');
+        assert.equal((await ask(told, { date })).asks, undefined);
+        for (const ww of [{ allowed: true }, { allowed: true, agent: 'claude' }]) {
+          await atomicWriteJson(file, { ...JSON.parse(before), agent: 'codex', whileWriting: ww });
+          assert.deepEqual(await state(), [null, undefined], 'A yes without its agent, or with another');
+        }
+        assert.equal(asked.length, 1);
+      } finally {
+        JUDGE_AGENT_IDS.pop();
+        await atomicWriteFile(file, before, 'utf8');
+      }
+      assert.deepEqual(await state(), [true, 'claude']);
     });
 
     await check('shows the one passage the agent picks, in the source\'s own words, and logs both calls', async () => {

@@ -1,6 +1,7 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
+import { direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
@@ -344,7 +345,7 @@ function list(src, ctx, base) {
                 },
               })
             : null,
-          h('span', null, inline(k.body.join(''), ctx)),
+          h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
           k.kids.length ? draw(k.kids) : null,
         ),
       ),
@@ -391,7 +392,7 @@ function table(src, ctx) {
     return h(
       'tr',
       null,
-      padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, inline(c, ctx))),
+      padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, h('span', runs(c), inline(c, ctx)))),
     );
   };
   return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th', headCells)(top)), h('tbody', null, bodyRows.map(r => row('td', r)(r)))));
@@ -562,7 +563,7 @@ function front(src, ctx) {
         'span',
         { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': type },
         h('i', { class: 'md-prop-key' }, item.key),
-        h('span', { class: 'md-prop-val' }, inline(text, ctx)),
+        h('span', { class: 'md-prop-val', ...runs(text) }, inline(text, ctx)),
       );
     })
     .filter(Boolean);
@@ -570,8 +571,25 @@ function front(src, ctx) {
   return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
 }
 
-/** Draws one block. */
+/** Draws one block, running the way of its first letter. What has none runs as what is before or around it. */
 export function draw(b, src, ctx) {
+  const el = drawn(b, src, ctx),
+    way = NOT_WORDS.has(b.kind) ? 'ltr' : directionOf(src.slice(b.start, b.end));
+  el.runs = b.kind === 'rule' || b.kind === 'front' ? null : way;
+  if (el.runs) el.dir = el.runs;
+  if (!NOT_WORDS.has(b.kind)) speak(el, languageOf(src.slice(b.start, b.end)));
+  // Latin letters inside a list or a quotation of another language are not of that language.
+  if (el.lang) for (const x of el.querySelectorAll('*')) if (x.runs && !x.lang) x.lang = '';
+  return el;
+}
+const NOT_WORDS = new Set(['code', 'math']);
+const inside = (blocks, src, ctx) => {
+  const els = blocks.map(k => draw(k, src, ctx));
+  direct(els);
+  return els;
+};
+
+function drawn(b, src, ctx) {
   const text = src.slice(b.start, b.end).replaceAll('\r', '');
   switch (b.kind) {
     case 'front':
@@ -651,7 +669,7 @@ export function draw(b, src, ctx) {
           h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx), ' ', back),
         );
       }
-      const rendered = bodyBlocks.map(k => draw(k, bodySrc, { ...ctx, tick }));
+      const rendered = inside(bodyBlocks, bodySrc, { ...ctx, tick });
       const last = rendered.at(-1);
       if (last && last.tagName === 'P') last.append(' ', back);
       else rendered.push(back);
@@ -685,7 +703,7 @@ export function draw(b, src, ctx) {
           [a, z] = starts.findLast(([a]) => a <= here);
         ctx.tick(z + here - a, on);
       };
-      const kids = blocksOf(body).map(k => draw(k, body, { ...ctx, tick }));
+      const kids = inside(blocksOf(body), body, { ...ctx, tick });
       if (!call) {
         return h('blockquote', null, kids);
       }

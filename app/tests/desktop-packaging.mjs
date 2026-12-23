@@ -140,6 +140,27 @@ await runner.check('packaging: the dictionaries are listed from their own licenc
   assert.ok(!list[0].notice.includes('`'));
 });
 
+await runner.check('packaging: what a package says of other people’s code inside it is carried, and its own code is not', async () => {
+  const { programs, parts } = await import('../scripts/licences.mjs');
+  const flat = (s) => s.replace(/\s+/g, ' ').trim();
+  const lock = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package-lock.json'), 'utf8')).packages;
+  const all = flat(programs().map((p) => p.text).join('\n'));
+  let found = 0;
+  for (const [key, entry] of Object.entries(lock)) {
+    if (!key || entry.dev || entry.os || entry.cpu) continue;
+    const file = path.join(APP_DIR, key, 'THIRD_PARTY_NOTICES');
+    if (!fs.existsSync(file)) continue;
+    found++;
+    assert.ok(all.includes(flat(fs.readFileSync(file, 'utf8'))), `${key}: its third-party notices are left out`);
+  }
+  assert.ok(found > 0, 'Mermaid ships such a file');
+  assert.doesNotMatch(all, /export function /, 'a script was taken for a notice');
+  const rows = parts().filter((p) => /mermaid/i.test(p.name));
+  assert.deepEqual(rows.map((p) => p.name), ['mermaid'], 'Mermaid is one row');
+  assert.match(rows[0].notice, /Mike Bostock/);
+  assert.match(rows[0].notice, /@braintree\/sanitize-url/);
+});
+
 await runner.check('packaging: a notice is set as prose without running separate things together', async () => {
   const { paragraphs } = await import('../ui/js/places/notice.js');
   const { families } = await import('../scripts/licences.mjs');
@@ -192,6 +213,16 @@ await runner.check('packaging: release workflow triggers only on version tags or
   assert.match(wf, /CSC_IDENTITY_AUTO_DISCOVERY=false/);
 });
 
+await runner.check('packaging: a tag whose release exists already builds nothing', async () => {
+  const dir = path.join(REPO_ROOT, '.github', 'workflows');
+  if (!fs.existsSync(dir)) return;
+  for (const [file, builds] of [['release.yml', ['windows', 'macos']], ['macos-desktop.yml', ['macos-dmg']]]) {
+    const wf = (await fsp.readFile(path.join(dir, file), 'utf8')).replace(/\r\n/g, '\n');
+    assert.match(wf, /gh release view "\$GITHUB_REF_NAME"/, `${file} asks whether the release exists`);
+    for (const job of builds) assert.match(wf, new RegExp(`\n  ${job}:\n    needs: gate\n    if: needs\\.gate\\.outputs\\.build == 'true'`), `${file}: ${job} waits for that answer`);
+  }
+});
+
 await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secrets, and enabling updates', async () => {
   const doc = await fsp.readFile(path.join(APP_DIR, 'docs', 'RELEASE.md'), 'utf8');
   assert.match(doc, /SmartScreen/i);
@@ -239,11 +270,11 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
   const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
-  assert.ok(besideSrc.includes("keyLabel('Alt B')"), 'Studio beside close tooltip must format Alt B via keyLabel');
+  assert.ok(/key(Label|ed)\('Alt B'/.test(besideSrc), 'Studio beside close tooltip must format Alt B via keyLabel or keyed');
   assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
   for (const file of ['suggesting.js', 'quoting.js']) {
     const src = await fsp.readFile(path.join(APP_DIR, 'ui', 'desk', file), 'utf8');
-    assert.ok(!/(?<!keyLabel\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);
+    assert.ok(!/(?<!(keyLabel|keyed)\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);
   }
 });
 

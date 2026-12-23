@@ -2,7 +2,7 @@
 // on the paragraph they have just written, or silence.
 //
 // 1. Free and local, always: an earlier passage that already says it in nearly the same words.
-// 2. Only when the person has said yes to it (`whileWriting.allowed`): their own agent puts the
+// 2. Only when the person has said yes to this agent (`whileWriting.allowed`, `.agent`): their own agent puts the
 //    paragraph's idea into plain sentences and names passages it remembers. Those words are only
 //    search terms: the archive's full-text index is searched with them on this computer, and
 //    nothing the agent remembers is ever shown.
@@ -43,6 +43,7 @@ import {
   splitSentencesWithOffsets,
   STOP_WORDS,
 } from './text-utils.mjs';
+import { NOTES } from '../../ui/desk/withheld.js';
 
 const MAX_PARAGRAPH_CHARS = 20_000;
 const MIN_PARAGRAPH_WORDS = 10;
@@ -76,7 +77,7 @@ export function forgetWhileWritingTrouble(archiveDir) {
 }
 
 const AX_QUOTE_RE = /<!--\s*ax-quote\s+([^\r\n]*?)-->/g;
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+const HTML_COMMENT_RE = NOTES;   // also one whose end is not in this paragraph
 const OBS_COMMENT_RE = /%%[\s\S]*?%%/g;
 const CITE_BRACKET_RE = /\[[^\[\]\r\n]*@[A-Za-z0-9_.:-]+[^\[\]\r\n]*\]/g;
 const CITE_KEY_RE = /@([A-Za-z0-9_.:-]+)/g;
@@ -343,7 +344,9 @@ const inTrouble = (root) => Date.now() - (troubles.get(root)?.at ?? -Infinity) <
 async function askAgent(archiveDir, ctx, prompt, items) {
   const { agent, runner, date, timeoutMs, entry } = ctx;
   const stopIfNotAllowed = async () => {
-    if (entry.off || (await getDiscoverySettings(archiveDir, { date })).whileWriting.allowed !== true) throw new Stopped('off');
+    // The yes was given to this agent, not to one chosen since.
+    const { whileWriting: may } = await getDiscoverySettings(archiveDir, { date });
+    if (entry.off || may.allowed !== true || may.agent !== agent) throw new Stopped('off');
     if (entry.ac.signal.aborted) throw new Stopped('aborted');
     if (!(await checkRefsPrivacy(archiveDir, ctx.draftEntries)).allowed) throw new Stopped('excluded');
   };

@@ -27,6 +27,7 @@ import {
   restoreMemoryEntry,
   deleteMemoryEntry,
   getExclusions,
+  listAlike,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -35,7 +36,16 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../memory/index.mjs';
-import { buildMcpCommands } from '../mcp/index.mjs';
+import { loadArchive } from '../archive.mjs';
+import {
+  buildMcpCommands,
+  getExternalMcpStatus,
+  setExternalMcpConfig,
+  changeExternalLimits,
+  connectExternalAgent,
+  disconnectExternalAgent,
+  disableExternalMcp,
+} from '../mcp/index.mjs';
 import { handleAgentMemoryRead, enrichMemoryEvidenceTitles } from '../agents/read-me.mjs';
 
 function parseBoolParam(val) {
@@ -73,6 +83,72 @@ export const routes = [
     path: '/api/mcp/commands',
     async handler(_req, res, { archiveDir, sendJson }) {
       sendJson(res, 200, buildMcpCommands(archiveDir));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/mcp/external',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await getExternalMcpStatus(archiveDir));
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/mcp/external',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      let disconnected = [];
+      let warnings = [];
+      if (body.enabled === false) {
+        const offRes = await disableExternalMcp(archiveDir);
+        disconnected = offRes.disconnected;
+        warnings = offRes.warnings;
+        if (body.scope !== undefined || body.projects !== undefined) {
+          await setExternalMcpConfig(archiveDir, {
+            ...(body.scope !== undefined ? { scope: body.scope } : {}),
+            ...(body.projects !== undefined ? { projects: body.projects } : {}),
+          });
+        }
+      } else {
+        ({ warnings } = await changeExternalLimits(archiveDir, {
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          ...(body.scope !== undefined ? { scope: body.scope } : {}),
+          ...(body.projects !== undefined ? { projects: body.projects } : {}),
+        }));
+      }
+      const status = await getExternalMcpStatus(archiveDir);
+      sendJson(res, 200, { ...status, disconnected, warnings });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/mcp/external/connect',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      await connectExternalAgent(archiveDir, body.agent, {
+        ...(body.scope !== undefined ? { scope: body.scope } : {}),
+        ...(body.projects !== undefined ? { projects: body.projects } : {}),
+      });
+      sendJson(res, 200, await getExternalMcpStatus(archiveDir));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/mcp/external/disconnect',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const { warnings } = await disconnectExternalAgent(archiveDir, body.agent);
+      const status = await getExternalMcpStatus(archiveDir);
+      sendJson(res, 200, { ...status, warnings });
     },
   },
 
@@ -367,7 +443,8 @@ export const routes = [
     path: '/api/privacy/exclusions',
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
-      sendJson(res, 200, exclusions);
+      const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
+      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {
@@ -441,8 +518,9 @@ export const routes = [
     path: '/api/privacy/outbound',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const agent = query.get('agent') || undefined;
+      const source = query.get('source') || undefined;
       const limit = Number(query.get('limit')) || 100;
-      const records = await listOutbound(archiveDir, { agent, limit });
+      const records = await listOutbound(archiveDir, { agent, source, limit });
       sendJson(res, 200, { records });
     },
   },

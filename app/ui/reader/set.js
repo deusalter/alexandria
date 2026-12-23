@@ -3,7 +3,7 @@
 import { SHY } from './hyphenate.js';
 
 export function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
+  const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
@@ -16,34 +16,58 @@ export function h(tag, attrs, ...kids) {
 
 // Some blocks say what they are in `type` and call themselves a plain paragraph in `kind`: the more exact one counts.
 const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' }, named = (k) => NAMES[k] || k || 'p';
-const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
+export const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
-function runsInto(parent, text, from, to, spans, points, soften) {
+// readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
+function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
+  readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans, { s, e }];
   const cuts = new Set([from, to]);
   for (const x of spans) { if (x.s > from && x.s < to) cuts.add(x.s); if (x.e > from && x.e < to) cuts.add(x.e); }
   for (const p of points) if (p.at > from && p.at < to) cuts.add(p.at);
   const at = [...cuts].sort((a, b) => a - b);
-  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; parent.append(p.el); });
+  let over = null;                                   // the reading these words stand under
+  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; (over?.el || parent).append(p.el); });
   // Words are broken over the whole stretch first, so a mark that ends inside a word does not change where it breaks.
   const soft = soften(text.slice(from, to));
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
     let node = document.createTextNode(soft.slice(pos(s), pos(e)));
-    for (const x of spans.filter((q) => q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+    for (const x of spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
-    parent.append(node); drop(e);
+    const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
+    (over?.el || parent).append(node); if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
   }
 }
 
 const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
 
-function spansFor(b, marks) {
+function spansFor(b, marks, textLen = 0) {
   const out = [];
   for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) out.push({ s, e, tag, cls, rank });
+  // Words the machine was unsure of get a faint dotted line and point back to that part of the printed page.
+  const ocr = b.ocr;
+  if (ocr && ocr.reason !== 'no-text-recognised') {
+    const uSpans = Array.isArray(ocr.uncertainSpans) ? ocr.uncertainSpans : [];
+    const uBoxes = Array.isArray(ocr.uncertainBoxes) ? ocr.uncertainBoxes : [];
+    const addUnsure = (s, e, box) => {
+      const from = Math.max(0, Math.min(textLen, s)), to = Math.max(from, Math.min(textLen, e));
+      if (to <= from) return;
+      out.push({
+        s: from, e: to, tag: 'span', cls: 'ocr-unsure', rank: 4,
+        data: {
+          tabindex: '0',
+          'data-ocr-page': b.page != null ? String(b.page) : null,
+          'data-ocr-box': Array.isArray(box) && box.length === 4 ? box.join(',') : null,
+        },
+      });
+    };
+    if (uSpans.length) uSpans.forEach((sp, i) => { if (Array.isArray(sp) && sp.length >= 2) addUnsure(sp[0], sp[1], uBoxes[i] || ocr.box || null); });
+    else if (ocr.uncertain && textLen > 0) addUnsure(0, textLen, ocr.box || null);
+  }
   // A printed note mark that is still among the words: it links, and counts as text.
   for (const r of b.own || []) out.push({ s: r.start, e: r.end, tag: 'a', cls: 'fnref', rank: 8, data: { href: '#', 'data-note': r.id, role: 'doc-noteref' } });
   // Marks that overlap are cut into stretches, each naming every mark on it.
@@ -60,10 +84,10 @@ function spansFor(b, marks) {
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
-  const spans = spansFor(b, marks);
+  const spans = spansFor(b, marks, text.length);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
-  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
+  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
   else if (kind === 'verse') {
@@ -144,6 +168,6 @@ export function setNote(f, o = {}) {
     paras.map((p, i) => { const el = h('p', { class: 'fpara' });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
-      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t));
+      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
