@@ -46,6 +46,9 @@ What an agent arranged is in `hand.layout`; a place reads it when it is drawn.
 | `address` | the address changed and nothing needs drawing | |
 | `theme` | the theme or the light changed | `{ id, light, chosen }`; `chosen` when the person chose it |
 | `archive:changed` | something was written to the archive, or it was read again | `{ changes: [{ kind, action, id, workId, textId }] }`; an empty list means anything may have changed |
+| `errands`, `errands:changed` | the list of errands was read (`errands.list` in `errands.js`); one of them changed on the server | |
+| `two:changed` | a conversation with two agents changed on the server | its id, or nothing when it may be any |
+| `taken` | what you took from an errand or from two agents has changed: the Reader puts it into the margin | |
 | `selection` | words were selected on a page, or let go | `{ page, quote }`; an empty quote when let go |
 
 The shell does not draw on `archive:changed`. Whoever wrote something decides what to draw.
@@ -69,7 +72,10 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |
 | `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
+| `places/two.js` | Two agents on one question: `#two/<conversation>?claim=<turn>/<claim>`. One on each side, the book between them, where they disagree first. Chosen where you ask (`mind/dialogue.js`), or found again in the margin and by Search. `errands.js` puts what you take into the margin, with the other's objection |
+| `byline.js` | how a book is named in a small place, and whether its author is said beside it |
 | `places/versions.js` | A page two computers wrote on: `#versions/<conflict>`. Both versions as one text that parts where they differ (`two.js`), and the ways to settle it. `versions.js` knows what there is and hangs the tab on the page it is about |
+| `places/all-days.js` | The whole archive on an earlier day: `#days`. The pages that are not as they were, each leading to its own earlier days, and the way back to that day |
 | `places/days.js` | A page on an earlier day: `#days/<file>`. `edge.js` is its edge of days, for any list of versions; `beside.js` draws two texts as one, here and for two versions |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |

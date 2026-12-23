@@ -13,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
@@ -31,7 +32,8 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
-import { closeErrands } from './agents/errands.mjs';
+import { closeErrands, forgetErrands } from './agents/errands.mjs';
+import { closeTwo, forgetTwo } from './agents/two.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -75,6 +77,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
+  if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
@@ -324,6 +327,7 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -348,6 +352,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    entryRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -384,7 +389,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
       server.close(async (err) => {
         try {
           await errandsClosed;
@@ -396,7 +401,10 @@ export async function startServer({
           await archiveIndex.stopColdWorker().catch(() => {});
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
+          await entryRules.stop();
         } finally {
+          forgetErrands(resolvedArchiveDir);
+          forgetTwo(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);

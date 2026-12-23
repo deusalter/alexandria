@@ -91,7 +91,7 @@ function agents(host) {
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -202,7 +202,7 @@ function keys(host) {
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
     group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', 'While you type']]),
-    PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
 

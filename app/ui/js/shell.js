@@ -36,13 +36,13 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';

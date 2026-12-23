@@ -36,7 +36,7 @@ export function bookName(id) {
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days' }[r.surface] || 'Library';
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', two: 'Two agents' }[r.surface] || 'Library';
   let what = '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -213,7 +213,7 @@ export function hrefFor(id) {
     case 'memory': return '#human-memory/' + id;
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
-    case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
+    case 'summons': return x.two ? '#two/' + id : x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
     default: if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
       return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }

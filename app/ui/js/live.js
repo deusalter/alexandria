@@ -92,9 +92,11 @@ export async function listen() {
   told('change', (c, id) => {
     heard = id; revision = c.revision;
     if (c.clientId === WINDOW) return;
+    if (c.changes.some(x => x.kind === 'errand')) emit('errands:changed');
+    for (const x of c.changes) if (x.kind === 'two') emit('two:changed', x.id);
     if (c.changes.some(x => x.kind === 'check')) emit('check');
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); emit('errands:changed'); emit('two:changed'); });
 }

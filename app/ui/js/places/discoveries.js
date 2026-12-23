@@ -6,6 +6,7 @@
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { errandsLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -15,7 +16,7 @@ import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
-import { directionOf } from '../script.js';
+import { runs } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -341,6 +342,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      errandsLink(),
       mode || null,
       offered || state.route.arg === 'look' || !known.items.length
         ? null
@@ -550,7 +552,7 @@ function index(page, kind) {
   const words = (n, side) =>
     h(
       'span',
-      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, dir: directionOf(n.quote || '') },
+      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, ...runs(n.quote || '') },
       h('bdi', { dir: 'auto' }, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>
