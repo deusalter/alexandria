@@ -99,7 +99,8 @@ try {
     await waitForCondition(() => page.evaluate((n) => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => x.textContent.replaceAll('\u00AD', '').includes(`Paragraph ${n} speaks`)), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }, before + 59), 'the paragraph is not in view');
     // A long paragraph begins shortly before the words, so that they are in view, and the other places too.
     await type('peregrination'); await page.waitForSelector('.fi-places'); const seenAt = await page.evaluate(() => { const box = document.querySelector('.fi-see').getBoundingClientRect(); return ['.fi-text mark', '.fi-place mark'].map((s) => { const r = document.querySelector('.fi-see ' + s).getBoundingClientRect(); return r.top > box.top && r.bottom < box.bottom; }); });
-    ok(seenAt.every(Boolean), 'what was found is out of sight: ' + seenAt); ok(/^… Grass grew/.test(await page.locator('.fi-see .fi-text').first().innerText()), await page.locator('.fi-see .fi-text').first().innerText());
+    ok(seenAt.every(Boolean), 'what was found is out of sight: ' + seenAt);
+    const [wide, others] = await page.evaluate(() => ['.fi-text', '.fi-places'].map((s) => document.querySelector('.fi-see ' + s).getBoundingClientRect().width)); ok(Math.abs(wide - others) < 2, `the passage is ${wide} wide, the other places ${others}`); ok(/^… Grass grew/.test(await page.locator('.fi-see .fi-text').first().innerText()), await page.locator('.fi-see .fi-text').first().innerText());
     await type('anchorage'); ok(await page.locator('.fi-places').count() === 0, 'a word that stands in one place has others');
     await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.getElementById('finder').hidden);
   });

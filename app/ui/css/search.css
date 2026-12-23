@@ -36,9 +36,9 @@
 .fi-go { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
 .fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
 .fi-text.mk-you { font-family: var(--f-you); }
-/* The other places in the same chapter. */
-.fi-places { max-width: 62ch; margin-top: var(--s-5); padding-top: var(--s-3); border-top: 1px solid var(--rule); }
+/* The other places in the same chapter, as wide as the passage above. */
+.fi-places { font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); max-width: 62ch; margin-top: var(--s-5); padding-top: var(--s-3); border-top: 1px solid var(--rule); }
 .fi-place { display: block; box-sizing: content-box; width: 100%; margin-inline: calc(-1 * var(--s-3)); padding: var(--s-2) var(--s-3); font: 400 var(--t-3)/var(--l-3) var(--f-text); color: inherit; text-align: start; }
-.fi-place > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .fi-place:hover { background: var(--wash-1); }
+.fi-place > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .fi-place:hover { background: var(--wash-1); }
 
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
