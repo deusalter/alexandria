@@ -89,6 +89,15 @@ try {
     await no().click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor();
   });
 
+  await check('a no pressed right after a yes is what is kept, also when the yes is slow', async () => {
+    const line = page.locator('.see-writing'), sent = []; let on; const held = new Promise(r => { on = r; });
+    await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); const { allowed } = r.request().postDataJSON().whileWriting; sent.push(allowed); if (allowed) await held; await r.continue(); });
+    await line.getByRole('radio', { name: 'Yes' }).click(); await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(() => sent.includes(false), 'the no waits for the yes');
+    await page.evaluate(() => { window.__said = []; new MutationObserver(() => __said.push(document.querySelector('.see-writing').innerText)).observe(document.querySelector('.see-writing').parentNode, { childList: true }); });
+    on(); await waitForCondition(() => sent.length === 3, 'the no is not sent after the yes'); await page.waitForFunction(() => window.__said.length); await page.unroute('**/api/discoveries/settings');
+    equal((await getDiscoverySettings(dir)).whileWriting.allowed, false, 'What is kept'); ok(!(await page.evaluate(() => __said)).some(x => /Claude Code may read/.test(x)), 'it says for a moment that the agent may'); equal(await line.locator('[aria-checked=true]').innerText(), 'No', 'The answer');
+  });
+
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
     await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }] });
