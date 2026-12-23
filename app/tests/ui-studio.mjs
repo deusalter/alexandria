@@ -93,7 +93,7 @@ const checks = [
   }),
   () => check('the foot says how many words are chosen, names of chapters too, and nothing of it when none are', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), foot = async (want) => { try { await p.waitForFunction((want) => document.querySelector('.read-n')?.textContent.replace(/\s+/g, ' ') === want, want, { timeout: 6000 }); } catch { throw new Error(`the foot says “${await p.textContent('.read-n')}” and not “${want}”`); } }; await here(p); await put(p, 'Nobody spoke.'); await foot('8 words');
-    await p.keyboard.press('Shift+Control+ArrowLeft'); await foot('1 chosen · 8 words'); await p.keyboard.press('Control+a'); await foot('8 chosen · 8 words'); await p.keyboard.press('Control+a'); await foot('16 chosen · 3 words'); await p.keyboard.press('ArrowLeft'); await foot('8 words');
+    await p.keyboard.press('Shift+Control+ArrowLeft'); await p.keyboard.press('Shift+Control+ArrowLeft'); await foot('1 chosen · 8 words'); /* the full stop, then the word */ await p.keyboard.press('Control+a'); await foot('8 chosen · 8 words'); await p.keyboard.press('Control+a'); await foot('16 chosen · 3 words'); await p.keyboard.press('ArrowLeft'); await foot('8 words');
   }),
   () => check('a note or a footnote asked for inside a word stands after the word, and no word is cut in two', async () => {
     const text = 'She was twenty-one, and didn’t say *so much* [@weil, 12]. 今天天气很好。', a = await t.archive({ title: 'T', chapters: [{ n: 1, title: 'One', text }] }); fs.mkdirSync(a.dir + '/scholar/sources', { recursive: true }); fs.writeFileSync(a.dir + '/scholar/sources/weil.json', JSON.stringify({ id: 'weil', type: 'book', title: 'Gravity and Grace', author: [{ family: 'Weil', given: 'Simone' }] }));
