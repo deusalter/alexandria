@@ -145,16 +145,26 @@ export function picturesPlace(main, graph) {
     },
     { passive: false },
   );
-  /** What is written under the pictures stands whole in the window: they are as large as the longest of it leaves them. */
+  /** What is written under the pictures stands whole in the window: they are as large as the longest of it leaves them. In a
+      window too small for that they keep most of their size, and what is written scrolls. */
   function room() {
-    let more = 0;
-    strip.style.removeProperty('--foot');
-    for (let i = 0; i < 4; i++) {
-      const ends = Math.max(...[...sheets.values()].map(s => s.foot.getBoundingClientRect().bottom));
-      const over = Math.ceil(ends - strip.getBoundingClientRect().bottom);
-      if (!(over > 0)) return;
-      strip.style.setProperty('--foot', `calc(176 * var(--u) + ${(more += over)}px)`); // a smaller picture may need a line more
+    const all = [...sheets.values()],
+      over = s => Math.ceil(s.foot.getBoundingClientRect().bottom - strip.getBoundingClientRect().bottom),
+      size = more => strip.style.setProperty('--foot', `calc(176 * var(--u) + ${more}px)`);
+    for (const s of all) s.el.removeAttribute('data-tight');
+    size(0);
+    const most = blank.el.offsetWidth;
+    for (let more = 0, i = 0; i < 4; i++) {
+      const by = Math.max(...all.map(over));
+      if (!(by > 0)) return;
+      size(more + by); // a smaller picture may need a line more
+      if (blank.el.offsetWidth < most * 0.75) {
+        size(more);
+        break;
+      }
+      more += by;
     }
+    for (const s of all) s.el.toggleAttribute('data-tight', over(s) > 0);
   }
   addEventListener('resize', stay);
   document.fonts.ready.then(() => gone || stay());
