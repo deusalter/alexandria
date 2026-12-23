@@ -8,6 +8,7 @@ import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
 import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 import { agentName } from '../js/archive.js';
+import { opened } from './caret.js';
 
 const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
@@ -29,7 +30,7 @@ export function gapBefore(doc, body, end) {
 const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 
 // printed(pos) -> { no, html, missing } for a citation that begins there and prints as a note, or in a note; press(pos) goes into it.
-// o: { view, page, narrow(), printed, press, dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title() }
+// o: { view, page, narrow(), printed, press, dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title(), seen() before one of them takes the keyboard }
 // The text runs under what a theme draws around the page. What it draws at a note goes into page.layer, which runs with
 // the text: page.onNotes is called whenever page.notes() have moved.
 export function makeSides(o) {
@@ -97,6 +98,7 @@ export function makeSides(o) {
   const defLine = (st, s, id, text) => gapBefore(st.doc, s.body, s.end) + '[^' + id + ']: ' + text;
   function remove(it) {
     const there = stands(it); it.gone = true; if (!there) return; const st = view.state, changes = [{ from: it.from, to: it.to }];
+    if (it.what === 'note') { const s = section(st, indexAt(st, it.from)); if (it.from === s?.body && /^\n\n\[\^/.test(st.doc.sliceString(it.to, it.to + 4))) changes[0].to += 2; }   // the line made for it above a footnote
     if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
     view.dispatch({ changes, userEvent: 'delete.note' });
   }
@@ -155,7 +157,7 @@ export function makeSides(o) {
   // The line a conversation is about, to stand beside it.
   P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
-  const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
+  const focus = (it) => { it.open = true; o.seen?.(); place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
   // A mark never stands inside a word, nor inside another mark: it goes after the one the caret is in.
   function after(st, pos) {
     const line = st.doc.lineAt(pos), text = line.text, x = pos - line.from; for (const m of text.matchAll(/<!--.*?-->|\[\^[^\]\s]+\]|\[[^\[\]]*@[^\[\]]+\]/g)) if (m.index < x && x < m.index + m[0].length) return line.from + m.index + m[0].length;
@@ -165,8 +167,8 @@ export function makeSides(o) {
   }
   // A note to self where you are writing, or after the words chosen; a footnote the same way.
   function note() {
-    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
-    view.dispatch({ changes: { from: pos, insert: '<!--  -->' }, selection: { anchor: pos + 9 }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'note' && x.from === pos); if (it) focus(it);
+    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter') return; let gap = ''; if (pos < s.body) ({ at: pos, gap } = opened(st, s));
+    view.dispatch({ changes: { from: pos, insert: '<!--  -->' + gap }, selection: { anchor: pos + 9 }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'note' && x.from === pos); if (it) focus(it);
   }
   function foot() {
     const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter' || pos < s.body) return;
