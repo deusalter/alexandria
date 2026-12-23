@@ -3,3 +3,5 @@
 *.ttf binary
 *.woff2 binary
 *.png binary
+app/server/dictionary/english.bin binary
+app/server/dictionary/latin-forms.bin binary

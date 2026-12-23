@@ -15,6 +15,7 @@ import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
+import { READY } from '../../desk/near.js';
 import { readerCopyCitationAction } from '../../desk/copy-quote.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
 
@@ -61,6 +62,7 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
+  near: READY,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },

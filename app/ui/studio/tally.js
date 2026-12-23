@@ -1,11 +1,12 @@
 // Which words were added to a text and which were taken out, between two moments. A paragraph or a phrase that only
-// moved is neither, wherever in the manuscript it went.
-import { WORD, plain } from '../../ui/studio/count.js';
+// moved is neither, wherever in the manuscript it went. The archive counts with it, and so does the Studio.
+import { WORD, plain } from './count.js';
 
-const PHRASE = 5;               // so many words in a row that stand in both are the same words, moved
+export const PHRASE = 5;               // so many words in a row that stand in both are the same words, moved
 const MOST = 4_000_000;         // comparisons of single words for one sitting; beyond it only moved phrases are looked for
 const PAIRS = 10_000;           // paragraphs against paragraphs; a sitting that changed more is looked at phrase by phrase
 const OPENING = 16;
+const ROOM = 300_000;            // so many phrases that went are remembered
 
 const wordsOf = (line) => (line.match(WORD) || []).map((w) => w.toLowerCase());
 const linesOf = (texts) => texts.flatMap((t) => plain(t).split(/\r\n?|\n/)).filter((l) => l.trim());
@@ -73,9 +74,10 @@ function opening(come, made, gone) {
   return first;
 }
 
-const sum = (runs) => runs.reduce((n, r) => n + r.length, 0);
+export const sum = (runs) => runs.reduce((n, r) => n + r.length, 0);
 
-/** before, after: the texts of the same chapters at two moments, in any order. -> { added, out } in words, began: the first of the new ones, and size: how many words had to be looked at. */
+/** before, after: the texts of the same chapters at two moments, in any order. -> { added, out } in words, began: the first of the new ones, and size: how many words had to be looked at,
+    gone, come: the runs of words themselves, moved ones among them; a run that is a whole paragraph has its `line`. */
 export function tally(before, after) {
   const [gone, come] = apart(before, after), goneRuns = [], comeRuns = [], made = pairs(gone, come), room = { left: MOST };
   const usedG = new Set(made.map((p) => p.g)), usedC = new Set(made.map((p) => p.c));
@@ -84,5 +86,24 @@ export function tally(before, after) {
   come.forEach((w, c) => { if (!usedC.has(c)) comeRuns.push(w); });
   const same = moved(goneRuns, comeRuns);
   const added = sum(comeRuns) - same;
-  return { added, out: sum(goneRuns) - same, size: sum(gone) + sum(come), began: added ? opening(come, made, gone) : null };
+  return { added, out: sum(goneRuns) - same, size: sum(gone) + sum(come), began: added ? opening(come, made, gone) : null, gone: goneRuns, come: comeRuns };
+}
+
+/** Words that went, kept to know them again when they come back. */
+export function makePool() {
+  const lines = new Map(), phrases = new Set(), key = (r) => r.join(' ');
+  return {
+    add(runs) { if (phrases.size > ROOM) { phrases.clear(); lines.clear(); } for (const r of runs) { if (r.length < PHRASE) lines.set(key(r), (lines.get(key(r)) || 0) + 1); for (let i = 0; i + PHRASE <= r.length; i++) phrases.add(key(r.slice(i, i + PHRASE))); } },
+    /** Which of these runs were here, and which are new. Those that were are here no longer. */
+    take(runs) {
+      const back = [], rest = [], used = [];
+      for (const r of runs) {
+        if (r.length < PHRASE) { const n = lines.get(key(r)); if (n) lines.set(key(r), n - 1); (n ? back : rest).push(r); continue; }
+        const mine = new Uint8Array(r.length); let n = 0; for (let i = 0; i + PHRASE <= r.length; i++) { const p = key(r.slice(i, i + PHRASE)); if (phrases.has(p)) { used.push(p); mine.fill(1, i, i + PHRASE); } }
+        for (const x of mine) n += x; if (!n || n === r.length) { (n ? back : rest).push(r); continue; }
+        for (let i = 0, j; i < r.length; i = j) { for (j = i + 1; j < r.length && mine[j] === mine[i];) j++; (mine[i] ? back : rest).push(r.slice(i, j)); }
+      }
+      for (const p of used) phrases.delete(p); return { back, rest };
+    },
+  };
 }

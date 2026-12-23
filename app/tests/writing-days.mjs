@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { forgetSitting, getDraft, listVersions, noted, patchManuscript, restoreVersion, saveDraft, setLastSaveTimeForTest, writingDays } from '../server/manuscripts/index.mjs';
-import { tally } from '../server/manuscripts/tally.mjs';
+import { tally } from '../ui/studio/tally.js';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 
 let failed = 0; const { equal, deepEqual, ok } = assert;
@@ -76,6 +76,16 @@ await Promise.all([
     const scene = words(600, 'scene'), b = await book({ 1: 'Start.\n\n' + scene, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + scene }, at('09:01'), { came: [{ how: 'pasted', words: 600 }] });
     deepEqual((await b.days(at('10:00'))).days, []);
   }),
+  check('what you typed today stays yours when it goes in one save and comes back in another: carried, undone, or brought back', async () => {
+    const mine = words(300, 'mine'), came = (how, n, more) => ({ came: [{ how, words: n, ...more }] }), is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name), open = async (first = 'Start.') => { const b = await book({ 1: first, 2: 'Here.' }); await b.write({ 1: first + '\n\n' + mine }, at('09:00')); return b; };
+    let b = await open(); await b.write({ 1: 'Start.' }, at('09:01')); await is(b, []); await b.write({ 2: 'Here.\n\n' + mine }, at('09:02'), came('pasted', 300)); await is(b, [[300, 0, undefined]], 'carried to another chapter');
+    await b.write({ 1: 'Start.\n\n' + mine }, at('09:03'), came('pasted', 300)); await is(b, [[300, 0, { pasted: 300 }]], 'a second copy of it is no writing'); await b.write({ 1: 'Start.' }, at('09:04')); await b.write({ 1: 'Start.\n\n' + mine }, at('09:05'), came('restored', 300)); await is(b, [[300, 0, { pasted: 300 }]], 'gone and back');
+    b = await open(); for (const n of [200, 90, 0]) await b.write({ 1: 'Start.' + (n ? '\n\n' + words(n, 'mine') : '') }, at('09:0' + (n ? 1 : 2))); const other = words(400, 'theirs'); await b.write({ 2: 'Here.\n\n' + other }, at('09:03'), came('pasted', 400)); await b.write({ 1: 'Start.\n\n' + mine }, at('09:04'), came('restored', 300)); await is(b, [[300, 0, { pasted: 400 }]], 'taken away bit by bit, something pasted, and undone');
+    const talk = Array.from({ length: 160 }, (_, i) => `No, ${i}.`).join('\n\n'); b = await book({ 1: 'Start.' }); await b.write({ 1: 'Start.\n\n' + talk }, at('09:00')); await b.write({ 1: 'Start.' }, at('09:01')); await b.write({ 1: 'Start.\n\n' + talk }, at('09:02'), came('restored', 320)); await is(b, [[320, 0, undefined]], 'lines of two words');
+    const long = Array.from({ length: 60 }, (_, i) => words(500, 'l' + i + 'x')).join('\n\n'); b = await book({ 1: long, 2: 'Here.' }); await b.write({ 1: '' }, at('09:00')); await is(b, [[0, 30000, undefined]]); await b.write({ 1: long + ' Mine.' }, at('09:01'), came('restored', 30000)); await is(b, [[1, 0, undefined]], 'a whole book taken away by mistake');
+    b = await book({ 1: words(150, 'old') }); await b.write({ 1: words(150, 'old') + ' x y z' }, at('09:00')); await b.write({ 1: words(150, 'old') + '\n\n' + words(20, 'new') }, at('09:01')); await is(b, [[20, 0, undefined]], 'typed right after a version came back');
+    b = await book({ 1: words(20, 'old') }); await b.write({ 1: words(20, 'old') + '\n\n' + words(90, 'then') + '\n\n' + words(20, 'new') }, at('09:01'), came('restored', 90, { kept: true })); await is(b, [[20, 0, { restored: 90 }]], 'and what the version brought is not yours');
+  }),
   check('more than a page pasted, a quotation and an agent’s words are not words you wrote; a small paste is', async () => {
     const b = await book({ 1: 'Start.' }); let text = 'Start. ' + words(10); await b.write({ 1: text }, at('09:00')); text += '\n\n' + words(400, 'p') + ' ' + words(5, 'mine'); await b.write({ 1: text }, at('09:01'), { came: [{ how: 'pasted', words: 400 }] });
     text += '\n\n' + words(30, 'small'); await b.write({ 1: text }, at('09:02'), { came: [{ how: 'pasted', words: 30 }] }); text += '\n\n' + words(12, 'q'); await b.write({ 1: text }, at('09:03'), { came: [{ how: 'quoted', words: 12 }] }); text += ' ' + words(3, 's'); await b.write({ 1: text }, at('09:04'), { came: [{ how: 'suggested', words: 3 }] });
@@ -83,8 +93,8 @@ await Promise.all([
   }),
   check('a version brought back, and a chapter brought back from the trash, are not writing either', async () => {
     const b = await book({ 1: words(200, 'a'), 2: words(50, 'b') }); await b.write({ 1: words(20, 'new') }, at('09:00')); const [v] = await listVersions(b.dir, ID); await restoreVersion(b.dir, ID, v.id, {}, { now: at('09:10') }); await noted(b.dir, ID);
-    let [d] = (await b.days(at('10:00'))).days; deepEqual([d.written, d.out, d.came], [20, 200, { restored: 200 }]);
-    await b.write({ 2: null }, at('12:00')); b.restart(); await b.write({ 2: undefined }, at('14:00')); [d] = (await b.days(at('15:00'))).days; deepEqual([d.written, d.out, d.came], [20, 250, { restored: 250 }]); equal((await b.days(at('15:00'))).words, 250);
+    deepEqual((await b.days(at('10:00'))).days, [], 'as it stood when you sat down'); await b.write({ 1: words(20, 'new') }, at('11:00')); b.restart(); await restoreVersion(b.dir, ID, v.id, {}, { now: at('11:10') }); await noted(b.dir, ID); let [d] = (await b.days(at('11:30'))).days; deepEqual([d.written, d.out, d.came], [20, 220, { restored: 200 }]);
+    await b.write({ 2: null }, at('12:00')); b.restart(); await b.write({ 2: undefined }, at('14:00')); [d] = (await b.days(at('15:00'))).days; deepEqual([d.written, d.out, d.came], [20, 270, { restored: 250 }]); equal((await b.days(at('15:00'))).words, 250);
   }),
   check('the app closed and opened again goes on with the same line, and with the words that stood there first', async () => {
     const b = await book({ 1: words(40, 'old') }); await b.write({ 1: words(40, 'old') + ' ' + words(10) }, at('09:00')); b.restart(); await b.write({ 1: words(40, 'old') + ' ' + words(15) }, at('09:05')); const lines = await b.lines(); equal(lines.length, 1); deepEqual([lines[0].written, lines[0].before], [15, 40]);

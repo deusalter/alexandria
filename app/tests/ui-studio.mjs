@@ -138,6 +138,24 @@ const checks = [
     p = await open(a, `/${t.MS}/01`, null, { viewport: { width: 700, height: 700 } }); await here(p); await put(p, 'before light'); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('tide?'); ok(await p.evaluate(() => { const r = document.querySelector('.desk-dock .note').getBoundingClientRect(); return r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; }), 'the note is written at the foot'); await p.close();
     p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('#ask'); await p.waitForSelector('.margin.left > .dlg'); await p.waitForFunction(() => { const r = document.querySelector('.margin.left > .dlg').getBoundingClientRect(); return r.width > 100 && r.top > 40 && r.top < 700; }); await p.keyboard.press('Escape'); await p.waitForFunction(() => !document.querySelector('.dlg'));
   }),
+  () => check('a finger that taps where something is hidden brings it back and presses nothing: what you type stays in your text', async () => {
+    const mark = '<!-- ask about the tide -->', text = 'The lorries came down before light.\n\nNobody spoke' + mark + '.', a = await t.archive({ title: 'The Salt Road', parts: [{ n: 1, title: 'Out' }], chapters: [{ n: 1, title: 'The Weighbridge', part: 1, text }, { n: 2, title: 'Toll', part: 1, text: 'First.' }, { n: 3, title: 'Sea', part: 1, text: 'The sea.' }] });
+    const p = await open(a, `/${t.MS}/01`, null, { hasTouch: true }); await here(p); await p.waitForSelector('.margin .note .nt'); const cdp = await p.context().newCDPSession(p), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) });
+    const tap = async ([x, y], by) => { await touch('touchStart', [x, y]); await touch('touchMove', [x + by, y]); await touch('touchEnd'); }; /* no finger is quite still */ const spot = (s) => p.evaluate((s) => { const e = [...document.querySelectorAll(s[0])].find((x) => !s[1] || x.textContent.trim() === s[1]), r = e.getBoundingClientRect(); return [r.left + r.width * (s[0] === '.read-thread' ? .9 : .5), r.top + r.height / 2]; }, s);
+    let n = 0; for (const [where, twice] of [[['.read-foot button', 'Note']], [['.read-foot button', 'Footnote']], [['.read-foot button', 'Contents'], true], [['.read-thread']], [['.margin .note .nt'], true], [['#places .place', 'Library'], true]]) {
+      const at = await spot(where); await put(p, 'before light'); await p.keyboard.type(' x'); n++; await p.waitForFunction(() => document.querySelector('.desk-host.away')); await tap(at, 1 + n % 3); if (twice) await tap(at, 0); await p.waitForFunction(() => !document.querySelector('.desk-host.away')); await p.keyboard.type('y'); n++;
+      const now = await p.evaluate(() => ({ at: location.hash, focus: document.activeElement.className, open: !!document.querySelector('.desk-panel:not([hidden])') })); ok(/cm-content/.test(now.focus) && !now.open && now.at.endsWith('/01'), where.join(' ') + ' ' + JSON.stringify(now));
+      await p.waitForFunction(() => !document.querySelector('.desk-host.waking')); 
+    }
+    await within(() => (a.files()['01'].match(/y/g) || []).length >= 6, 'kept'); const file = a.files()['01']; ok(file.includes(mark) && (file.match(/<!--/g) || []).length === 1 && !file.includes('[^'), file); const b = await spot(['.read-foot button', 'Contents']); await p.touchscreen.tap(...b); await p.waitForSelector('.desk-panel:not([hidden])'); await p.close();
+  }),
+  () => check('what stands beside the words leaves while you write, and a hand brings it back: a mouse that moves, or a finger that taps', async () => {
+    const lies = (p) => p.evaluate(() => { const b = document.querySelector('.read-foot button'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
+    for (const hasTouch of [false, true]) {
+      const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch }); await here(p); ok(await lies(p), 'there before you write'); await put(p, 'before light'); await p.keyboard.type(', then'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); ok(!(await lies(p)), 'gone while you write');
+      if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await p.close();
+    }
+  }),
 ];
 await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();
