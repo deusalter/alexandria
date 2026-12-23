@@ -25,3 +25,4 @@
 .det-book.light { color: #1D1814; } .det-book b { font: var(--title-style) var(--title-weight) var(--t-5)/1.15 var(--f-display); text-wrap: balance; } .det-book span { font-size: var(--t-2); }
 .det-book img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 1099px) { .det-fields { left: var(--edge); } .det-body .shelf { visibility: hidden; } }
+@media (min-width: 1200px) and (max-width: 1479px) { body.hand-open .det-fields { left: var(--edge); } body.hand-open .det-body .shelf { visibility: hidden; } } /* the agents' hand takes as much */
