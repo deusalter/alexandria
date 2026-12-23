@@ -685,8 +685,11 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
-export function isPartHeading(line) {
+// A line is read as a part by how short and title-like it is. Where the file already says it
+// is a heading over chapters (`asHeading`), "Part II:" may be followed by any title.
+export function isPartHeading(line, { asHeading = false } = {}) {
   const trimmed = String(line || '').trim();
+  if (asHeading) return trimmed.length <= 200 && PART_HEADING_RE.test(trimmed);
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
   const m = PART_HEADING_RE.exec(trimmed);
@@ -1249,8 +1252,19 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       continue;
     }
     const paras = [];
-    for (const pNode of findChildren(nodeChildren(item), 'p')) {
-      const p = parseDocxParagraph(pNode, styles, numbering, noteRels, null);
+    for (const node of nodeChildren(item)) {
+      const kind = localName(nodeTag(node) || '');
+      if (kind === 'tbl') {
+        const found = [];
+        collectDocxBodyParagraphs([node], styles, numbering, noteRels, found, null);
+        for (const x of found) {
+          const rendered = x.table ? tableMarkdown(x, null).replace(/\n/g, '\n    ') : renderInlineTokens(x.tokens, null, { escapeInline: true }).trim();
+          if (rendered) paras.push(rendered);
+        }
+        continue;
+      }
+      if (kind !== 'p') continue;
+      const p = parseDocxParagraph(node, styles, numbering, noteRels, null);
       const rendered = renderInlineTokens(p.tokens, null, { escapeInline: true }).trim();
       if (rendered) paras.push(rendered);
     }
@@ -1287,6 +1301,49 @@ function parseDocxNotes(zip, styles, numbering) {
   return map;
 }
 
+/** The rows of a table or the cells of a row, also where Word has wrapped them (a content control, a tracked change). */
+function partsOf(node, name) {
+  return nodeChildren(node).flatMap((k) => { const is = localName(nodeTag(k) || ''); return is === name ? [k] : /^(?:sdt|sdtContent|ins|moveTo|customXml)$/.test(is) ? partsOf(k, name) : []; });
+}
+
+function tableMarkdown({ table, sides }, footnoteHandler) {
+  const row = (cells) => `| ${cells.join(' | ')} |`;
+  const [head, ...rows] = table.map((r) => r.map((c) => renderInlineTokens(c, footnoteHandler, { escapeInline: true }).trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')));
+  return [row(head), row(head.map((_, c) => (/right|end/.test(sides[c]) ? '---:' : sides[c] === 'center' ? ':---:' : '---'))), ...rows.map(row)].join('\n');
+}
+
+/** A Word table with two columns or more, every cell in its place. Null for one that only holds a layout. */
+function readDocxTable(node, styles, numbering, rels, warnings) {
+  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [];
+  for (const tr of partsOf(node, 'tr')) {
+    const before = findChild(nodeChildren(findChild(nodeChildren(tr), 'trPr')), 'gridBefore'), cells = Array.from({ length: Math.min(62, Number(getAttr(before, 'val')) || 0) }, () => []);
+    for (const tc of partsOf(tr, 'tc')) {
+      if (hasDescendant(nodeChildren(tc), new Set(['tbl', 'txbxContent']))) return null;
+      const paras = [], tokens = [];
+      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, null);
+      for (const p of paras) {
+        if (p.headingLevel !== null || p.listInfo || p.leadingPageBreak || p.trailingPageBreak) return null;
+        if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) continue;
+        if (tokens.length) tokens.push(space(' '));
+        tokens.push(...p.tokens);
+      }
+      if (paras[0]?.jc) sides[cells.length] = paras[0].jc;
+      cells.push(tokens);
+      const span = findChild(nodeChildren(findChild(nodeChildren(tc), 'tcPr')), 'gridSpan');
+      for (let n = Math.min(62, Number(getAttr(span, 'val')) || 1); n > 1; n--) cells.push([]);
+    }
+    if (cells.some((c) => c.length)) rows.push(cells);
+  }
+  const wide = Math.max(0, ...rows.map((r) => r.length));
+  if (wide < 2) return null;
+  for (const r of rows) while (r.length < wide) r.push([]);
+  const tokens = rows.flatMap((r, i) => [...(i ? [{ type: 'br' }] : []), ...r.filter((c) => c.length).flatMap((c, k) => [...(k ? [space(' | ')] : []), ...c])]);
+  return {
+    styleId: '', headingLevel: null, isTitle: false, isSubtitle: false, isSceneBreak: false, isQuote: false, listInfo: null, jc: null, isAllBold: false,
+    leadingPageBreak: false, trailingPageBreak: false, tokens, plainText: tokensPlainText(tokens).trim(), textBoxNodes: [], table: rows, sides,
+  };
+}
+
 function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warnings) {
   for (const node of bodyNodes) {
     const tag = nodeTag(node);
@@ -1306,10 +1363,12 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
     } else if (lname === 'ins' || lname === 'moveTo' || lname === 'customXml') {
       collectDocxBodyParagraphs(nodeChildren(node), styles, numbering, rels, out, warnings);
     } else if (lname === 'tbl') {
+      const table = readDocxTable(node, styles, numbering, rels, warnings);
+      if (table) { out.push(table); continue; }
       let addedRow = false;
-      for (const tr of findChildren(nodeChildren(node), 'tr')) {
+      for (const tr of partsOf(node, 'tr')) {
         const cellTokenGroups = [];
-        for (const tc of findChildren(nodeChildren(tr), 'tc')) {
+        for (const tc of partsOf(tr, 'tc')) {
           const cellParas = [];
           collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, cellParas, warnings);
           const mergedCellTokens = [];
@@ -1428,6 +1487,12 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       continue;
     }
 
+    if (p.table) {
+      chunks.push(tableMarkdown(p, footnoteHandler));
+      i++;
+      continue;
+    }
+
     if (p.isSceneBreak) {
       chunks.push(p.plainText);
       i++;
@@ -1543,7 +1608,7 @@ function findPartH1IndicesInDocx(bodyParas) {
   const partIndices = new Set();
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
-    if (p.headingLevel !== 1 || !isPartHeading(p.plainText)) continue;
+    if (p.headingLevel !== 1 || !isPartHeading(p.plainText, { asHeading: true })) continue;
     // Check if there is at least one Heading 2 before the next Heading 1.
     for (let j = i + 1; j < bodyParas.length; j++) {
       if (bodyParas[j].headingLevel === 1) break;
@@ -1805,7 +1870,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
         .slice(i + 1)
         .some((q, off) => partH1Indices.has(i + 1 + off) || isSplitHeading(q, i + 1 + off, inPartWithH2));
 
-      if (p.headingLevel !== 2 && isPartHeading(p.plainText) && nextIsSplit) {
+      // A heading with nothing under it but the next heading names a part, however long it is.
+      const overNext = p.headingLevel === 1 && bodyParas[i + 1] && isSplitHeading(bodyParas[i + 1], i + 1, inPartWithH2);
+      if (p.headingLevel !== 2 && nextIsSplit && isPartHeading(p.plainText, { asHeading: Boolean(overNext) })) {
         flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
         parts.push({ n: partNum, title: p.plainText });
@@ -2371,7 +2438,7 @@ function findPartLinesInMarkdown(headings, partLevel = 1) {
   const partLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level !== partLevel || !isPartHeading(h.title)) continue;
+    if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
       if (headings[j].level === chapterLevel) {
@@ -3741,7 +3808,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     status: 'drafting',
     started: today,
     words: totalWords,
-    targetWords: kind === 'essay' || kind === 'essays' ? 30000 : 80000,
+    targetWords: null, // how long it is to be is yours to say
     premise: options.premise != null ? String(options.premise) : '',
     synopsis: [],
     parts,
