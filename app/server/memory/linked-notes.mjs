@@ -19,6 +19,7 @@ import {
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
 import { matchExclusion } from './privacy.mjs';
+import { hiddenLink } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -120,7 +121,7 @@ function scrubExcludedLinksInText(text, links, exclusions, privacyDoc, archiveMa
   toRedact.sort((a, b) => b.length - a.length);
   let out = text;
   for (const raw of toRedact) {
-    out = out.split(raw).join('[private note]');
+    out = out.split(raw).join(hiddenLink(raw));
   }
   return out;
 }
@@ -158,7 +159,7 @@ async function scrubLinksInText(
             const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
             const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
             if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
-              return '[private note]';
+              return hiddenLink(rawMatch);
             }
           }
           return rawMatch;
@@ -172,7 +173,7 @@ async function scrubLinksInText(
             const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
             const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
             if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
-              return '[private note]';
+              return hiddenLink(rawMatch);
             }
           }
           return rawMatch;

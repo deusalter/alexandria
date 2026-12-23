@@ -1374,6 +1374,7 @@ export async function runTableProposals(
           const out = await streamAgentReply({
             agent: plan.agent,
             prompt: cell.prompt,
+            typed: cell.questionTitle,
             archiveDir,
             signal: controller.signal,
             useMcp: false,
