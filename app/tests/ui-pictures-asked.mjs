@@ -41,10 +41,26 @@ try {
     };
   });
   await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', installed: true, version: '1' }] } }));
-  const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
+  /** Waits, and says what the page was doing when it took too long. */
+  const until = (what, fn, arg) =>
+    page.waitForFunction(fn, arg).catch(async e => {
+      const seen = await page.evaluate(() => ({
+        hash: location.hash,
+        asked: window.asked.length,
+        foot: document.querySelector('.gfoot-which .gn')?.textContent,
+        graph: { ...document.querySelector('#graph-host')?.dataset },
+        making: !!document.querySelector('[data-making]'),
+        easel: document.querySelector('.easel')?.src.split('graphs/')[1],
+        resting: document.querySelector('.easel')?.contentWindow.graph?.resting?.(),
+        failed: document.querySelector('.sh-failed')?.textContent,
+      }));
+      throw new Error(`${what}: ${JSON.stringify(seen)} ${e.message.split('\n')[0]}`);
+    });
+  const asked = n => until(`question ${n}`, n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
   const says = data => page.evaluate(d => window.says(d), data);
   const shows = async (title, graph) => {
-    await page.waitForFunction(
+    await until(
+      `the graph as ${title}`,
       ([t, g]) =>
         location.hash === '#graph' &&
         document.querySelector('.gfoot-which .gn')?.textContent === t &&
