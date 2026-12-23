@@ -13,6 +13,7 @@ import { makeContents } from './contents.js';
 import { hits, makeFind } from './find.js';
 import { makeVersions } from './versions.js';
 import { makeBeside } from './beside.js';
+import { hiddenIn } from './picture.js';
 import { begin } from './begin.js';
 
 const REST = 2400, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
@@ -68,7 +69,9 @@ export function mount(host, route, ctx) {
   let day = null; const today = () => { const d = new Date(), k = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; if (day?.date !== k) { day = { date: k, from: total() }; store.set('day.' + ms.id, day); } return total() - day.from; };
   const num = (n) => n.toLocaleString('en');
 
-  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(st().sliceDoc(Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
+  // Without what is never seen of a picture: its caption alone is words.
+  const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of hiddenIn(st().sliceDoc(a, b))) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
+  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
   let telling = 0, sayTimer = 0;
