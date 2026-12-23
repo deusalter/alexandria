@@ -9,7 +9,7 @@ import { directionOf } from '../ui/js/script.js';
 
 const t = await openStudio(), { check } = t.runner;
 const AR = 'المترجم رجل يقف بين بيتين', MIXED = 'قال الجاحظ in his Book of Animals إن الترجمة صعبة', EN = 'The translator weighs his words.', HE = 'ואף בעברית כך';
-const TEXT = [AR + '.[^1]', EN, '> ' + HE, '1234', MIXED + '<!-- see page 4 -->', 'Last <!-- انظر الفصل -->words.', '[^1]: الحيوان، ص 76'].join('\n\n');
+const TEXT = [AR + '.[^1]', EN, '> ' + HE, '1234', MIXED + '<!-- see page 4 -->', 'Last <!-- انظر الفصل -->words.', '![' + HE + '](pictures/house.png)', '[^1]: الحيوان، ص 76'].join('\n\n');
 async function open(a, hash, wait, how = {}) { const p = t.watch(await (await t.context(how)).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector(wait); return p; }
 const ways = (p, sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => [e.textContent.trim().slice(0, 12), getComputedStyle(e).direction]), sel);
 const put = (p, text, end = true) => p.evaluate(([text, end]) => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf(text); v.dispatch({ selection: { anchor: i + (end ? text.length : 0) }, scrollIntoView: true }); v.focus(); }, [text, end]);
@@ -22,7 +22,7 @@ const checks = [
   }),
   () => check('in the Studio every paragraph runs its own way, one without letters as the one before, and its notes with their words', async () => {
     const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'المترجم', text: TEXT }] }), p = await open(a, '#studio', '.writing-page .cm-line');
-    const got = (await ways(p, '.writing-page .cm-line:not(.ed-hidden)')).map((x) => x[1]).join(' '); equal(got, 'rtl rtl ltr rtl rtl rtl ltr', 'chapter name, Arabic, English, Hebrew quotation, a number, mixed, English');
+    const got = (await ways(p, '.writing-page .cm-line:not(.ed-hidden)')).map((x) => x[1]).join(' '); equal(got, 'rtl rtl ltr rtl rtl rtl ltr rtl', 'chapter name, Arabic, English, Hebrew quotation, a number, mixed, English, a picture with a Hebrew caption');
     await p.waitForSelector('.fnote'); equal((await ways(p, '.desk-sides .fnote'))[0][1], 'rtl', 'the footnote'); const notes = Object.fromEntries(await ways(p, '.desk-sides .note')); equal(JSON.stringify(notes), JSON.stringify({ 'see page 4': 'ltr', 'انظر الفصل': 'rtl' }), 'notes to self');
     await p.waitForSelector('.read-place .read-n'); const foot = await p.evaluate(() => ['.read-name', '.read-n'].map((s) => document.querySelector('.read-place ' + s).getBoundingClientRect())); ok(foot[1].left - foot[0].right > 6, 'the number stands clear of the title');
   }),
