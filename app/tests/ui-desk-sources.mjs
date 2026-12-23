@@ -38,6 +38,16 @@ const checks = [
     const [file] = await Promise.all([p.waitForEvent('download'), p.click('.src-side button:has-text("Export")')]); equal(file.suggestedFilename(), 'sources.bib', 'name'); const text = fs.readFileSync(await file.path(), 'utf8'); ok(text.includes('Phaedrus') && text.includes('Orality and Literacy'), 'both in it');
     await p.fill('.pp-find', '10.1126/science.1207745'); await p.waitForSelector('.src.ask'); equal(asked, [], 'nothing is asked until you press it');
   }),
+  () => check('a list that answers late does not bring back what you have taken away meanwhile', async () => {
+    const { p, kept, until } = await open([PLATO, YATES]), remove = async (title) => { await p.click(`.src.one:has-text("${title}")`); await p.click('.src-acts button:has-text("Remove")'); };
+    await remove('Phaedrus'); await until(() => !kept('plato-phaedrus'), 'removed');
+    // The archive answers with both; the answer is on its way while the second is taken away.
+    let release, asked = 0; const held = new Promise((x) => { release = x; });
+    await p.route('**/api/scholar/sources', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const answer = await r.fetch(); asked++; await held; await r.fulfill({ response: answer }); });
+    await p.click('.src-said button'); await until(() => asked === 1, 'asked for the list'); await remove('Art of Memory'); await p.waitForTimeout(500); release();
+    await until(() => !kept('yates-1966'), 'the second is taken away'); await p.waitForSelector('.src.one:has-text("Phaedrus")'); await p.waitForTimeout(500);
+    equal(await p.locator('.src.one:has-text("Art of Memory")').count(), 0, 'and stays away'); ok(kept('plato-phaedrus'), 'the first is back');
+  }),
   () => check('an empty page takes a first one, Search finds the way, and Esc goes back', async () => {
     const { p, until, dir } = await open([], '#sources'); equal(await p.textContent('.pp-none'), 'No sources yet', 'empty'); await p.fill('.pp-find', 'Orality'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.dataset.field === 'author'); await p.keyboard.type('Ong, Walter J.'); await p.keyboard.press('Enter');
     const dirs = path.join(dir, 'scholar', 'sources'); await until(() => fs.readdirSync(dirs).some((f) => f.endsWith('.json') && /Ong/.test(fs.readFileSync(path.join(dirs, f), 'utf8'))), 'kept');
