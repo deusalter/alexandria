@@ -39,6 +39,8 @@ try {
   const count = () => fs.readdirSync(root).filter(n => n.includes('(yours')).length;
   const block = words => page.locator('.sheet .md-block', { hasText: words }).first();
   const top = words => block(words).evaluate(x => Math.round(x.getBoundingClientRect().top));
+  /** The browser measures lines the first time they come into view, and moves them a little: until they have stood still. */
+  const atRest = () => page.evaluate(async () => { let was = '', still = 0; for (let i = 0; i < 300 && still < 12; i++) { await new Promise(requestAnimationFrame); const now = [...document.querySelectorAll('.sheet > *')].map(x => Math.round(x.getBoundingClientRect().top)).join(); still = now === was ? still + 1 : 0; was = now; } });
   const edit = async words => { await block(words).click({ position: { x: 2, y: 8 } }); await page.waitForSelector('.md-edit:focus'); };
   const box = () => page.evaluate(() => { const b = document.activeElement; return b.matches('.md-edit') ? { words: b.value, a: b.selectionStart, z: b.selectionEnd, top: Math.round(b.getBoundingClientRect().top) } : null; });
   const files = count();
@@ -51,7 +53,7 @@ try {
     must(count() === files, 'a second copy was made: ' + fs.readdirSync(root));
   });
   await runner.check('the cursor stays between the same letters, and its line where it was, whatever comes above it', async () => {
-    await at('Log'); await block('Sounding 20:').scrollIntoViewIfNeeded(); await edit('Sounding 20:');
+    await at('Log'); await block('Sounding 20:').scrollIntoViewIfNeeded(); await edit('Sounding 20:'); await atRest();
     await page.evaluate(() => document.activeElement.setSelectionRange(9, 11));
     const was = await box();
     put('Log', 'Begun again.\n\n' + long(0, 40).replace('Sounding 3:', 'Sounding three, twice:')); await page.waitForFunction(() => document.querySelector('.sheet').textContent.includes('Begun again.'));
@@ -85,14 +87,14 @@ try {
   });
   await runner.check('nor into the line after it, and what you are looking at stays', async () => {
     put('Calls', '- [ ] call Anna\n- [ ] call Omar\n\n' + long(0, 12)); await at('Calls'); await page.getByText('call Anna').click(); await page.waitForSelector('.md-edit:focus'); await page.evaluate(() => { const b = document.activeElement, i = b.value.indexOf('Anna') + 4; b.setSelectionRange(i, i); });
-    const was = await top('Sounding 2:'), now = 'Far more.\n\n'.repeat(5) + '- [ ] call Omar today\n\n' + long(0, 12);
+    await atRest(); const was = await top('Sounding 2:'), now = 'Far more.\n\n'.repeat(5) + '- [ ] call Omar today\n\n' + long(0, 12);
     put('Calls', now); await page.waitForFunction(() => /Omar today/.test(document.querySelector('.sheet').textContent)); must(!(await box()), 'the cursor went to another');
     must(Math.abs(await top('Sounding 2:') - was) <= 1, `the page went from ${was} to ${await top('Sounding 2:')}`);
     await page.keyboard.type('X'); await page.waitForTimeout(900); must(is('Calls') === now, is('Calls').slice(0, 120));
   });
   await runner.check('a page you only read stays at the lines you are at', async () => {
     await at('Log'); await page.evaluate(() => { const s = document.querySelector('.ns.scroller'); s.scrollTop = s.scrollHeight / 2; });
-    await page.waitForTimeout(100);
+    await atRest();
     const name = await page.evaluate(() => { const e = document.querySelector('.ns.scroller').getBoundingClientRect().top; return [...document.querySelectorAll('.sheet .md-block')].find(x => x.getBoundingClientRect().top > e + 5).textContent.slice(0, 13); }), was = await top(name);
     put('Log', 'Much before.\n\n'.repeat(12) + is('Log')); await page.waitForFunction(() => document.querySelector('.sheet').textContent.includes('Much before.'));
     must(Math.abs(await top(name) - was) <= 1, `${name} went from ${was} to ${await top(name)}`);
