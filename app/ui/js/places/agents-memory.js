@@ -8,7 +8,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
-import { linkTo, toast } from '../pieces.js';
+import { announce, linkTo, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { askServer } from '../stream.js';
@@ -203,7 +203,10 @@ export function mount(main, r, ctx) {
   if (!known.installed) findAgents();
   if (!known.items) {
     const slow = setTimeout(
-      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      () => {
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        announce('Reading the agents’ memory');
+      },
       600,
     );
     load().then(() => {

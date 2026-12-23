@@ -620,7 +620,7 @@ async function run() {
       assert.equal(report5.copied, 0);
       assert.equal(report5.updated, 0);
 
-      // A second vault edit while Alexandria still differs creates a numbered conflict sibling (` 2`)
+      // A second vault edit while Alexandria still differs creates a numbered conflict sibling (`, 2)`)
       await writeFixture(vaultDir, 'Work/Sub/Target.md', '# Target\n\nThird edit made in Obsidian.\n');
       const report6 = await importObsidianVault(archiveDir, {
         vaultPath: vaultDir,
@@ -628,7 +628,7 @@ async function run() {
       });
       assertAccounting(report6, 'second conflict numbered sibling');
       assert.equal(report6.conflicts.length, 1);
-      assert.ok(report6.conflicts[0].kept.includes(') 2.md'), `Expected numbered sibling, got ${report6.conflicts[0].kept}`);
+      assert.ok(report6.conflicts[0].kept.includes(', 2).md'), `Expected numbered sibling, got ${report6.conflicts[0].kept}`);
       assert.equal(await fsp.readFile(alexNotePath, 'utf8'), '# Target\n\nEdited carefully in Alexandria.\n');
     });
 

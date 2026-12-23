@@ -50,10 +50,20 @@ try {
   });
   await large.close();
 
+  /** How high the ink stands in the corner of the page, in pixels. */
+  const inkHeight = async (page) => {
+    const png = (await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 60 } })).toString('base64');
+    return page.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
+      const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+      const a = g.getImageData(0, 0, c.width, c.height).data; let top = -1, end = -1;
+      for (let k = 0; k < a.length; k += 4) if (a[k] < 128) { const y = Math.floor(k / 4 / c.width); if (top < 0) top = y; end = y; }
+      return (end - top + 1) / 8; }, png);
+  };
   const page = await open(300, 200, 8);
-  const faces = await page.evaluate(async (list) => { const seen = {};
-    for (const t of list) { document.documentElement.dataset.theme = t; const cs = getComputedStyle(document.documentElement);
-      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',')[0]] ||= `${t} ${r}`); } }
+  // The theme's own face comes after those of other scripts (faces.js), which hold no x and are measured on their own below.
+  const faces = await page.evaluate(async (list) => { const seen = {}, { wear } = await import('/ui/js/themes.js');
+    for (const t of list) { wear(t, 'day'); const cs = getComputedStyle(document.documentElement);
+      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"the /.test(x)).trim()] ||= `${t} ${r}`); } }
     return Object.entries(seen); }, themes);
   const sameHeight = runner.check(`${faces.length} faces are drawn at the same height`, async () => {
     const wrong = [];
@@ -62,24 +72,35 @@ try {
         document.body.innerHTML = `<div class="even" style="position:fixed;inset:0;z-index:99;background:#fff;color:#000;padding:20px;font-family:${f.replace(/"/g, "'")}">x</div>`;
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return got.length; }, face);
       if (!loaded) { wrong.push(`${face} (${where}) is not in fonts.css`); continue; }
-      const png = (await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 60 } })).toString('base64');
-      const h = await page.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
-        const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
-        const a = g.getImageData(0, 0, c.width, c.height).data; let top = -1, end = -1;
-        for (let k = 0; k < a.length; k += 4) if (a[k] < 128) { const y = Math.floor(k / 4 / c.width); if (top < 0) top = y; end = y; }
-        return (end - top + 1) / 8; }, png);
+      const h = await inkHeight(page);
       if (!near(h / (17 * .47), 1, .12)) wrong.push(`${face} (${where}) is drawn ${Math.round(h / (17 * .47) * 100)}% as high as it should be`);
+    }
+    ok(!wrong.length, wrong.join('; '));
+  });
+
+  // The same letters set beside the theme's own: 1 is as high as its x. A capital is about 1.5, a character of the East about 2.
+  const HIGH = { ar: ['لا', 1, 2.3], he: ['ה', .9, 1.7], hi: ['क', 1, 2.1], th: ['ก', .8, 1.7], 'zh-Hans': ['国', 1.4, 2.3], 'zh-Hant': ['國', 1.4, 2.3], ja: ['国', 1.4, 2.3], ko: ['한', 1.4, 2.3] };
+  const beside = await open(300, 200, 8);
+  const besideHeight = runner.check('letters of other scripts stand at the height of those beside them, in the text and in labels', async () => {
+    const wrong = [];
+    for (const theme of ['mordant', 'proof']) for (const face of ['text', 'label']) for (const [lang, [letter, least, most]] of Object.entries(HIGH)) {
+      const there = await beside.evaluate(async ([theme, face, lang, letter]) => {
+        (await import('/ui/js/themes.js')).wear(theme, 'day'); document.body.innerHTML = `<div class="even" lang="${lang}" style="position:fixed;inset:0;z-index:99;background:#fff;color:#000;padding:20px;font-family:var(--f-${face})">${letter}</div>`;
+        const got = await document.fonts.load('17px ' + getComputedStyle(document.body.firstChild).fontFamily, letter).catch(() => []); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return got.length;
+      }, [theme, face, lang, letter]);
+      if (!there) continue; // this computer has no face for it
+      const h = await inkHeight(beside) / (17 * .47); if (h < least || h > most) wrong.push(`${letter} (${theme} ${face}, ${lang}) is ${h.toFixed(2)}`);
     }
     ok(!wrong.length, wrong.join('; '));
   });
 
   const plain = await open(1600, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
   // One call per theme: how a label and a field come out, and the title face to try below.
-  const inThemes = await plain.evaluate((list) => list.map((t) => { document.documentElement.dataset.theme = t;
+  const inThemes = await plain.evaluate(async (list) => { const { wear } = await import('/ui/js/themes.js'); return list.map((t) => { wear(t, 'day');
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);
     const [label, ...fields] = [...d.children].map((e) => getComputedStyle(e)); const root = getComputedStyle(document.documentElement);
     const out = { t, want: root.getPropertyValue('--label-case').trim(), case: label.textTransform, by: label.fontSizeAdjust, fields: fields.map((f) => f.fontSizeAdjust), display: root.getPropertyValue('--f-display').trim() };
-    d.remove(); return out; }), themes);
+    d.remove(); return out; }); }, themes);
   await runner.check('a scrollbar has no track of its own, and none lies along the foot of what Search shows', async () => {
     const page = await open(1280, 800); await page.waitForSelector('.page.library');
     for (const light of ['day', 'night']) for (const hash of ['settings/keys', 'library', 'studio']) { await page.evaluate(([l, h]) => { document.documentElement.dataset.light = l; location.hash = h; }, [light, hash]); await page.waitForFunction((h) => document.documentElement.dataset.surface === h.split('/')[0], hash);
@@ -111,7 +132,7 @@ try {
     }
     ok(!wrong.length, `these touch: ${wrong.join(', ')}`);
   });
-  await Promise.all([sameHeight, apart]);
+  await Promise.all([sameHeight, besideHeight, apart]);
 } finally {
   await browser.close();
   await srv.stop();

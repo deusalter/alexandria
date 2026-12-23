@@ -5,7 +5,7 @@ import { pattern } from '../reader/book.js';
 import { layoutMargins, move } from '../reader/margin.js';
 import { undo, redo } from '../vendor/codemirror/commands.js';
 import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
-import { directionOf } from '../js/script.js';
+import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 
 const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
@@ -42,15 +42,17 @@ export function makeSides(o) {
       for (const p of pieces(x.line.text, x.line.from)) {
         if (p.kind === 'cite') { const c = o.printed?.(p.from), key = 'c' + p.from; if (c?.note && !seen.has(key)) { seen.add(key); const s = section(st, indexAt(st, p.from)); out.push({ kind: 'cite', key, from: p.from, to: p.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(p.from), missing: c.missing }); } }
         else if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
-        else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d }); } }
+        else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d, prints: prints(d) }); } }
       }
     }
     return out;
   }
+  // What the citations in a footnote print as: it comes later than the words, and another style changes it alone.
+  const prints = (d) => d?.text.includes('@') ? pieces(d.text).map((p) => p.kind === 'cite' && o.printed?.(d.start + p.from)?.html || '').join('\n') : '';
   // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
   const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
   // It runs the way of its own words, and an empty one the way of the paragraph it belongs to.
-  const runs = (it) => { it.el.dir = directionOf(it.what === 'cite' ? it.words.textContent || '' : it.text) || directionAt(view.state, Math.min(it.from, view.state.doc.length)); };
+  const runs = (it) => { it.el.dir = directionOf(it.what === 'cite' ? it.words.textContent || '' : it.text) || directionAt(view.state, Math.min(it.from, view.state.doc.length)); speak(it.el, languageOf(it.what === 'cite' ? it.words.textContent : it.text)); };
   function make(x) {
     if (x.kind === 'cite') { const words = h('div', { class: 'nt' }), el = h('div', { class: 'fnote cited', role: 'button', onclick: () => o.press?.(it.from) }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words), it = { ...x, el, words, block: x.key, kind: 'book', what: 'cite', order: 1 }; it.anchor = at(it); show(it, true); return it; }
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
@@ -68,13 +70,14 @@ export function makeSides(o) {
     });
     show(it, true); return it;
   }
-  // Set as it will print, and as it is written while you write it.
+  // Set as it will print, and as it is written while you write it. A citation inside your sentence gives up its full stop.
+  const inside = (c, after) => c.alone && /^(?:[.,;:!?\])”’"']|[ \t]+\p{Ll})/u.test(after) ? c.html.replace(/\.((?:<\/[^>]+>)*)$/, '$1') : c.html;
   function show(it, force) {
     runs(it);
     if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
-    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = c.html; out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
+    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = inside(c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
@@ -100,7 +103,7 @@ export function makeSides(o) {
   // ---- laying it out ----
   function place() {
     cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
-    for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
+    for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
     for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } for (const it of P.items.left) if (it.el?.isConnected && talk(it) && narrow !== (it.el.parentNode === o.dock)) { move(narrow ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } o.dock.hidden = !o.dock.childElementCount;
@@ -127,13 +130,20 @@ export function makeSides(o) {
   P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
   const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
+  // A mark never stands inside a word, nor inside another mark: it goes after the one the caret is in.
+  function after(st, pos) {
+    const line = st.doc.lineAt(pos), text = line.text, x = pos - line.from; for (const m of text.matchAll(/<!--.*?-->|\[\^[^\]\s]+\]|\[[^\[\]]*@[^\[\]]+\]/g)) if (m.index < x && x < m.index + m[0].length) return line.from + m.index + m[0].length;
+    if (!/[\p{L}\p{M}\p{N}'’\-‑]/u.test(text[x - 1] || '') && !/[\uD800-\uDFFF]/.test(text[x - 1] || '')) return pos;
+    const all = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), word = (i) => { const w = all.containing(i); return w?.isWordLike ? w : null; }; let w = word(x), end = x; if (!w || (w.index === x && !/['’\-‑]/.test(text[x - 1]))) return pos;
+    for (;;) { end = w.index + w.segment.length; if (!/['’\-‑]/.test(text[end] || '') || !(w = word(end + 1))) return line.from + end; }
+  }
   // A note to self where you are writing, or after the words chosen; a footnote the same way.
   function note() {
-    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = st.selection.main.to; if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
+    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
     view.dispatch({ changes: { from: pos, insert: '<!--  -->' }, selection: { anchor: pos + 9 }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'note' && x.from === pos); if (it) focus(it);
   }
   function foot() {
-    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = st.selection.main.to; if (!s || s.kind !== 'chapter' || pos < s.body) return;
+    const st = view.state, s = section(st, indexAt(st, st.selection.main.to)), pos = after(st, st.selection.main.to); if (!s || s.kind !== 'chapter' || pos < s.body) return;
     const f = footnotes(st, s, o.printed); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
     view.dispatch({ changes: [{ from: pos, insert: ref }, { from: s.end, insert: defLine(st, s, id, '') }], selection: { anchor: pos + ref.length }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'foot' && x.from === pos); if (it) focus(it);
   }
