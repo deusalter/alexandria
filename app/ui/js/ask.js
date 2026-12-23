@@ -426,7 +426,7 @@ function openThread(s, el) {
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
 async function whole(o) {
-  const seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, t.directives || []]), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile

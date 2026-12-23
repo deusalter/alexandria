@@ -202,6 +202,7 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
       () => {
         page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));

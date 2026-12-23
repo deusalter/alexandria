@@ -407,7 +407,19 @@ try {
     turns = [...turns.slice(0, -1), { ...turns.at(-1), text: 'It came from there.', status: 'done' }];
     await says('It came from there.');
     await rests();
+    await page.click('.dlg .dl-close');
+
+    // 5. It failed there, and failed again for another reason: what is said is why it failed last.
+    for (const error of ['Codex is signed out.', 'Codex has reached its limit.']) {
+      turns = [...turns.slice(0, -1), { ...turns.at(-1), text: '', status: 'failed', error }];
+      await page.locator('.margin.left .gloss button').click();
+      await slip.waitFor();
+      await page.locator('.margin.left .dl-failed', { hasText: error }).waitFor();
+      await page.click('.dlg .dl-close');
+    }
     await page.unroute('**/api/conversations/*');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
     await page.click('.dlg .dl-close');
   });
 

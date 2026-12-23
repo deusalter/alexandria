@@ -687,6 +687,10 @@ try {
     if (afterD.theme !== 'proof' || afterD.light !== 'day') {
       throw new Error(`Pressing D must keep proof theme and toggle light to day, got ${JSON.stringify(afterD)}`);
     }
+    // The light is yours now: what the agent did is still told as it did it.
+    const told = () => page.evaluate(() => window.alexandria.log.at(-1).said);
+    const saidAfterD = await told();
+    if (!/ to Proof, negative$/.test(saidAfterD)) throw new Error(`The agent chose the night, not the day you chose: “${saidAfterD}”`);
 
     await page.waitForTimeout(250);
     await page.reload({ waitUntil: 'load' });
@@ -698,6 +702,7 @@ try {
     if (afterDReload.theme !== 'proof' || afterDReload.light !== 'day') {
       throw new Error(`Reload after D must keep proof/day, got ${JSON.stringify(afterDReload)}`);
     }
+    if ((await told()) !== saidAfterD) throw new Error(`Reload changed what the log says: “${await told()}”`);
 
     // Notes: agent filters to notes beside books; clicking Daybook restores today's writable entry.
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
@@ -794,7 +799,27 @@ try {
     await page.locator('#hand .views .view').first().click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.keyboard.press('Escape');
+
+    // Kept in the light you chose, a view comes back in that light, and still says what the agent did.
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-keep').click();
     await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.evaluate(async () => (await import('/ui/js/hand.js')).hand.applyView(window.alexandria.views().at(-1).name));
+    const ofYours = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+      said: window.alexandria.log.at(-1).said,
+    }));
+    if (ofYours.theme !== 'proof' || ofYours.light !== 'day' || !/negative$/.test(ofYours.said)) {
+      throw new Error(`A view kept in your light must come back in it, got ${JSON.stringify(ofYours)}`);
+    }
+    await page.evaluate(() => window.alexandria.revert());
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
 
     // When light follows the computer and OS switches to dark while on an agent theme, Step back must show dark too (matching reload).
     await page.emulateMedia({ colorScheme: 'light' });
