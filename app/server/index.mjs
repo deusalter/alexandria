@@ -15,6 +15,7 @@ import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
+import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
@@ -61,7 +62,8 @@ function isLongRunningAgentRoute(pathname) {
     pathname === '/api/summon' ||
     pathname.startsWith('/api/summon/') ||
     pathname === '/api/arrange' ||
-    pathname.startsWith('/api/arrange/')
+    pathname.startsWith('/api/arrange/') ||
+    pathname === '/api/compositions/ask'
   );
 }
 
@@ -87,7 +89,8 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
-  // Templates are not indexed: saving or filling one in must not rescan the archive.
+  // Neither compositions nor templates are indexed: saving or filling one in must not rescan the archive.
+  if (pathname === '/api/compositions' || pathname.startsWith('/api/compositions/')) return [];
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
@@ -336,6 +339,7 @@ export async function startServer({
   }
   attachArchiveEvents(resolvedArchiveDir);
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
+  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -362,6 +366,7 @@ export async function startServer({
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     entryRules.stop();
+    noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -415,6 +420,7 @@ export async function startServer({
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
+          await noteRules.stop();
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);

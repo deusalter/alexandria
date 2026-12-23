@@ -52,8 +52,9 @@ function drawHead() {
   drawnFor = state.route.hash;
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
-  document.getElementById('places').replaceChildren(...PLACES.map(p =>
+  const bar = document.getElementById('places'), now = h('nav', null, PLACES.map(p =>
     here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
+  if (bar.innerHTML !== now.innerHTML || (!on && bar.contains(document.activeElement))) bar.replaceChildren(...now.childNodes); // the same bar is not said again
   if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
@@ -73,7 +74,7 @@ const ctx = {
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
-let landing = null, booted = false; // where the last drawing was to be scrolled to
+let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -127,7 +128,10 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
-  if (!keepScroll) {
+  // A place that is still being fetched is said, and takes the keyboard, when it is there.
+  if (state.place.late) coming = true;
+  else if (!keepScroll || coming) {
+    coming = false;
     if (booted) {
       const at = document.activeElement;
       // A place that has put you into a part of it that goes by its own name has said where you are.
