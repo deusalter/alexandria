@@ -25,6 +25,17 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+/**
+ * The whole body, when it had all arrived before the sender went and nobody has read any of it: a save made as
+ * the window closes is still a save, however late it is read.
+ */
+function arrivedWhole(req) {
+  const declared = Number(req.headers['content-length']);
+  if (!req.complete || !(declared > 0) || req.readableLength !== declared) return null;
+  const all = req.read();
+  return all?.length === declared ? all : null;
+}
+
 export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -58,7 +69,14 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
     };
 
     if (req.aborted || (req.destroyed && !req.readableEnded)) {
-      finishAbort();
+      const all = tooLarge ? null : arrivedWhole(req);
+      if (!all || all.length > maxBytes) {
+        finishAbort();
+        return;
+      }
+      chunks.push(all);
+      total = all.length;
+      finishEnd();
       return;
     }
     if (req.readableEnded) {
@@ -136,7 +154,13 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
     };
 
     if (req.aborted || (req.destroyed && !req.readableEnded)) {
-      finishAbort();
+      const all = tooLarge ? null : arrivedWhole(req);
+      if (!all || all.length > maxBytes) {
+        finishAbort();
+        return;
+      }
+      parts.push(decoder.write(all));
+      finishEnd();
       return;
     }
     if (req.readableEnded) {

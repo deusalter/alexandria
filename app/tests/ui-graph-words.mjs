@@ -75,8 +75,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
 
-  // Every check begins with no card open. When the one before it broke off somewhere, the next has a new page: it says
-  // nothing about what that one left behind, and does not wait for it.
+  // Every check has a page of its own: it says nothing about what the one before it left behind, and does not wait for it.
   let page, ear, cdp;
   const open = async () => {
     await page?.close();
@@ -89,20 +88,26 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`, { waitUntil: 'load' });
     await page.waitForSelector('#graph-host[data-state="ready"]', { state: 'attached', timeout: PATIENCE });
   };
-  let broken = true;
   const check = (name, fn) => runner.check(name, async () => {
-    if (broken) await open();
-    broken = true;
+    await open();
     await fn();
     ok(await page.locator('.gc:not([hidden]), .gc-over').count() === 0, 'A card is left open');
-    broken = false;
   });
 
-  /** Reads the page until it is as it should be, and gives back what stood there last. The picture is drawn a frame or more after the card. */
+  /** Lets the picture draw a few frames of its own. */
+  const drawn = () => page.evaluate(() => new Promise(done => {
+    const w = document.querySelector('#graph-host iframe.graph-frame:not([hidden])').contentWindow;
+    let n = 0;
+    const next = () => (++n > 4 ? done() : w.requestAnimationFrame(next));
+    next();
+  }));
+  /** Reads the page until it is as it should be, and still is some frames later: the picture is drawn after the card, so
+      that nothing is in the way can be true only because nothing has moved yet. Gives back what stood there last. */
   const settled = async (read, good, given) => {
     const end = Date.now() + PATIENCE;
     for (;;) {
-      const now = await page.evaluate(read, given);
+      let now = await page.evaluate(read, given);
+      if (good(now)) { await drawn(); now = await page.evaluate(read, given); }
       if (good(now) || Date.now() > end) return now;
       await page.waitForTimeout(50);
     }
