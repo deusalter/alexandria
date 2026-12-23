@@ -20,7 +20,7 @@ export const WINDOW = 'w-' + crypto.randomUUID();
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
 const covered = new Map(); // when you last chose one, for the books where you did
 export const newCover = w => covered.set(w.id, Date.now());
-export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
+export const coverOf = w => w.cover.src || `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
@@ -109,7 +109,7 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes or conversations changed here
+let writes = 0;                  // notes, days or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -174,6 +174,13 @@ export function putSummons(id, summons) {
     A.summons.push({ id, ...summons });
     A.reindex();
   }
+}
+
+/** Puts a day's words here once they are saved. A reading that began before that is done again, or it would bring the older ones back. */
+export function putWords(id, paragraphs) {
+  writes++;
+  const have = A.get(id);
+  if (have) have.text = paragraphs;
 }
 
 /** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */
