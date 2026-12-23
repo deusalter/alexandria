@@ -2,7 +2,7 @@
 // change can be taken back. Runs on an empty page, with chapters of a real book where size matters.
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
 
-const t = await openBare(['css/shell.css', 'css/scale.css']);
+const t = await openBare(['css/shell.css', 'css/scale.css', 'css/desk.css']);
 const TWO = { manuscript: { parts: [{ n: 1, title: 'The Bench' }], chapters: [{ n: 4, title: 'Before' }, { n: 1, title: 'Salt', part: 1 }, { n: 2, title: '', part: 1 }] }, texts: { '04': 'One line.', '01': 'First paragraph here.\n\nSecond *paragraph* here.\n\n***\n\nThird.\n', '02': '' } };
 const open = async (from = TWO, more = {}) => {
   const p = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' });
@@ -125,6 +125,27 @@ await Promise.all([
   t.runner.check('italics, quotes and dashes', async () => {
     const p = await open(); await p.evaluate(() => at('First', 2)); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('*First* paragraph'), 'the word'); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('First paragraph'), 'and off');
     equal(await p.evaluate(() => { at('Third'); return document.querySelector('.ed-em')?.textContent; }), 'paragraph', 'signs hidden'); await p.evaluate(() => at('One')); await p.keyboard.type('"Don\'t--" '); ok((await ch(p, 'c4')).startsWith('“Don’t—” One'), 'curled: ' + await ch(p, 'c4'));
+  }),
+  t.runner.check('a list and a quotation stand as they print, and not a letter of them is changed', async () => {
+    const T = 'Before.\n\n- one\n- two\n  - three\n\nAfter.\n\nMore.\n\n1. first\n2. second\n\n# Name\n\n> quoted\n\nIn the year\n1986. Not a list.', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    const seen = () => p.evaluate(() => [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => [l.textContent, l.className.replace(/cm-line|cm-activeLine/g, '').trim()].join(' | ')));
+    await p.evaluate(() => at('Before.')); const was = await seen();
+    equal(was, ['Before. | ed-p', '• one | ed-li apart', '• two | ed-li', '  • three | ed-li deep1', 'After. | ed-p apart', 'More. | ed-p ind', '1. first | ed-li apart', '2. second | ed-li', 'Name | ed-h', 'quoted | ed-q apart', 'In the year | ed-p apart', '1986. Not a list. | ed-line'], 'each line');
+    await p.evaluate(() => at('two')); equal((await seen())[2], '- two | ed-li', 'the sign itself, where the caret is'); equal(await ch(p, 'c1'), T, 'the words');
+    await press(p, 'Backspace'); equal((await ch(p, 'c1')).slice(0, 19), 'Before.\n\n- one\ntwo\n', 'Backspace before its first letter takes the sign'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'and one undo gives it back');
+  }),
+  t.runner.check('a number a paragraph begins with is never taken by a key', async () => {
+    const T = 'When was it?\n\n1986. That was the year.\n\n+ 5 degrees.', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } }), go = async (words, off, key) => { await p.evaluate(([w, o]) => at(w, o), [words, off]); await press(p, key); const now = await ch(p, 'c1'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'one undo'); return now; };
+    equal(await go('1986', 0, 'Backspace'), 'When was it?1986. That was the year.\n\n+ 5 degrees.', 'Backspace before it'); equal(await go('it?', 3, 'Delete'), 'When was it?1986. That was the year.\n\n+ 5 degrees.', 'Delete above it');
+    equal(await go('year.', 5, 'Delete'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'nor a plus'); equal(await go('+ 5', 0, 'Backspace'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'by either key');
+  }),
+  t.runner.check('the lines of an item stand under each other, with the caret there or not; what prints as no list shows as none', async () => {
+    const long = ' and so it goes on, over the edge of the page and on to a second line, and then perhaps to a third one as well', T = ['Top.', '- alpha' + long + '\n- beta' + long + '\n  - gamma' + long, '7. delta' + long + '\n12. zeta' + long + '\n   eta' + long, '1986. epsilon' + long, 'Low.'].join('\n\n'), p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    // where the words of the first line begin, and those of the lines under it
+    await p.evaluate(() => { document.getElementById('d').className = 'writing-page'; v.requestMeasure(); }); const lefts = (w) => p.evaluate((w) => { const n = document.createTreeWalker(document.querySelector('.cm-content'), 4); while (n.nextNode()) { const i = n.currentNode.data.indexOf(w); if (i < 0) continue; const r = document.createRange(); r.setStart(n.currentNode, i); r.setEnd(n.currentNode, n.currentNode.length); return [...new Set([...r.getClientRects()].filter((x) => x.width > 1).map((x) => Math.round(x.left)))]; } }, w);
+    for (const w of ['alpha', 'beta', 'gamma', 'delta', 'zeta', 'epsilon']) { await p.evaluate(() => at('Top.')); const off = await lefts(w); equal(off.length, 1, w + ' stands in one line with what is under it: ' + off); await p.evaluate((w) => at(w, 2), w); equal(await lefts(w), off, w + ' stays where it is when the caret comes'); }
+    const q = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': '- one\n  goes on\n  and on\nnot this\n\n- - -\n\n    - far in\n\nLow.' } });
+    equal(await q.evaluate(() => { at('Low.'); return [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => l.textContent.trim() + ' | ' + l.className.match(/ed-\w+|in-li/g).join(' ')); }), ['• one | ed-li', 'goes on | ed-line in-li', 'and on | ed-line in-li', 'not this | ed-p', '- - - | ed-p', '- far in | ed-p', 'Low. | ed-p'], 'as they print');
   }),
   t.runner.check('the undo history outlives the editor', async () => {
     const p = await open(); await p.evaluate(() => at('One')); await p.keyboard.type('Kept. '); await press(p, 'Control+a', 'Delete');
