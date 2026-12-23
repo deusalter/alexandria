@@ -13,6 +13,7 @@ import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
+import { findRenamed, readPrints, rememberPrints, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -397,10 +398,17 @@ export async function learnEntryRules(archiveDir) {
   if (!about(await getExclusions(archiveDir))) return;
   await withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const learnt = learnFiles(current, await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
-    if (!learnt) return;
-    for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
-    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+    const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
+    const ids = await idsOfEntries(dirAbs);
+    const prints = await readPrints(archiveDir);
+    const renamed = await findRenamed(dirAbs, current, ids.names, prints);
+    const named = withRenamed(current, renamed);
+    const learnt = learnFiles(named, ids) || (renamed.size ? named : null);
+    if (learnt) {
+      for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
+      await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+    }
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints).catch(() => {});
   });
 }
 
@@ -480,7 +488,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     throw httpError(400, 'Invalid ref.');
   }
 
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
     const { items } = beside;
@@ -510,6 +518,9 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     await atomicWriteJson(filePath, next);
     return next;
   });
+  // So that the file is known again when it is renamed.
+  if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  return done;
 }
 
 /**
@@ -525,7 +536,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     throw httpError(400, 'Invalid ref.');
   }
 
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
     const beside = await rulesBeside(archiveDir, current, ref, false);
     const { allow } = beside;
@@ -552,6 +563,9 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     await atomicWriteJson(filePath, next);
     return next;
   });
+  // So that the file is known again when it is renamed.
+  if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  return done;
 }
 
 /**
