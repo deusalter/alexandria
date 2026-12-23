@@ -696,7 +696,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
     float rAng = atan(rd.y + 0.032, dot(rd.xz, normalize(sunTan)) + 0.001);
     float rayPat = 0.5 + 0.5 * sin(rAng * 13.0 + fbm1(rAng * 2.8 + 1.3) * 3.6);
     float rays = pow(rayPat, 2.0) * pow(toSun, 2.8) * exp(-rd.y * 4.4) * smoothstep(0.0, 0.04, rd.y);
-    sky += uCloudWarm * rays * sunVis * uCloud * (1.0 - uMist) * 0.24;
+    sky += uCloudWarm * rays * sunVis * uCloud * (1.0 - uMist) * 0.24 * (1.0 - smoothstep(0.1, 0.4, uNight));   // the sun is too low for them
   }
   // crisp starfield in deep twilight / night / aurora high overhead
   if (uNight > 0.22 && rd.y > 0.05) {
@@ -923,7 +923,7 @@ void main(){
   vec3 lit = aces(scene) * T;                                                // ink on the print
   vec3 emisCol = mix(mix(uGlintCol, uCloudWarm, 0.28), uGlintCol, uAurora);
   lit += emisCol * (1.0 - exp(-emis * (1.18 + 0.65 * uAurora))) * (0.68 + 0.32 * uAurora);
-  lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * uNight * 0.10 * (1.0 - uAurora);
+  lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * smoothstep(0.4, 0.9, uNight) * 0.10 * (1.0 - uAurora);   // birds are darker than the sky for as long as it has light
   vec2 r = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
   lit *= 1.0 - 0.14 * smoothstep(0.32, 1.24, length(r));                     // subtle lens fall-off of the photograph
   vec3 paper = vec3(0.80, 0.775, 0.735) * exp(-Ab.rgb);                      // decoration off: flat printed paper

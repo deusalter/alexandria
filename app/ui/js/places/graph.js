@@ -30,8 +30,9 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield draws its dark plate only when it is opened with it.
-GRAPHS.pixelfield.url = () => 'graphs/pixelfield/index.html?embed=1&hosted=1' + (isNight() ? '&theme=night' : '');
+// Pixelfield draws its dark plate only when it is opened with it. Murmuration is opened at its hour, and lets the evening come when it is told.
+for (const id of ['pixelfield', 'murmuration']) GRAPHS[id].url = () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`;
+GRAPHS.murmuration.told = gid => G.post({ type: 'graph.control', op: 'late', on: isNight() }, gid);
 
 /** The graph you chose with this theme, or the theme's own. */
 export function currentGraph() {
@@ -62,9 +63,10 @@ G.spec = () => GRAPHS[G.gid];
 function load(gid) {
   ensureHost();
   // A graph whose address follows the light is drawn again when the light changes,
-  // unless an agent's arrangement is on it.
-  const stale = G.frames[gid] && G.frames[gid].url !== GRAPHS[gid].url() && !hand.graphHeld(gid);
-  if (stale) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
+  // unless an agent's arrangement is on it, or it can be told.
+  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url(), told = other && drawn.ready && GRAPHS[gid].told;
+  if (told) { told(gid); drawn.url = GRAPHS[gid].url(); }
+  else if (other && !hand.graphHeld(gid)) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
   if (G.gid === gid && G.frame) return;
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
