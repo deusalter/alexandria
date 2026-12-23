@@ -93,6 +93,7 @@ try {
   });
   let items = [make(1), make(2), make(3, { agent: 'codex' })];
   const told = [];
+  let slow = null; // what an answer to a verdict waits for
   let looksEnd = null; // what a look says instead of finding something
   await page.route(/\/api\/discoveries/, async route => {
     const req = route.request(),
@@ -103,6 +104,7 @@ try {
       const body = req.postDataJSON(),
         d = items.find(d => d.id === verdict[1]);
       told.push([d.id, body.verdict, body.reason || '']);
+      if (slow) await slow;
       Object.assign(d, { status: body.verdict, response: body.reason ? { text: body.reason } : null });
       return json({ discovery: d });
     }
@@ -354,6 +356,48 @@ try {
     await page.keyboard.press('1');
     await page.waitForSelector('.finds', { state: 'detached' });
     must((await page.locator('.mind-menu').count()) === 0, 'it is still there');
+  });
+
+  await runner.check('an answer that comes late leaves what you typed into Find, the caret, the row and the place as they are', async () => {
+    items = [make(1), ...Array.from({ length: 60 }, (_, i) => make(i + 2, { status: 'kept', date: '2026-12-01' }))];
+    const late = async doing => {
+      let answered;
+      slow = new Promise(r => (answered = r));
+      items[0].status = 'new';
+      await at('discovery/d-1');
+      await page.waitForSelector('.join .th-title');
+      await pause();
+      const said = page.waitForResponse(/d-1\/verdict/);
+      await page.click('.th-acts >> text=Keep');
+      await page.evaluate(() => (location.hash = '#discovery/kept'));
+      await page.waitForSelector('.ix-row');
+      await doing();
+      await page.evaluate(() => document.querySelector('.ix-find').setAttribute('data-old', ''));
+      answered();
+      slow = null;
+      await said;
+      await page.waitForSelector('.ix-find:not([data-old])');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    };
+    const find = () => page.evaluate(() => { const f = document.querySelector('.ix-find'); return [f.value, f.selectionStart, f.selectionEnd, document.activeElement === f, document.querySelectorAll('.ix-row').length]; });
+    await late(async () => {
+      await page.fill('.ix-find', 'thought 33');
+      await page.evaluate(() => document.querySelector('.ix-find').setSelectionRange(3, 5));
+    });
+    must(JSON.stringify(await find()) === JSON.stringify(['thought 33', 3, 5, true, 1]), `Find: ${JSON.stringify(await find())}`);
+    const place = () => page.evaluate(() => [document.querySelector('.ix-view').scrollTop, document.activeElement.dataset.id]);
+    let before;
+    await late(async () => {
+      await page.focus('.ix-row');
+      for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+      before = await place();
+    });
+    must(before[0] > 0 && JSON.stringify(await place()) === JSON.stringify(before), `was at ${before}, is at ${await place()}`);
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await at('discovery/kept');
+    await page.waitForSelector('.ix-row');
+    must((await find())[0] === '', 'coming back later, an old word stands in Find');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
