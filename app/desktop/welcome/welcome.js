@@ -7,6 +7,9 @@
   const statusEl = document.getElementById('folder-status');
   const starterRow = document.getElementById('starter-row');
   const starterCheck = document.getElementById('starter-check');
+  const starterTitle = starterRow.querySelector('.starter-title');
+  const starterList = starterRow.querySelector('.starter-list');
+  const allTen = starterTitle.textContent;
   const openBtn = document.getElementById('open-btn');
   const progressLine = document.getElementById('progress-line');
   const progressTrack = document.getElementById('progress-track');
@@ -81,6 +84,9 @@
 
     const offerStarter = Boolean(info && info.valid && info.canOfferStarterBooks);
     starterRow.hidden = !offerStarter;
+    const rest = Boolean(info && info.startersCutShort);
+    starterTitle.textContent = rest ? 'Add the starter books still missing' : allTen;
+    starterList.hidden = rest;
     if (!offerStarter) {
       starterCheck.checked = false;
     }
