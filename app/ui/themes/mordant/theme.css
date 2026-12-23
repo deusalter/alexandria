@@ -19,6 +19,7 @@ html[data-theme=mordant] {
   --dur: 420ms; --ease: cubic-bezier(.3, .6, .1, 1);
 }
 html[data-theme=mordant][data-light=night] {
+  --chosen-ink: #9A2406; --chosen: 30%; /* an ember: seen at once, and hardly lighter than the paper */
   --ground: #100C0A; --ground-2: #1C1512; --leaf: #1C1512; --ink: #D8C8AC; --ink-soft: #9a8a74; --rule: #3a2e26; --accent: #E9A36B;
   --ground-ink: #D8C8AC; --ground-soft: #9a8a74;
   --ink-you: #E9A36B; --p-you: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
@@ -74,6 +75,7 @@ html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
 html[data-theme=mordant] .mk-agent { --chosen-ink: #000; --chosen: 35%; }
 html[data-theme=mordant][data-light=night] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 18%; }
 html[data-theme=mordant] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: initial; --chosen: 10%; }
+html[data-theme=mordant][data-light=night] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: #9A2406; --chosen: 30%; }
 /* beside a page the ground is bitten less deep, so that the page is still what is seen first */
 html[data-theme=mordant][data-light=day] .margin > .gloss { --ag: color-mix(in srgb, var(--g-claude) 85%, #fff); }
 html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=codex] { --ag: color-mix(in srgb, var(--g-codex) 85%, #fff); }
