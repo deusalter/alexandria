@@ -81,14 +81,14 @@ try {
     const words = [['Author', 'Birthplace', 'Occupation', 'Publications', 'Correspondents', 'Residence', 'Education', 'Reputation'], ['Montaigne', 'Aquitaine', 'Magistrate', 'Essays', 'La Boétie', 'Perigord', 'Guyenne', 'Considerable']];
     const address = 'https://example.org/' + 'letters/'.repeat(14) + 'last', quoted = table(['In', ...months.map((m) => m + 's')], ['1900', ...year.map((y) => '5' + y)]).map((l) => (l ? '> ' + l : l));
     const many = Array.from({ length: 30 }, (_, i) => String(7001 + i));
-    const res = await exportManuscriptPdf(dir, await write('Wide Tables', ['Before.[^1]', '', ...table(['Year', ...months.map((m) => m.slice(0, 3))], ['1850', ...year]), ...table(['Year', ...months], ['1851', ...year]), ...table(...words), ...table(['Year', ...months], ['1853', ...year.map((y) => `${y},200,300`)]), ...table(['Said', 'Where'], ['Bacon', address]), ...quoted, ...table(many, many), 'After.', '', '[^1]: In a note.', '', ...table(['Year', ...months], ['1852', ...year.map((y) => '6' + y)]).map((l) => (l ? '    ' + l : l)), ''].join('\n')));
+    const res = await exportManuscriptPdf(dir, await write('Wide Tables', ['Before.[^1]', '', ...table(['Year', ...months.map((m) => m.slice(0, 3))], ['1850', ...year]), ...table(['Year', ...months], ['1851', ...year]), ...table(...words), ...table(['Year', ...months], ['1853', ...year.map((y) => `${y},300`)]), ...table(['Said', 'Where'], ['Bacon', address]), ...quoted, ...table(many, many), 'After.', '', '[^1]: In a note.', '', ...table(['Year', ...months], ['1852', ...year.map((y) => '6' + y)]).map((l) => (l ? '    ' + l : l)), ''].join('\n')));
     if (process.env.TABLES_OUT) await fs.writeFile(path.join(process.env.TABLES_OUT, 'wide.pdf'), res.buffer);
     assert.equal(res.overflowSheets, 0, 'beside the page');
     // What is printed inside the page, as the file has it.
-    const pdf = await getDocument({ data: new Uint8Array(res.buffer), verbosity: 0 }).promise; let seen = '';
-    for (let n = 1; n <= pdf.numPages; n++) { const page = await pdf.getPage(n), [, , w] = page.view; for (const i of (await page.getTextContent()).items) { if (i.str.trim()) assert.ok(i.transform[4] >= 0 && i.transform[4] + i.width <= w - 20, `"${i.str}" is at the edge of page ${n}`); seen += i.str; } }
+    const pdf = await getDocument({ data: new Uint8Array(res.buffer), verbosity: 0 }).promise, whole = new Set(); let seen = '';
+    for (let n = 1; n <= pdf.numPages; n++) { const page = await pdf.getPage(n), [, , w] = page.view; for (const i of (await page.getTextContent()).items) { if (i.str.trim()) assert.ok(i.transform[4] >= 0 && i.transform[4] + i.width <= w - 20, `"${i.str}" is at the edge of page ${n}`); seen += i.str; whole.add(i.str.trim()); } }
     seen = seen.replace(/[\s\u00AD-]/g, '');
-    for (const y of year) assert.ok(seen.split(y).length > 5 && seen.includes(`${y},200,300`), y); for (const x of [...many, 'Dec', '51245', '61245', 'last']) assert.ok(seen.includes(x), x);
+    for (const y of year) assert.ok(seen.split(y).length > 5 && seen.includes(`${y},300`), y); assert.ok(year.every((y) => whole.has(`${y},300`)), 'a figure in two lines'); for (const x of [...many, 'Dec', '51245', '61245', 'last']) assert.ok(seen.includes(x), x);
     for (const m of [...months, ...words[0], 'taigne', 'Consider', 'Perigord']) assert.ok(seen.includes(m), m);
   });
   await check('in print a long table goes on over pages under the same head, and no word is lost', async () => {
