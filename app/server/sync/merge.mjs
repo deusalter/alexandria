@@ -100,20 +100,42 @@ function mergeAnnotationPair(a, b) {
   return { conflict: false, merged };
 }
 
+/** The steps of an agent's entry. Every change adds one at the end; by hand they may be a single text, or under the other name. */
+const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
+const stepsOf = (e) => (listOf(e.history).length ? listOf(e.history) : listOf(e.revisions)).map(stableCanonicalJson);
+const goesOnFrom = (steps, before) => before.length > 0 && steps.length > before.length && before.every((x, i) => x === steps[i]);
+
+/** Your answers on both computers. One that you took back on either stays taken back. */
+function mergeReplies(a, b) {
+  const said = ({ cleared, clearedAt, ...r }) => stableCanonicalJson(r);
+  const isRecord = (r) => r && typeof r === 'object';
+  const back = new Map([...listOf(a), ...listOf(b)].filter((r) => isRecord(r) && r.cleared).map((r) => [said(r), r]));
+  const now = (list) => listOf(list).map((r) => (isRecord(r) && back.get(said(r))) || r);
+  return mergeArrayUnion(now(a), now(b));
+}
+
+const GROWS = new Set(['history', 'revisions', 'replies', 'evidence', 'updated']);
 function mergeAgentMemoryPair(a, b) {
-  if (
-    String(a.claim ?? '') !== String(b.claim ?? '') ||
-    String(a.status ?? '') !== String(b.status ?? '') ||
-    String(a.reply ?? '') !== String(b.reply ?? '')
-  ) {
+  const differs = (key) => stableCanonicalJson(a[key] ?? null) !== stableCanonicalJson(b[key] ?? null);
+  if (String(a.claim ?? '') !== String(b.claim ?? '') || String(a.status ?? '') !== String(b.status ?? '')) {
     return { conflict: true, merged: null };
   }
+  // One was changed after the other: it has everything of it, except what was taken away on purpose.
+  const [stepsA, stepsB] = [stepsOf(a), stepsOf(b)];
+  if (goesOnFrom(stepsA, stepsB)) return { conflict: false, merged: a };
+  if (goesOnFrom(stepsB, stepsA)) return { conflict: false, merged: b };
+  // Changed on both, or by hand: never guess which is meant.
+  if (Object.keys(a).some((key) => key in b && !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
+  const history = mergeArrayUnion(listOf(a.history), listOf(b.history));
+  const oneList = [a, b].every((e) => stableCanonicalJson(e.history) === stableCanonicalJson(e.revisions));
   const merged = {
     ...a,
     ...b,
-    history: mergeArrayUnion(a.history, b.history),
-    replies: mergeArrayUnion(a.replies, b.replies),
+    history,
+    ...(a.revisions != null || b.revisions != null ? { revisions: oneList ? history : mergeArrayUnion(listOf(a.revisions), listOf(b.revisions)) } : {}),
+    replies: mergeReplies(a.replies, b.replies),
     evidence: mergeArrayUnion(a.evidence, b.evidence),
+    ...(a.updated || b.updated ? { updated: [a.updated, b.updated].filter(Boolean).sort().at(-1) } : {}),
   };
   return { conflict: false, merged };
 }
