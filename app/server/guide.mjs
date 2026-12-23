@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { importEpubBuffer } from './epub.mjs';
 import { buildZip } from './export/zip.mjs';
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
+import { VERSION } from './version.mjs';
 import { archiveQueueKey, enqueueWrite } from './writes.mjs';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'guide');
@@ -50,15 +51,16 @@ export async function buildGuide() {
 /** The guide as the first shelf draws it, before it is in the archive and after. newer: there is one, and yours stays as you changed it. */
 export async function guideFor(archiveDir) {
   const have = await there(archiveDir);
-  return { name: 'guide', ...BOOK, workId: have?.id || null, newer: !!have && have.edition !== (await edition()).name && await changed(archiveDir, have) };
+  return { name: 'guide', ...BOOK, workId: have?.id || null, newer: !!have && !have.later && have.edition !== (await edition()).name && await changed(archiveDir, have) };
 }
 
 const bookDir = (archiveDir, id) => path.join(archiveDir, 'books', id);
-/** The guide in an archive: { id, edition, said }, or null. */
+const later = (a, b) => { const [x, y] = [a, b].map((v) => String(v || '0').split('.').map((n) => parseInt(n, 10) || 0)), i = [0, 1, 2].find((n) => (x[n] || 0) !== (y[n] || 0)); return i !== undefined && x[i] > y[i]; };
+/** The guide in an archive: { id, edition, said, later }, or null. later: it came with a later app, on another of your computers. */
 async function there(archiveDir) {
   for (const dir of await fs.readdir(path.join(archiveDir, 'books')).catch(() => [])) {
     const meta = await readJsonIfExists(path.join(bookDir(archiveDir, dir), 'meta.json'), null).catch(() => null);
-    if (meta?.guide) return { id: meta.id || dir, edition: meta.guide, said: meta.guideText };
+    if (meta?.guide) return { id: meta.id || dir, edition: meta.guide, said: meta.guideText, later: later(meta.guideApp, VERSION) };
   }
   return null;
 }
@@ -83,15 +85,15 @@ async function add(archiveDir, beside) {
   let have = await there(archiveDir);
   const now = await edition(), metaOf = (id) => path.join(bookDir(archiveDir, id), 'meta.json'), order = (await chapters()).map((c) => c.name);
   const answer = async (id, more = {}) => { const work = await readJsonIfExists(metaOf(id), null); return { work, chapters: Object.fromEntries((work?.toc || []).slice(0, order.length).map((t, i) => [order[i], t.textId])), ...more }; };
-  if (have?.edition === now.name) return answer(have.id);
+  if (have && (have.later || have.edition === now.name)) return answer(have.id);
   if (have && await changed(archiveDir, have)) {
     if (!beside) return answer(have.id, { newer: true });
-    const { guide, guideText, ...meta } = await readJsonIfExists(metaOf(have.id), {}); // from now on it is a book like any other
+    const { guide, guideText, guideApp, ...meta } = await readJsonIfExists(metaOf(have.id), {}); // from now on it is a book like any other
     await atomicWriteJson(metaOf(have.id), meta); have = null;
   }
   const before = have && await blocksOf(archiveDir, have.id);
   const { work } = await importEpubBuffer(archiveDir, now.bytes, 'the-guide.epub', { ...(have ? { replaceWorkId: have.id } : {}), onBeforeWrite: (meta) => Object.assign(meta, BOOK, { guide: now.name }) });
-  await atomicWriteJson(metaOf(work.id), { ...await readJsonIfExists(metaOf(work.id), {}), guideText: await said(archiveDir, work.id) });
+  await atomicWriteJson(metaOf(work.id), { ...await readJsonIfExists(metaOf(work.id), {}), guideText: await said(archiveDir, work.id), guideApp: VERSION });
   return answer(work.id, before ? { moved: await follow(archiveDir, work.id, before, await blocksOf(archiveDir, work.id)) } : {});
 }
 

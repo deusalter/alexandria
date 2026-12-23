@@ -13,3 +13,5 @@ Seven numbers lead to seven places. `1` is this shelf, `2` the Reader, `3` the S
 `Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page.
 
 `F1` opens this book from anywhere, at the chapter about the place you are in. Pressed again, it takes you back there.
+
+The keys are written here as they are on Windows and Linux. On a Mac `⌘` stands for `Ctrl`, and `⌃⌘` for `Alt` with a letter.

@@ -36,6 +36,10 @@ try {
     const [note, lost] = marks(id), at = blocksOf(id).find((b) => b.id === note.target); assert.equal(at.text.slice(note.start, note.end), 'bound in a cloth of its own'); assert.equal(note.note, 'Mine is green.'); assert.equal(body.moved[three.id], at.id); assert.notEqual(three.id, at.id);
     assert.equal(lost.quote, 'another beginning'); assert.equal(lost.target, t.id, 'it is drawn at words that are not its own'); assert.equal(lost.textId, t.id); assert.ok((await api('GET', '/api/texts/' + t.id)).body.annotations.some((x) => x.id === lost.id), 'the Reader does not list it');
   });
+  await check('an app that is older than the one the guide came with leaves it alone', async () => {
+    const id = (await api('GET', '/api/starters')).body.guide.workId, file = path.join(dir, 'books', id, 'meta.json'), was = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), guide: 'from a later one', guideApp: '99.0.0' }));
+    const { body } = await api('POST', '/api/guide'); assert.equal(body.work.guide, 'from a later one'); assert.equal(body.newer, undefined); assert.equal((await api('GET', '/api/starters')).body.guide.newer, false); fs.writeFileSync(file, was);
+  });
   await check('a guide you have changed stays as it is; the new one stands beside it when you ask for it', async () => {
     const id = (await api('GET', '/api/starters')).body.guide.workId, now = metaOf(id).guide; older(id, { mine: true }); const yours = JSON.stringify(blocksOf(id)); assert.equal((await api('GET', '/api/starters')).body.guide.newer, true);
     const { body } = await api('POST', '/api/guide'); assert.equal(body.newer, true); assert.equal(body.work.id, id); assert.equal(JSON.stringify(blocksOf(id)), yours);
@@ -56,7 +60,7 @@ try {
   await check('the installed app has it too', () => assert.match(read('electron-builder.yml'), /^ {2}- guide\/\*\*\/\*$/m));
   await check('no agent looks for discoveries between the guide and your books', async () => { const { extractArchiveUnits } = await import('../server/connections/units.mjs'); const units = extractArchiveUnits(await loadArchive(dir)); assert.ok(units.length > 50); assert.ok(!JSON.stringify(units).includes('the-guide')); });
   await check('every key in it is a key, and does what it says', () => {
-    const keys = read('ui/js/everywhere.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
+    const keys = read('ui/js/everywhere.js') + read('ui/js/commands.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
     const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]); for (const k of new Set(said)) assert.ok(known.includes(k) || /^[1-7]$/.test(k), `${k} is no key`);
   });
   await check('every place has a chapter, and F1 opens it', async () => {
