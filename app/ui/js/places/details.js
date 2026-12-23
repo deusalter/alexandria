@@ -4,7 +4,7 @@ import { emit } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
-import { written, youSay } from '../read.js';
+import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { state } from '../state.js';
 import { currentTheme, slot } from '../themes.js';
@@ -80,7 +80,7 @@ export function mountDetails(page, app, w) {
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
       if (patch.status) youSay(w, patch.status);
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); written(x, work); }
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
     }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
     writing = done.catch(() => {}); return done;
