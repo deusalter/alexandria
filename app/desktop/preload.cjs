@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
 const hydratedChIds = new Set();
-const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript>', and '-notes <window> <note>'
+const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript> <window>' and '-notes <window> <note>'
 const keptUnsaved = new Set();
 
 function hydrateRecoveredDrafts() {

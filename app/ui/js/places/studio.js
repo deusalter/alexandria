@@ -109,7 +109,7 @@ function close() {
 
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
-   localStorage under alexandria.unsaved.<manuscript>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
+   localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
 addEventListener('ax:save', async () => {
   const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;

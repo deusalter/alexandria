@@ -4,6 +4,7 @@ import { Transaction } from '../vendor/codemirror/state.js';
 import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, rewrite, sectionOf, sections, structure } from './text.js';
 import { packUndo } from './editor.js';
 import { tally } from './tally.js';
+import { claimRecord } from './records.js';
 
 const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 // Words that come in whole are told apart from those you type, for the record of writing days.
@@ -14,19 +15,14 @@ const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t)
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
-// As long as a window has a manuscript open it holds a lock of this name, so that nothing else sends its words (unsent.js).
-export const nameOfLock = (id) => 'alexandria.studio.' + id;
-function hold(id) {
-  const locks = globalThis.navigator?.locks; let free = () => {}; if (!locks) return Promise.resolve(() => {});
-  return new Promise((go) => { const ready = () => go(() => free()); locks.request(nameOfLock(id), { mode: 'shared' }, () => new Promise((r) => { free = r; ready(); })).catch(ready); setTimeout(ready, 3000); });
-}
-
-// o: { api(method, url, body), local, alone, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
+// o: { api(method, url, body), local, record, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
+// record: only what stands there is sent, and nothing is written there anew (unsent.js).
 export async function openDraft(id, o) {
-  const free = o.alone ? () => {} : await hold(id); try { return await load(id, o, free); } catch (e) { free(); throw e; }
+  const { key, free } = o.record ? { key: o.record, free() {} } : await claimRecord(id, o.local, async (record) => (await import('./unsent.js')).sendRecord(record, o));
+  try { return await load(id, o, key, free); } catch (e) { free(); throw e; }
 }
-async function load(id, o, free) {
-  const url = '/api/manuscripts/' + encodeURIComponent(id), KEY = 'alexandria.unsaved.' + id, got = await o.api('GET', url + '/draft');
+async function load(id, o, KEY, free) {
+  const url = '/api/manuscripts/' + encodeURIComponent(id), got = await o.api('GET', url + '/draft');
   let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
   const took = (key, text, rev) => had.set(key, { body: plain(text), end: endings(text), tail: tailOf(text), rev });
@@ -37,7 +33,7 @@ async function load(id, o, free) {
 
   // Words this browser kept because the archive had not taken them when the window closed.
   // copy: what stands there from this manuscript as it is open here. Another's copy is never taken away or written over
-  // by one that is being left: you may have come back, or have it open in another window, with newer words.
+  // by one that is being left: you may have come back, with newer words.
   let copy = null, leaving = false; const there = () => { try { return o.local?.getItem(KEY) ?? null; } catch { return null; } };
   let kept = null; try { kept = JSON.parse(copy = there()); } catch { /* not ours, or cut short */ }
   if (kept && !(Array.isArray(kept.order) && kept.texts && kept.base)) kept = null;
@@ -63,7 +59,7 @@ async function load(id, o, free) {
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
-    if (o.alone || (leaving && ![copy, null].includes(there()))) return;
+    if (o.record || (leaving && ![copy, null].includes(there()))) return;
     const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) }, u = withUndo && packUndo(st);
     for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
     nowhere = !clean;

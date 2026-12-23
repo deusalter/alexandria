@@ -17,7 +17,7 @@ function left() {
   for (let i = 0; i < local.length; i++) {
     const key = local.key(i); if (!key?.startsWith(MANUSCRIPT)) continue;
     const raw = local.getItem(key); let it = null; try { it = JSON.parse(raw); } catch { /* cut short */ }
-    if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length); out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
+    if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length).split(' ')[0]; out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
   }
   return out;
 }
@@ -38,7 +38,7 @@ function draw() {
 export function drawUnsent() { draw(); if (!timer && left().some(x => !isOpen(x) && !tried.has(x.key))) timer = setTimeout(send, 1500); }
 
 async function one(x) {
-  if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.id, { api, local, onKept: told });
+  if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.key, { api, local, onKept: told });
   if (reading()) return { how: 'open' };
   const { makeKeep } = await import('../reader/keep.js');
   await makeKeep({ A, api, local, remember: (action, a) => putNote(a.id, action === 'remove' ? null : a), unsaved: told }).recover();
