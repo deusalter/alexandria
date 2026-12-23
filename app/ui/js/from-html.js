@@ -34,7 +34,7 @@ export function markdownOf(html, plain = '', { links = false } = {}) {
   }
 
   let blocks = [], runs = [], rich = notes.length > 0; const airy = [...body.querySelectorAll('div')].some((d) => d.childNodes.length === 1 && d.firstChild.nodeName === 'BR'), edge = [...body.querySelectorAll('p')].filter((p) => p.textContent.trim()).map(left), least = edge.length > 1 ? Math.min(...edge) : Infinity;
-  const flush = (kind, tight) => { const now = runs; runs = []; if (!now.some((r) => r.t.trim())) { if (blocks.length) blocks.at(-1).shut = true; return; } const parts = [[]]; for (const r of now) r.t.split(/\n[ \t]*\n\s*/).forEach((t, i) => { if (i) parts.push([]); if (t) parts.at(-1).push({ ...r, t }); }); for (const p of parts) { const text = written(p, kind[0] === 'h'); if (text) blocks.push({ kind, text, tight }); } };
+  const flush = (kind, tight) => { const now = runs; runs = []; if (!now.some((r) => r.t.trim())) { if (blocks.length && now.some((r) => r.t.includes('\n'))) blocks.at(-1).shut = true; return; } const parts = [[]]; for (const r of now) r.t.split(/\n[ \t]*\n\s*/).forEach((t, i) => { if (i) parts.push([]); if (t) parts.at(-1).push({ ...r, t }); }); for (const p of parts) { const text = written(p, kind[0] === 'h'); if (text) blocks.push({ kind, text, tight }); } };
   function walk(node, c) {
     for (const el of node.childNodes) {
       if (el.nodeType === 3) { const t = el.data.replace(/[ \t\r\n]+/g, ' '); runs.push({ t, em: c.em, strong: c.strong }); if ((c.em || c.strong) && t.trim()) rich = true; continue; }
