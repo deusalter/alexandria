@@ -464,6 +464,7 @@ async function run() {
         const bodyText = await page.locator('.book[data-text="t-b60-1"]').innerText();
         assert.ok(!bodyText.includes('No text on file'), 'Unindexed book must never display "No text on file."');
         assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b60');
+        await page.waitForFunction(() => window.ALEXANDRIA.get('w-b60')?.anchorTexts?.length === 100, null, { timeout: 10000 }).catch(() => {});
         const chapCount = await page.evaluate(() => {
           const w = window.ALEXANDRIA && window.ALEXANDRIA.get('w-b60');
           return w && Array.isArray(w.anchorTexts) ? w.anchorTexts.length : 0;
