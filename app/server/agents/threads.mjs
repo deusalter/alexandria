@@ -44,8 +44,10 @@ const SHELL_VERBS = new Set([
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
 
-// In-process registry of currently streaming runs so stopConversation(threadId) can abort cleanly.
-const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
+// The answers being written now, so that they can be stopped. While you change to another archive two are open here,
+// and both have an s-01.
+const activeRuns = new Map(); // runKey -> { runId, controller, turnId, agent }
+const runKey = (archiveDir, id) => `${path.resolve(archiveDir)}::${String(id).trim().toLowerCase()}`;
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -259,12 +261,12 @@ async function saveThreadRecord(archiveDir, thread) {
 }
 
 /** An answer that nobody is writing was broken off: the app ended before it could say so. */
-const brokenOff = (id, turn) => turn.status === 'streaming' && !(turn.id && activeRuns.get(id)?.turnId === turn.id);
+const brokenOff = (archiveDir, id, turn) => turn.status === 'streaming' && !(turn.id && activeRuns.get(runKey(archiveDir, id))?.turnId === turn.id);
 
-function hydrateThread(raw) {
+function hydrateThread(archiveDir, raw) {
   if (!raw || typeof raw !== 'object') return null;
   const turns = (Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [])
-    .map((t) => (brokenOff(raw.id, t) ? { ...t, status: 'stopped' } : t));
+    .map((t) => (brokenOff(archiveDir, raw.id, t) ? { ...t, status: 'stopped' } : t));
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());
@@ -291,7 +293,7 @@ export async function getConversation(archiveDir, id) {
   const cleanId = id.trim().toLowerCase();
   const filePath = safeResolve(archiveDir, 'summons', `${cleanId}.json`);
   const raw = await readJsonIfExists(filePath, null);
-  return hydrateThread(raw);
+  return hydrateThread(archiveDir, raw);
 }
 
 export async function listConversations(archiveDir, { anchorRef = null, limit = 50 } = {}) {
@@ -300,7 +302,7 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   const out = [];
   for (const f of files.filter((x) => /^s-\d+\.json$/.test(x))) {
     const raw = await readJsonIfExists(safeResolve(summonsDir, f), null);
-    const thread = hydrateThread(raw);
+    const thread = hydrateThread(archiveDir, raw);
     if (!thread) continue;
     if (anchorRef) {
       const aRef = thread.anchor?.ref || '';
@@ -315,8 +317,8 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   return out.slice(0, cap);
 }
 
-export function isConversationRunning(threadId) {
-  return typeof threadId === 'string' && activeRuns.has(threadId);
+export function isConversationRunning(archiveDir, threadId) {
+  return typeof threadId === 'string' && activeRuns.has(runKey(archiveDir, threadId));
 }
 
 /**
@@ -328,13 +330,13 @@ export async function deleteConversation(archiveDir, id) {
   if (!/^s-\d+$/.test(cleanId)) {
     throw httpError(404, `Conversation "${id}" not found.`);
   }
-  if (isConversationRunning(cleanId)) {
+  if (isConversationRunning(archiveDir, cleanId)) {
     throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
-    if (isConversationRunning(cleanId)) {
+    if (isConversationRunning(archiveDir, cleanId)) {
       throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
     }
     const filePath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
@@ -368,7 +370,7 @@ export async function restoreConversation(archiveDir, id) {
     const destPath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
     const existing = await readJsonIfExists(destPath, null);
     if (existing) {
-      return hydrateThread(existing);
+      return hydrateThread(archiveDir, existing);
     }
 
     const trashDir = safeResolve(resolvedArchiveDir, 'trash', 'summons');
@@ -382,7 +384,7 @@ export async function restoreConversation(archiveDir, id) {
       const record = { ...snap.conversation, id: cleanId };
       await atomicWriteJson(destPath, record);
       await fs.unlink(snapPath).catch(() => {});
-      return hydrateThread(record);
+      return hydrateThread(archiveDir, record);
     }
 
     throw httpError(404, `Conversation "${cleanId}" not found in archive or trash.`);
@@ -392,8 +394,8 @@ export async function restoreConversation(archiveDir, id) {
 /**
  * Stop an in-flight conversation stream cleanly. Kills the CLI process tree.
  */
-export function stopConversation(threadId) {
-  const active = activeRuns.get(threadId);
+export function stopConversation(archiveDir, threadId) {
+  const active = activeRuns.get(runKey(archiveDir, threadId));
   if (!active) return { stopped: false };
   active.controller.abort();
   return { stopped: true, threadId, turnId: active.turnId, runId: active.runId };
@@ -1289,11 +1291,11 @@ export async function runConversationTurn(
   const controller = new AbortController();
   let reservedThreadId = null;
   if (cleanThreadId) {
-    if (activeRuns.has(cleanThreadId)) {
+    if (activeRuns.has(runKey(resolvedArchiveDir, cleanThreadId))) {
       throw httpError(409, 'This conversation already has an answer in progress. Stop it first.');
     }
     reservedThreadId = cleanThreadId;
-    activeRuns.set(cleanThreadId, { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
+    activeRuns.set(runKey(resolvedArchiveDir, cleanThreadId), { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
   }
 
   const onExternalAbort = () => controller.abort();
@@ -1454,7 +1456,7 @@ export async function runConversationTurn(
       };
       priorTurnsForPrompt = [];
       reservedThreadId = id;
-      activeRuns.set(id, { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
+      activeRuns.set(runKey(resolvedArchiveDir, id), { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
       await saveThreadRecord(resolvedArchiveDir, thread);
       return;
     }
@@ -1556,7 +1558,7 @@ export async function runConversationTurn(
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
-    activeRuns.set(thread.id, { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
+    activeRuns.set(runKey(resolvedArchiveDir, thread.id), { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
@@ -1842,7 +1844,7 @@ export async function runConversationTurn(
     throw outErr;
   }
   } finally {
-    if (reservedThreadId) activeRuns.delete(reservedThreadId);
+    if (reservedThreadId) activeRuns.delete(runKey(resolvedArchiveDir, reservedThreadId));
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

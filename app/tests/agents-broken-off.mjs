@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { resetConversationRunner, setConversationRunner } from '../server/agents.mjs';
+import { getConversation, resetConversationRunner, setConversationRunner, stopConversation } from '../server/agents.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-broken-off-'));
@@ -35,10 +35,10 @@ async function check(name, fn) {
 const at = '2026-12-01T10:00:00.000Z';
 const file = (dir) => path.join(dir, 'summons', 's-1.json');
 /** A conversation as it is on the disk when the power went while Claude answered. */
-const left = (dir) => fs.writeFile(file(dir), JSON.stringify({
+const left = (dir) => fs.mkdir(path.dirname(file(dir)), { recursive: true }).then(() => fs.writeFile(file(dir), JSON.stringify({
   id: 's-1', date: '2026-12-01', createdAt: at, updatedAt: at, surface: 'reader', place: 'reader', agent: 'claude', participants: ['claude'], anchor: { ref: 'reader', quote: '' }, prompt: 'Why the sea?', response: [],
   turns: [{ id: 'turn-1', by: 'you', text: 'Why the sea?', at, status: 'done' }, { id: 'turn-2', by: 'claude', text: '', at, status: 'streaming' }],
-}));
+})));
 const states = (thread) => thread.turns.map((t) => t.status);
 const kept = async (ask) => states((await (await ask('GET', '/api/conversations/s-1')).json()).conversation);
 
@@ -105,6 +105,31 @@ const until = async (true_, what) => {
 const patient = (asked) => ({ signal }) => new Promise((_, no) => {
   asked.push(signal?.aborted ? 'stopped' : 'asked');
   signal?.addEventListener('abort', () => no(new Error('Stopped.')), { once: true });
+});
+
+await check('an answer in one archive is not taken for the one of the same name in another', async ({ dir, open, ask }) => {
+  await left(dir);
+  await open();
+  const other = path.join(root, 'other');
+  await left(other);
+  const second = await startServer({ archiveDir: other, port: 0 });
+  try {
+    let begun;
+    const writes = new Promise((r) => { begun = r; });
+    setConversationRunner(({ signal }) => new Promise((_, no) => {
+      signal.addEventListener('abort', () => no(new Error('Stopped.')), { once: true });
+      begun();
+    }));
+    const answer = ask('POST', '/api/summon', { agent: 'claude', threadId: 's-1', prompt: '', retry: true, place: 'reader' }).then((r) => r.text());
+    await writes;
+    assert.deepEqual(await kept(ask), ['done', 'streaming']);
+    assert.deepEqual(states(await getConversation(other, 's-1')), ['done', 'stopped']);
+    assert.equal(stopConversation(other, 's-1').stopped, false);
+    assert.equal((await (await ask('POST', '/api/conversations/s-1/stop')).json()).stopped, true);
+    await answer;
+  } finally {
+    await second.close();
+  }
 });
 
 await check('a question you stop at once is kept, and no agent gets it', async ({ dir, open, ask, server }) => {

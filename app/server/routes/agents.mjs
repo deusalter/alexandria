@@ -245,8 +245,8 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/conversations/:id/stop',
-    async handler(_req, res, { params, sendJson }) {
-      const result = stopConversation(params.id);
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },
   },

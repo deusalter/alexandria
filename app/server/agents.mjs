@@ -133,7 +133,7 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       sendJson(res, 404, { error: `Conversation "${threadId}" not found.` });
       return;
     }
-    if (isConversationRunning(threadId)) {
+    if (isConversationRunning(archiveDir, threadId)) {
       sendJson(res, 409, { error: 'This conversation already has an answer in progress. Stop it first.' });
       return;
     }
