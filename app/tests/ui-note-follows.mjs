@@ -11,10 +11,16 @@ let srv = null, browser = null;
 try {
   srv = await startRealServer();
   const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar'), file = n => path.join(root, n + '.md');
-  const put = (n, text) => fs.writeFileSync(file(n), text), is = n => fs.readFileSync(file(n), 'utf8');
+  /** As a sync program writes: whole, beside it, and then in its place. */
+  const put = (n, text) => {
+    const part = path.join(srv.archiveDir, 'part.tmp');
+    fs.writeFileSync(part, text);
+    for (let i = 0; ; i++) try { return fs.renameSync(part, file(n)); } catch (e) { if (i > 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } // Windows, while somebody reads it
+  };
+  const is = n => fs.readFileSync(file(n), 'utf8');
   const long = (from, to) => Array.from({ length: to - from }, (_, i) => `Sounding ${from + i}: ${'four fathoms over sand. '.repeat(6)}\n`).join('\n');
   fs.mkdirSync(root, { recursive: true });
-  put('Tides', 'High at noon.\r\n\r\nLow at six.\r\n'); put('Log', long(0, 40)); put('Pilot', 'Ask at the mill.\n'); put('Mill', 'By the bar.\n'); put('Ways', 'See [[Mill]] first.\n');
+  put('Tides', 'High at noon.\r\n\r\nLow at six.\r\n'); put('Log', long(0, 40)); put('Pilot', 'Ask at the mill.\n'); put('Mill', 'By the bar.\n'); put('Ways', 'See [[Mill]] first.\n'); put('Quiet', 'Slack water.\n');
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -102,6 +108,12 @@ try {
     must((await box())?.words.startsWith('Never Ask at the mill'), 'the page moved: ' + JSON.stringify(await box()));
     await page.waitForFunction(() => /yours, /.test(decodeURIComponent(location.hash)));
     must(is('Pilot') === 'Someone else.\n', 'the other one was written over'); const mine = fs.readdirSync(root).find(n => n.startsWith('Pilot (yours')); must(fs.readFileSync(path.join(root, mine), 'utf8').startsWith('Never Ask at the mill'), 'yours is lost');
+  });
+  await runner.check('a change nobody told of is there when you come back to the window', async () => {
+    await page.unroute('**/api/notes/file'); await page.route('**/api/events**', r => r.abort());
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Bar/Quiet.md`); await shows('Slack water.');
+    put('Quiet', 'The tide turned.\n'); await page.waitForTimeout(600); must((await page.textContent('.sheet')).includes('Slack water.'), 'it was told of');
+    await page.evaluate(() => dispatchEvent(new Event('focus'))); await shows('The tide turned.'); await page.unroute('**/api/events**');
   });
   await runner.check('a note that is gone stays on the page', async () => {
     await at('Tides'); fs.unlinkSync(file('Tides')); await page.waitForTimeout(900); must((await page.textContent('.sheet')).includes('High at two.'), 'the page went with it');
