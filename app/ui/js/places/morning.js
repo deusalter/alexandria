@@ -46,7 +46,7 @@ function plate(work) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
-    t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && (big ? most > 80 : t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
@@ -130,10 +130,27 @@ export function mount(main, route, ctx) {
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
-    // a passage that leads or was found ends sooner, and of a long sentence of yours under the rule the end is shown.
+    // a passage that leads or was found ends sooner, and of a long sentence of yours the end is shown.
     const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
-    const over = el => el.scrollHeight > el.clientHeight + 1, say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
-    const settle = () => { for (const [yours, most, ends, full] of [[34, 58, 30], [34, 42, 30], [34, 42, 30, true], [26, 42, 22, true], [26, 30, 22, true], [18, 30, 16, true], [12, 24, 12, true]]) { sheet.classList.toggle('is-full', !!full); if (draft) say(draft, its, false, yours); if (find) say(find, had, false, ends); if (passages) say(lead, book, true, most); fit(lead); if (!over(sheet) && !over(lead)) break; } };
+    const say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
+    // So many words each: your sentence under the rule, and where it leads; a passage that leads; the two that were found.
+    const STEPS = [[34, 90, 58, 30], [34, 90, 42, 30], [34, 90, 42, 30, true], [26, 90, 42, 22, true], [26, 70, 30, 22, true], [18, 54, 30, 16, true], [12, 40, 24, 12, true], [12, 30, 18, 12, true]], mine = draft ? 0 : 1;
+    /** Lays the page out so, and says by how much it is still too tall. */
+    const tall = ([under, first, most, ends, full]) => {
+      sheet.classList.toggle('is-full', !!full);
+      if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
+      if (find) say(find, had, false, ends);
+      if (passages) say(lead, book, true, most);
+      fit(lead);
+      return Math.max(0, sheet.scrollHeight - sheet.clientHeight, lead.scrollHeight - lead.clientHeight - 1);
+    };
+    const settle = () => {
+      let left = Infinity, best;
+      for (const step of STEPS) { const over = tall(step); if (over < left) { left = over; best = step; } if (!over) break; }
+      if (best === STEPS[0] && !left) return;
+      // Of your own words no more is left out than that wins room.
+      for (const step of STEPS) if (tall(best.with(mine, step[mine])) <= left) break;
+    };
     keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
