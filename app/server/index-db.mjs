@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +12,7 @@ import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '.
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 6;
 export const INDEX_DIR_NAME = '.alexandria';
@@ -87,6 +87,22 @@ function parseCachedJson(raw) {
     throw ce;
   }
 }
+
+/** Keep only the entries in these lists of a record: a file written by hand or by an agent may hold a `null` among them. */
+function onlyEntries(record, ...lists) {
+  for (const key of lists) {
+    if (Array.isArray(record?.[key])) record[key] = record[key].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+  }
+  return record;
+}
+export const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
+export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
+export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
+export const cachedQuestion = (json) => {
+  const s = onlyEntries(parseCachedJson(json), 'followups');
+  onlyEntries(s.residue, 'crossrefs');
+  return s;
+};
 
 function sqlNullableStr(v) {
   if (v === undefined || v === null) return null;
@@ -375,7 +391,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   const extraMeta = {};
   for (const key of [
     'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
-    'sourceUrl', 'siteName', 'published', 'fetchedAt',
+    'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
@@ -1130,6 +1146,7 @@ export class ArchiveIndex extends EventEmitter {
     this._diskTextFileMap = new Map();
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
+    this._activeMutationClientIds = [];
     this._stmts = null;
   }
 
@@ -2305,7 +2322,7 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation(dirtyPaths = null) {
+  beginMutation(dirtyPaths = null, { clientId = null } = {}) {
     if (dirtyPaths && dirtyPaths.length > 0) {
       for (const p of dirtyPaths) {
         const key = toPosixRel(p);
@@ -2314,6 +2331,15 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
+    if (clientId && typeof clientId === 'string') {
+      this._activeMutationClientIds.push(clientId);
+    }
+  }
+
+  _getActiveMutationClientId() {
+    return this._activeMutationClientIds.length > 0
+      ? this._activeMutationClientIds[this._activeMutationClientIds.length - 1]
+      : null;
   }
 
   async flushWatchChanges() {
@@ -2340,6 +2366,10 @@ export class ArchiveIndex extends EventEmitter {
       }
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
+    }
+    if (clientId && typeof clientId === 'string') {
+      const idx = this._activeMutationClientIds.lastIndexOf(clientId);
+      if (idx !== -1) this._activeMutationClientIds.splice(idx, 1);
     }
 
     let result;
@@ -3722,6 +3752,7 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
+    if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {
       hasExplicitId,
       norm,
@@ -4920,7 +4951,7 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const row = this._stmts.getWorkById.get(workId);
     if (!row) return null;
-    const work = parseCachedJson(row.meta_json);
+    const work = cachedBook(row.meta_json);
     const textIds = this.db
       .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
       .all(row.dir_name)
@@ -5078,7 +5109,7 @@ export class ArchiveIndex extends EventEmitter {
     const worksById = new Map();
     const dirOrder = new Map();
     for (let i = 0; i < workRows.length; i++) {
-      const w = parseCachedJson(workRows[i].meta_json);
+      const w = cachedBook(workRows[i].meta_json);
       w.anchorTexts = [];
       w.chapterCount = 0;
       w.annotationsInCorpus = 0;
@@ -5223,7 +5254,7 @@ export class ArchiveIndex extends EventEmitter {
       arr.push(parseCachedJson(r.data_json));
     }
     const manuscripts = msRows.map((r) => {
-      const m = parseCachedJson(r.data_json);
+      const m = cachedManuscript(r.data_json);
       m.chapters = chByDir.get(r.dir_name) || [];
       return m;
     });
@@ -5243,14 +5274,14 @@ export class ArchiveIndex extends EventEmitter {
     amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     for (const r of amRows) {
       if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-        agentMemory[r.agent_id][r.bucket].push(parseCachedJson(r.data_json));
+        agentMemory[r.agent_id][r.bucket].push(cachedAgentWork(r.data_json));
       }
     }
 
     // 7. Summons
     const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
     sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const summons = sumRows.map((r) => parseCachedJson(r.data_json));
+    const summons = sumRows.map((r) => cachedQuestion(r.data_json));
 
     // 8. State
     const state = this.getState();
@@ -5534,7 +5565,7 @@ export class ArchiveIndex extends EventEmitter {
     };
 
     try {
-      const w = fs.watch(this.archiveDir, { recursive: true, persistent: false }, onFsEvent);
+      const w = watchTree(this.archiveDir, onFsEvent, { skip: (rel) => isIgnoredWatchPath(toPosixRel(rel)) });
       w.on('error', () => onWatchError(w));
       this._watchers.push(w);
       this.watching = true;
@@ -5782,25 +5813,10 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation(dirtyRelPaths);
+  if (idx) idx.beginMutation(dirtyRelPaths, opts);
 }
-
-// Whose request is being answered. A window skips what it is told is its own, so a change bears a window's name only
-// when it was made in answer to that window: not when it is another's, or the server's own work, that came meanwhile.
-const answering = new AsyncLocalStorage();
-
-/** Answers a request that writes. Until it is answered, the changes it makes are told of as clientId's. */
-export async function answerFor(clientId, answer) {
-  const request = { clientId, open: true };
-  try {
-    return await answering.run(request, answer);
-  } finally {
-    request.open = false; // work it started that goes on by itself is nobody's
-  }
-}
-const askedBy = () => { const request = answering.getStore(); return request?.open ? request.clientId : null; };
 
 export async function flushArchiveWatchChanges(archiveDir) {
   const idx = getActiveArchiveIndex(archiveDir);
@@ -5817,7 +5833,7 @@ export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts 
 export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
-  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : askedBy();
+  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
     return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
   }
