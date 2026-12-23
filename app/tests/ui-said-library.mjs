@@ -41,19 +41,19 @@ try {
   await runner.check('On a shelf of many rows a book is said that was not drawn yet', async () => {
     const { page, ear } = await open(300);
     await page.locator('.shelf').focus();
-    await ear.said();
-    once(await ear.press('Home', { quiet: 400 }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
-    once(await ear.press('End', { quiet: 400 }), /, option, chosen, .*300 of 300$/, 'End');
+    await ear.said({ some: true });
+    once(await ear.press('Home', { quiet: 400, some: true }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
+    once(await ear.press('End', { quiet: 400, some: true }), /, option, chosen, .*300 of 300$/, 'End');
     await page.keyboard.press('Tab');
-    once(await ear.said(), /^Read .+, button$/, 'The way in');
-    once(await ear.press('ArrowRight'), /^Read .+, button$/, 'Another book, from the way in');
+    once(await ear.said({ some: true }), /^Read .+, button$/, 'The way in');
+    once(await ear.press('ArrowRight', { some: true }), /^Read .+, button$/, 'Another book, from the way in');
     await page.keyboard.press('Tab');
-    await ear.said();
-    const there = await ear.press('ArrowLeft');
+    await ear.said({ some: true });
+    const there = await ear.press('ArrowLeft', { some: true });
     ok(there.filter((l) => /^¶ The Northern Soundings, /.test(l)).length === 1 && !twice(there).length, 'Another book, from Details: ' + JSON.stringify(there));
     await page.locator('#to-search').focus();
-    await ear.said();
-    once(await ear.press('ArrowRight'), /^¶ .+/, 'Another book, from the bar');
+    await ear.said({ some: true });
+    once(await ear.press('ArrowRight', { some: true }), /^¶ .+/, 'Another book, from the bar');
     await page.close();
   });
 
