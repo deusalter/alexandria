@@ -201,10 +201,10 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.stopPropagation();
       close();
       el.focus({ preventScroll: true });
-    } else if (e.key === 'ArrowUp' && flat && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
+    } else if (e.key === 'ArrowUp' && flat && !e.shiftKey && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
       e.preventDefault();
       step(-1);
-    } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
+    } else if (e.key === 'ArrowDown' && flat && !e.shiftKey && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
       if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
