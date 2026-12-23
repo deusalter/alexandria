@@ -91,8 +91,9 @@ async function main() {
 
   const began = Date.now(), mark = `${began.toString(36)}-${process.pid}`, what = line.filter((w) => !/^(out|branch|part)=/.test(w)).join(' ');
   // GitHub gives the number of the run at once. The tool comes from master, unless you are changing the tool itself.
-  const run = JSON.parse(await ask('api', '-X', 'POST', 'repos/{owner}/{repo}/actions/workflows/look.yml/dispatches', '-f', `ref=${process.env.ALEX_LOOK_FROM || 'master'}`,
+  const start = async (flow, from) => JSON.parse(await out('gh', 'api', '-X', 'POST', `repos/{owner}/{repo}/actions/workflows/${flow}/dispatches`, '-f', `ref=${from}`,
     '-F', 'return_run_details=true', '-f', `inputs[branch]=${branch}`, '-f', `inputs[what]=${what}`, '-f', `inputs[machines]=${plan.machines}`, '-f', `inputs[mark]=${mark}`));
+  const run = await start('look.yml', process.env.ALEX_LOOK_FROM || 'master');
   const id = run.workflow_run_id;
   console.log(`${plan.sheets.flatMap((s) => s.shots).length} pictures of ${branch}, at GitHub: ${run.html_url}`);
 

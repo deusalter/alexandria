@@ -81,7 +81,7 @@ async function take(shot) {
     const which = graph && shot.place.split('/')[1];
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=${shot.theme}&light=${shot.light}#${which ? 'settings' : shot.place}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.getElementById('main')?.childElementCount);
-    if (which) await page.evaluate(async (g) => { (await import('/ui/js/store.js')).store.set('graph.' + document.documentElement.dataset.theme, g); location.hash = '#graph'; }, which);
+    if (which) await page.evaluate(async (g) => { (await import('/ui/js/store.js')).store.set('graph.' + document.documentElement.dataset.theme, g); (await import('/ui/js/router.js')).go('#graph', { replace: true }); }, which);
     if (await page.evaluate(() => document.documentElement.dataset.light) !== shot.light) notes.push(`${shot.theme} has no ${shot.light}`);
     const ready = async () => {
       if (graph) { const g = await page.waitForFunction(graphHere, null, { timeout: 75000, polling: 150 }).then((x) => x.jsonValue(), () => ({ no: 'it was not ready after 75 seconds' })); if (g.no) { shot.not = `This graph cannot be drawn without a graphics card: ${g.no}`; throw new Error(shot.not); } }
