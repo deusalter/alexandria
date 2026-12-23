@@ -57,20 +57,20 @@ export function makeFlow(scroller, o) {
     const head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
 
-  // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. The opening one is not, whose
-  // first line has letters of its own. What keepWhole() took out comes back first, and what lines.js did lies over it.
+  // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. What
+  // keepWhole() took out comes back first, and what lines.js did lies over it.
   function compose(P) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, todo = P.setting === setting ? all.filter((el) => el._held === undefined || split.has(el)) : all; P.setting = setting;
     if (setting) set(P, todo); else lines.free(all);
   }
-  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && !el.classList.contains('first') && el.dir !== 'rtl'), geo.letters);
+  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl'), geo.letters);
 
   // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.
   const HAIRS = [0, .01, -.01, .02, -.02, .03, .04, -.03];
   function fill(P) {
-    const el = P.col.querySelector('p.first'); if (!el) return; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
+    const el = P.col.querySelector('p.first'); if (!el) return; lines.free([el]); el._held = undefined; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
     const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; let best = 0, least = Infinity;
     for (const by of HAIRS) {
       el.style.setProperty('--open-by', by + 'em'); const b = el.getClientRects()[0], y = b.top + geo.line / 2;   // the first of several, when it runs over two pages
@@ -243,7 +243,7 @@ export function makeFlow(scroller, o) {
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: x.way?.lang ? plain : P.soften, way: x.way, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
-    const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
+    const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) { opening(el, ...is); el.style.cssText = x.el.style.cssText; }
     x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); }
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
