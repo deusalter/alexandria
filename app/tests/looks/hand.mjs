@@ -9,4 +9,5 @@ export default async ({ page, place, headers, base }) => {
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('h');
   await page.waitForSelector('#hand:not([hidden])', { timeout: 6000 });
+  await page.waitForTimeout(700); // the shelf measures itself again
 };
