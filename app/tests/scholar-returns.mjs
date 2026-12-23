@@ -522,6 +522,8 @@ await check('keep rests calmly, answer saves verbatim to memory or question, and
     }, { now: day50 });
     assert.equal(memAns.answer.kind, 'memory');
     const savedMd = await fs.readFile(path.join(dir, 'memory', 'yours', memAns.answer.entry.source), 'utf8');
+    assert.equal(memAns.answer.entry.links.length, 1, 'the answer knows its passage');
+    assert.ok(savedMd.includes(`\nlinks:\n  - ${JSON.stringify(memAns.answer.entry.links[0])}\n`), 'and its file says so');
     assert.ok(savedMd.endsWith(verbatimMemory), 'Memory entry must keep the person’s exact words verbatim');
 
     // Answer under an open research question creates linked evidence note verbatim
