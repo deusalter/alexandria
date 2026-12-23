@@ -74,11 +74,17 @@ try {
     title: 'What the Lamp Leaves on the Water When the Last Boat Has Gone Out Past the Bar',
     reason: 'A long line of light lies on the harbour, and everything you wrote lies on it as the boats do, '.repeat(3).slice(0, 298) + '.',
   };
+  /** To the blank sheet, and what it is to be like. */
+  const wishes = async words => {
+    await page.keyboard.press('Home');
+    await page.waitForSelector('.sh-blank[data-here]');
+    if (words != null) await page.fill('.sh-blank input.sh-title', words);
+  };
   let allowed = false; // to send it the graph
   /** Claude Code paints one, with nothing to mend. */
   const paints = async (composition, meanwhile = async () => {}) => {
     const n = await page.evaluate(() => window.asked.length);
-    await page.keyboard.press('Home');
+    await wishes();
     await page.locator('.sh-blank .choice >> text=Cloisonné').click();
     await page.click('.sh-who button[data-agent=claude]');
     if (!allowed) await page.click('.sh-blank >> text=Send it');
@@ -113,7 +119,7 @@ try {
   await runner.check('it is there when it is done, though you have been somewhere else, and another theme came meanwhile', async () => {
     await paints(MADE);
     await middle(MADE.title);
-    await page.fill('.sh-blank input.sh-title', 'a lamp');
+    await wishes('a lamp');
     await paints(LONG, async () => {
       await library();
       await back();
@@ -160,7 +166,7 @@ try {
   });
 
   await runner.check('you are told of one that failed while you were elsewhere, and find your wish again', async () => {
-    await page.fill('.sh-blank input.sh-title', 'a storm');
+    await wishes('a storm');
     await paints(null, library);
     await page.waitForFunction(() => /reached its limit/.test(document.getElementById('toast').textContent));
     await page.click('#toast button');
