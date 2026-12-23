@@ -17,11 +17,27 @@ export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
 // ---------- the ones that are kept ----------
-let kept = null;
-export async function all() {
-  return (kept ??= (await api('GET', '/api/compositions')).compositions);
+let kept = null,
+  reading = null; // the answer that is waited for, or the one that holds
+function read() {
+  const now = (reading = api('GET', '/api/compositions').then(
+    r => now === reading && (kept = r.compositions),
+    e => {
+      if (now === reading) reading = null;
+      throw e;
+    },
+  ));
+  return now;
 }
-on('archive:changed', () => (kept = null));
+export async function all() {
+  for (let now; now !== reading;) await (now = reading || read()); // again, if the archive has changed meanwhile
+  return kept;
+}
+// Those known stay known until they are read again: an agent can put one on at any moment.
+on('archive:changed', () => {
+  reading = null;
+  if (kept) all().catch(() => {});
+});
 /** Those that have been read so far, at once. */
 export const known = () => kept || [];
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture`;
