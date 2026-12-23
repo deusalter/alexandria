@@ -52,8 +52,8 @@ await Promise.all([
     equal(await move('Three reasons', 'two.', 'Third.', true), [{ ...texts, '01': 'First para[^1].\n\nSecond para.\n\nThird.Three reasons[^2]: one, two.\n\n[^1]: words\n[^2]: Long.\n\n    Its second.', '02': '\n\nEnd.' }, texts], 'a number before a colon, and a footnote of two paragraphs');
     equal(await run(p, () => { pick('End.', 'Its second.'); clip('cut'); const out = all()['02']; K.undo(v); return out; }), 'Three reasons[^1]: one, two.\n\n\n\n[^1]: Long.\n\n    Its second.', 'chosen to the end of the chapter');
   }),
-  t.runner.check('Ctrl End is the end of what you see, not of a hidden footnote; and a paragraph is dragged with the mouse', async () => {
-    const texts = { '01': 'Low.\n\nThe lamp[^1] was out.\n\nHigh.\n\n[^1]: words' }, p = await open(texts); await press(p, 'Control+End'); await p.keyboard.type('!'); equal(await run(p, () => all()['01']), 'Low.\n\nThe lamp[^1] was out.\n\nHigh.!\n\n[^1]: words', 'written at the end'); await back(p, texts, 'that');
+  t.runner.check('a paragraph dragged with the mouse takes its footnote along', async () => {
+    const texts = { '01': 'Low.\n\nThe lamp[^1] was out.\n\nHigh.\n\n[^1]: words' }, p = await open(texts);
     const spot = (words, end) => run(p, ([words, end]) => { const c = v.coordsAtPos(find(words, end)); return [c.left, (c.top + c.bottom) / 2]; }, [words, end]); await run(p, () => pick('The lamp', 'was out.')); const [x, y] = await spot('The lamp', false), [x2, y2] = await spot('High.', true);
     await p.mouse.move(x + 20, y); await p.mouse.down(); await p.mouse.move(x + 40, y + 5, { steps: 4 }); await p.mouse.move(x2 + 2, y2, { steps: 8 }); await p.mouse.up(); await p.waitForFunction(() => all()['01'].includes('High.The')); equal(await run(p, () => all()['01']), 'Low.\n\n\n\nHigh.The lamp[^1] was out.\n\n[^1]: words', 'dragged down'); await back(p, texts, 'the drag');
   }),

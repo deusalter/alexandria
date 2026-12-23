@@ -5,7 +5,6 @@
 import { ChangeSet, EditorState } from '../vendor/codemirror/state.js';
 import { copied, indexAt, section, sections, structural } from './text.js';
 import { gapBefore } from './sides.js';
-import { lines } from './setting.js';
 
 const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:/, slice = (doc, a, b) => doc.sliceString(a, b, '\n');
 const free = (used) => { let k = 1; while (used.has(String(k))) k++; used.add(String(k)); return String(k); };
@@ -62,14 +61,9 @@ function without(text, run, goes, at, more) {
   if (run.every(goes)) { let { from } = run[0]; while (text[from - 1] === '\n') from--; if (from < run.at(-1).to) more.push({ from: at + from, to: at + run.at(-1).to }); return; }
   let kept = false; run.forEach((n, i) => { if (!goes(n)) kept = true; else more.push(kept ? { from: at + run[i - 1].to, to: at + n.to } : { from: at + n.from, to: at + run[i + 1].from }); });
 }
-// Where the caret would stand in a footnote's hidden line (Ctrl End), it stands at the end of what shows before it.
-function seen(tr) {
-  const { empty, head } = tr.newSelection.main; if (!tr.selection || !empty || !DEF.test(tr.newDoc.lineAt(head).text)) return tr;
-  const x = lines(tr.startState, head, head).findLast((l) => !l.hidden); return x ? [tr, { selection: { anchor: x.line.to }, sequential: true }] : tr;
-}
 // Runs when everything else has had its say about a change, and adds to it, so one undo takes all of it back.
 export const follow = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged) return seen(tr); if (tr.annotation(structural) || !['input', 'delete', 'move'].some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.note') || tr.isUserEvent('delete.note')) return tr;
+  if (!tr.docChanged || tr.annotation(structural) || !['input', 'delete', 'move'].some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.note') || tr.isUserEvent('delete.note')) return tr;
   const st = tr.startState, cut = [], put = [];
   tr.changes.iterChanges((from, to, a, b, ins) => { if (to > from && st.sliceDoc(from, to).includes('[^')) cut.push([from, to]); if (ins.length > 5 && /(^|\n)\[\^[^\]\s]+\]:/.test(ins.toString())) put.push([a, b]); });
   if (!cut.length && !put.length) return tr;
