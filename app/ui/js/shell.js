@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { askOnRedraw } from './ask.js';
+import { askOnRedraw, askOpen } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
 import { h, twin } from './dom.js';
@@ -9,10 +9,11 @@ import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
+import { menuOpen } from './menu.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
-import { opensHere } from './morning.js';
+import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
@@ -183,6 +184,27 @@ function wireHead() {
   }, true);
 }
 
+/** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
+    a field, a question, a menu, a page that is no place of its own. And if you simply go on, with a key or a press, you stay where you are. */
+const AWAY = 3_600_000; // you were not here for an hour
+const inMiddle = () => atWork() || !PLACES.some(p => p.id === state.route.surface) || askOpen() || menuOpen() || !!document.activeElement?.matches(FIELD) || [...document.querySelectorAll('[role=dialog]')].some(x => x.checkVisibility());
+function turnDays() {
+  let seen = Date.now(), day = dayOf();
+  const here = async e => {
+    if (document.hidden || (e.type === 'pointermove' && !e.movementX && !e.movementY)) return; // the page moved, not you
+    const away = Date.now() - seen; seen = Date.now();
+    if (away < AWAY || dayOf() === day) return;
+    day = dayOf();
+    const at = location.hash, morning = state.route.surface === 'morning', goesOn = ['pointerdown', 'keydown', 'wheel'].includes(e.type);
+    if (!morning && (goesOn || inMiddle())) return;
+    const opens = await opensHere();
+    if (location.hash !== at) return;
+    if (morning) render({ waits: true }); else if (opens && !inMiddle()) go('#morning');
+  };
+  addEventListener('focus', here); document.addEventListener('visibilitychange', here);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, here, { capture: true, passive: true });
+}
+
 /** Starts the app: what it remembers, the theme, then the place you left. */
 export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
@@ -202,4 +224,5 @@ export async function start() {
   startUnsent();
   goOnAdding();
   look();
+  turnDays();
 }

@@ -54,7 +54,7 @@ The brief gives nothing from beyond the place you stopped reading at, and asks f
 
 ## Coming and going
 
-- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off.
+- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
 - `Enter` goes on where you stopped. The arrows go from one thing to the next.
 - `0`, and the name Alexandria in the bar, come back to it.
 - Settings, *Look*, *Opens at*: *The morning page* or *Where you stopped*.
