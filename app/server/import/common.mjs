@@ -20,6 +20,7 @@ import {
   assertSafeXml,
   assertSafeDomDepth,
 } from '../import-guard.mjs';
+import { keepNumbers, followWords } from './keep-numbers.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -1378,6 +1379,8 @@ export async function writeImportedWork(archiveDir, {
   if (typeof onBeforeWrite === 'function') {
     await onBeforeWrite(workMeta);
   }
+  const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
+  if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   workMeta.addedAt = new Date().toISOString(); // `acquired` is only a day: this keeps the order in which the books of one day came
   checkAbort();
 
@@ -1554,6 +1557,8 @@ export async function writeImportedWork(archiveDir, {
         await keepWhatDiffers(backupDir, bookDir, saved, safeResolve(archiveDir, 'trash', 'replaced', stamp)).catch(() => {});
       }
     });
+
+    if (kept) await followWords(archiveDir, workId, builtTexts.map((t) => t.data)).catch(() => {}); // the book is in place; a mark that cannot be moved stays as it is
 
     // Auto-place any waiting highlights that belong to this book.
     try {
