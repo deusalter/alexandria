@@ -111,6 +111,11 @@ await t.runner.check('of the marks in real books, set straight and then drawn ag
   ok(all > 200 && wrong / all < .005, `${wrong} of ${all} are wrong`);
 });
 
+await check('every number of a note stands equally close to its word, and only a second number in a row stands off', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), el = setBlock({ kind: 'p', text: 'Plato, and Milton is, that “they” set', refs: [[6, '1'], [17, '2'], [17, '3'], [21, '4'], [33, '5']].map(([at, id]) => ({ at, id, mark: id })) });
+  const book = document.createElement('div'); book.className = 'book'; book.innerHTML = '<div class="column"></div>'; book.firstChild.append(el); document.body.append(book); const gaps = [...el.querySelectorAll('.fnref')].map((x) => { const s = getComputedStyle(x); return Math.round(100 * parseFloat(s.marginInlineStart) / parseFloat(s.fontSize)) / 100; }); book.remove(); return gaps;
+}, [-.24, -.24, .1, -.24, -.08]);
+
 await check('a name wholly in capitals is smaller, with room between its letters; every other name is left as it is', async () => {
   const { capitals, setOpening, setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); document.documentElement.dataset.theme = 'none'; book.className = 'book'; document.body.append(book);
   const how = (title) => { const o = setOpening({ title }); book.append(o); const c = getComputedStyle(o.lastElementChild); return [parseFloat(c.fontSize), parseFloat(c.letterSpacing) > 0, o.textContent]; }, a = how('SELF-RELIANCE'), b = how('Self-Reliance'), h3 = setBlock({ id: 'h', kind: 'h', level: 3, text: 'BOOK II' }); book.remove(); delete document.documentElement.dataset.theme;
