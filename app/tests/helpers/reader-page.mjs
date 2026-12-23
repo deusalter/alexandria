@@ -263,8 +263,22 @@ await t.together(half([
     ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
-    ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+    ok(Math.abs(top - 180) < 60, 'after a narrower window, as far down as it was: ' + top);
    }
+  }),
+  () => check('a jump to a chapter already on the page, or within it, is not moved by what the wheel left either', async () => {
+    const p = await t.page(M + '69', { reduced: false }); await p.waitForSelector('.book[data-text="t-moby-dick-70"]'); await settle(p);
+    for (const [n, name] of [[3, 'to the next chapter'], [6, 'within the chapter']]) {
+      const [was, is] = await p.evaluate(async (id) => {
+        const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), block = () => document.querySelector(`[data-block="${id}"]`), y = () => block().getBoundingClientRect().top - run.getBoundingClientRect().top;
+        run.dispatchEvent(new WheelEvent('wheel')); location.hash = `#reader/t-moby-dick-70?at=${id}`; while (!block()?.matches('.flash') && !block()?.querySelector('.flash')) await frame();
+        const was = y(); run.scrollTop += 400; await frame(); await frame(); return [was, y()];
+      }, 't-moby-dick-70:' + n); ok(Math.abs(is - was) < 1, `${name}: ${is} instead of ${was}`);
+    }
+  }),
+  () => check('from one passage to another of the same chapter: the address names the one you are at', async () => {
+    const p = await t.page(M + '70?at=t-moby-dick-70:3'), hash = () => p.evaluate(() => location.hash), to = '#reader/t-moby-dick-70?at=t-moby-dick-70:9'; await settle(p); await p.evaluate(async (to) => (await import('/ui/js/router.js')).go(to), to);
+    await p.waitForSelector('[data-block="t-moby-dick-70:9"].flash, [data-block="t-moby-dick-70:9"] .flash'); equal(await hash(), to, 'at once'); await p.waitForTimeout(700); equal(await hash(), to, 'and while you rest there');
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
