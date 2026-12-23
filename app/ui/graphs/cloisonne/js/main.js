@@ -662,14 +662,14 @@ function applyFocus() {
     W.fT.fill(0.0); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
+    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
     W.fT[sel] = 0.8; W.rimT[sel] = 1;
     if (hov >= 0 && hov !== sel) W.rimT[hov] = 0.85;
   } else if (dimByHover) {
     W.fT.fill(0.32); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.38;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
+    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
     W.fT[hov] = 0.78; W.rimT[hov] = 1;
   } else {
     W.fT.fill(0.5); W.rimT.fill(0);
@@ -1231,7 +1231,7 @@ function placePins(keep, occupied, panels) {
   const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
-    if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
+    if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
     const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
@@ -1749,7 +1749,7 @@ function initRestoration() {
     recEl.addEventListener('pointerenter', () => { rest.recordHover = true; });
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
-  came = createCame(W.g, sched);
+  came = createCame(W.g, sched); came.onChange(() => { if (state.selected >= 0) applyFocus(); });
   window.graph = {
     ...came.door,
     wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },

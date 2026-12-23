@@ -392,7 +392,7 @@ export function mount(main) {
   onKey(['p', 'P'], () => go(PICTURES));
   onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
   if (past) {
-    days = graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), from: state.route.query.get('d') });
+    days = graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, from: state.route.query.get('d') });
     page.append(days.el);
     onKey([' '], () => days.play());
     onKey(['Escape'], () => go('#graph'));

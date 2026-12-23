@@ -31,11 +31,11 @@ export function cameOn(nodes) {
   return said.sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type) || b.weight - a.weight);
 }
 
-/** graph(): window.graph of the drawing, once it can be spoken to. show(id): chooses a thing in it. from: the day to
-    stand on, or null: it plays. */
-export function graphDays({ graph, show, from }) {
+/** graph(): window.graph of the drawing, once it can be spoken to. show(id): chooses a thing in it; letGo(): lets go of it,
+    true if there was one. from: the day to stand on, or null: it plays. */
+export function graphDays({ graph, show, letGo, from }) {
   const date = h('h1', { class: 'gd-date' }),
-    side = h('div', { class: 'gd-edge' }),
+    side = h('div', { class: 'gd-edge', onclick: () => playing && stop() }), // also on the day that is just playing
     button = h('button', { type: 'button', class: 'mbt gd-play', onclick: () => (playing ? stop() : play()) }, 'Play'),
     el = h('aside', { class: 'gdays', 'aria-label': 'Days' }, date, side, button);
   let days = [], // [{ day, nodes, words }], the oldest first
@@ -67,7 +67,7 @@ export function graphDays({ graph, show, from }) {
     strip.beneath(
       h(
         'div',
-        { class: 'gd-names' },
+        { class: 'gd-names', onkeydown: e => e.key === 'Escape' && letGo() && (e.preventDefault(), e.stopPropagation()) },
         all.slice(0, MOST).map(n => {
           const at = n.type === 'work' ? -1 : n.label.lastIndexOf(' · ');
           const by = ['claude', 'codex', 'antigravity'].includes(n.provenance) ? n.provenance : null;
