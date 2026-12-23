@@ -401,6 +401,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
             : r.kind === 'note' ? { workId: r.work_id, textId: r.text_id, kind: 'note' } : { kind: 'memory' };
         const ref = r.kind === 'book' ? r.text_id
           : r.kind === 'memory' ? idNow(String(r.ref_key).replace(/^mem-file:/, ''), r.entity_id) : r.entity_id;
+        if (!ref) return false;
         if (r.kind === 'memory') nowOf.set(r.entity_id, ref);
         const ex = matchExclusion(exclusions, ref, meta, archiveMap) ||
           (r.kind === 'note' && r.block_id ? matchExclusion(exclusions, r.block_id, { workId: r.work_id, textId: r.text_id }, archiveMap) : null);
