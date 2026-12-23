@@ -18,8 +18,8 @@ try {
     const way = r.request().url().split('/external')[1].slice(1), said = r.request().postDataJSON();
     if (r.request().method() !== 'GET') {
       asked.push([r.request().method(), way, said]); if (hold) await hold.wait;
-      if (fail) return r.fulfill({ status: fail.status, json: { error: fail.error } });
       const a = agents.find(x => x.id === said.agent);
+      if (fail) { if (fail.off) Object.assign(a, { connected: false, scope: null, projects: [] }); return r.fulfill({ status: fail.status, json: { error: fail.error } }); }
       Object.assign(a, way === 'connect' ? { connected: true, scope: said.scope, projects: said.projects } : { connected: false, scope: null, projects: [] });
     }
     return r.fulfill({ json: status() });
@@ -69,6 +69,22 @@ try {
     await radio('claude', 'In these projects').click(); await page.keyboard.type('D:\\Thesis'); await page.keyboard.press('Enter'); await at('claude', 'In these projects');
     await radio('claude', 'Off').click(); await at('claude', 'Off'); equal(await folders('claude'), [], 'Folders while it is off');
     await radio('claude', 'In these projects').click(); await at('claude', 'In these projects'); equal(await folders('claude'), ['Thesis'], 'Folders');
+  });
+
+  await check('a folder you removed stays away, and one that could not be added takes no other with it', async () => {
+    const add = async path => { await own('claude').getByRole('button', { name: 'Add a folder' }).click(); await page.keyboard.type(path); await page.keyboard.press('Enter'); };
+    const stand = async (word, want) => { await at('claude', word); equal(await folders('claude'), want, 'Folders'); };
+    await add('D:\\Letters'); await waitForCondition(async () => (await folders('claude')).length === 2, 'the second folder is not there');
+    await radio('claude', 'Off').click(); await at('claude', 'Off'); await radio('claude', 'In these projects').click(); await stand('In these projects', ['Thesis', 'Letters']);
+    await own('claude').getByRole('button', { name: 'Remove Letters' }).click(); await waitForCondition(async () => (await folders('claude')).length === 1, 'it is still there');
+    await radio('claude', 'Everywhere').click(); await at('claude', 'Everywhere'); await radio('claude', 'In these projects').click(); await stand('In these projects', ['Thesis']);
+    // Its program refuses the second folder, and what it had went with it.
+    fail = { status: 502, error: 'Claude Code did not take the archive.', off: true }; await add('D:\\Letters');
+    await own('claude').getByRole('alert').waitFor(); fail = null; asked = [];
+    await page.getByRole('textbox', { name: 'Folder for Claude Code' }).press('Enter'); await stand('In these projects', ['Thesis', 'Letters']);
+    await own('claude').getByRole('button', { name: 'Remove Letters' }).click(); await waitForCondition(async () => (await folders('claude')).length === 1, 'it is still there');
+    await own('claude').getByRole('button', { name: 'Remove Thesis' }).click(); await at('claude', 'Off');
+    await radio('claude', 'In these projects').click(); await page.keyboard.type('D:\\Thesis'); await page.keyboard.press('Enter'); await stand('In these projects', ['Thesis']);
   });
 
   await check('the arrows only look, a press chooses, and one agent changes nothing for another', async () => {

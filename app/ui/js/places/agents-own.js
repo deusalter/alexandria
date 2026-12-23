@@ -6,7 +6,7 @@ import { choice, markChoice } from '../pieces.js';
 
 const WHERE = [['off', 'Off'], ['projects', 'In these projects'], ['all', 'Everywhere']];
 const going = new Map(); // agent → { to, folders, done }: what is under way goes on when you leave the page
-const had = new Map();   // agent → its folders when it was switched off, for as long as the app is open
+const had = new Map();   // agent → the folders you last left it, for as long as the app is open
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const last = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const inside = path => { const at = path.replace(/[\\/]+$/, ''), cut = Math.max(at.lastIndexOf('/'), at.lastIndexOf('\\')); return at.slice(0, cut) || at.slice(0, cut + 1); }; // the folder it stands in
@@ -32,9 +32,10 @@ function row(id, el) {
   pick.addEventListener('click', e => { const b = e.target.closest('[role=radio]'); if (b) choose(b.dataset.id); });
   el.classList.add('own-agent'); el.querySelector('.own-row').append(said, pick); el.lastChild.append(under);
   let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false; // now: what the server says of this agent; fresh: it was told just now
-  const folders = () => (now.projects.length ? now.projects : had.get(id) || []);
+  const folders = () => had.get(id) ?? now.projects;
+  const hear = got => { now = got.agents.find(a => a.id === id); if (now.connected && now.scope === 'projects') had.set(id, now.projects); };
 
-  function take(got) { now = got.agents.find(a => a.id === id); going.get(id)?.done.then(settle); draw(); }
+  function take(got) { hear(got); going.get(id)?.done.then(settle); draw(); }
   function choose(to) {
     if (!now || going.has(id)) return;
     if (to === 'off') { if (now.connected || now.leftBehind) off(); else if (asking) { asking = false; draw(); } return; }
@@ -42,7 +43,7 @@ function row(id, el) {
     if (to === 'all' || folders().length) connect(to, folders()); else ask();
   }
   const connect = (scope, projects) => run('connect', scope, projects);
-  const off = () => { if (now.projects.length) had.set(id, now.projects); run('disconnect', 'off', []); };
+  const off = () => run('disconnect', 'off', []);
   function run(way, to, list) {
     asking = false; wrong = ''; notes = []; fresh = false; const before = now.connected ? now : { projects: [] };
     const done = api('POST', '/api/mcp/external/' + way, { agent: id, ...(way === 'connect' ? { scope: to, projects: list } : {}) })
@@ -51,7 +52,7 @@ function row(id, el) {
     going.set(id, { to, folders: list, done }); draw(); done.then(settle);
   }
   function settle({ got, wrong: why = '', fresh: told = false }) {
-    if (got) { now = got.agents.find(a => a.id === id); notes = (got.warnings || []).filter(w => w.agent === id).map(w => w.text); }
+    if (got) { hear(got); notes = (got.warnings || []).filter(w => w.agent === id).map(w => w.text); }
     // A folder that could not be used stands in the field again, as you wrote it.
     wrong = why; fresh = told; asking = !!(why && typed); const here = el.contains(document.activeElement); draw(); if (asking && here) under.querySelector('input').focus(); if (!why) typed = '';
   }
@@ -61,8 +62,8 @@ function row(id, el) {
     const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
     if (chooser) chooser(folders().at(-1) || '').then(path => path && add(path)); else { asking = true; typed = ''; draw(); under.querySelector('input').focus(); }
   }
-  const add = path => { const list = now.connected && now.scope === 'projects' ? now.projects : folders(); if (list.includes(path)) { asking = false; draw(); } else connect('projects', [...list, path]); };
-  const drop = path => { const rest = now.projects.filter(p => p !== path); if (rest.length) connect('projects', rest); else { run('disconnect', 'off', []); had.delete(id); } };
+  const add = path => { const list = folders(); if (list.includes(path)) { asking = false; draw(); } else connect('projects', [...list, path]); };
+  const drop = path => { const rest = now.projects.filter(p => p !== path); had.set(id, rest); if (rest.length) connect('projects', rest); else off(); };
   const focus = () => pick.querySelector('[aria-checked=true]').focus({ preventScroll: true });
   function field() {
     const box = h('input', { class: 'see-find', value: typed, placeholder: AS, 'aria-label': 'Folder for ' + name, spellcheck: 'false', autocomplete: 'off' });
