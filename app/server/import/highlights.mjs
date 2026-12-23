@@ -20,6 +20,7 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
@@ -245,20 +246,16 @@ export function parseReaderDate(raw) {
 
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/);
-  let sepCount = 0;
-  let validMetaPairs = 0;
-  for (let i = 0; i < lines.length && i < 400; i++) {
-    const line = stripBom(lines[i]).trim();
-    if (/^={8,}$/.test(line)) sepCount++;
-    if (/^[-–—]\s*.*\|/.test(line) && i > 0) {
-      const prev = stripBom(lines[i - 1]).trim();
-      if (prev && !/^={8,}$/.test(prev) && !/^[-–—]\s*.*\|/.test(prev)) {
-        validMetaPairs++;
-      }
-    }
-  }
-  return sepCount >= 1 && validMetaPairs >= 1;
+  const lines = text.split(/\r?\n/).map((line) => stripBom(line).trim());
+  // Every clipping is the book's name, then "- … | …" with the year and the time it was made, an empty line, the words,
+  // and a line of "=". A file of clippings begins with one, and after that line comes the next one or nothing. In every
+  // language the Kindle writes the year and the time in figures; a page of your own with dashes and bars seldom has both.
+  const next = (from) => { while (from < lines.length && !lines[from]) from++; return from; };
+  const clippingAt = (i) => !!lines[i] && !/^={8,}$/.test(lines[i]) && /^[-–—](?=.*\|)(?=.*(?:19|20)\d\d)(?=.*\d[:.h]\d\d)/.test(lines[i + 1] || '') && lines[i + 2] === '';
+  const first = next(0);
+  if (!clippingAt(first)) return false;
+  const end = lines.findIndex((line, i) => i > first + 2 && /^={8,}$/.test(line));
+  return end > 0 && (next(end + 1) === lines.length || clippingAt(next(end + 1)));
 }
 
 function looksLikeKindleHtmlText(text) {
@@ -1680,7 +1677,6 @@ async function readJsonlFile(filePath) {
 async function scanExistingImportState(archiveDir) {
   const seenKeys = new Set();
   const seenExact = new Set();
-  let maxAnnNum = 0;
   const seenAnnIds = new Set();
 
   const notesDir = safeResolve(archiveDir, 'notes');
@@ -1699,11 +1695,6 @@ async function scanExistingImportState(archiveDir) {
       if (!obj || typeof obj !== 'object') continue;
       if (typeof obj.id === 'string') {
         seenAnnIds.add(obj.id);
-        const m = /^a-(\d+)$/i.exec(obj.id);
-        if (m) {
-          const n = Number(m[1]);
-          if (Number.isFinite(n) && n > maxAnnNum) maxAnnNum = n;
-        }
       }
       if (typeof obj.importKey === 'string' && obj.importKey) {
         seenKeys.add(obj.importKey);
@@ -1763,17 +1754,7 @@ async function scanExistingImportState(archiveDir) {
     }
   }
 
-  const allocAnnotationId = () => {
-    let next = maxAnnNum + 1;
-    let cand = `a-${String(next).padStart(3, '0')}`;
-    while (seenAnnIds.has(cand)) {
-      next++;
-      cand = `a-${String(next).padStart(3, '0')}`;
-    }
-    maxAnnNum = next;
-    seenAnnIds.add(cand);
-    return cand;
-  };
+  const allocAnnotationId = noteIds(seenAnnIds);
 
   const allocWaitingId = () => {
     let next = maxWaitNum + 1;
@@ -1946,7 +1927,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
 
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, res.workId, res.match.target, res.match.start, res.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: res.workId,
@@ -2187,8 +2168,9 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       acceptedRowIndices.add(idx);
       if (!isDuplicate) {
         state.seenExact.add(sig);
+        const importKey = item.importKey || makeImportKey(item);
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, hit.workId, hit.match.target, hit.match.start, hit.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: hit.workId,
@@ -2202,7 +2184,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
           motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
           links: [],
           source: item.source || 'kindle',
-          importKey: item.importKey || makeImportKey(item),
+          importKey,
           ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
         };
         if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);
