@@ -14,8 +14,8 @@ await check('words are broken only where the language allows, and nothing is los
 
 await check('a chapter whose title is its number is numbered once', async () => {
   const { saysTheSame } = await import('/ui/reader/book.js');
-  return [['Chapter 12', 'CHAPTER XII'], ['Book 4', 'Book IV.'], ['Section 1', 'I'], ['Section 3', '3.'], ['Prologue', 'PROLOGUE'], ['Chapter 1', 'BOOK I'], ['Chapter 12', 'CHAPTER XIII'], ['Chapter 1', 'Loomings'], ['Chapter 5', 'V. Of the Schools'], ['Chapter 6', 'Mix']].map(([l, t]) => saysTheSame(l, t));
-}, [true, true, true, true, true, false, false, false, false, false]);
+  return [['Chapter 12', 'CHAPTER XII'], ['Book 4', 'Book IV.'], ['Section 1', 'I'], ['Section 3', '3.'], ['Prologue', 'PROLOGUE'], ['Chapter 1', 'BOOK I'], ['Chapter 12', 'CHAPTER XIII'], ['Chapter 1', 'Loomings'], ['Chapter 5', 'V. Of the Schools'], ['Chapter 6', 'Mix'], ['Volume 1', 'Vol. I'], ['Stave 1', 'STAVE I'], ['Discourse 2', 'DISCOURSE II.'], ['Chapter 0', '0'], ['Chapter 99', 'Ill'], ['Chapter 1009', 'Mix'], ['Chapter 98', 'IIC'], ['Letter 3', 'Lecture III']].map(([l, t]) => saysTheSame(l, t));
+}, [true, true, true, true, true, false, false, false, false, false, true, true, true, true, false, false, false, false]);
 
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 

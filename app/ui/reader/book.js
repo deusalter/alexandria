@@ -23,8 +23,9 @@ export function direction(texts, said, language) {
 
 const linesOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 // "Chapter 12" over "CHAPTER XII", or "Section 1" over "I", says one thing twice: the book's own way of saying it stays.
-const NUMBERED = /^(?:(chapter|chap|book|part|section|canto|letter|lecture|act|scene|volume|vol)\b\W*)?(\d+|[ivxlcdm]+)\W*$/i, ROMAN = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
-const numbered = (s) => { const [, unit = '', n] = NUMBERED.exec(s.trim()) || []; return n && { unit: unit.toLowerCase().slice(0, 4), n: +n || [...n.toLowerCase()].reduce((sum, c, i, all) => sum + (ROMAN[c] < (ROMAN[all[i + 1]] || 0) ? -ROMAN[c] : ROMAN[c]), 0) }; };
+const NUMBERED = /^(?:(chapter|chap|book|part|section|canto|letter|lecture|act|scene|volume|vol|stave|fytte|discourse)\b\W*)?(\d+|[ivxlcdm]+)\W*$/i, NUMERAL = /^m*(?:cm|cd|d?c{0,4})(?:xc|xl|l?x{0,4})(?:ix|iv|v?i{0,4})$/i, ROMAN = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+// "Ill" and "Mix" are words, though all their letters are numerals.
+const numbered = (s) => { const [, unit = '', n] = NUMBERED.exec(s.trim()) || []; if (!n || (n !== n.toUpperCase() && n !== n.toLowerCase()) || !(/\d/.test(n) || NUMERAL.test(n))) return null; return { unit: unit.toLowerCase().slice(0, 3), n: /\d/.test(n) ? +n : [...n.toLowerCase()].reduce((sum, c, i, all) => sum + (ROMAN[c] < (ROMAN[all[i + 1]] || 0) ? -ROMAN[c] : ROMAN[c]), 0) }; };
 export function saysTheSame(label, title) {
   if (label.toLowerCase() === title.toLowerCase()) return true;
   const a = numbered(label), b = numbered(title); return !!a && !!b && a.n === b.n && (a.unit === b.unit || !b.unit);
