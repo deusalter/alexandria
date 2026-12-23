@@ -122,29 +122,7 @@ try {
     }
     await page.keyboard.press('Escape');
   });
-  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
-  await runner.check('the notes you were in last are offered before you type and after [[, and a slip still finds them', async () => {
-    await post('/api/notes/file', { path: 'Last/Low water.md', content: 'The slip is bare.\n' });
-    await post('/api/notes/file', { path: 'Last/Kedging.md', content: 'An anchor laid out ahead.\n' });
-    const open = async (name) => { await page.evaluate((n) => { location.hash = '#human-memory/n/Last/' + n + '.md'; }, encodeURIComponent(name)); await waitForCondition(async () => (await page.locator('.ns-title').inputValue().catch(() => '')) === name, name + ' does not open'); };
-    await open('Low water'); await open('Kedging');
-    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
-    await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
-    ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
-    ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
-    // Another day, in another window: nothing is behind you, and they are still offered.
-    const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
-    await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
-    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-group')].some((g) => g.textContent === 'Notes'));
-    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 2).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-    ok(offered[0] === 'Kedging Last' && offered[1] === 'Low water Last', 'in a new window: ' + offered.join(' / '));
-    await later.close();
-    await page.keyboard.press('Escape'); await open('Kedging');
-    await page.locator('.ns .sheet > *').last().click(); await page.locator('.ns textarea:not(.ns-title)').press('End'); await page.keyboard.type(' [[');
-    await page.waitForSelector('.sheet-links button');
-    ok((await page.locator('.sheet-links button').first().innerText()).startsWith('Low water'), 'the note you were in is not first after [[: ' + (await page.locator('.sheet-links').innerText()));
-    await page.keyboard.press('Escape'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
-  });
+  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
@@ -266,6 +244,31 @@ try {
     const afterLeave = await type('icebound');
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
     await page.keyboard.press('Escape');
+  });
+  await runner.check('the notes you were in last are offered before you type and after [[, and a slip still finds them', async () => {
+    await post('/api/notes/file', { path: 'Last/Low water.md', content: 'The slip is bare.\n' });
+    await post('/api/notes/file', { path: 'Last/Kedging.md', content: 'An anchor laid out ahead.\n' });
+    const open = async (name) => { await page.evaluate((n) => { location.hash = '#human-memory/n/Last/' + n + '.md'; }, encodeURIComponent(name)); await waitForCondition(async () => (await page.locator('.ns-title').inputValue().catch(() => '')) === name, name + ' does not open'); };
+    await page.evaluate(() => { location.hash = '#studio/' + ALEXANDRIA.manuscripts.find((m) => m.title === 'Field Notes on Ice').id; }); await page.waitForSelector('.cm-content');
+    await open('Low water');
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.texts[0]); await page.waitForSelector('.book');
+    await open('Kedging');
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
+    ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
+    ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
+    // Another day, in another window: nothing is behind you, and they are still offered.
+    const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
+    await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
+    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Low water'));
+    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 4).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered[2] === 'Low water Last' && /Field Notes on Ice$/.test(offered[3]), 'not the note, the book, the note and your chapter as you left them: ' + offered.join(' / '));
+    await later.close();
+    await page.keyboard.press('Escape'); await open('Kedging');
+    await page.locator('.ns .sheet > *').last().click(); await page.locator('.ns textarea:not(.ns-title)').press('End'); await page.keyboard.type(' [[');
+    await page.waitForSelector('.sheet-links button');
+    ok((await page.locator('.sheet-links button').first().innerText()).startsWith('Low water'), 'the note you were in is not first after [[: ' + (await page.locator('.sheet-links').innerText()));
+    await page.keyboard.press('Escape'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }

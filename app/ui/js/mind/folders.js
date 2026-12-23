@@ -89,10 +89,14 @@ function settle(list, rows) {
   }
   clear(at, null);
 }
-/* The notes you were in last, the newest first. Their paths are kept, and asked for before they are shown. */
-export const wasIn = (path, before) => store.set('notes.last', [path, ...store.get('notes.last', []).filter(p => p !== path && p !== before)].slice(0, 12));
+/* What you were in, the last first: notes by their paths, and the addresses of the last book and the last chapter
+   of yours. A note's path is asked for again before it is shown. */
+export function wasIn(what, before) {
+  const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
+  if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].slice(0, 14));
+}
 export async function lastNotes() {
-  const paths = store.get('notes.last', []);
+  const paths = store.get('lately', []).filter(x => x[0] !== '#');
   if (!paths.length) return [];
   return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
 }

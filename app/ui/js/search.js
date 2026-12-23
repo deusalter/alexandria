@@ -1,16 +1,16 @@
 /* Search: everything you have, by its name and by the words in it, and everything you can do. The hits are at the
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
 import { showLastAnswer } from './ask.js';
-import { A, agentName, api, date, hasWords } from './archive.js';
+import { A, agentName, api, date, hasWords, known } from './archive.js';
 import { emit, on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, isNote, lastNotes, stem, toNote } from './mind/folders.js';
+import { asRead, isNote, lastNotes, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { choice } from './pieces.js';
-import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -148,18 +148,42 @@ function find(typed) {
   const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
-/** Before anything is typed: where you have been, the notes you were in last, and what you can do. */
-let recent = []; // those notes, as they were last asked for
+/** Before anything is typed: where you have been, what you were in, and what you can do. */
+let recent = []; // your notes among it, as they were last asked for
 const noteAt = hash => { const m = /^#human-memory\/n\/([^?]+)/.exec(hash); return m ? m[1].split('/').map(decodeURIComponent).join('/') : null; };
-function lately() {
-  const last = store.get('lastAnswer', null), here = state.route && placeName(state.route), seen = new Set([here]), out = [];
-  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
-  for (let i = trail.at - 1; i >= 0 && out.length < 7; i--) {
-    const e = trail.entries[i], path = e && noteAt(e.hash), name = e && (path ? stem(path) : placeName(parse(e.hash))); if (!e || seen.has(name)) continue;
-    seen.add(name); out.push({ group: 'Lately', name, back: trail.at - i });
+const noteIt = () => { const r = state.route; if ((r?.surface === 'reader' || r?.surface === 'studio') && r.arg) wasIn(r.hash.split('?')[0]); };
+on('route', noteIt); on('address', noteIt); // a Reader and a draft run on into the next chapter
+/** What stands at an address, by its own name: a book, a chapter of yours, a note. Null for any other place. */
+function thingAt(hash) {
+  const path = noteAt(hash);
+  if (path) { const n = recent.find(x => x.path === path); return { is: path, name: n?.title || stem(path), under: n ? n.folder : path.split('/').slice(0, -1).join('/'), hash: toNote(path), note: path, you: true, text: [] }; }
+  const { surface, arg } = parse(hash);
+  if (surface === 'reader') {
+    const id = arg || lastText('reader'), t = known(id), w = t && (A.get(t.workId) || t);
+    if (!w) return null;
+    const book = w.short || w.title, chapter = t !== w && (t.title || t.label);
+    return { is: w.id, name: book, under: chapter && chapter !== w.title && chapter !== book ? chapter : '', hash: '#reader/' + t.id, work: w, chapter: t !== w ? { id: t.id, title: chapter || book } : null, text: [] };
   }
-  const here2 = noteAt(location.hash), notes = recent.filter(n => n.path !== here2 && !seen.has(n.title || stem(n.path))).slice(0, 5).map(n => ({ group: 'Notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: [] }));
-  return [...out, ...notes, ...doable().filter(x => out.length < 3 || !/^\d$/.test(x.key)).map(x => ({ ...x, group: 'Go and do' }))];
+  if (surface === 'studio') {
+    const last = String(store.get('last.studio', '')), c = A.get(/\//.test(arg || '') ? arg : !arg || last.startsWith(arg + '/') ? last : arg + '/01'), m = c && A.get(c.manuscriptId || c.id.split('/')[0]);
+    return m ? { is: m.id, name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) } : null;
+  }
+  return null;
+}
+function lately() {
+  const last = store.get('lastAnswer', null), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]), out = [];
+  const add = x => { if (out.length < 8 && !seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
+  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
+  for (let i = trail.at - 1; i >= 0; i--) {
+    const e = trail.entries[i]; if (!e) continue;
+    add({ ...(thingAt(e.hash) || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+  }
+  // What you were in before this window was opened, in the order you left it.
+  for (const what of store.get('lately', [])) {
+    const x = what[0] === '#' ? thingAt(what) : recent.some(n => n.path === what) && thingAt(toNote(what));
+    if (x) add(x);
+  }
+  return [...out, ...doable().filter(x => out.length < 3 || !/^\d$/.test(x.key)).map(x => ({ ...x, group: 'Go and do' }))];
 }
 
 // ---------- the screen ----------
