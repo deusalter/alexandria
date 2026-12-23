@@ -113,7 +113,7 @@ export function makeFlow(scroller, o) {
     const x = P.blocks.get(id); if (!x) return;
     const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
-    const had = x.el === document.activeElement; x.el.replaceWith(el); x.el = el; if (had) P.col.focus({ preventScroll: true });
+    const had = x.el === document.activeElement; x.el.replaceWith(el); x.el = el; if (had) P.land(id);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }
 

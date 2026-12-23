@@ -134,7 +134,7 @@ export function mount(host, route, ctx) {
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); tellPlace(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
-    highlight: (q) => { looking = q; highlight(q); }, onClose: (from) => { press(buttons.contents, false); press(buttons.search, false); refocus(from); } });
+    highlight: (q) => { looking = q; highlight(q); }, onClose: (from, to) => { press(buttons.contents, false); press(buttons.search, false); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else refocus(from); } });
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   function togglePanel(what, by) { if (panel.open) return panel.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const line = makeTypeLine({ host: root, get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });

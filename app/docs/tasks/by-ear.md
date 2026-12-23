@@ -67,6 +67,7 @@ You need not report these again, unless they weigh more than we thought.
 
 - Read line by line, words in a book hold the marks where they may be broken. Most voices pass over them; whether all do has not been tried.
 - `Shift ↑` carried far past the first words of a chapter can leave the whole chapter chosen. `Esc` and `J` put it right.
+- `Enter` on *Skip to the page* makes NVDA say that button and the window's name again before the book.
 - A note that could not be saved, or was changed elsewhere, is not said while another book is open.
 - Following a tie of the graph that is a discovery says its title and what it claims, but not what stands at the other end.
 - On a discovery's card in the graph, a screen reader's own cursor may not reach the passages quoted, nor "and N more" under a long list of ties. Not tried with one.

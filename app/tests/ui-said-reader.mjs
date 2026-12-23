@@ -46,6 +46,15 @@ try {
     await page.keyboard.press('Alt+['); await page.keyboard.press('Alt+y'); const line = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); await other(was); await page.waitForTimeout(300);
     const there = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); ok(held > 0, 'the chapter was not slow'); same(there, line, 'the Type line kept the keyboard'); await page.unroute('**/api/texts/**');
   });
+  await runner.check('What is chosen in Contents and Search takes the keyboard: the chapter by its name, a passage by its words', async () => {
+    await page.evaluate((t) => window.AX.go('#reader/' + t), book.texts[0]); await page.reload(); await page.waitForSelector('.book .blk'); await ear.said({ quiet: 500 });
+    const one = first, two = second, at = async (keys) => { let heard = []; for (const k of keys) heard = await ear.press(k); return [...heard, ...await ear.said({ quiet: 400 })]; };
+    await page.evaluate(() => document.querySelector('.book .column').focus()); await ear.said();
+    same(await at(['Alt+c', 'ArrowDown', 'Enter']), [`${two}, heading`], 'the chapter below'); same(await at(['Alt+c', 'ArrowUp', 'Enter']), [`${one}, heading`], 'and above');
+    same(await at(['Alt+c', 'ArrowDown', 'Escape']), [`${one}, heading`], 'left with Esc, it is where you were'); same(await at(['Alt+c', 'ArrowDown', 'Alt+c']), [`${two}, heading`], 'shut with its own key, it is where the page is');
+    await ear.press('Alt+f'); await page.keyboard.type('grey channel'); await page.waitForFunction(() => document.querySelector('.page-panel .pp-row.words')); await ear.said(); const hit = await at(['Enter']); ok(hit.at(-1).startsWith('The surveyors worked') && hit.at(-1).endsWith(', paragraph'), 'a passage found: ' + JSON.stringify(hit));
+    const on = () => page.evaluate(() => document.activeElement.textContent.replace(/\u00ad/g, '')); await ear.press('Alt+j'); await ear.press('Alt+m'); ok((await on()).includes('The surveyors worked'), 'marked, the keyboard is still on the passage'); const off = await at(['Alt+m']); ok(off.at(-1).includes('Mark removed.') && off.length <= 2 && (await on()).includes('The surveyors worked'), 'and with the mark taken away: ' + JSON.stringify(off));
+  });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }
 process.exit(runner.finish() ? 1 : 0);

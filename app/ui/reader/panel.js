@@ -44,7 +44,7 @@ export function makePanel(o) {
   function choose(i) { clearTimeout(wait); select(i); moved = true; shown = rows[on]; return going = Promise.resolve(o.go(shown._place)); }
   const later = (i) => { select(i); clearTimeout(wait); wait = setTimeout(() => choose(on), 90); };
   const arrived = (yes) => { if (yes !== false) stay(); };   // the place could be brought
-  function stay() { clearTimeout(wait); if (moved) o.stay(); moved = false; close(); }
+  function stay() { clearTimeout(wait); const to = moved ? shown._place : null; if (moved) o.stay(); moved = false; close(to); }
 
   field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(draw, 60); });
   el.addEventListener('keydown', (e) => {
@@ -59,7 +59,7 @@ export function makePanel(o) {
 
   let from = null;
   function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
-  function close() { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from); }
+  function close(to = moved ? shown._place : null) { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from, to); }   // to: the place chosen in it
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
     destroy() { clearTimeout(wait); el.remove(); } };
