@@ -1,4 +1,5 @@
 // The voice on an open page: Listen at the foot, the line under the words as they are spoken, and the page that follows.
+import { keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { makeVoiceLine } from './line.js';
 
@@ -7,7 +8,7 @@ import { makeVoiceLine } from './line.js';
 //         begin(): reads from where you are; free?(): you want to be taken along; stays?: when you come back to it, it is where you left it and not where the voice is }
 export function makeReading(o) {
   const { voice, text, page, near, far } = o, marks = typeof Highlight === 'function' ? { 'aloud': new Highlight(), 'aloud-word': new Highlight() } : null; if (marks) for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v);
-  const act = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : name, onclick: (e) => fn(e.currentTarget) }, name), to = (fn) => () => { free(); fn(); };
+  const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: (e) => fn(e.currentTarget) }, name), to = (fn) => () => { free(); fn(); };
   const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => voice.toggle()), others = [[...near.children, listen], [...far.children]]; listen.hidden = true; near.append(listen);
   const mine = [[pause, act('Back', '', to(voice.back)), act('Forward', '', to(voice.on))], [act('Voice', '', (b) => { if (line.open) return line.close(); o.onLine(); line.show(b); b.setAttribute('aria-expanded', 'true'); }), act('Stop', '', () => voice.stop())]];
   const line = makeVoiceLine({ host: o.root, voice, onClose: (from) => { mine[1][0].setAttribute('aria-expanded', 'false'); o.refocus(from); } });
@@ -21,7 +22,7 @@ export function makeReading(o) {
     bringing = true; try { await page.follow(now); } catch { /* the voice goes on; the page stays */ } finally { bringing = false; } draw(false);
   }
   function dress() {
-    const now = here(), yes = !!now; voice.show(text.key); if (yes) { pause.textContent = now.on ? 'Pause' : 'Go on'; pause.title = `${pause.textContent} (${o.key})`; } if (yes === held) return; const focus = near.contains(document.activeElement) || far.contains(document.activeElement); held = yes; if (!yes) line.close();
+    const now = here(), yes = !!now; voice.show(text.key); if (yes) { pause.textContent = now.on ? 'Pause' : 'Go on'; pause.title = keyed(o.key, pause.textContent).title; } if (yes === held) return; const focus = near.contains(document.activeElement) || far.contains(document.activeElement); held = yes; if (!yes) line.close();
     near.replaceChildren(...(yes ? mine : others)[0]); far.replaceChildren(...(yes ? mine : others)[1]); if (focus) (yes ? pause : listen).focus({ preventScroll: true });
   }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
