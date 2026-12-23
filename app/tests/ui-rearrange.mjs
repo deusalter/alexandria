@@ -599,6 +599,25 @@ try {
     await is('#gathered');
   });
 
+  await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await is('#gathered');
+    // The page is allowed to move, and never gets round to it: as when the window is closed first.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => { const never = new Promise(() => {}); document.startViewTransition = () => ({ ready: never, finished: never, updateCallbackDone: never, skipTransition() {} }); });
+    const saved = page.waitForResponse(r => r.url().includes('/api/state') && /stepped-back/.test(r.request().postData() || ''));
+    await page.click('#stamp .st-back');
+    await saved;
+    must(await page.isVisible('#stamp'), 'the page turned after all, so this shows nothing');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library`);
+    await page.waitForFunction(() => window.alexandria?.log.length);
+    must(await page.evaluate(() => window.alexandria.log.at(-1).status === 'stepped-back'), 'the change is there again');
+    must(await page.isHidden('#stamp'), 'the stamp is there again');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

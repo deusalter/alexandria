@@ -148,7 +148,8 @@ function cleanDirectiveForStore(d) {
   };
 }
 
-function saveState() {
+// drawn false: the page still shows what was there, and what it was taken from is still needed to draw it.
+function saveState(drawn = true) {
   const isAct = e => e.status === 'applied' || e.status === 'sent';
   const activeEntries = hand.log.filter(isAct);
   const inactiveEntries = hand.log.filter(e => !isAct(e)).slice(-MAX_STORED_HISTORY);
@@ -170,7 +171,7 @@ function saveState() {
       ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
     }));
   const anyOn = effectiveActive().length > 0 || graphActiveAll().length > 0;
-  if (!anyOn) hand.base = null;
+  if (!anyOn && drawn) hand.base = null;
   store.set('hand.state', { base: anyOn ? hand.base : null, nextBatch, nextN, log: keptLog }, { immediate: true });
 }
 
@@ -521,47 +522,55 @@ const whence = entries => {
   entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
   return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
 };
-function stepBackEntries(entries) {
+// What is taken back is decided and saved at once. Only how it looks may wait for the page to turn
+// (mind/travel.js, given as `show`), so a window closed in between loses nothing.
+const now = draw => draw();
+function stepBackEntries(entries, show = now) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
   });
-  const from = whence(entries);
-  apply(derive(), { noRender: !!from });
-  saveState();
-  const last = entries[entries.length - 1];
-  toast('Stepped back: ' + sentence(last.d));
-  return from ? backTo(from) : true;
+  const from = whence(entries), last = entries[entries.length - 1];
+  saveState(false);
+  return show(() => {
+    apply(derive(), { noRender: !!from });
+    saveState();
+    toast('Stepped back: ' + sentence(last.d));
+    return from ? backTo(from) : true;
+  });
 }
 
-hand.stepBack = function () {
+hand.stepBack = function (show) {
   const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
   const last = candidates.pop();
   if (!last) { toast('No agent change to step back.'); return false; }
   const batchEntries = last.batch != null
     ? hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === last.batch && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert')
     : [last];
-  return stepBackEntries(batchEntries.length ? batchEntries : [last]);
+  return stepBackEntries(batchEntries.length ? batchEntries : [last], show);
 };
 
-hand.stepBackBatch = function (batchId) {
-  if (batchId == null) return hand.stepBack();
+hand.stepBackBatch = function (batchId, show) {
+  if (batchId == null) return hand.stepBack(show);
   const batchEntries = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === batchId && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
   if (!batchEntries.length) { toast('No agent change to step back.'); return false; }
-  return stepBackEntries(batchEntries);
+  return stepBackEntries(batchEntries, show);
 };
 
-hand.revertAll = function () {
+hand.revertAll = function (show = now) {
   if (!hand.anyActive()) { toast('No agent change to revert.'); return; }
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
   const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent'), from = whence(active);
   active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
-  apply(derive(), { noRender: !!from });
-  saveState();
-  const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
-  toast('Reverted: as it was before any agent touched it.');
-  return from ? backTo(from) : true;
+  saveState(false);
+  return show(() => {
+    apply(derive(), { noRender: !!from });
+    saveState();
+    const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
+    toast('Reverted: as it was before any agent touched it.');
+    return from ? backTo(from) : true;
+  });
 };
 
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
@@ -765,7 +774,7 @@ function drawStamp() {
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
-    h('button', { type: 'button', class: 'st-back', onclick: () => travel(hand.stepBack) }, 'Step back'),
+    h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
     isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
 }
 const STATUS = {
@@ -797,8 +806,8 @@ function draw() {
   const idle = !hand.anyActive();
   el.append(h('div', { class: 'label lh' }, 'What was done'), log,
     h('div', { class: 'hand-ctl' },
-      h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.stepBack) }, 'Step back one'),
-      h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.revertAll) }, 'Revert all'),
+      h('button', { type: 'button', disabled: idle, onclick: () => hand.stepBack(travel) }, 'Step back one'),
+      h('button', { type: 'button', disabled: idle, onclick: () => hand.revertAll(travel) }, 'Revert all'),
       holdBtn('Hold: as it was (U)', null, idle)));
   if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { type: 'button', class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
@@ -886,7 +895,7 @@ hand.start = function () {
   window.alexandria = {
     direct: hand.direct, describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
-    stepBack: hand.stepBack, stepBackBatch: hand.stepBackBatch, revert: hand.revertAll, views: () => hand.views, bounds: BOUNDS,
+    stepBack: () => hand.stepBack(), stepBackBatch: id => hand.stepBackBatch(id), revert: () => hand.revertAll(), views: () => hand.views, bounds: BOUNDS,
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),
   };
 };
