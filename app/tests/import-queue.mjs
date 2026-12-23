@@ -824,6 +824,54 @@ async function run() {
       assert.equal(recOnDisk.calibreMeta, null, 'calibreMeta must be cleared after done');
       assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
       assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
+
+      // (d) Orphaned staging files left by a prior SIGKILL are swept on queue load, while referenced ones stay
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const stageDir = path.join(tmpArchive, '.alexandria', 'import-staging');
+      await fs.mkdir(stageDir, { recursive: true });
+      const orphanFile = path.join(stageDir, 'imp-orphan-sigkill.md');
+      await fs.writeFile(orphanFile, 'orphan staging payload', 'utf8');
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      const orphanStillThere = await fs.stat(orphanFile).then(() => true, () => false);
+      assert.equal(orphanStillThere, false, 'Orphaned staging file must be swept on restart');
+
+      // (e) A concurrent one-off import outside the queue is still detected as 'same' by subsequent queued items
+      const dupBuf = Buffer.from('---\ntitle: Concurrent One-Off\nauthor: River Stone\n---\n\n# One\n\nConcurrent body.\n', 'utf8');
+      const otherBuf = Buffer.from('---\ntitle: Queue Warmup Book\nauthor: Lake Stone\n---\n\n# One\n\nWarmup body.\n', 'utf8');
+      // Warm up queue dupIndex with one queued item
+      const qWarm = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'warmup.md' },
+        body: otherBuf,
+      });
+      assert.equal(qWarm.status, 202);
+      const warmId = (await qWarm.json()).item.id;
+      await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        return res.json.items.find((x) => x.id === warmId && x.state === 'done') || null;
+      }, 10000);
+      // Direct non-queue import adds Concurrent One-Off
+      const directPath = path.join(tmpArchive, 'inbox', 'concurrent-oneoff.md');
+      await fs.writeFile(directPath, dupBuf);
+      const directRes = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/concurrent-oneoff.md' });
+      assert.equal(directRes.status, 200);
+      // Now enqueue the exact same book through the queue -> must pause in 'same'
+      const qDup = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'concurrent-oneoff.md' },
+        body: dupBuf,
+      });
+      assert.equal(qDup.status, 202);
+      const dupItemId = (await qDup.json()).item.id;
+      const dupItem = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === dupItemId);
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(dupItem.state, 'same', `Expected duplicate after concurrent one-off import to pause in 'same', got '${dupItem.state}'`);
+      assert.equal(dupItem.same, directRes.json.work.id);
     });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }

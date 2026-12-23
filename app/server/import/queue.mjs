@@ -264,9 +264,31 @@ export class ImportQueue extends EventEmitter {
     }
 
     this.loaded = true;
+    // Sweep orphaned files left behind in .alexandria/import-staging/ by a prior SIGKILL
+    await this._sweepOrphanedStaging().catch(() => {});
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
+    }
+  }
+
+  async _sweepOrphanedStaging() {
+    let entries;
+    try {
+      entries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const referenced = new Set();
+    for (const r of this.records) {
+      if (r.stagedPath) referenced.add(path.resolve(r.stagedPath).toLowerCase());
+    }
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      const full = path.resolve(this.stagingDir, e.name);
+      if (!referenced.has(full.toLowerCase())) {
+        await safeUnlink(full);
+      }
     }
   }
 
@@ -324,7 +346,7 @@ export class ImportQueue extends EventEmitter {
     return Promise.resolve();
   }
 
-  async _booksDirSignature() {
+  async _booksDirNames() {
     const booksDir = safeResolve(this.archiveDir, 'books');
     try {
       const entries = await fs.readdir(booksDir, { withFileTypes: true });
@@ -333,19 +355,30 @@ export class ImportQueue extends EventEmitter {
         if (e.isDirectory() && !e.name.startsWith('.')) names.push(e.name);
       }
       names.sort();
-      return names.join('\n');
+      return names;
     } catch {
-      return '';
+      return [];
     }
   }
 
   async _ensureDupIndex() {
-    const dirSig = await this._booksDirSignature();
+    const names = await this._booksDirNames();
+    const dirSig = names.join('\n');
     if (!this.dupIndex || this.dupIndex.dirSig !== dirSig) {
       this.dupIndex = await buildDuplicateWorkIndex(this.archiveDir);
+      this.dupIndex.dirSet = new Set(names);
       this.dupIndex.dirSig = dirSig;
     }
     return this.dupIndex;
+  }
+
+  _recordWorkInDupIndex(work, { isNewDir }) {
+    if (!work || !work.id || !this.dupIndex) return;
+    this.dupIndex.add(work, { isNewDir });
+    if (this.dupIndex.dirSet) {
+      this.dupIndex.dirSet.add(work.id);
+      this.dupIndex.dirSig = [...this.dupIndex.dirSet].sort().join('\n');
+    }
   }
 
   async _findDuplicateFast(query) {
@@ -837,10 +870,7 @@ export class ImportQueue extends EventEmitter {
           });
           if (updated) finalWork = updated;
         }
-        if (this.dupIndex) {
-          this.dupIndex.add(finalWork, { isNewDir: false });
-          this.dupIndex.dirSig = await this._booksDirSignature();
-        }
+        this._recordWorkInDupIndex(finalWork, { isNewDir: false });
         await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
@@ -897,10 +927,8 @@ export class ImportQueue extends EventEmitter {
           return;
         }
 
-        if (webRes && webRes.work && webRes.work.id && this.dupIndex) {
-          const isNewDir = rec.mode !== 'replace';
-          this.dupIndex.add(webRes.work, { isNewDir });
-          this.dupIndex.dirSig = await this._booksDirSignature();
+        if (webRes && webRes.work && webRes.work.id) {
+          this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
         await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
         const oldStaged = rec.stagedPath;
@@ -997,11 +1025,9 @@ export class ImportQueue extends EventEmitter {
         if (updated) finalWork = updated;
       }
 
-      // Update in-memory duplicate index incrementally so subsequent batch items stay O(1)
-      if (finalWork && finalWork.id && this.dupIndex) {
-        const isNewDir = rec.mode !== 'replace';
-        this.dupIndex.add(finalWork, { isNewDir });
-        this.dupIndex.dirSig = await this._booksDirSignature();
+      // Update in-memory duplicate index incrementally without masking concurrent imports from other routes
+      if (finalWork && finalWork.id) {
+        this._recordWorkInDupIndex(finalWork, { isNewDir: rec.mode !== 'replace' });
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
