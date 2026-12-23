@@ -66,6 +66,7 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.wasm': 'application/wasm',
+  '.wav': 'audio/wav',
 };
 
 function sendJson(res, statusCode, payload, { head = false, headers = {} } = {}) {

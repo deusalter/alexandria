@@ -2,6 +2,7 @@
 // a voice that goes on while you are somewhere else.
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { voices } from './helpers/voices.mjs';
+import { patient } from './ui-harness.mjs';
 import { LANG_MAP } from '../server/import/common.mjs';
 import { makeVoice } from '../ui/aloud/voice.js';
 import { base, calledBy, languageOf, plain, sentenceFrom, sentences, tongueOf, voicesFor } from '../ui/aloud/words.js';
@@ -110,6 +111,22 @@ const checks = [
   }),
   () => check('a sentence comes and goes in a short fade, and at once where less motion is asked for', async () => {
     for (const reduced of [false, true]) { const p = await open({}, { reduced }); await p.evaluate(() => { window.__faded = 0; const was = Element.prototype.animate; Element.prototype.animate = function (how, o) { if (how && '--lit' in how) window.__faded = o.duration; return was.call(this, how, o); }; }); await p.keyboard.press('l'); await count(p, 4); await until(p, () => [...CSS.highlights.get('aloud')].length); equal(await p.evaluate(() => window.__faded), reduced ? 0 : 240, reduced ? 'at once' : 'a fade'); }
+  }),
+  () => check('the play key of a headset is for the voice while something is read, and given back when it stops', async () => {
+    const p = await t.page('#reader/' + CH, { init: { content: voices().content + ';(() => { const was = navigator.mediaSession.setActionHandler; window.__keys = {}; navigator.mediaSession.setActionHandler = function (k, fn) { window.__keys[k] = fn; return was.call(this, k, fn); }; const play = Audio.prototype.play; HTMLMediaElement.prototype.play = function () { window.__still = this; return play.call(this); }; })();' } }), state = () => p.evaluate(() => [navigator.mediaSession.playbackState, navigator.mediaSession.metadata?.title ?? null, Object.values(window.__keys).filter(Boolean).length]);
+    equal(await state(), ['none', null, 0], 'before: not ours'); await p.evaluate(() => { window.__hold = true; }); await p.keyboard.press('l'); await count(p, 1); const [playing, title, keys] = await state(); equal([playing, keys], ['playing', 5], 'ours'); ok(/Moby/.test(title), title); await until(p, () => window.__still && !window.__still.paused && window.__still.currentTime > 0);
+    equal(await p.evaluate(async () => { const d = await new AudioContext().decodeAudioData(await (await fetch(window.__still.src)).arrayBuffer()); return [d.duration, d.getChannelData(0).some((x) => x !== 0)]; }), [6, false], 'and it has no sound'); await p.evaluate(() => window.__keys.pause()); equal([(await now(p)).on, (await state())[0], await p.evaluate(() => window.__still.paused), (await foot(p))[0]], [false, 'paused', true, ['Contents', 'Search', 'Listen']], 'paused'); await p.evaluate(() => window.__keys.play()); await count(p, 2); equal((await state())[0], 'playing', 'and on'); await p.evaluate(() => window.__keys.stop()); equal([await now(p), await state()], [null, ['none', null, 0]], 'given back');
+  }),
+  () => check('with a screen reader it stays out of the way, and nothing runs once it is paused', async () => {
+    const busy = { content: voices().content + ';(() => { window.__busy = 0; for (const k of ["setTimeout", "setInterval", "requestAnimationFrame"]) { const was = window[k]; window[k] = function (fn, ...o) { return was.call(window, (...a) => { window.__busy++; return fn(...a); }, ...o); }; } })();' }, p = await t.page('#reader/' + CH, { init: busy }), rest = async () => { await p.waitForTimeout(700); return p.evaluate(async () => { const n = window.__busy; await new Promise((r) => { const c = new MessageChannel(), end = performance.now() + 600; c.port1.onmessage = () => (performance.now() < end ? c.port2.postMessage(0) : r()); c.port2.postMessage(0); }); return window.__busy - n; }); }, before = await rest();
+    await p.focus('.read-foot button:has-text("Type")'); await p.keyboard.press('l'); await count(p, 4); await until(p, () => [...CSS.highlights.get('aloud-word')].length); equal(await p.evaluate(() => document.activeElement.textContent), 'Type', 'where you are is where you stay');
+    const [changed, words] = await p.evaluate(async () => { const { voice } = await import('/ui/js/aloud.js'), seen = [], o = new MutationObserver((l) => seen.push(...l.filter((m) => m.type !== 'attributes').map((m) => m.target.className || m.target.nodeName))); o.observe(document.body, { subtree: true, childList: true, characterData: true }); let n = 0; await new Promise((r) => { const off = voice.hear((what) => { if (what === 'word' && ++n === 12) { off(); r(); } }); }); o.disconnect(); return [seen, n]; }); equal([changed, words], [[], 12], 'word after word, and nothing on the page is written anew or announced');
+    await p.keyboard.press('l'); const after = await rest(); ok(after <= before, 'as still as before: ' + before + ' ' + after);
+  }),
+  () => check('a long chapter begins at once', async () => {
+    const id = 't-moby-dick-54', p = await t.page('#reader/' + id, { init: voices() });   // the longest of the book
+    await until(p, (id) => AX.state.page?.flow?.active?.id === id, id); await p.waitForTimeout(300);
+    const took = await p.evaluate(() => { window.__hold = true; const t = performance.now(); return new Promise((r) => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', bubbles: true })); const c = new MessageChannel(); c.port1.onmessage = () => (window.__said.length ? r(performance.now() - t) : c.port2.postMessage(0)); c.port2.postMessage(0); }); }); console.log('  a chapter begins in', Math.round(took), 'ms'); ok(took < patient(250), 'within a quarter of a second: ' + took);
   }),
   () => check('a computer without a voice of its own has no Listen', async () => {
     const p = await open({ none: true }); await p.waitForTimeout(300); equal(await p.locator('.read-foot button:has-text("Listen")').isVisible(), false, 'not shown'); await p.keyboard.press('l'); await until(p, () => /no voice on this computer/.test(document.getElementById('toast').textContent)); equal(await now(p), null, 'nothing');
