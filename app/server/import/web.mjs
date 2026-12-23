@@ -260,7 +260,7 @@ export function validateWebUrlSyntax(rawUrl, { _testNetwork = null } = {}) {
   return { parsed, bareHost };
 }
 
-async function resolveAndPinHost(bareHost, { _testNetwork = null } = {}) {
+async function resolveAndPinHost(bareHost, { _testNetwork = null, timeoutMs = WEB_HTML_TIMEOUT_MS } = {}) {
   const testAllowed = isHostAllowedForTest(bareHost, _testNetwork);
 
   // IP literal: no DNS lookup needed — validate directly and pin
@@ -277,10 +277,21 @@ async function resolveAndPinHost(bareHost, { _testNetwork = null } = {}) {
     : (h, opts) => dns.promises.lookup(h, opts);
 
   let records;
+  const dnsTimeout = Math.max(100, Math.min(timeoutMs, 10_000));
+  let timer;
   try {
-    records = await lookupFn(bareHost, { all: true, verbatim: true });
-  } catch {
+    records = await Promise.race([
+      lookupFn(bareHost, { all: true, verbatim: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(httpError(504, 'The website took too long to respond.')), dnsTimeout);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } catch (err) {
+    if (err && err.statusCode === 504) throw err;
     throw httpError(502, 'Could not find that website. Check the address and try again.');
+  } finally {
+    clearTimeout(timer);
   }
 
   const list = Array.isArray(records)
@@ -465,14 +476,23 @@ export async function safeFetchUrl(rawUrl, {
   _testNetwork = null,
 } = {}) {
   let currentUrlStr = rawUrl;
+  const deadline = Date.now() + timeoutMs;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw httpError(504, 'The website took too long to respond.');
+    }
     const { parsed, bareHost } = validateWebUrlSyntax(currentUrlStr, { _testNetwork });
-    const pinned = await resolveAndPinHost(bareHost, { _testNetwork });
+    const pinned = await resolveAndPinHost(bareHost, { _testNetwork, timeoutMs: remainingMs });
+    const afterDnsMs = deadline - Date.now();
+    if (afterDnsMs <= 0) {
+      throw httpError(504, 'The website took too long to respond.');
+    }
     const resp = await singlePinnedRequest(parsed, bareHost, pinned, {
       accept,
       maxBytes,
-      timeoutMs,
+      timeoutMs: afterDnsMs,
       signal,
     });
 
@@ -955,9 +975,38 @@ function isBoilerplateContainer(node, { insideArticle = false, pageHasMainArticl
   }
   if (!matchedChrome) return false;
 
-  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "wrap sidebar", "post comments")
-  // that encloses the actual <article>, <main>, or .entry-content; comment/card articles are skipped inside containsProtectedArticle.
+  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "row right-sidebar > .col-md-8")
+  // that encloses the actual <article>, <main>, .entry-content, or a substantial prose column.
+  // Never mistake an actual sidebar itself (e.g. id="sidebar" class="widget-wrap" or class="sidebar-content") for a layout wrapper.
   if (containsProtectedArticle(node)) return false;
+  const SIDEBAR_ID_RE = /^(?:sidebar|side-bar|right-sidebar|left-sidebar|widgets?|aside)(?:[-_][\w-]+)?$/i;
+  const PURE_LAYOUT_CLASS_RE = /^(?:row|container|container-fluid|wrap|wrapper|layout|grid|page|site|site-content|page-content|main-content|content-wrap|content-wrapper|page-wrap|page-wrapper|layout-wrap|layout-wrapper)$/i;
+  const SIDEBAR_LAYOUT_CLASS_RE = /^(?:right-sidebar|left-sidebar|has-sidebar|with-sidebar|two-column|sidebar-right|sidebar-left)$/i;
+  if (
+    !SIDEBAR_ID_RE.test(rawId) &&
+    classTokens.some((tok) => PURE_LAYOUT_CLASS_RE.test(tok)) &&
+    classTokens.some((tok) => SIDEBAR_LAYOUT_CLASS_RE.test(tok))
+  ) {
+    for (const ch of node.children || []) {
+      if (!isElement(ch)) continue;
+      const ct = tagName(ch);
+      if (PRUNE_TAGS.has(ct) || isHiddenElement(ch)) continue;
+      const csig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
+      if (/\b(?:sidebar|side-bar|right-sidebar|left-sidebar|widget|widgets)\b/i.test(csig)) continue;
+      const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
+      const words = wordCount(collapseProseWhitespace(extractPlainTextSimple(ch)));
+      if (words < MIN_ARTICLE_WORDS || st.linkDensity >= 0.35) continue;
+      if (st.pCount >= 1) return false;
+      let brCount = 0;
+      const scanBr = (n) => {
+        if (!n || brCount >= 2) return;
+        if (isElement(n) && tagName(n) === 'br') brCount += 1;
+        if (n.children) for (const k of n.children) scanBr(k);
+      };
+      scanBr(ch);
+      if (brCount >= 2) return false;
+    }
+  }
   return true;
 }
 
@@ -1199,9 +1248,16 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
     if (t === 'table') {
       let hasTh = false;
       let maxCols = 0;
+      let minCols = Infinity;
       let rowCount = 0;
       let hasNestedTable = false;
       let hasLongProseCell = false;
+      let hasEmptyOrImgOnlyCell = false;
+      let hasColspan = false;
+      let hasHeadingTag = false;
+      let hasVerticalNavCell = false;
+      let maxCellChars = 0;
+      const NAV_CELL_WORDS_RE = /\b(?:home|about|contact|archive|blog|essays?|articles?|index|login|sign\s*in|subscribe|rss|feed|search|privacy|terms|menu|previous|next)\b/i;
       const cellHasProseBreaks = (cell) => {
         if (findFirstTag(cell, 'p') || findFirstTag(cell, 'div') || findFirstTag(cell, 'h1') || findFirstTag(cell, 'h2')) {
           return true;
@@ -1225,6 +1281,19 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
         scan(n);
         return count;
       };
+      const isNavLinkCell = (cell) => {
+        if (countLinks(cell) < 3) return false;
+        const st = computeTextStats(cell, { insideArticle, pageHasMainArticle });
+        if (st.linkDensity <= 0.6 || st.totalChars - st.linkChars >= 200 || st.pCount !== 0) return false;
+        const rawTxt = collapseProseWhitespace(extractPlainTextSimple(cell));
+        return Boolean(
+          findFirstTag(cell, 'br') ||
+            findFirstTag(cell, 'li') ||
+            findFirstTag(cell, 'div') ||
+            /[|·•»]/.test(rawTxt) ||
+            NAV_CELL_WORDS_RE.test(rawTxt)
+        );
+      };
       const walkTable = (n) => {
         if (!n || !n.children) return;
         for (const ch of n.children) {
@@ -1233,13 +1302,23 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
           if (ct === 'th') hasTh = true;
           else if (ct === 'tr') {
             const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
-            if (cells.length > 0) rowCount += 1;
-            if (cells.length > maxCols) maxCols = cells.length;
+            if (cells.length > 0) {
+              rowCount += 1;
+              if (cells.length > maxCols) maxCols = cells.length;
+              if (cells.length < minCols) minCols = cells.length;
+            }
             for (const c of cells) {
               if (tagName(c) === 'th') hasTh = true;
-              const txtLen = collapseProseWhitespace(extractPlainTextSimple(c)).length;
+              const cs = parseInt(getAttr(c, 'colspan'), 10);
+              if (Number.isFinite(cs) && cs > 1) hasColspan = true;
+              if (findFirstTag(c, 'h1') || findFirstTag(c, 'h2')) hasHeadingTag = true;
+              const txt = collapseProseWhitespace(extractPlainTextSimple(c));
+              const txtLen = txt.length;
+              if (txtLen > maxCellChars) maxCellChars = txtLen;
+              if (txtLen === 0) hasEmptyOrImgOnlyCell = true;
               if (txtLen > 500 && cellHasProseBreaks(c)) hasLongProseCell = true;
               if (findFirstTag(c, 'table')) hasNestedTable = true;
+              if (isNavLinkCell(c)) hasVerticalNavCell = true;
             }
           } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
             walkTable(ch);
@@ -1248,7 +1327,23 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       };
       walkTable(node);
       const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
-      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || hasLongProseCell);
+      // Decide purely from the table's own cells: keep a 2-row table without <th> as a table only when it is
+      // a compact uniform non-empty grid (maxCellChars < 1200, no colspan/headings/nav-list). Longer essay cells
+      // always unwrap into paragraphs, and collectCells never drops non-nav inline linked names.
+      const isPureDataTable2Row =
+        rowCount === 2 &&
+        !hasNestedTable &&
+        !hasColspan &&
+        !hasHeadingTag &&
+        !hasVerticalNavCell &&
+        !hasEmptyOrImgOnlyCell &&
+        minCols === maxCols &&
+        maxCellChars < 1200;
+      const isMultiColLayoutTable =
+        !hasTh &&
+        maxCols >= 2 &&
+        rowCount <= 2 &&
+        (hasNestedTable || (hasLongProseCell && !isPureDataTable2Row));
       if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
@@ -1259,16 +1354,15 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
             if (ct === 'td') {
               if (isMultiColLayoutTable) {
                 const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
-                const nonLink = st.totalChars - st.linkChars;
                 if (st.totalChars === 0 && !findFirstTag(ch, 'img')) continue;
-                if (countLinks(ch) >= 3 && st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
+                if (isNavLinkCell(ch)) continue;
               }
               let cellHtml = '';
               for (const c of ch.children || []) cellHtml += walk(c, false, insideArticle, inCode);
               const trimmedCell = cellHtml.trim();
               if (trimmedCell) {
                 const hasBlock = /<(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)\b/i.test(trimmedCell);
-                unwrapped += hasBlock ? trimmedCell : `<p>${trimmedCell}</p>`;
+                unwrapped += hasBlock ? `<div>${trimmedCell}</div>` : `<p>${trimmedCell}</p>`;
               }
             } else if (ct === 'tr' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
               collectCells(ch);
@@ -1410,6 +1504,84 @@ export function urlDisplayName(urlStr) {
   }
 }
 
+function extractMetaCharset(headAscii) {
+  let i = 0;
+  const len = headAscii.length;
+  while (i < len) {
+    const lt = headAscii.indexOf('<', i);
+    if (lt === -1) break;
+    if (headAscii.startsWith('<!--', lt)) {
+      const endComment = headAscii.indexOf('-->', lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = '';
+    while (j < len) {
+      const ch = headAscii[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j++;
+    }
+    if (j >= len) break;
+    const inside = headAscii.slice(lt + 1, j);
+    i = j + 1;
+    const rawTag = /^(script|style|title|textarea|noscript)(?:\s|\/|$)/i.exec(inside);
+    if (rawTag && !/\/\s*$/.test(inside)) {
+      const closeRe = new RegExp(`</${rawTag[1]}\\s*>`, 'i');
+      const cm = closeRe.exec(headAscii.slice(i));
+      i = cm ? i + cm.index + cm[0].length : len;
+      continue;
+    }
+    if (!/^meta(?:\s|\/|$)/i.test(inside)) continue;
+    const attrs = {};
+    const attrRe = /([a-z][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+    let a;
+    while ((a = attrRe.exec(inside.slice(4)))) {
+      attrs[a[1].toLowerCase()] = (a[2] ?? a[3] ?? a[4] ?? '').trim();
+    }
+    if (attrs.charset) {
+      const c = attrs.charset.trim().toLowerCase();
+      if (/^[a-z0-9._-]+$/.test(c)) return c;
+    }
+    if (attrs['http-equiv'] && attrs['http-equiv'].toLowerCase() === 'content-type' && attrs.content) {
+      const cm = /(?:^|[;\s])charset\s*=\s*["']?\s*([a-z0-9._-]+)/i.exec(attrs.content);
+      if (cm) return cm[1].trim().toLowerCase();
+    }
+  }
+  return '';
+}
+
+function decodeHtmlBuffer(buf, rawContentType = '') {
+  if (!buf || buf.length === 0) return '';
+  if (
+    (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) ||
+    (buf.length >= 2 && ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)))
+  ) {
+    return decodeTextBuffer(buf);
+  }
+  let charset = '';
+  const ctMatch = /charset\s*=\s*["']?([a-z0-9._-]+)/i.exec(String(rawContentType || ''));
+  if (ctMatch) charset = ctMatch[1].trim().toLowerCase();
+  if (!charset) {
+    const headAscii = buf.subarray(0, Math.min(buf.length, 2048)).toString('latin1');
+    charset = extractMetaCharset(headAscii);
+  }
+  if (charset && charset !== 'utf-8' && charset !== 'utf8') {
+    try {
+      return new TextDecoder(charset).decode(buf);
+    } catch {
+      // Unknown charset label -> fall back cleanly
+    }
+  }
+  return decodeTextBuffer(buf);
+}
+
 export async function importWebPage(archiveDir, rawUrl, options = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
     throw httpError(400, 'Archive directory is required.');
@@ -1420,7 +1592,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
 
   let htmlBuffer = options._prefetchedHtmlBuffer || null;
   let finalUrl = options._prefetchedFinalUrl || null;
-  let contentType = options._prefetchedContentType || '';
+  let rawContentType = options._prefetchedContentType || '';
+  let contentType = rawContentType.split(';')[0].trim().toLowerCase();
 
   if (!htmlBuffer) {
     const fetched = await safeFetchUrl(rawUrl, {
@@ -1442,7 +1615,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
       throw httpError(502, `The website returned status ${fetched.status}.`);
     }
 
-    contentType = String(fetched.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    rawContentType = String(fetched.headers['content-type'] || '');
+    contentType = rawContentType.split(';')[0].trim().toLowerCase();
     if (contentType && !['text/html', 'application/xhtml+xml', 'text/plain'].includes(contentType)) {
       throw httpError(400, 'That address does not point to a web page.');
     }
@@ -1454,7 +1628,7 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     throw httpError(422, 'That web page was empty.');
   }
 
-  const rawHtml = decodeTextBuffer(htmlBuffer);
+  const rawHtml = decodeHtmlBuffer(htmlBuffer, rawContentType);
   if (!rawHtml.trim()) {
     throw httpError(422, 'That web page contained no readable text.');
   }

@@ -599,7 +599,7 @@ async function run() {
 
     await check('append-only notes/*.jsonl auto-merges distinct annotations and surfaces same-record edit conflicts', async () => {
       // Both Server A and Server B create a brand-new annotation independently on the same book!
-      // Both will allocate `a-002` on their own copy.
+      // Both count on to 2 on their own copy, each with a tail of its own.
       const rA = await apiA.fetch('/api/annotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
