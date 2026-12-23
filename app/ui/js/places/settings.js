@@ -13,7 +13,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows } from './agents-own.js';
-import { mayRead, sent, writing } from './agents-see.js';
+import { discoveries, mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -82,6 +82,7 @@ function agents(host) {
     list.append(at); return { id, said, at };
   });
   wide('While you write', writing);
+  wide('Discoveries', discoveries);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
