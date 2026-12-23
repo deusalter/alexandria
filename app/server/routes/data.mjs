@@ -9,6 +9,7 @@ import {
   searchTextsByName,
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
+import { readingsFor } from '../import/readings.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 
 const gzipAsync = promisify(zlib.gzip);
@@ -115,10 +116,11 @@ export const routes = [
     path: '/api/texts/:id',
     paramLabels: { id: 'text id' },
     async handler(_req, res, { archiveDir, params, httpError, sendJson }) {
-      const text = await getTextById(archiveDir, params.id);
+      let text = await getTextById(archiveDir, params.id);
       if (!text) {
         throw httpError(404, 'Chapter not found.');
       }
+      if (await readingsFor(archiveDir, text.workId)) text = await getTextById(archiveDir, params.id);
       sendJson(res, 200, text);
     },
   },

@@ -1,6 +1,6 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
-import { addFrom, addingLine, chooseFiles, howMany, takeDrops } from '../adding.js';
+import { addFrom, addingLine, chooseFiles, howMany, takeDrops, urlLine } from '../adding.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
@@ -186,11 +186,12 @@ export function mount(main, r, app) {
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
   const which = n => pick('Which books', n ? [...shows, ['waiting', 'Waiting for their book']] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
+  const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...Object.entries(ORDERS).map(([id, [name]]) => [id, name])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
-    h('div', { class: 'lib-do' }, adding.el, addFrom(), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
+    h('div', { class: 'lib-do' }, adding.el, addFrom(web.open), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
-  page.append(lead, shelf, strip);
+  page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
   const ctx = {

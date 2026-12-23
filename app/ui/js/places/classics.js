@@ -1,6 +1,6 @@
 /* The ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
-import { addFrom, addingLine, chooseFiles, howMany } from '../adding.js';
+import { addFrom, addingLine, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { announce, toast } from '../pieces.js';
@@ -53,8 +53,8 @@ export function mountClassics(page, app, fitTitle) {
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
   const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
-  const line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom());
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), shelf, strip);
+  const web = urlLine(() => { if (ctx) draw(); }), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
   page.dataset.empty = '';
 
   const chosen = () => books.find(b => b.id === ctx.selected), here = b => b.workId && A.get(b.workId);

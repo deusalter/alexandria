@@ -1,6 +1,6 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
-import { api, refresh } from './archive.js';
+import { A, api, refresh } from './archive.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
@@ -67,9 +67,10 @@ async function show() {
   const from = state.route.arg, leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
+  if (document.activeElement?.classList.contains('adding-url-in')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {
@@ -126,9 +127,26 @@ export function add(files) {
   stopped = false; sending.push(...files); tell(); send();
   if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
 }
+export async function addUrl(rawUrl) {
+  let url = String(rawUrl || '').trim();
+  if (!url) return;
+  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!waiting()) newly = true;
+  stopped = false;
+  listen();
+  try {
+    const { item } = await api('POST', '/api/import/url', { url });
+    if (item && !queue.has(item.id)) hear(item);
+  } catch (e) {
+    queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: url, state: 'failed', error: e.message, url });
+    tell();
+    settle();
+  }
+}
 function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
+  if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
     tell(); await api('POST', '/api/import/' + item.id, { action });
@@ -145,19 +163,79 @@ const asks = (folder, kinds = KINDS) => {
 };
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
-/** Where books and highlights come from, besides files: a word with a menu. */
-export function addFrom() {
+
+/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
+export function addFrom(onUrl) {
   let ask = null; // one for each kind of file a reader gives out
   const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
-  const word = h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', onclick: () => openMenu(word, [
-    { label: 'A folder', act: () => many.click() }, { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
-    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv')], { label: 'Add from' }) }, 'Add from');
+  const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
+  const open = () => openMenu(word, [
+    { label: 'A folder', act: () => many.click() },
+    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
+    { label: 'A web page', act: () => onUrl(word) },
+  ], { label: 'Add from' });
+  word.addEventListener('click', open);
+  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** How many highlights wait for their book: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
   api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total)).catch(() => {});
   return howMany.last || 0;
+}
+
+let open = false, closeUrl = null;
+/** One line to write a web address in (like Find: no box, no dialogue). Enter adds it, Esc closes it. */
+export function urlLine(onToggle) {
+  let opener = null;
+  const input = h('input', {
+    type: 'url',
+    class: 'adding-url-in',
+    'aria-label': 'Web page address',
+    placeholder: 'https://',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const el = h('div', { class: 'adding-url', hidden: true }, input);
+  const close = (refocus = true) => {
+    if (el.hidden) return;
+    el.hidden = true;
+    input.value = '';
+    onToggle?.(false);
+    if (refocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const openLine = (btn) => {
+    opener = btn || opener;
+    const wasHidden = el.hidden;
+    el.hidden = false;
+    input.value = '';
+    if (wasHidden) onToggle?.(true);
+    if (open) { open = false; tell(); }
+    input.focus({ preventScroll: true });
+  };
+  closeUrl = () => close(false);
+  input.addEventListener('paste', e => {
+    const pasted = (e.clipboardData?.getData('text/plain') || '').trim();
+    const whole = !input.value || (input.selectionStart === 0 && input.selectionEnd === input.value.length);
+    if (whole && /^https?:\/\/\S+$/i.test(pasted)) {
+      e.preventDefault();
+      input.value = pasted;
+      input.select();
+    }
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      const val = input.value.trim();
+      close(true);
+      if (val) addUrl(val);
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
+  });
+  return { el, open: openLine, close };
 }
 function fromFolder(all) {
   const good = all.filter(x => readable(x.file.name));
@@ -190,7 +268,6 @@ export function takeDrops(page) {
 }
 
 // ---------- the line above the shelf, and the list it opens to ----------
-let open = false;
 /** Stands where books are added. Empty while there is nothing to say. */
 export function addingLine() {
   const root = h('div', { class: 'adding' });
@@ -200,15 +277,26 @@ export function addingLine() {
   const rows = new Map(); // so that a row you are on stays when another changes
   const does = (item, label, action) => h('button', { type: 'button', class: 'word', onclick: () => act(item, action) }, label);
   function rowOf(item) {
-    const key = item.state + (item.error || ''), had = rows.get(item.id);
+    const changed = item.state === 'same' && item.sameReason === 'changed';
+    const title = changed ? (A.get(item.same)?.title || item.filename) : item.filename;
+    const said = changed
+      ? 'Changed since. Take the new one?'
+      : ({ waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error);
+    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || ''), had = rows.get(item.id);
     if (had && had.key === key) return had.el;
     const el = h('div', { class: 'adding-row ' + item.state },
-      h('p', { class: 'adding-file' }, item.filename),
-      h('p', { class: 'adding-said' }, { waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error),
-      item.state === 'same' ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both')) : item.state === 'failed' ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Try again', 'retry')) : null);
+      h('p', { class: 'adding-file' }, title),
+      h('p', { class: 'adding-said' }, said),
+      changed
+        ? h('div', null, does(item, 'Yes', 'replace'), does(item, 'No', 'dismiss'))
+        : item.state === 'same'
+          ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
+          : item.state === 'failed'
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Try again', 'retry'))
+            : null);
     rows.set(item.id, { key, el }); return el;
   }
-  function turn(on) { open = on; draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
+  function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
   const away = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
