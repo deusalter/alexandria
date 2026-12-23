@@ -32,18 +32,18 @@ export function makeBeside(o) {
   const keep = () => { const pos = second.at(), s = chapterAt(pos); if (s) o.store.set(P.kept, { n: s.n, at: Math.max(0, pos - s.pos) }); };
   function chapter(n, pos) {
     leave(); const s = sectionOf(P.of(), 'chapter', n), was = o.store.get(P.kept, null); if (!s) return choose(); last = asked;
-    const pos0 = pos ?? (was?.n === n ? Math.min(s.end, s.pos + was.at) : s.body); o.store.set(P.kept, { n: s.n, at: Math.max(0, pos0 - s.pos) });
-    second = makeSecond({ place, of: P.of, geo: P.geo, set: P.set, lang: P.lang, onPlace: (x, titled) => { name.textContent = titled ? P.within(x) : called(x); name.setAttribute('aria-label', called(x)); }, onRest: keep }); here.hidden = false; second.go(pos0);
+    const to = pos ?? (was?.n === n ? Math.min(s.end, s.pos + was.at) : s.body); o.store.set(P.kept, { n: s.n, at: Math.max(0, to - s.pos) });
+    second = makeSecond({ place, of: P.of, geo: P.geo, set: P.set, lang: P.lang, onPlace: (x, titled) => { name.textContent = titled ? P.within(x) : called(x); name.setAttribute('aria-label', called(x)); }, onRest: keep }); here.hidden = false; second.go(to);
   }
   // While you see the title of the chapter, the line above says what it stands in; then its name.
   // The two change about: you write at the place you were reading, and the one you wrote at stands beside it.
   function change() { const to = second.at(), was = P.at(), s = chapterAt(was); if (el.classList.contains('whole')) close(); else { if (s) o.set({ chapter: s.n }); second.go(was); } P.go(to); }
 
   // ---- one of your notes ----
-  const notes = () => import('../js/mind/note-beside.js'), turned = () => { if (leaf?.path) o.store.set(P.kept + '.note', { path: leaf.path, top: leaf.top }); };
+  const notes = () => import('../js/mind/note-beside.js'), turned = () => { if (leaf?.path && leaf.top != null) o.store.set(P.kept + '.note', { path: leaf.path, top: leaf.top }); };
   async function note(path, more = {}) {
     leave(); const mine = last = ++asked, m = await notes(); if (mine !== asked || !open) return; const was = o.store.get(P.kept + '.note', null);
-    const named = (p) => { if (mine === last && o.get()?.note !== p) o.set({ note: p }); };   // it may have its name only when you have taken something else if (path) named(path);
+    const named = (p) => { if (mine === last && o.get()?.note !== p) o.set({ note: p }); }; if (path) named(path);   // a new one may have its name only when you have taken something else
     leaf = m.open(place, { path, top: was?.path === path ? was.top : 0, ...more, named, rests: turned, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), none: () => choose(!more.quiet), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
   }
 

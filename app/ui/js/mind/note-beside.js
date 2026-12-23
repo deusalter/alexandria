@@ -68,7 +68,7 @@ export function open(place, o) {
       return P.path;
     },
     get top() {
-      return scroll()?.scrollTop || 0;
+      return scroll()?.scrollTop ?? null; // null while it is not there yet
     },
     /** A list of names is open over it, so the keys are for that. */
     busy: () => !!document.querySelector('.sheet-links'),
