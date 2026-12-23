@@ -399,6 +399,10 @@ async function main() {
       const note = (await loadArchive(archiveDir)).annotations.find((a) => a.textId === 't-sea-log-1');
       const hit = matchExclusion(await getExclusions(archiveDir), note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
       assert.equal(hit?.ref, 't-sea-log-1:1', 'a margin note on a closed passage is closed with it');
+
+      // All notes closed and one passage opened: the note beside it stays closed.
+      const opened = matchExclusion({ items: [{ ref: 'all:notes' }], allow: [{ ref: 't-sea-log-1:1' }] }, note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(opened?.ref, 'all:notes', 'opening a passage does not open what you wrote beside it');
     });
 
     await check('MCP privacy: excluded memory entries cannot be leaked by revise_own_memory and memory reads are logged', async () => {
