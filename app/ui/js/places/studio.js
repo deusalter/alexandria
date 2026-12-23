@@ -98,6 +98,8 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
+    again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
