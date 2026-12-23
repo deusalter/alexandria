@@ -17,7 +17,7 @@ function placesIn(el, wide) {
   const out = [], chain = [el]; let x = 0, spaces = 0, fine = true, key = `${el.tagName}.${el.className.replace(/ (?:quoted|one|first|drop)\b/g, '')} ${el.lang}`, words = false;
   const place = (kind, node, at, more) => out.push({ kind, node, at, x, spaces, after: x, gone: spaces, ...more });
   function text(n) {
-    const s = n.data, whole = chain.some((e) => e.classList.contains('dash')); let from = 0, last = '';
+    const s = n.data, whole = chain.find((e) => e.classList.contains('dash')); let from = 0, last = '', end = whole; while (end?.lastChild) end = end.lastChild;
     // Letters stand closer beside some than beside others, and to a space too: what two of them take away from each other.
     const w = (t) => t ? wide(key, chain, t) : 0, near = (a, by, b) => w(a + by + b) - w(a) - w(b), next = (i) => /[ \u00A0\u00AD]/.test(s[i] || ' ') ? '' : s[i];
     const piece = (to) => { if (to > from) { x += w(s.slice(from, to)) + (last ? near(last, '', s[from]) : 0); last = s[to - 1]; words = true; } from = to; };
@@ -25,7 +25,7 @@ function placesIn(el, wide) {
       const c = s[i];
       if (c === ' ' || c === HELD) { piece(i); const gap = near(last, ' ', next(i + 1)); if (c === ' ' && words && !whole) place(' ', n, i, { after: x + gap, gone: spaces + 1 }); x += gap; spaces++; last = ''; from = i + 1; }
       else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + near(last, '-', ''), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
-      else if (whole && i === s.length - 1 && DASH.test(c)) { piece(i + 1); place('-', n, i + 1); }   // a dash that holds on to the word before it: behind it a line may end
+      else if (end === n && i === s.length - 1 && DASH.test(c)) { piece(i + 1); place('-', n, i + 1); }   // a dash that holds on to the word before it: behind it a line may end
       else if (HARD.test(c) && !whole) { if (DASH.test(c) && i > from) { piece(i); place('-', n, i); } piece(i + 1); place('-', n, i + 1, { drawn: c === '-' }); }
       else if (c < ' ' || c > '\u2E7F') fine = false;
     }
