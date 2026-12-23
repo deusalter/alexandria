@@ -2,9 +2,14 @@
 // "two versions" and are left out of lists, Find and the graph; so nothing may be taken for one by a likely name alone.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { buildSiblingLookup, originalNameOf, parseConflictFilename } from './names.mjs';
+import { slugify, todayIso } from '../fs-atomic.mjs';
+import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
+
+export function naturalSort(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
 
 /**
  * A linked note (`memory/notes/`) that is a sync copy of a note beside it, as `parseConflictFilename` gives it,
@@ -15,13 +20,19 @@ export function copyOfNote(name, siblingNames) {
   return copy && copy.matchedSibling ? copy : null;
 }
 
-/** The `id` and `date` at the head of an entry's file, each null where there is none. */
+/**
+ * The `id`, `date` and `title` at the head of an entry's file, each null where there is none, and the `day` the
+ * file was last changed: an entry that says no date has that one, here and in the index.
+ */
 async function entryHead(filePath) {
   let file = null;
   try {
     file = await fs.open(filePath, 'r');
     const { bytesRead, buffer } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(buffer.toString('utf8', 0, bytesRead));
+    const HEAD = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/;
+    const start = buffer.toString('utf8', 0, bytesRead);
+    let head = HEAD.exec(start);
+    if (!head && bytesRead === HEAD_BYTES && /^\uFEFF?---\r?\n/.test(start)) head = HEAD.exec(await fs.readFile(filePath, 'utf8'));
     const field = (re) => {
       const m = head && re.exec(head[1]);
       return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null;
@@ -29,9 +40,11 @@ async function entryHead(filePath) {
     return {
       id: field(/^id[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
       date: field(/^date[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
+      title: field(/^title[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
+      day: todayIso((await file.stat()).mtime),
     };
   } catch {
-    return { id: null, date: null };
+    return { id: null, date: null, title: null, day: null };
   } finally {
     await file?.close().catch(() => {});
   }
@@ -58,7 +71,7 @@ const lookedLike = (name, siblings) => parseConflictFilename(name, siblings, { a
  * Entries in the order in which they get their ids. Two without an `id` of the same day want the same one, and
  * the first has it: "Walk 2.md" sorts before "Walk.md", so whatever looks like a copy comes after its original.
  */
-export function entriesInOrder(rels, compare) {
+export function entriesInOrder(rels) {
   const dirs = new Map();
   for (const rel of rels) {
     const dir = path.posix.dirname(rel);
@@ -73,12 +86,32 @@ export function entriesInOrder(rels, compare) {
     for (let at = lookedLike(path.posix.basename(rel), siblings); at; at = lookedLike(at, siblings)) n += 1;
     steps.set(rel, n);
   }
-  return [...rels].sort((a, b) => steps.get(a) - steps.get(b) || compare(a, b));
+  return [...rels].sort((a, b) => steps.get(a) - steps.get(b) || naturalSort(a, b));
 }
 
 /**
- * What the entries of a folder say about their ids: `carried`, every id a file has written in it, and
- * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it.
+ * The ids entries are known by: `Map(id -> entry)`, for `[{ rel, raw, long }]`. The first has the id it asks for
+ * (`raw`), any other that asks for the same one its `long` id.
+ */
+export function giveIds(entries) {
+  const byRel = new Map(entries.map((e) => [e.rel, e]));
+  const given = new Map();
+  for (const rel of entriesInOrder([...byRel.keys()])) {
+    const e = byRel.get(rel);
+    let id = e.raw;
+    if (given.has(id)) id = e.long;
+    for (let n = 2; given.has(id); n++) id = `${e.long}-${n}`;
+    given.set(id, e);
+  }
+  return given;
+}
+
+/**
+ * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
+ * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
+ * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
+ * date: `{ file, long, undated }`;
+ * `names`, the names of all the files.
  */
 export async function idsOfEntries(dirAbs) {
   const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
@@ -101,7 +134,18 @@ export async function idsOfEntries(dirAbs) {
     const of = own(first) || (date ? `h-${date}` : null);
     if (of && of !== id) besides.set(id, of);
   }
-  return { carried, besides };
+  const shown = [];
+  for (const name of names) {
+    const copy = copyOfNote(name, names) || (own(name) && own(lookedLike(name, siblings) || '') === own(name));
+    if (copy) continue;
+    const { date: said, title, day } = heads.get(name);
+    const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
+    const date = said || dated?.[1] || day || todayIso();
+    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title || stem(name), 'entry')}` });
+  }
+  const given = new Map();
+  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
+  return { carried, besides, given, names: new Set(names) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */
@@ -110,6 +154,49 @@ export function originalsOfNote(rel) {
   const out = [];
   for (let name = originalNameOf(rel.slice(slash)); name; name = originalNameOf(name)) out.push(rel.slice(0, slash) + name);
   return out;
+}
+
+// What the import from Obsidian calls a chapter it keeps beside yours, because both had changed.
+const FROM_OBSIDIAN_RE = /^(.+) \((from Obsidian \d{4}-\d{2}-\d{2})(?:, \d+)?\)(?: \d+)?(\.md)$/i;
+export const isKeptFromObsidian = (name) => FROM_OBSIDIAN_RE.test(name);
+
+/** The file beside which a chapter was kept, by its name; and the name it has beside another file. */
+export const besideWhichKept = (name) => name.replace(FROM_OBSIDIAN_RE, '$1$3');
+export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slice(besideWhichKept(name).length - '.md'.length);
+
+/**
+ * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours that has its
+ * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
+ * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
+ * its number, it is a chapter itself.
+ */
+export function copyOfChapter(name, siblingNames) {
+  const m = FROM_OBSIDIAN_RE.exec(name);
+  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
+  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
+  const n = numberOf(named);
+  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
+  if (!mine) return null;
+  return {
+    provider: 'obsidian',
+    originalName: mine,
+    matchedSibling: mine,
+    device: 'Obsidian',
+    timestamp: null,
+    unambiguous: true,
+    detail: `Kept ${m[2]}`,
+  };
+}
+
+/** What a file in the folder `rel` of the archive is a copy of, by the rule of that folder; null when of nothing. */
+export async function copyIn(rel, dirAbs, name, siblingNames) {
+  if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
+  if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
+  if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
 }
 
 /**
