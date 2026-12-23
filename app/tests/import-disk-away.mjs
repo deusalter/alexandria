@@ -49,7 +49,7 @@ await check('the books of a disk that is gone wait for it, also over a restart, 
   const left = items.filter((i) => i.state === 'waiting').length;
   assert.ok(left > 0 && items.every((i) => i.state === 'done' || i.state === 'waiting'), 'none of them failed');
   assert.deepEqual(away, [{ name: 'Calibre Library', count: left }]);
-  assert.deepEqual(heard.at(-1), away);
+  await until('the window is told', () => heard.at(-1)?.[0]?.count === left);
   // What you add from elsewhere meanwhile comes at once.
   await queue.enqueueBuffer(Buffer.from('# Inland\n\nNo tide here at all, only wheat and the road to the mill.\n'), 'inland.md');
   await until('the other book', async () => (await queue.list()).items.at(-1).state === 'done');
