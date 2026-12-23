@@ -71,6 +71,14 @@ export function headOf(range) {
 export const blockAt = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-block]') || null;
 
 // What is selected, block by block, in the book's own offsets. Whitespace at either end is not part of it.
+// A selection drawn by hand over several words holds whole ones: each end goes to the nearer end of the word it fell in.
+// Within a single word it stays as it was drawn, and so it does in scripts that set no space between words.
+const LETTER = /[\p{L}\p{M}\p{N}]/u, UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+export function nearWord(text, at, grow) {
+  const inWord = (i) => i > 0 && i < text.length && [i - 1, i].every((j) => (LETTER.test(text[j]) || (/['’]/.test(text[j]) && LETTER.test(text[j - 1] || '') && LETTER.test(text[j + 1] || ''))) && !UNSPACED.test(text[j]));
+  let a = at, b = at; while (inWord(a)) a--; while (inWord(b)) b++; return at - a < b - at || (grow < 0 && at - a === b - at) ? a : b;
+}
+export function wholeWords(text, start, end) { if (!/\s/.test(text.slice(start, end))) return [start, end]; const from = nearWord(text, start, -1), to = nearWord(text, end, 1); return from < to ? [from, to] : [start, end]; }
 export function selected(root) {
   const s = getSelection();
   if (!s.rangeCount || s.isCollapsed) return null;

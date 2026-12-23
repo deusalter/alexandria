@@ -53,7 +53,7 @@ html[data-light=night] .book .plate img { filter: brightness(.86); }
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }
 
 /* Paragraph numbers are how a note or an agent names a place. They wait in the margin until it is pointed at. */
-html[data-theme] .book .pn { left: auto; right: calc(100% + 14px); top: 0; width: auto; font: var(--t-1)/var(--line) var(--f-label); font-size-adjust: none; font-variant-numeric: lining-nums tabular-nums; opacity: 0; transition: opacity var(--m-1, 120ms); text-align: end; }
+html[data-theme] .book .pn { user-select: none; left: auto; right: calc(100% + 14px); top: 0; width: auto; font: var(--t-1)/var(--line) var(--f-label); font-size-adjust: none; font-variant-numeric: lining-nums tabular-nums; opacity: 0; transition: opacity var(--m-1, 120ms); text-align: end; }
 html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { opacity: 1; }
 .book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline-start: .04em; font-variant-numeric: lining-nums; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
