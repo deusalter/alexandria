@@ -60,7 +60,7 @@ try {
     await at('agent-memory');
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
-    await page.click('.vc[data-agent=claude] >> text=Read me');
+    await page.click('.vc[data-agent=claude] >> text=Have it read you');
     must(
       /notes, journal entries and drafts will be sent to Claude Code/.test(await page.textContent('.vc-ask p')),
       'it does not say what is sent',
