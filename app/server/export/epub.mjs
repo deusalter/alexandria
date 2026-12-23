@@ -7,9 +7,10 @@ import {
   normalizeHref,
   parseInlines,
   parseMarkdown,
+  verseEms,
   smartenText,
 } from './markdown-ast.mjs';
-import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
+import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -294,7 +295,8 @@ h3 + p,
 h4 + p,
 blockquote + p,
 .scene-break + p,
-.verse + p {
+.verse + p,
+table + p {
   text-indent: 0;
 }
 
@@ -325,9 +327,7 @@ figure.picture figcaption {
 }
 
 blockquote {
-  margin: 1.2em 1.6em;
-  padding: 0 0 0 1em;
-  border-left: 1px solid currentColor;
+  margin: 1.2em 1.8em;
   font-size: 0.94em;
 }
 
@@ -355,6 +355,28 @@ div.verse p {
   hyphens: none;
   -webkit-hyphens: none;
 }
+
+table {
+  margin: 1.4em auto;
+  border-collapse: collapse;
+  border-top: 1px solid;
+  border-bottom: 1px solid;
+  font-size: 0.9em;
+  line-height: 1.35;
+}
+
+th, td {
+  padding: 0.3em 0.7em;
+  vertical-align: top;
+  text-align: start;
+  font-weight: normal;
+}
+
+th { border-bottom: 1px solid; vertical-align: bottom; }
+th.right, td.right { text-align: end; }
+th.center, td.center { text-align: center; }
+tr { break-inside: avoid; }
+th p, td p { margin: 0; text-indent: 0; text-align: inherit; overflow-wrap: break-word; }
 
 ul, ol {
   margin: 0.9em 0 0.9em 1.6em;
@@ -396,6 +418,7 @@ sup.fn-mark {
 }
 
 a.noteref {
+  color: inherit;
   text-decoration: none;
 }
 
@@ -416,6 +439,7 @@ aside.footnote p {
 }
 
 a.fn-back {
+  color: inherit;
   text-decoration: none;
   margin-right: 0.35em;
 }
@@ -512,6 +536,11 @@ nav#toc li {
   margin: 0.45em 0;
 }
 
+nav#toc a {
+  color: inherit;
+  text-decoration: none;
+}
+
 nav#toc ol ol {
   margin: 0.35em 0 0.6em 1.4em;
 }
@@ -523,9 +552,9 @@ nav#toc span.toc-part {
   letter-spacing: 0.08em;
 }
 
+header.chapter-head + p.bib-entry,
 p.bib-entry {
   text-indent: -1.5em;
-  padding-left: 1.5em;
   margin: 0.5em 0;
 }
 
@@ -533,7 +562,6 @@ p.bib-entry {
 [dir="rtl"] { text-align: right; }
 [dir="ltr"] { text-align: left; }
 header.chapter-head [dir], section.titlepage [dir], section.part-page [dir], figcaption[dir] { text-align: center; }
-blockquote[dir="rtl"], html[dir="rtl"] blockquote:not([dir]) { padding: 0 1em 0 0; border-left: none; border-right: 1px solid currentColor; }
 section.titlepage blockquote.epigraph { padding: 0; border: none; }
 section.titlepage blockquote.epigraph[dir="rtl"], html[dir="rtl"] section.titlepage blockquote.epigraph:not([dir]) { text-align: right; }
 html[dir="rtl"] section.titlepage p.epigraph-source:not([dir]), section.titlepage p.epigraph-source[dir="rtl"] { text-align: left; }
@@ -543,6 +571,7 @@ ul[dir="rtl"], ol[dir="rtl"], html[dir="rtl"] ul:not([dir]), html[dir="rtl"] ol:
 html[dir="rtl"] nav#toc ol { margin: 1.2em 0 0 0; }
 html[dir="rtl"] nav#toc ol ol { margin: 0.35em 1.4em 0.6em 0; }
 [dir="rtl"] a.fn-back { margin-right: 0; margin-left: 0.35em; }
+p.bib-entry { padding-left: 1.5em; }
 p.bib-entry[dir="rtl"], html[dir="rtl"] p.bib-entry:not([dir]) { padding-left: 0; padding-right: 1.5em; }
 pre { text-align: left; }
 
@@ -675,6 +704,8 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
   return out;
 }
 
+const verseIndent = (ems, dir) => (ems ? ` style="margin-${dir === 'rtl' ? 'right' : 'left'}: ${ems}em"` : '');
+
 function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true, firstAfterHeading = false } = {}) {
   const parts = [], way = (w) => wayAttrs(w, ctx.book, { xml: true });
   let afterBreak = firstAfterHeading;
@@ -698,8 +729,11 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       parts.push(`<blockquote${way(block)}>\n${inner}\n</blockquote>`);
       afterBreak = true;
     } else if (block.type === 'verse') {
-      const lines = (block.lines || []).map((ln, i) => `<p${way(block.ways?.[i])}>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
+      const ems = verseEms(block.indents), lines = (block.lines || []).map((ln, i) => `<p${way(block.ways?.[i])}${verseIndent(ems[i], block.ways?.[i]?.dir || block.dir || ctx.book?.dir)}>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
       parts.push(`<div class="verse"${way({ dir: block.dir })}>\n${lines}\n</div>`);
+      afterBreak = true;
+    } else if (block.type === 'table') {
+      parts.push(tableHtml(block, { way, cell: (inlines) => renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes) }));
       afterBreak = true;
     } else if (block.type === 'codeBlock') {
       parts.push(`<pre${way({ dir: 'ltr' })}><code>${escapeXml(block.text || '')}</code></pre>`);
