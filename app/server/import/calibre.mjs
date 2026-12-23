@@ -498,6 +498,20 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
       }
     }
 
+    // What was marked in Calibre's own viewer. Of the marks made in a browser, only those of nobody in particular: the
+    // others belong to people with a name of their own on that server.
+    const marksByBook = new Map();
+    if (tables.has('annotations')) {
+      const has = colsOf('annotations');
+      const rows = db.prepare(`SELECT book, annot_data FROM annotations WHERE annot_type = 'highlight'${has.has('user_type') && has.has('user') ? " AND (user_type = 'local' OR user = '*')" : ''} ORDER BY id ASC`).all();
+      for (const r of rows) {
+        try {
+          const mark = JSON.parse(String(r.annot_data));
+          if (typeof mark?.highlighted_text === 'string' && mark.highlighted_text.trim() && !mark.removed) marksByBook.set(Number(r.book), [...(marksByBook.get(Number(r.book)) || []), mark]);
+        } catch { /* one that cannot be read */ }
+      }
+    }
+
     return bookRows.map((row) => {
       const id = Number(row.id);
       const authorList = authorsByBook.get(id) || [];
@@ -532,6 +546,7 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
         relPath: String(row.path || '').trim(),
         hasCoverFlag: Boolean(row.has_cover),
         formats: formatsByBook.get(id) || [],
+        marks: marksByBook.get(id) || [],
       };
     });
   } catch (err) {
@@ -920,6 +935,8 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       doi: b.doi,
       tags: b.tags,
       description: b.description,
+      highlights: b.marks.length,
+      _marks: b.marks,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
       format: chosenFormat,
@@ -970,7 +987,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 }
 
 function toPublicDryRunBook(b) {
-  const { _filePath, _importFilename, _coverPath, _relPath, _others, ...pub } = b;
+  const { _filePath, _importFilename, _coverPath, _relPath, _others, _marks, ...pub } = b;
   return pub;
 }
 
@@ -1002,10 +1019,13 @@ export async function runCalibreImport(
 
   const queue = getImportQueue(archiveDir);
   const entries = [];
+  const marks = [];
   let skipped = 0;
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
+    // Also those of a book that is here already: you may have read on in Calibre since.
+    if (b._filePath) for (const annotation of b._marks) marks.push({ title: b.title, authors: b.authors, annotation });
     if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
       skipped++;
       continue;
@@ -1043,10 +1063,13 @@ export async function runCalibreImport(
   }
 
   const items = await queue.enqueueCalibreEntries(entries);
+  // After the books, so that they find them there. One whose book still waits for its disk waits for the book.
+  if (marks.length) items.push(await queue.enqueueBuffer(Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: marks })), 'Highlights from Calibre.json'));
   return {
     folder: plan.folder,
     libraryName: plan.libraryName,
-    enqueued: items.length,
+    enqueued: entries.length,
+    highlights: marks.length,
     skipped,
     items,
   };
