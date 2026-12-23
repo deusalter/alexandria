@@ -3,7 +3,7 @@
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf } from './set.js';
 import { hyphenatorFor } from './hyphenate.js';
 import { fold, layoutMargins } from './margin.js';
-import { offsetAt, rangeOf, blockAt } from './offsets.js';
+import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -302,7 +302,7 @@ export function makeFlow(scroller, o) {
   function stay(change) {
     const p = active && place(), P = active; if (!p) { change(); return; }
     const words = () => { const el = P.blocks.get(p.block)?.el; return el && (el._text && rangeOf(el, p.at, p.at + 1) || el); };
-    const box = () => { const x = words(); return x && (x.getClientRects()[0] || x.getBoundingClientRect()); };
+    const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : 0; };
     const on = () => { const b = box(), c = P.col.getBoundingClientRect(); return b ? Math.floor(((rtl(P) ? c.right - b.right : b.left - c.left) + Math.abs(P.col.scrollLeft) + 2) / stride()) : 0; };
     if (type.turned) { const was = on(); change(); const d = on() - was; if (d) { sheet = clamp(sheet + d, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); } return; }
@@ -357,7 +357,7 @@ export function makeFlow(scroller, o) {
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active) return; const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); return; } know(); o.onPlace?.(known); }); };
 
   function reveal(P, range, { top = .28 } = {}) {
-    arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
+    arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { const c = P.col.getBoundingClientRect(); const from = rtl(P) ? c.right - first.right - P.col.scrollLeft : first.left - c.left + P.col.scrollLeft; sheet = clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
     if (P === active) know(); tell();
@@ -404,7 +404,7 @@ export function makeFlow(scroller, o) {
 
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
-    arrive(); const at = given || (active && place()), off = into; geo = geometry();
+    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(); if (!at) return;

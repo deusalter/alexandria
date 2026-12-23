@@ -9,7 +9,7 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 .book ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
 
 /* The opening: arrive, then read. */
-.book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * 5); text-align: var(--opening, left); }
+.book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * 5); text-align: var(--opening, start); }
 .book .text-head .chap { display: block; margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-soft); }
 html[data-theme] .book .text-title { font-size: var(--t-7); line-height: 1.02; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
 html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); line-height: 1.08; }
@@ -17,6 +17,9 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
+/* Words that run from right to left turn the column; what stands beside it keeps its side. Joined letters are not spaced, nor slanted by the computer. */
+.book[dir=rtl] { direction: ltr; } .book[dir=rtl] :is(.column, .fnote) { direction: rtl; font-synthesis: none; } html .book[dir=rtl] :is(.column, .fnote), html .book[dir=rtl] :is(.column, .fnote) *, html .book[dir=rtl] p.first::first-line { letter-spacing: 0 !important; }
+html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book[dir=rtl] :is(.text-title, .blk-h) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(1.35em - .34em); }
@@ -68,7 +71,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .note-conflict .nc-acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .book .note-conflict .nc-acts button { font-family: var(--f-label); font-size: var(--t-1); padding: 0; background: none; border: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
 .book .note-conflict .nc-acts button:hover, .book .note-conflict .nc-acts button:focus-visible { color: var(--ink); }
-.book .note:has(.note-conflict) .note-acts { display: none; }
+.book .note:has(.note-conflict) .note-acts { display: none; } .book .note:focus-within .note-acts { position: static; }   /* while you write, the next note makes room for it */
 .book .fnote { font-family: var(--f-text); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; }
 .book .fpara { margin: 0; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent); }
@@ -129,8 +132,9 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
+.read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
 .reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
