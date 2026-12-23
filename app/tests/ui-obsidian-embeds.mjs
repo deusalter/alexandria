@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -202,6 +202,68 @@ try {
     must((await miss.textContent()) === 'Missing Note', 'missing embed should show only its name');
     must(fs.readFileSync(path.join(root, 'Host.md'), 'utf8') === hostMd, 'Host.md was modified');
     must(fs.readFileSync(path.join(root, 'Source Note.md'), 'utf8') === sourceMd, 'Source Note.md was modified');
+  });
+
+  await runner.check('the name of an embed leads to the very heading, block or item, and what is only shown says so', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
+    fs.mkdirSync(path.join(root, 'Sub'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Tides.md'), `# Tides\n\n## Morning\n\n### Low\n\n${long}\n\n## Evening\n\n### **Low**\n\nThe slip is dry.\n\n${long}\n\n- Neaps\n  - Small ones\n- Springs ^big\n\n> [!note] Datum\n> The mark in the wall.\n\n^mark\n\n${long}\n`, 'utf8');
+    fs.writeFileSync(path.join(root, 'Sub', 'Far.md'), 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'utf8');
+    const at = '#human-memory/n/Around.md';
+    fs.writeFileSync(path.join(root, 'Around.md'), '![[Tides#Evening#Low]]\n\n![[Tides#^big]]\n\n![[Tides#^mark]]\n\n[[Tides#Evening#Low|the evening]]\n\n![[Sub/Far]]\n', 'utf8');
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=Around.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 4 && note.embeds.every(x => x.resolvedPath);
+    }, 'the new files are not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
+    const go = async (link, what) => {
+      await page.evaluate(h => { location.hash = h; }, at);
+      await page.locator(link).click();
+      await page.waitForSelector('.sheet h4 strong');
+      const found = await page.evaluate(({ tag, words }) => {
+        const all = [...document.querySelectorAll('.sheet ' + tag)].filter(x => x.textContent.trim().startsWith(words)), r = all.at(-1).getBoundingClientRect(), v = document.querySelector('.ns.scroller').getBoundingClientRect();
+        return { from: r.top - v.top, room: v.height };
+      }, what);
+      must(found.from > -4 && found.from < found.room - 20, `${link}: ${JSON.stringify(found)}`);
+      return found;
+    };
+    must((await go('.md-embed[data-kind="heading"] .md-embed-from', { tag: 'h4', words: 'Low' })).from < 60, 'the second heading of that name stands at the top');
+    must((await go('.md-block > a.wl', { tag: 'h4', words: 'Low' })).from < 60, 'and from a link in the text');
+    const lit = page.waitForFunction(() => { const x = document.querySelector('.sheet .arrived'); return x && [x.textContent.trim(), getComputedStyle(x).backgroundColor]; });
+    await go('.md-embed[data-kind="block"] >> nth=0 >> .md-embed-from', { tag: 'li', words: 'Springs' });
+    const [said, colour] = await (await lit).jsonValue();
+    must(said.startsWith('Springs') && !/, 0\)$|transparent/.test(colour), `lit: ${said}, ${colour}`);
+    await page.waitForSelector('.sheet .arrived', { state: 'detached' });
+    await go('.md-embed[data-kind="block"] >> nth=1 >> .md-embed-from', { tag: '.md-call', words: 'Datum' });
+
+    await page.evaluate(h => { location.hash = h; }, at);
+    const far = page.locator('.md-embed[data-kind="note"]');
+    must(await far.locator('.md-box').isDisabled(), 'a box that ticks nothing can be pressed');
+    await far.locator('a.wl.new').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/Sub/Not%20yet.md'));
+    must(fs.existsSync(path.join(root, 'Sub', 'Not yet.md')), 'made beside the note that speaks of it');
+    must(fs.readFileSync(path.join(root, 'Sub', 'Far.md'), 'utf8') === 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'Far.md was modified');
+  });
+
+  await runner.check('a heading with a # in its name is found, and one in a folded callout is unfolded', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
+    fs.writeFileSync(path.join(root, 'Marks.md'), `# Marks\n\n${long}\n\n## C#\n\nSharp.\n\n${long}\n\n## Issue #4\n\nFour.\n\n${long}\n\n> [!note]- Box\n> ## Inside Call\n> Kept inside. ^kept\n\n${long}\n`, 'utf8');
+    fs.writeFileSync(path.join(root, 'To marks.md'), '![[Marks#C#]]\n\n![[Marks#Issue 4]]\n\n[[Marks#Inside Call|the call]]\n\n[[Marks#^kept|the words]]\n', 'utf8');
+    const at = '#human-memory/n/To%20marks.md';
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=To%20marks.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 2 && note.embeds.every(x => x.resolvedPath);
+    }, 'the new files are not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.md-embed')].map(x => x.textContent); return all.length === 2 && all[0].includes('Sharp.') && all[1].includes('Four.'); });
+    for (const [link, words, top] of [['.md-embed >> nth=0 >> .md-embed-from', 'C#', 60], ['.md-embed >> nth=1 >> .md-embed-from', 'Issue #4', 60], ['a.wl >> text="the call"', 'Inside Call', 120], ['a.wl >> text="the words"', 'Kept inside.', 900]]) {
+      await page.evaluate(h => { location.hash = h; }, at);
+      await page.locator(link).click();
+      await page.waitForFunction(() => location.hash.includes('/Marks.md') && document.querySelector('.sheet .md-call'));
+      const from = await page.evaluate(words => { const x = [...document.querySelectorAll('.sheet :is(h2, h3, p)')].find(x => x.textContent.trim().startsWith(words)); return x.checkVisibility() && x.getBoundingClientRect().top - document.querySelector('.ns.scroller').getBoundingClientRect().top; }, words);
+      must(from !== false && from > -4 && from < top, `${words}: ${from}`);
+    }
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
