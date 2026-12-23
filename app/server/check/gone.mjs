@@ -11,7 +11,6 @@ const PAGE_RE = /\.(?:md|markdown|txt)$/i;
 const MOST_BYTES = 1024 * 1024;
 
 const at = (base, rel) => path.join(base, ...rel.split('/'));
-const stemOf = (rel) => path.posix.basename(rel).replace(/\.[^.]+$/, '');
 
 /** The days kept since the last reading and the one it knew, newest first; only the newest when there was no reading. */
 async function recentDays(base, since, inCloud) {
@@ -43,48 +42,57 @@ async function filesUnder(base, rel, out = []) {
   return out;
 }
 
-const hasWord = (text, word) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`, 'iu').test(text);
-
-/** Whether the trash says that this file was put there: by its name, since the day it was last seen. */
-async function trashKnows(base, trash) {
-  const { trashStampFor } = await import('../history/engine.mjs');
-  const notes = (await fs.readFile(at(base, 'trash/notes/manifest.jsonl'), 'utf8').catch(() => '')).split('\n')
-    .map((l) => { try { return JSON.parse(l)?.originalPath; } catch { return null; } }).filter((p) => typeof p === 'string');
-  const loose = trash.filter((t) => /^\.trash\/[^/]+$/.test(t)).map((t) => t.slice(7));
-  const whole = trash.filter((t) => /^\.trash\/pre-/.test(t)).map(keyOf);
-  const kept = trash.filter((t) => t.startsWith('trash/') && !t.startsWith('trash/notes/'));
-  return (rel, last) => {
-    if (rel.startsWith('memory/notes/')) {
-      const own = keyOf(rel.slice('memory/notes/'.length));
-      if (notes.some((p) => own === keyOf(p) || own.startsWith(keyOf(p) + '/'))) return true;
-    }
-    if (whole.some((t) => t.endsWith('/' + keyOf(rel)))) return true;
-    // A copy is also put there before a page is written over: only one made after the page was last seen counts.
-    if (loose.some((name) => { const when = trashStampFor(name, rel); return when && when >= last.at; })) return true;
-    if (rel.startsWith('books/')) {
-      const book = `trash/books/${rel.split('/')[1].slice(0, 160)}-`;
-      return kept.some((t) => t.startsWith(book) && /^\d{10}/.test(t.slice(book.length)));
-    }
-    return kept.some((t) => hasWord(t, stemOf(rel)));
-  };
-}
-
-const linesOf = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^#{1,6}\s/.test(l)))];
-const idOf = (text) => /^---\r?\n[\s\S]*?^id:\s*["']?([^\s"']+)/m.exec(text.slice(0, 4096))?.[1];
-
-/** The same page under another name, with something changed in it: its own id, or half of its lines. */
-function samePage(was, now) {
-  if (idOf(was) && idOf(was) === idOf(now)) return true;
-  const [a, b] = [linesOf(was), new Set(linesOf(now))];
-  const shared = a.filter((l) => b.has(l)).length;
-  return shared > 0 && shared * 2 >= Math.min(a.length, b.size);
+// A name in the trash says when it was put there: 20261222T190510123Z-, 2026-12-22T19-05-10-123Z-, or the milliseconds.
+const WHEN_RE = /(\d{4})-?(\d\d)-?(\d\d)T(\d\d)-?(\d\d)-?(\d\d)-?(\d{3})Z-(?:[0-9a-f]{6}-)?|(?<!\d)(\d{13})-[0-9a-f]{4,8}(?:-|(?=\/|$))/i;
+function putThere(rel) {
+  const book = /^trash\/books\/[^/]*-(\d{13})-[0-9a-f]{4}(?=\/|$)/.exec(rel); // its number may be thirteen long too
+  if (book) return Number(book[1]);
+  const m = WHEN_RE.exec(rel);
+  if (!m) return NaN;
+  return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7]}Z`);
 }
 
 /**
- * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
- * before, `settled` which of that you left as it is. Answers with what is gone now, by path: { sha, size, obj, at, seen }.
+ * Whether the trash says that this file was put there: under its own name, after `after`, when it was last seen in its
+ * place. A copy is also made there before a file is written over, and an earlier one of the same name may lie there.
  */
-export async function findGone(base, { files, unread, known = {}, settled = () => false, since = 0, inCloud, now }) {
+async function trashKnows(base, trash) {
+  const { trashStampFor } = await import('../history/engine.mjs');
+  const notes = (await fs.readFile(at(base, 'trash/notes/manifest.jsonl'), 'utf8').catch(() => '')).split('\n')
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => typeof e?.originalPath === 'string');
+  const kept = trash.filter(([t]) => t.startsWith('trash/') && !t.startsWith('trash/notes/')).map(([t, when]) => [t.split('/').slice(1), when]);
+  return (rel, after) => {
+    const parts = rel.split('/');
+    if (rel.startsWith('memory/notes/')) {
+      const own = keyOf(parts.slice(2).join('/'));
+      if (notes.some((e) => (own === keyOf(e.originalPath) || own.startsWith(keyOf(e.originalPath) + '/')) && !(Date.parse(e.trashedAt) < after))) return true;
+    }
+    for (const [t, when] of trash) {
+      if (when < after || !t.startsWith('.trash/')) continue;
+      if (t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : trashStampFor(t.slice(7), rel)) return true;
+    }
+    // A file by itself, or one in a folder that was put there: then the folder is one of its own.
+    return kept.some(([[area, ...names], when]) => {
+      if (area !== parts[0] || when < after) return false;
+      if (area === 'books') return names[0].startsWith(parts[1].slice(0, 160) + '-');
+      const last = names.pop().replace(WHEN_RE, '');
+      const own = [last, last.replace(/-\d+(?=\.[^.]+$)/, '')].map(keyOf); // a second one of a name has a number
+      return own.includes(keyOf(area === 'templates' ? parts.slice(1).join('__') : parts.at(-1)))
+        && names.filter((n) => WHEN_RE.test(n)).every((n) => parts.some((p) => keyOf(p) === keyOf(n.replace(WHEN_RE, ''))));
+    });
+  };
+}
+
+const linesOf = (text) => [...new Set(text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^#{1,6}\s/.test(l)))];
+const idOf = (text) => /^---\r?\n[\s\S]*?^id:\s*["']?([^\s"']+)/m.exec(text.slice(0, 4096))?.[1];
+const half = (own, now) => { const shared = own.filter((l) => now.has(l)).length; return shared > 0 && shared * 2 >= own.length; };
+
+/**
+ * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
+ * before, `settled` which of that you left as it is, `wasRead` what the last reading opened. Answers with what is gone
+ * now, by path: { sha, size, obj, at, seen, after }, the last for when it was still in its place.
+ */
+export async function findGone(base, { files, unread, known = {}, settled = () => false, wasRead = () => false, since = 0, inCloud, now }) {
   const asked = Object.entries(known).filter(([rel]) => !settled(rel));
   const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
   const last = new Map();
@@ -97,7 +105,7 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
   }
   for (const [rel, g] of Object.entries(known)) {
     const newer = last.get(rel);
-    last.set(rel, { ...(newer || g), seen: g.seen });
+    last.set(rel, { ...(newer || g), seen: g.seen, after: g.after });
   }
 
   const here = new Set([...files.keys()].map(keyOf));
@@ -113,13 +121,14 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
   if (inCloud) own = await (await import('../history/engine.mjs')).getMachineHistoryTag(base).catch(() => null);
 
   const { readHistoryObject } = await import('../history/engine.mjs');
-  const trash = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')];
+  const trash = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')].map((t) => [t, putThere(t)]);
+  const trashed = new Map(trash);
   const inTrash = await trashKnows(base, trash);
   const heldOn = new Map(days.map((d) => [d.at, new Set(d.files.map((f) => keyOf(String(f?.path))))]));
   const isNew = (rel, was) => !heldOn.get(was.at)?.has(keyOf(rel));
 
   const sizes = new Map();
-  for (const rel of [...files.keys(), ...trash]) {
+  for (const rel of [...files.keys(), ...trashed.keys()]) {
     const stat = files.get(rel) || (await statOrNull(at(base, rel)).catch(() => null));
     if (stat) sizes.set(stat.size, [...(sizes.get(stat.size) || []), [rel, stat]]);
   }
@@ -128,11 +137,11 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
     if (!shas.has(rel)) shas.set(rel, await fs.readFile(at(base, rel)).then((b) => crypto.createHash('sha256').update(b).digest('hex'), () => null));
     return shas.get(rel);
   };
-  // Its very bytes stand somewhere they did not stand on the day it was last seen.
+  // Its very bytes stand somewhere they did not stand on the day it was last seen, or were put in the trash since.
   const moved = async (was) => {
     for (const day of days) if (day.at > was.at && day.files.some((f) => f?.sha256 === was.sha && isNew(String(f.path), was))) return true;
     for (const [rel, stat] of sizes.get(was.size) || []) {
-      if (!isNew(rel, was)) continue;
+      if (!isNew(rel, was) || trashed.get(rel) < was.after) continue;
       if (isOnlineOnly(stat, inCloud) || (await shaOf(rel)) === was.sha) return true;
     }
     return false;
@@ -154,16 +163,33 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
     if (!beside.length) return false;
     const words = (await readHistoryObject(base, was.obj, was.sha).catch(() => null))?.toString('utf8');
     if (!words) return false;
-    for (const f of beside) if (samePage(words, await pageOf(f))) return true;
-    return false;
+    // The same page has its own id, or half of the lines it had: its own ones, not those of a template or a list
+    // that stand on other pages too.
+    let own = linesOf(words);
+    const like = [];
+    for (const f of beside) {
+      const now = await pageOf(f);
+      if (idOf(words) && idOf(words) === idOf(now)) return true;
+      const lines = new Set(linesOf(now));
+      if (own.some((l) => lines.has(l))) like.push(lines);
+    }
+    if (!like.length) return false;
+    const old = [...files.keys()].filter((f) => f.startsWith(`${top}/`) && PAGE_RE.test(f) && !isNew(f, was));
+    for (const f of old) {
+      if (!own.length) break;
+      const theirs = new Set(linesOf(await pageOf(f)));
+      own = own.filter((l) => !theirs.has(l));
+    }
+    return like.some((lines) => half(own, lines));
   };
 
   const gone = {};
   for (const [rel, was] of missing) {
     const { tag, ...rest } = was;
+    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0);
     if (settled(rel)) { gone[rel] = rest; continue; }
     if (own && tag && tag !== own && !was.seen) continue;
-    if (inTrash(rel, was) || (await moved(was)) || (await renamed(rel, was))) continue;
+    if (inTrash(rel, was.after) || (await moved(was)) || (await renamed(rel, was))) continue;
     gone[rel] = { ...rest, seen: was.seen || now };
   }
   return gone;

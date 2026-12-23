@@ -233,6 +233,43 @@ await check('what cannot be brought back stays listed, and the rest is back', as
   await close(dir);
 });
 
+await check('a chapter that cannot go back to its own place is not written over, and what is only partly mended is said so', async () => {
+  const { dir, book } = await shelf('spared');
+  const change = async (rel, fn) => { const file = path.join(dir, rel); const data = JSON.parse(await fs.readFile(file, 'utf8')); fn(data); await fs.writeFile(file, JSON.stringify(data)); };
+  // The second chapter is one its file no longer gives as it was, and stands in the place of the third.
+  let id;
+  await change(`${book}/text/002.json`, (c) => { id = c.id; c.blocks[0].text = 'Read otherwise then.'; c.chars += 3; });
+  await change(`${book}/meta.json`, (m) => { (function walk(list) { for (const n of list || []) { if (n.textId === id && 'chars' in n) n.chars += 3; walk(n.children); } })(m.toc); });
+  const [two, three] = await Promise.all(['002', '003'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`))));
+  await fs.writeFile(path.join(dir, book, 'text/002.json'), three);
+  await fs.writeFile(path.join(dir, book, 'text/003.json'), two);
+  let { items } = await run(dir);
+  assert.deepEqual(items.map((i) => [i.problem, i.fix.kind]), [['Its chapters are out of order.', 'open']]);
+  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/003.json')), two);
+  // One book whole again, and one of which only a part comes back.
+  const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
+  await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
+  await fs.writeFile(path.join(dir, book, 'text/003.json'), three);
+  await run(dir);
+  for (const rel of [`${book}/text/002.json`, `${book}/text/004.json`, `books/${other.work.id}/text/001.json`]) await lose(dir, rel);
+  ({ items } = await run(dir));
+  const done = await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.equal(done.done, '1 book is mended. Part of 1 more is mended; the rest is still listed.');
+  await close(dir);
+});
+
+await check('what is offered follows the file the book came from', async () => {
+  const { dir, book } = await shelf('follows');
+  const source = path.join(dir, book, 'source.epub');
+  await fs.rename(source, path.join(root, 'away.epub'));
+  await lose(dir, `${book}/text/002.json`);
+  assert.equal((await look(dir)).items[0].fix.kind, 'open');
+  await fs.rename(path.join(root, 'away.epub'), source);
+  assert.equal((await look(dir)).items[0].fix.kind, 'book', 'it is there again');
+  await lose(dir, `${book}/source.epub`);
+  assert.equal((await look(dir)).items.find((i) => i.code === 'book').fix.kind, 'open', 'it is gone again');
+});
+
 await check('nothing is written over: a chapter that is there again, or a book that was brought in anew, stays', async () => {
   const { dir, book } = await shelf('again');
   await lose(dir, `${book}/text/002.json`);
