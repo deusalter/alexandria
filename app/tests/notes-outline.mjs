@@ -15,7 +15,8 @@ function trial() {
     const src = Array.from({ length: 2 + rnd(9) }, (_, i) => piece(i)).join(rnd(3) ? nl : '') + (rnd(2) ? nl : ''), all = sectionsOf(src), me = all[rnd(all.length || 1)], to = me ? placesFor(src, me.i) : []; if (!to.length) continue;
     const at = to[rnd(to.length)], next = moveSection(src, me.i, at), told = JSON.stringify([src, name(src, me), at, next]); if (lines(src) !== lines(next) || src.length !== next.length) return 'not the same lines: ' + told;
     const was = under(src), is = under(next); for (const [k, v] of was) if (k !== name(src, me) && v !== is.get(k)) return k + ' came under another heading: ' + told;
-    const i = sectionsOf(next).find((x) => name(next, x) === name(src, me)).i; if (!placesFor(next, i).some((x) => moveSection(next, i, x) === src)) return 'it cannot go back: ' + told;
+    const own = name(src, me), i = sectionsOf(next).find((x) => name(next, x) === own).i; if (!was.get(own) && is.get(own)) continue;   // it stood alone above the first heading, and is under one now
+    if (!placesFor(next, i).some((x) => moveSection(next, i, x) === src)) return 'it cannot go back: ' + told;
   }
   return '';
 }
