@@ -1,7 +1,7 @@
 /* The card an agent's reply comes in: in the left margin beside the words it was asked about,
    or floating at the foot of a place that has no margin. */
 import { AGENTS, agentName } from './archive.js';
-import { tip } from './commands.js';
+import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { layoutMargins } from './page.js';
 import { state } from './state.js';
@@ -47,7 +47,7 @@ export function takeCardAway({ P, item, dock }) {
 export const settleCard = ({ P }) => { if (P && P.col.isConnected) layoutMargins(P); };
 
 // ---------- the card itself ----------
-export const closeButton = onclick => h('button', { type: 'button', class: 'ask-close ans-close', 'aria-label': 'Close', ...tip('Close', 'Esc'), onclick }, '×');
+export const closeButton = onclick => h('button', { type: 'button', class: 'ask-close ans-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick }, '×');
 export const cardButton = (label, onclick, cls = '') => h('button', { type: 'button', class: ('vb ' + cls).trim(), onclick }, label);
 
 /** { el, body, foot, status(text) }: the agent's name, what you asked, a body and a foot for buttons. */

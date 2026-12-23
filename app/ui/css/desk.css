@@ -12,6 +12,14 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* What is only shown runs the way of its first letter; in a panel each line keeps its place at the left. */
+.desk-then :is(.cm-line, .ed-opening) { unicode-bidi: plaintext; } .desk-panel :is(.pp-t, .pp-line, .pp-what) { unicode-bidi: plaintext; text-align: left; } .desk-panel input, .pp-find { text-align: left; }
+/* A picture as it will stand in print, and its caption, written in place. */
+.writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
+.writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; } .writing-page .ed-plate img.sized { width: min(calc(var(--w) * 1px), 100%, calc(var(--measure) * 1.1 * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); }
+.writing-page .ed-plate.gone { padding: calc(var(--line) * 1.5) var(--s-3); border: 1px dashed currentColor; color: var(--ink-soft); font-family: var(--f-label); font-size: var(--t-2); font-style: normal; }
+.writing-page .uncaptioned::after { content: "Caption"; color: var(--ink-soft); opacity: .6; } .desk-then .picture { font-family: var(--f-label); font-size: .85em; opacity: .75; }
+
 /* Openings: the name is written where it will stand. */
 .writing-page .ed-opening, .writing-page .ed-part { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: calc(var(--write) * 2.1); line-height: 1.18; text-wrap: balance; padding-top: calc(var(--line) * 4); padding-bottom: calc(var(--line) * 1.6); text-indent: 0; caret-color: var(--accent); }
 .writing-page .ed-part { font-size: calc(var(--write) * 2.6); text-align: center; padding-block: calc(var(--line) * 6) calc(var(--line) * 2); }
@@ -36,6 +44,10 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .writing-page .ed-mark.lit, .writing-page .ed-ref.lit { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .writing-page .ed-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); } .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 46%, transparent); }
 .writing-page ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
+/* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
+.desk-host.tight .read-foot { padding-inline: var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts, .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)); }
+.desk-host.tight .read-foot:not(.saying) { grid-template-columns: auto auto; justify-content: space-between; } .desk-host.tight .read-foot:not(.saying) .middle { display: none; } .desk-host.tight .read-foot.saying { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); } .desk-host.tight .read-foot.saying .far { display: none; } .desk-host.tight .read-foot.saying .middle { justify-items: end; } .desk-host.tight .read-status { white-space: normal; line-height: 1.2; text-align: end; }
+
 /* An open panel stands where agents' remarks do: they wait behind it. */
 .desk-host:has(> .desk-panel:not([hidden])) :is(.margin.left, .tethers .agent) { visibility: hidden; }
 .desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-height: 62%; overflow: hidden auto; box-sizing: border-box; } .desk-dock[hidden] { display: none; } .desk-dock > * { position: static !important; max-width: 60ch; margin-inline: auto; }
@@ -44,7 +56,8 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 
 /* While you write, nothing else is on the screen. */
 .desk-host .read-foot .middle, .desk-host .read-thread, .writing-page .margin > *, .writing-page .tethers, .writing-page .furniture { transition: opacity var(--m-2, 240ms) var(--ease); }
-.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; pointer-events: none; }
+.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; }
+html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }
 
 /* Contents: the structure, each chapter with a line as long as it is. */

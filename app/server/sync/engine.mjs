@@ -28,10 +28,12 @@ import {
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
   mergeStateJson,
+  splitMark,
 } from './merge.mjs';
 
 const PEER_HEARTBEAT_MS = 20_000;
@@ -971,14 +973,31 @@ function scheduleIncompleteRetry(archiveDir, state) {
   state.retryTimer = timer;
 }
 
+async function syncConflict(base, conflictId) {
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  return conflicts.find((c) => c.id === conflictId) || null;
+}
+
+// An unfinished save the archive check found beside its page: two versions, settled like any other two.
+async function unfinishedConflict(base, id) {
+  const pair = await unfinishedPair(base, id);
+  if (!pair) return null;
+  const { item, saved, other } = pair;
+  const domain = classifyArchiveFile(item.target).domain;
+  return {
+    id, kind: 'file-copy', provider: 'alexandria', domain, title: friendlyTitleForPath(item.target, domain),
+    relPath: item.target, otherRelPath: item.file, openRoute: item.href, detectedAt: item.since, detail: item.problem,
+    currentMtime: saved.mtime.toISOString(), otherMtime: other.mtime.toISOString(), currentBy: 'Saved file', otherBy: 'Unfinished save',
+  };
+}
+
 /**
  * Load full side-by-side detail (both texts + line diff + allowed actions) for one conflict id.
  */
 export async function getSyncConflictDetail(archiveDir, conflictId) {
   const base = path.resolve(archiveDir);
-  invalidateSyncCache(base);
-  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
-  const item = conflicts.find((c) => c.id === conflictId);
+  const item = String(conflictId).startsWith('chk-') ? await unfinishedConflict(base, conflictId) : await syncConflict(base, conflictId);
   if (!item) return null;
 
   const currentAbs = safeResolve(base, ...item.relPath.split('/'));
@@ -1012,7 +1031,7 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
     otherText = othRead ? othRead.buf.toString('utf8') : '';
     currentRev = curRead ? contentRevision(curRead.buf) : null;
     otherRev = othRead ? contentRevision(othRead.buf) : null;
-    currentBy = null;
+    currentBy = item.currentBy || null;
     otherBy = item.otherBy || null;
   }
 
@@ -1191,9 +1210,17 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         // Keep current's records + all non-conflicting records from both sides, AND append each
         // conflicting `other` record with a deterministic unique id inside the SAME .jsonl file!
         const extraLines = [];
+        if (detail.domain === 'annotations') {
+          const split = new Set(merged.recordConflicts.map((rc) => rc.id));
+          finalText = finalText.split('\n').map((line) => {
+            let rec = null;
+            try { rec = JSON.parse(line); } catch { return line; }
+            return split.has(rec?.id) ? JSON.stringify(splitMark(rec)) : line;
+          }).join('\n');
+        }
         for (const rc of merged.recordConflicts) {
           const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
-          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
+          const cloned = { ...(detail.domain === 'annotations' ? splitMark(rc.other) : rc.other), id: `${rc.id}-${suffix}` };
           extraLines.push(JSON.stringify(cloned));
         }
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');

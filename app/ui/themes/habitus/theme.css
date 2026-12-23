@@ -590,7 +590,9 @@ html[data-theme=habitus] .th-answer.mk-agent::after,
 html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
-html[data-theme=habitus] .node blockquote.mk-agent::after {
+html[data-theme=habitus] .node blockquote.mk-agent::after,
+html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1185,3 +1187,6 @@ html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
 
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
+
+/* the slip is narrow: its three words keep to one line */
+html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }

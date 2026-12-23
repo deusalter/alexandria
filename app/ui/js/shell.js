@@ -3,7 +3,7 @@
 import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
-import { commands, run, tip } from './commands.js';
+import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
@@ -36,18 +36,18 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...tip(p.name, p.key) }, p.name), p.id === (WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
-  put(b, { ...tip(label, 'Alt ←'), 'aria-label': label });
+  put(b, { ...keyed('Alt ←', label), 'aria-label': label });
   const title = placeName(state.route);
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
   drawUnsent();
@@ -118,7 +118,7 @@ function wireHead() {
   const id = x => document.getElementById(x);
   addEverywhere();
   for (const [button, name] of [['back', 'back'], ['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
-  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), tip(id(button).textContent, commands().find(c => c.id === name).keys.at(-1)));
+  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
     document.body.classList.remove('quiet');

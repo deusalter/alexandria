@@ -3,7 +3,7 @@
 import { SHY } from './hyphenate.js';
 
 export function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
+  const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);

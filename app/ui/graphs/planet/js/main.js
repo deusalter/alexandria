@@ -9,7 +9,7 @@ import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
@@ -55,7 +55,7 @@ const S = {
   tau: { light: 0.4, morph: 0.5, exag: 0.4, fold: 0.3, grat: 0.3, mood: 0.45 },
   vl: 0, vt: 0, vr: 1, vb: 1, vcx: 0, vcy: 0, vw: 1, vh: 1, uiScale: 1, ownerProjection: null,
   strataCols: new Float32Array(STRATA_HEX.flatMap((h, k) => hexRGB(h).map((v) => v * (k % 2 ? 1.035 : 0.975)))),
-  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit',
+  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
 };
 let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
@@ -181,10 +181,14 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() {
+  S.dpr = (R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2)) * grain; if (R) R.light = grain < 1;
+  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+}
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) { S.unsized = true; return; }
-  S.W = innerWidth; S.H = innerHeight; S.dpr = R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+  S.W = innerWidth; S.H = innerHeight; pixels();
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
   S.vl = MARGIN.l; S.vt = MARGIN.t; S.vr = S.W - MARGIN.r; S.vb = S.H - MARGIN.b;
   S.vw = S.vr - S.vl; S.vh = S.vb - S.vt; S.vcx = (S.vl + S.vr) / 2; S.vcy = (S.vt + S.vb) / 2;
@@ -968,21 +972,47 @@ function pickLink(x, y) {
 }
 const joinApp = () => mine.join({
   graph: W.g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i, false) : deselect()),
-  chooseLink: (e) => { S.link = e; computeNeigh(); dirty = true; },
+  choose: (i) => { if (i < 0 && S.link < 0) S.free = null; return i >= 0 ? select(i, false) : deselect(); },
+  chooseLink: (e) => { S.link = e; if (e < 0 && S.selected < 0) S.free = null; computeNeigh(); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },
   bring(list, free) {
+    S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2);
     const c = norm(list.reduce((sum, i) => add(sum, W.dir(i)), [0, 0, 0])), wide = Math.max(...list.map((i) => angle(c, W.dir(i))));
-    const D = Math.max(Dfor('region') * 1.1, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
-    const px = D / C.fpx, N = north(c);
-    flyTo(norm(add(add(c, cross(N, c), (S.W / 2 - free.x - free.w / 2) * px), N, (free.y + free.h / 2 - S.H / 2) * px)), D, N);
+    let N1 = north(c);
+    let D1 = Math.max(Dfor('region') * 1.1, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
+    let T1 = norm(add(add(c, cross(N1, c), (S.W / 2 - free.x - free.w / 2) * (D1 / C.fpx)), N1, (free.y + free.h / 2 - S.H / 2) * (D1 / C.fpx)));
+    const saved = { T: C.T.slice(), N: C.N.slice(), D: C.D, rT: C.rT, ok: C.ok };
+    const fx = free.x + free.w * 0.5, fy = free.y + free.h * 0.5;
+    const aw = Math.max(80, free.w * 0.62), ah = Math.max(80, free.h * 0.62);
+    for (let it = 0; it < 5; it++) {
+      C.T = T1; C.N = N1; C.D = D1; C.ok = false; C.update(0);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const i of list) {
+        const p = C.project(C.place(W.dir(i), C.radius(W.er[i])));
+        if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+      }
+      const cxErr = (minX + maxX) * 0.5 - fx, cyErr = (minY + maxY) * 0.5 - fy;
+      const sRad = C.dist / C.fpx;
+      const E1 = cross(N1, T1);
+      T1 = norm(add(add(T1, E1, cxErr * sRad * 0.85), N1, -cyErr * sRad * 0.85));
+      N1 = norm(add(N1, T1, -dot(N1, T1)));
+      if (list.length > 1) {
+        const spanX = Math.max(1, maxX - minX), spanY = Math.max(1, maxY - minY);
+        const scale = Math.max(spanX / aw, spanY / ah);
+        if (scale > 1) D1 = Math.min(C.maxD(), D1 * Math.pow(scale, 0.85));
+      }
+    }
+    C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
+    flyTo(T1, D1, N1);
   },
+  freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
   at(i) { const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
-  giveBack: (v) => flyTo(v.T, v.D, v.N),
+  giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
   move(dx, dy) { S.fly = null; C.turn(C.N, dx * C.D); C.turn(cross(C.N, C.T), dy * C.D); dirty = true; },
   zoom: (times) => zoomBy(Math.log(times)),
-  whole: () => home(false),
+  whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
 function openInArchive(i) {
   const nd = W && W.g && W.g.nodes[i];
@@ -1803,6 +1833,8 @@ sched = createRest({
   onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
   onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   onHide: () => queueMicrotask(finishUnseen),
+  travels: () => !!(S.fly || S.drag || (S.spin && Math.abs(S.spin.w) * C.fpx / C.D > FAST) || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.004 || S.introAt != null || S.yearAnim),
+  onGrain: (k) => { grain = k; pixels(); },
 });
 
 function hud() {

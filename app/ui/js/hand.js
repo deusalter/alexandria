@@ -5,10 +5,11 @@
    logged. window.alexandria is the same thing from outside. */
 import { A, agentName } from './archive.js';
 import { on } from './bus.js';
-import { command, tip } from './commands.js';
+import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
@@ -376,6 +377,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
+  lay(hand.layout.laid.desk);
   drawStamp();
 };
 
@@ -497,6 +499,7 @@ hand.direct = function (list) {
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
   if (to) laid.from = state.route.hash;
+  if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
   apply(derive(), { noRender: !!(to || from) });
   saveState();
@@ -513,8 +516,11 @@ hand.direct = function (list) {
   return results;
 };
 
-/** Where you were before the first of these took you to the page you are on, or nothing. */
-const whence = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+/** What gave way to these comes back. Then where you were before the first of them took you to the page you are on, or nothing. */
+const whence = entries => {
+  entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
+  return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+};
 function stepBackEntries(entries) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
@@ -756,7 +762,7 @@ function drawStamp() {
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
   if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
-  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), ...tip('What the agents changed', 'H') }, agentName(agents[0]),
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), ...keyed('H', 'What the agents changed') }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => travel(hand.stepBack) }, 'Step back'),

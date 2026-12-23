@@ -1,6 +1,7 @@
 /* Small helpers for drawing: elements, escaped text, light Markdown, and shortening prose at a sentence. */
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
+  if (tag === 'textarea' || tag === 'input') el.dir = 'auto'; // what you write runs the way of its first letter
   if (attrs) for (const k in attrs) {
     const v = attrs[k];
     if (v == null || v === false) continue;

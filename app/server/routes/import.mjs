@@ -6,7 +6,24 @@ import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
 import { getImportQueue } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
-import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
+import {
+  listWaitingHighlights,
+  reconcileWaitingHighlights,
+  trashWaitingHighlight,
+  restoreWaitingHighlight,
+} from '../import/highlights.mjs';
+import {
+  getOcrCapabilities,
+  getWorkOcrStatus,
+  startWorkOcr,
+  stopWorkOcr,
+} from '../import/ocr.mjs';
+import {
+  dryRunCalibreLibrary,
+  runCalibreImport,
+  readCalibreBookCover,
+  findCalibreLibraryPath,
+} from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -63,6 +80,12 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
   if (contentType === 'application/json') {
     const body = await readJsonBody(req);
     const collections = Array.isArray(body.collections) ? body.collections : undefined;
+
+    if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
 
     if (typeof body.folder === 'string' && body.folder.trim()) {
       const result = await queue.enqueueFolder(body.folder.trim(), {
@@ -149,6 +172,7 @@ export const routes = [
       const onChange = (evt) => {
         if (evt.type === 'item') writeEvent('item', { item: evt.item });
         else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
+        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items });
       };
       queue.on('change', onChange);
 
@@ -171,6 +195,63 @@ export const routes = [
     method: 'POST',
     path: '/api/import/queue',
     handler: handleQueueEnqueue,
+  },
+  {
+    method: 'GET',
+    path: '/api/import/highlights/waiting',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await listWaitingHighlights(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/highlights/reconcile',
+    async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
+      let body = {};
+      const raw = await readRawBody(req, 64 * 1024);
+      const txt = raw.toString('utf8').trim();
+      if (txt) {
+        try {
+          body = JSON.parse(txt);
+        } catch {
+          throw httpError(400, 'Invalid JSON in request body.');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw httpError(400, 'Request body must be a JSON object.');
+        }
+      }
+      const key = typeof body.key === 'string' && body.key.trim() ? body.key.trim() : null;
+      const workId = typeof body.workId === 'string' && body.workId.trim() ? body.workId.trim() : null;
+      const result = await reconcileWaitingHighlights(archiveDir, { key, workId });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/import/highlights/waiting/:id',
+    paramLabels: { id: 'waiting highlight id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await trashWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/highlights/waiting/:id/restore',
+    paramLabels: { id: 'waiting highlight id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await restoreWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/import/calibre/where',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await findCalibreLibraryPath(archiveDir);
+      sendJson(res, 200, result);
+    },
   },
   {
     method: 'GET',
@@ -215,16 +296,33 @@ export const routes = [
   },
   {
     method: 'POST',
+    path: '/api/import/url',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body.url !== 'string' || !body.url.trim()) {
+        throw httpError(400, 'Enter a web address to save.');
+      }
+      const collections = Array.isArray(body.collections) ? body.collections : [];
+      const queue = getImportQueue(archiveDir);
+      // Never accept test network overrides from HTTP requests
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+    },
+  },
+  {
+    method: 'POST',
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       let includeReading = false;
+      let dismiss = false;
       const contentType = String(req.headers['content-type'] || '').toLowerCase();
       if (contentType.includes('application/json')) {
         const body = await readJsonBody(req).catch(() => ({}));
         includeReading = Boolean(body && body.includeReading);
+        dismiss = Boolean(body && body.dismiss);
       }
       const queue = getImportQueue(archiveDir);
-      const result = await queue.cancelAllWaiting({ includeReading });
+      const result = await queue.cancelAllWaiting({ includeReading, dismiss });
       sendJson(res, 200, result);
     },
   },
@@ -253,7 +351,13 @@ export const routes = [
         if (body && (body.queue === true || typeof body.folder === 'string' || Array.isArray(body.paths))) {
           const queue = getImportQueue(archiveDir);
           const collections = Array.isArray(body.collections) ? body.collections : undefined;
-          if (typeof body.folder === 'string' && body.folder.trim()) {
+          if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
+
+    if (typeof body.folder === 'string' && body.folder.trim()) {
             const result = await queue.enqueueFolder(body.folder.trim(), {
               collections,
               recursive: body.recursive !== false,
@@ -294,7 +398,7 @@ export const routes = [
             ...(collections ? { collections } : {}),
             allowOutsideArchive: false,
           });
-          await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+          await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
           sendJson(res, 200, result);
           return;
         } catch (err) {
@@ -317,7 +421,7 @@ export const routes = [
         const result = await importBuffer(archiveDir, buf, filename, {
           ...(collections.length ? { collections } : {}),
         });
-        await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
         sendJson(res, 200, result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
@@ -381,6 +485,49 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, httpError }) {
       const assetPath = safeResolve(archiveDir, 'books', params.id, 'assets', params.name);
       await sendImageFile(res, assetPath, httpError);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/ocr/capabilities',
+    async handler(_req, res, { sendJson }) {
+      const caps = await getOcrCapabilities();
+      sendJson(res, 200, caps);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/works/:id/ocr',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const status = await getWorkOcrStatus(archiveDir, params.id);
+      sendJson(res, 200, status);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/start',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      let body = {};
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        body = (await readJsonBody(req).catch(() => ({}))) || {};
+      }
+      const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
+      const force = Boolean(body.force);
+      const started = await startWorkOcr(archiveDir, params.id, { language, force });
+      const { _job, ...pub } = started;
+      sendJson(res, 202, pub);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/stop',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const stopped = await stopWorkOcr(archiveDir, params.id);
+      sendJson(res, 200, stopped);
     },
   },
 ];

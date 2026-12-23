@@ -4,6 +4,7 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
+import { altKey, keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { anchor, locate, runs } from './passage.js';
@@ -58,10 +59,10 @@ export function makeSuggesting(room) {
 
   // ---- in the margin: the reason, and what you can do where the caret is ----
   const glosses = new Map(); let due = false, count = -1;
-  const word = (name, key, fn) => h('button', { type: 'button', class: 'word', title: key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', class: 'word', ...key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
   function gloss(x, here, same) {
     const el = room.gloss(x.agent, { kind: x.kind || '', inferred: false, text: x.ok ? x.why : 'You have changed these words since.' }); el.classList.add('sug'); el.dataset.id = x.id; el.classList.toggle('here', here); if (!x.ok) el.querySelector('.gx').append(h('p', { class: 'sug-was' }, h('s', null, x.words), ' ', h('b', null, set(x.instead))));
-    if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', 'Alt T', () => take([x.id])) : '', word('Leave', 'Alt L', () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, `${x.kind || room.agentName(x.agent)} (Alt Shift T)`, () => takeAlike()) : ''));
+    if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', keyed('Alt T'), () => take([x.id])) : '', word('Leave', keyed('Alt L'), () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, keyed('Alt Shift T', x.kind || room.agentName(x.agent)), () => takeAlike()) : ''));
     else el.addEventListener('mousedown', (e) => { if (e.button) return; e.preventDefault(); const y = open(room.view().state).find((z) => z.id === x.id); if (y) see(y); }); return el;
   }
   function draw() {
@@ -100,7 +101,7 @@ export function makeSuggesting(room) {
   const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
   const onKey = (e) => {
     if (e.key === 'Escape' && strip.open && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); strip.close(); return; }
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.('AltGraph') || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase(); if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
+    const letter = altKey(e); if (!letter || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? letter.toUpperCase() : letter; if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
   }; room.root.addEventListener('keydown', onKey);
 
   // ---- asking ----
@@ -112,7 +113,7 @@ export function makeSuggesting(room) {
       if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
       const key = JSON.stringify([scopes, scope, agents, agent, n, ready, !!run, trouble, run?.text]); if (key === drew) return; drew = key; const k = rest.contains(document.activeElement) && document.activeElement.dataset.k;
       go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.textContent = run ? run.text : trouble;
-      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', title: 'Alt N', onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
+      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
     async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = 'No agent is installed on this computer.'; draw(); }

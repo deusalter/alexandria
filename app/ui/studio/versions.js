@@ -47,7 +47,7 @@ export function makeVersions(o) {
     const here = section(st(), indexAt(st(), st().selection.main.head)), c = r.c ? full.diff.find((x) => x.key === r.c.key) : full.diff.find((x) => x.n === here?.n) || full.diff.find((x) => !x.order) || full.diff[0]; page(c); foot.hidden = false; all.hidden = marks.hidden = false; one.hidden = !c || c.order || !c.w; shown = { full, c };
   }
   let shown = null;
-  const draws = { note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
+  const draws = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
   function page(c) {
     if (!c) { then.replaceChildren(h('div', { class: 'then-in' }, h('p', { class: 'then-same' }, 'Nothing has changed since.'))); then.hidden = false; return; }
     const paint = (l) => l.parts.map((p) => { const x = draws[p.c]?.(p) || p.text; return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';
@@ -65,7 +65,7 @@ export function makeVersions(o) {
     const { full, c } = shown || {}; if (!full || (!whole && !c?.w)) return; one.disabled = all.disabled = true;
     try { await draft.keep('Before bringing back'); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
     const order = full.order.filter((e) => e.n != null); for (const e of order) if ((whole || e.n === c.n) && !draft.more.has(e.n)) draft.more.set(e.n, { summary: e.summary || '', target: e.target ?? null });
-    if (whole) view.dispatch(replace(st(), entries(full.order), full.texts)); else view.dispatch(putBack(st(), { n: c.n, title: c.w.title || '', text: c.then, after: order.slice(0, order.findIndex((e) => e.n === c.n)).map((e) => e.n).reverse() }));
+    const put = (t) => view.dispatch({ ...t, userEvent: 'structure.kept' }); if (whole) put(replace(st(), entries(full.order), full.texts)); else put(putBack(st(), { n: c.n, title: c.w.title || '', text: c.then, after: order.slice(0, order.findIndex((e) => e.n === c.n)).map((e) => e.n).reverse() }));
     const s = whole ? null : sections(st()).find((x) => x.kind === 'chapter' && x.n === c.n); close(); if (s) o.go(s.body); o.say(whole ? 'Brought back.' : `Brought back ${c.name}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
   }
 
