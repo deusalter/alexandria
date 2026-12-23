@@ -156,7 +156,7 @@ export function chooser(page) {
     if (cut.length && !words) while (spaced(a - 1)) a--; // no sign closes after a space, or opens before one
     if (into.length) while (spaced(b)) b++;
     const shut = cut.toReversed().map(m => m.close).join(''),
-      begun = into.length ? into : c.next,
+      begun = [...into, ...c.next],
       left = (words || src.slice(Math.max(0, a - 300), a)) + shut,
       lost = begun.length && b === c.to && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
       end = Math.max(b, ...lost.map(m => m.to));
@@ -284,6 +284,7 @@ export function chooser(page) {
       ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && page.blocks.filter(b => b.kind !== 'front').length > 1) {
       e.preventDefault();
+      e.stopPropagation(); // the page would hear it too, and do it again
       page.close();
       all();
       return true;
@@ -297,6 +298,7 @@ export function chooser(page) {
       edge = /^Arrow(Up|Down)$|^Page/.test(e.key) ? (down ? !v.slice(to).includes('\n') : !v.slice(0, to).includes('\n')) && (/^Page/.test(e.key) || page.onEdgeLine(box, to, down ? 1 : -1)) : /^(Home|End)$/.test(e.key) ? ctrl : to === (down ? v.length : 0);
     if (!edge || !(down ? page.blocks.some(b => page.moved(b.start) > page.open.end) : page.blocks.some(b => b.end < start))) return false;
     e.preventDefault();
+    e.stopPropagation();
     page.close();
     choose(start + from, start + to);
     further(e);
