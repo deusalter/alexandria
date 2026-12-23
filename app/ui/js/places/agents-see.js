@@ -168,7 +168,7 @@ export function discoveries(host) {
     const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
       h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
     roam(answer, () => {});
-    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, looks.statement(s)), answer));
+    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
   };
   const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });

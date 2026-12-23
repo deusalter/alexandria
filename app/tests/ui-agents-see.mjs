@@ -83,11 +83,13 @@ try {
 
   await check('Discoveries: what goes out is said, nothing is on before you choose it, and choosing it is a yes to that', async () => {
     const now = () => getDiscoverySettings(dir), line = page.locator('.set-line').filter({ has: page.locator('.see-finding') }), on = () => line.locator('[aria-checked=true]').allInnerTexts();
-    await start(); await line.waitFor(); ok(/Claude Code may read up to \d+ things you wrote or marked, and up to \d+ short passages from your books and notes, each time it looks\. Never private ones\./.test(await line.innerText()), 'it does not say what goes out');
+    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books and notes, each time it looks';
+    const says = async (words, when) => waitForCondition(async () => new RegExp(words).test(await line.innerText()), `${when}: it does not say what goes out`), asks = `May Claude Code ${much}\\? Never private ones\\.`, may = `Claude Code may ${much}\\. Never private ones\\.`;
+    await says(asks, 'Before a yes');
     equal(await on(), ['Off'], 'At first'); await line.getByRole('radio', { name: 'Off' }).focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); equal((await now()).mode, 'off', 'An arrow answered');
-    await page.keyboard.press('Enter'); await waitForCondition(async () => { const s = await now(); return s.mode === 'ask' && !s.asks; }, 'the yes is not kept');
+    await page.keyboard.press('Enter'); await waitForCondition(async () => { const s = await now(); return s.mode === 'ask' && !s.asks; }, 'the yes is not kept'); await says(may, 'After it');
     const file = path.join(dir, 'discoveries', 'settings.json'); fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), mode: 'daily', yes: { agent: 'claude', passages: 2 } }));
-    await start(); await line.waitFor(); equal(await on(), ['Off'], 'A yes to less stands there as a yes'); ok((await now()).asks, 'It is not asked again');
+    await start(); await line.waitFor(); equal(await on(), ['Off'], 'A yes to less stands there as a yes'); await says(asks, 'After a yes to less'); ok((await now()).asks, 'It is not asked again');
     await line.getByRole('radio', { name: 'A few a day' }).click(); await waitForCondition(async () => !(await now()).asks, 'the new yes is not kept'); equal((await now()).mode, 'daily', 'Kept');
     await line.getByRole('radio', { name: 'Off' }).click(); await waitForCondition(async () => (await now()).mode === 'off', 'Off is not kept');
   });
