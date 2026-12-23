@@ -133,7 +133,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   const names = (r, under) => {
     if (!now.groups || now.groups.length < 2) return [];
-    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group', style: { left: q.x + 'px', top: (p.nameY ?? under) + q.y + 'px', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
+    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group', style: { left: q.x + 'px', top: (p.nameY ?? under) + (n.y || 0) + q.y + 'px', width: n.w ? n.w + 'px' : '', whiteSpace: n.w ? 'normal' : '', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
   };
   const mark = () => { for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
 
