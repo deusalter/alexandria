@@ -907,11 +907,11 @@ function buildFootnotesXml(ctx) {
   return `${XML_HEADER}<w:footnotes xmlns:w="${W_NS}" xmlns:r="${R_NS}">\n${items.join('\n')}\n</w:footnotes>\n`;
 }
 
-function buildSettingsXml() {
+function buildSettingsXml(restart) {
   return `${XML_HEADER}<w:settings xmlns:w="${W_NS}">
   <w:defaultTabStop w:val="720"/>
   <w:footnotePr>
-    <w:numRestart w:val="eachSect"/>
+    <w:numRestart w:val="${restart}"/>
     <w:footnote w:id="-1"/>
     <w:footnote w:id="0"/>
   </w:footnotePr>
@@ -1157,7 +1157,9 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
   const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
 
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  // The parts of an essay follow each other on the page: they are one section, and its notes are numbered through.
+  const runsOn = preset === 'essay' && !options.pageBreakChapters, restart = runsOn ? 'continuous' : 'eachSect';
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
   const ctx = createDocxContext({
     preset,
@@ -1172,7 +1174,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
-    <w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>
+    <w:footnotePr><w:numRestart w:val="${restart}"/></w:footnotePr>
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
@@ -1197,7 +1199,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   let currentPart = null;
 
   ms.chapters.forEach((ch, idx) => {
-    if (idx > 0) {
+    if (idx > 0 && !runsOn) {
       // End the preceding chapter's section so Word restarts footnote numbering at 1 in each chapter.
       bodyParas.push(`<w:p><w:pPr>${buildBodySectPr({ isFirstSection: idx === 1, continuous: idx > 1 })}</w:pPr></w:p>`);
     }
@@ -1307,8 +1309,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   }
 
   const sectPr = buildBodySectPr({
-    isFirstSection: ms.chapters.length <= 1,
-    continuous: ms.chapters.length > 1,
+    isFirstSection: runsOn || ms.chapters.length <= 1,
+    continuous: !runsOn && ms.chapters.length > 1,
   });
 
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${bodyParas.join('\n')}\n${sectPr}\n</w:body>\n</w:document>\n`;
@@ -1321,7 +1323,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     { name: 'word/_rels/document.xml.rels', data: buildDocumentRelsXml(ctx) },
     { name: 'word/styles.xml', data: buildStylesXml({ preset, font, book }) },
     { name: 'word/numbering.xml', data: buildNumberingXml(ctx.orderedLists) },
-    { name: 'word/settings.xml', data: buildSettingsXml() },
+    { name: 'word/settings.xml', data: buildSettingsXml(restart) },
     { name: 'word/fontTable.xml', data: buildFontTableXml(font) },
     { name: 'word/footnotes.xml', data: footnotesXml },
     ...(ctx.footnoteHyperlinks.length ? [{ name: 'word/_rels/footnotes.xml.rels', data: buildFootnotesRelsXml(ctx) }] : []),

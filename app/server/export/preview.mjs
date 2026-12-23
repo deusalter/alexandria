@@ -175,7 +175,7 @@ async function word(archiveDir, msId, options, night) {
     const pPr = kid(p, 'w:pPr'), sect = kid(pPr, 'w:sectPr'); if (sect) { sections.at(-1).sect = sect; if (restartEachSect) count = 0; fresh(); continue; }
     if (p.kids.some((r) => r.name === 'w:r' && kid(r, 'w:br')?.at['w:type'] === 'page')) { fresh(); continue; }
     const id = val(pPr, 'w:pStyle') || 'Normal'; if ({ ...style(id).p, ...paraOf(pPr) }.breaks && sections.at(-1).paras.length) fresh();
-    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading|^Picture$/.test(id) ? ' flow-heading' : '')));
+    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading|^Picture$/.test(id) ? ' flow-heading' : '') + (id === 'Heading1' ? ' section-title' : '')));
   }
   const size = kid(last, 'w:pgSz').at, mar = kid(last, 'w:pgMar').at, inch = (v) => +v / 1440 + 'in';
   const plain = sections.filter((s) => s.sect && !kid(s.sect, 'w:headerReference') && !kid(s.sect, 'w:footerReference')).length;
