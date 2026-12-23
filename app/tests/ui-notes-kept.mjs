@@ -230,6 +230,37 @@ try {
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });
 
+  await runner.check('words written elsewhere while a note gets a new name, or in another encoding, are never written over', async () => {
+    const kept = said => fs.readdirSync(path.join(root, 'Garden')).some(n => /\(yours/.test(n) && read('Garden/' + n).includes(said));
+    put('Garden/Pond.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Pond.md');
+    let typed;
+    const written = new Promise(done => (typed = done));
+    await page.route('**/api/notes/move', async r => {
+      put('Garden/Pond.md', 'Theirs.\n');
+      await written;
+      await r.continue();
+    });
+    await page.click('.ns-title');
+    await page.keyboard.type('side');
+    await page.click('.sheet-end');
+    await page.keyboard.type('Said meanwhile.');
+    typed();
+    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
+    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+    await page.unroute('**/api/notes/move');
+    const latin = Buffer.from('Caf\xe9.\n', 'latin1');
+    put('Garden/Shelf.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Shelf.md');
+    await page.click('.sheet-end');
+    put('Garden/Shelf.md', latin);
+    await page.keyboard.type('Said on the shelf.');
+    await waitForCondition(() => kept('Said on the shelf.'), 'what you wrote is not kept');
+    must(fs.readFileSync(path.join(root, 'Garden/Shelf.md')).equals(latin), 'the other bytes are gone');
+  });
+
   await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
     put('Garden/Slow.md', 'Once.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
