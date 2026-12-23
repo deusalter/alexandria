@@ -943,9 +943,10 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   const words = String((sent ? sent.text : meta.quote) ?? '').trim();
   if (!words) return other;
   const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
-  // A search may have found it by its title, and then that is all that was sent.
-  const same = (a, b) => foldQuote(a).folded.trim().toLowerCase() === foldQuote(b).folded.trim().toLowerCase();
-  const its = entry && (!sent ? locateQuote(entry.body, words) : sent.title && same(words, sent.title) ? same(words, entry.title) : entry.has(words));
+  // A search may have found it by its title, and then that is all that was sent: under its day and its title.
+  const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
+  const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
+  const its = entry && (!sent ? locateQuote(entry.body, words) : byTitle ? plain(words) === plain(entry.title) : entry.has(words));
   // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
   if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
   return its && isLongEnoughToQuote(words) ? null : other;

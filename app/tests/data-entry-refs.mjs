@@ -216,8 +216,11 @@ await check('an open entry that was found by its title, or read with the rest of
   assert.match(LONG.slice(1199, 1201), /^\w\w$/, 'cut inside a word');
   const res = Object.assign(new EventEmitter(), { writeHead() {}, flushHeaders() {}, write() {}, end() { this.writableEnded = true; } });
   await handleAgentMemoryRead(null, res, dir, { agent: 'claude' }, { runner: async ({ onDelta }) => onDelta('{"claims":[]}') });
-  await searches(dir, 'sourdough');
-  const { thread } = await say(dir, `You wrote: "${BREAD}"`, { prompt: 'What do I do wrong?', anchor: { ref: DAY, quote: BREAD } });
+  const { thread } = await say(dir, '', {
+    prompt: 'What do I do wrong?',
+    anchor: { ref: DAY, quote: BREAD },
+    runner: async ({ onDelta }) => { await searches(dir, 'sourdough'); onDelta(`You wrote: "${BREAD}"`); },
+  });
   const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
   assert.deepEqual([seen.allowed, seen.excluded], [true, []]);
 });
@@ -233,6 +236,20 @@ await check('what was sent of a private entry that is gone is known by its words
   assert.deepEqual(await told(dir), []);
   const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
   assert.equal(seen.allowed, false);
+  assert.ok(seen.excluded.some((x) => x.ref === `${thread.id}:turn-2`), JSON.stringify(seen.excluded));
+});
+
+await check('nor is a private entry that was found by its title taken for another that has that word', async (dir) => {
+  await put(dir, '2026-12-01-harbour', FERRY);
+  const { thread } = await say(dir, '', {
+    prompt: 'What did I write about?',
+    runner: async ({ onDelta }) => { await searches(dir, 'harbour'); onDelta('About something you hide.'); },
+  });
+  await setExclusion(dir, 'all:memory');
+  await fs.rename(at(dir, '2026-12-01-harbour'), path.join(dir, 'harbour.md'));
+  await put(dir, '2026-12-01-bread', `I ate it at the harbour. ${BREAD}`, DAY);
+  await setAllowance(dir, DAY);
+  const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
   assert.ok(seen.excluded.some((x) => x.ref === `${thread.id}:turn-2`), JSON.stringify(seen.excluded));
 });
 
