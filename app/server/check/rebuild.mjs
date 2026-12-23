@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { takeFromBackup } from './backups.mjs';
-import { chapterIds, chapterPlaces, coverFile, isChapter, readChapter, tocOf } from './books.mjs';
+import { chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
 import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const MOST_BYTES = 1024 * 1024 * 1024;
@@ -35,7 +35,7 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   if (!stat?.isFile() || !stat.size || stat.size > MOST_BYTES || isOnlineOnly(stat, inCloud)) return null;
   const buffer = await fs.readFile(path.join(folder, kept[0]));
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-  if (typeof meta.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase() !== hash) return null;
+  if (hashOf(meta) && hashOf(meta) !== hash) return null;
   // Pictures that lay beside such a file when it was brought in are not in it, and every paragraph after one would move.
   if ((format === 'md' || format === 'html') && /<img\b|!\[|<image\b/i.test(buffer.toString('utf8'))) return null;
 
@@ -138,7 +138,7 @@ export const clearStaging = (base) => fs.rm(stagingDir(base), { recursive: true,
 /**
  * Which of these parts the book itself can bring back: chapters that lie in another's place, and what its own file
  * gives. With `write`, they are written ready to be put in place, and a chapter brings the pictures it shows that are
- * no longer there.
+ * no longer there; one that is not to be had is `lost`.
  */
 export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
   const base = path.resolve(archiveDir);
@@ -158,7 +158,7 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
   }
   for (const rel of wanted) {
     const bytes = own.get(rel);
-    if (!bytes) continue;
+    if (!bytes) { out.push({ rel, lost: true }); continue; }
     const file = path.join(stage, String(out.length));
     if (write) await atomicWriteFile(file, bytes);
     out.push({ rel, ...(write ? { file, put: crypto.createHash('sha256').update(bytes).digest('hex') } : {}) });
@@ -168,25 +168,25 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
 
 /**
  * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
- * in `from`, or its whole folder from the backup `whole`. A book that fails gives nothing, or `{ full: true }` when there
- * was no room for it.
+ * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there. A book that fails gives
+ * nothing, or `{ full: true }` when there was no room for it.
  */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
   const stage = () => path.join(stagingDir(path.resolve(archiveDir)), crypto.randomBytes(6).toString('hex'));
-  for (const { dir, rels = [], from = {}, whole } of books) {
+  for (const { dir, rels = [], from = {}, whole, without } of books) {
     const made = [];
     try {
       if (whole) {
         const folder = stage();
-        out.push({ folder, files: await takeFromBackup(folder, whole, dir) });
+        out.push({ folder, files: await takeFromBackup(folder, whole, dir, null, { without }) });
         continue;
       }
       const own = rels.filter((rel) => !from[rel]);
       if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
-      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file)).catch((err) => { if (isFull(err)) throw err; return []; }));
+      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file), { base: path.resolve(archiveDir) }).catch((err) => { if (isFull(err)) throw err; return []; }));
       const good = new Set(await sparedIn(path.resolve(archiveDir), dir, made.map((m) => m.rel)));
-      out.push(made.filter((m) => good.has(m.rel)));
+      out.push(made.filter((m) => good.has(m.rel) && m === (made.find((o) => o.rel === m.rel && !o.lost) || made.find((o) => o.rel === m.rel))));
       continue;
     } catch (err) { // full, or it changed, or the backup is no longer there
       if (isFull(err)) { out.push({ full: true }); continue; }
