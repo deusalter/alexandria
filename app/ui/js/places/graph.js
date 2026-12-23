@@ -17,7 +17,6 @@ import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
-import { picturesPlace } from '../mind/pictures.js';
 import { toast } from '../pieces.js';
 import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -43,7 +42,9 @@ export function currentGraph() {
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
 
-const PICTURES = '#graph/pictures'; // mind/pictures.js
+const PICTURES = '#graph/pictures'; // mind/pictures.js, fetched when the graph is first opened
+let pictures = null;
+const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m));
 
 // ---------- the one frame, kept alive ----------
 const KEEP = 3;
@@ -336,7 +337,7 @@ on('archive:changed', () => {
   if (open) G.show(open);
 });
 
-export function mount(main) {
+export function mount(main, route, app) {
   if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
     main.append(
       h(
@@ -349,8 +350,12 @@ export function mount(main) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    return picturesPlace(main, puts);
+    if (pictures) return pictures.picturesPlace(main, puts);
+    let left = false;
+    picturesHere().then(() => left || app.again(), e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
+    return { late: true, destroy() { left = true; } };
   }
+  if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   const arranged = hand.layout.graph;
   const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
   const which = h(
