@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -1145,7 +1146,6 @@ export class ArchiveIndex extends EventEmitter {
     this._diskTextFileMap = new Map();
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
-    this._activeMutationClientIds = [];
     this._stmts = null;
   }
 
@@ -2321,7 +2321,7 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation(dirtyPaths = null, { clientId = null } = {}) {
+  beginMutation(dirtyPaths = null) {
     if (dirtyPaths && dirtyPaths.length > 0) {
       for (const p of dirtyPaths) {
         const key = toPosixRel(p);
@@ -2330,15 +2330,6 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
-    if (clientId && typeof clientId === 'string') {
-      this._activeMutationClientIds.push(clientId);
-    }
-  }
-
-  _getActiveMutationClientId() {
-    return this._activeMutationClientIds.length > 0
-      ? this._activeMutationClientIds[this._activeMutationClientIds.length - 1]
-      : null;
   }
 
   async flushWatchChanges() {
@@ -2365,10 +2356,6 @@ export class ArchiveIndex extends EventEmitter {
       }
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
-    }
-    if (clientId && typeof clientId === 'string') {
-      const idx = this._activeMutationClientIds.lastIndexOf(clientId);
-      if (idx !== -1) this._activeMutationClientIds.splice(idx, 1);
     }
 
     let result;
@@ -5811,10 +5798,25 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation(dirtyRelPaths, opts);
+  if (idx) idx.beginMutation(dirtyRelPaths);
 }
+
+// Whose request is being answered. A window skips what it is told is its own, so a change bears a window's name only
+// when it was made in answer to that window: not when it is another's, or the server's own work, that came meanwhile.
+const answering = new AsyncLocalStorage();
+
+/** Answers a request that writes. Until it is answered, the changes it makes are told of as clientId's. */
+export async function answerFor(clientId, answer) {
+  const request = { clientId, open: true };
+  try {
+    return await answering.run(request, answer);
+  } finally {
+    request.open = false; // work it started that goes on by itself is nobody's
+  }
+}
+const askedBy = () => { const request = answering.getStore(); return request?.open ? request.clientId : null; };
 
 export async function flushArchiveWatchChanges(archiveDir) {
   const idx = getActiveArchiveIndex(archiveDir);
@@ -5831,7 +5833,7 @@ export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts 
 export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
-  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
+  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : askedBy();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
     return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
   }
