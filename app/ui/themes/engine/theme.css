@@ -347,7 +347,7 @@ html[data-theme=engine] mark.hl {
   text-decoration-style: solid;
   text-decoration-color: var(--p-you);
   text-decoration-thickness: 1.35px;
-  text-underline-offset: 0.2em;
+  text-underline-offset: 0.27em;
   text-decoration-skip-ink: none;
 }
 html[data-theme=engine] mark.hl.k-objection {
@@ -582,6 +582,11 @@ html[data-theme=engine] .summon {
   line-height: 1.48;
   padding: 10px 0 12px 13px;
 }
+/* beside a page two faces are enough: the engraver's for its name and its title, the agent's own for what it says */
+html[data-theme=engine] .margin > .gloss .who { font-family: var(--f-label); font-style: italic; font-size: 13px; letter-spacing: 0; }
+html[data-theme=engine] .margin > .gloss .who .mk-name { font-style: normal; }
+html[data-theme=engine] .margin > .gloss .gf { font-family: inherit; font-size: 12px; letter-spacing: 0; }
+html[data-theme=engine] .margin > .gloss .gf a { border-bottom: 1px solid color-mix(in srgb, var(--a) 45%, transparent); }
 html[data-theme=engine] .thesis.mk-agent,
 html[data-theme=engine] .explain.mk-agent,
 html[data-theme=engine] .turn.mk-agent {
@@ -1155,3 +1160,4 @@ html[data-theme=engine][data-light=night] .pe-wheel .w-bg {
 html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
   opacity: .44;
 }
+html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }

@@ -12,6 +12,8 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* What is only shown runs the way of its first letter; in a panel each line keeps its place at the left. */
+.desk-then :is(.cm-line, .ed-opening) { unicode-bidi: plaintext; } .desk-panel :is(.pp-t, .pp-line, .pp-what) { unicode-bidi: plaintext; text-align: left; } .desk-panel input, .pp-find { text-align: left; }
 /* A picture as it will stand in print, and its caption, written in place. */
 .writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
 .writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; } .writing-page .ed-plate img.sized { width: min(calc(var(--w) * 1px), 100%, calc(var(--measure) * 1.1 * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); }
@@ -25,10 +27,10 @@
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .45; }
 .writing-page .ed-ref { font-family: var(--f-label); font-size: .68em; vertical-align: .5em; line-height: 0; color: var(--accent); padding-inline: .1em; cursor: pointer; font-variant-numeric: lining-nums; }
-.writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .12em; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
+.writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .22em 0; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
 
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
-html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); }
+html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 0; pointer-events: none; zoom: 1; }
 .desk-sides .note-layer { position: absolute; left: 0; top: 0; }
@@ -54,7 +56,6 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 
 /* While you write, nothing else is on the screen. */
 .desk-host .read-foot .middle, .desk-host .read-thread, .writing-page .margin > *, .writing-page .tethers, .writing-page .furniture { transition: opacity var(--m-2, 240ms) var(--ease); }
-.read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; }
 html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }
@@ -91,9 +92,11 @@ html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .rea
 /* Versions: the chapter then and now, set as the page is. */
 .pp-new { display: flex; align-items: center; } .pp-new .pp-find { flex: 1; min-width: 0; } .pp-keep { font-family: var(--f-label); font-size: var(--t-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ink); } .pp-keep:hover { background: var(--wash-1); } .pp-gapx { flex: 1; }
 .pp-foot button[aria-pressed=true] { box-shadow: inset 0 -2px 0 var(--accent); } .pp-none { margin: var(--s-4) var(--s-4) 0 var(--edge, 46px); font-size: var(--t-2); color: var(--ink-soft); }
-.desk-panel .pp-row.then { display: flex; align-items: baseline; gap: var(--s-3); font-size: var(--t-3); line-height: 1.3; min-height: calc(1.3em + 2 * var(--s-2)); } .pp-at { font-size: var(--t-2); color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; } .desk-panel .pp-row.scene:has(.pp-w) { display: flex; gap: var(--s-3); align-items: baseline; } .pp-row.scene .pp-w { font-style: normal; }
+.vs-days { flex: 1; min-height: 0; display: flex; container-type: size; border-top: 1px solid var(--rule); padding: var(--s-1) var(--s-4) var(--s-3) var(--edge, 46px); --eg-ink: var(--ink); --eg-soft: var(--ink-soft); } .vs-days > .edge { flex: 1; min-width: 0; } .vs-days > .pp-none { margin-inline: 0; } .vs-days .eg-beneath { max-height: clamp(calc(80 * var(--u)), calc(100cqh - 290 * var(--u)), calc(176 * var(--u))) !important; scrollbar-width: none; } .vs-days .eg-beneath.long { --m: linear-gradient(#000 calc(100% - var(--s-5)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); } .vs-days .eg-beneath.long .vs-in { padding-bottom: var(--s-5); }
+.vs-when, .vs-same { margin: 0; font-size: var(--t-1); line-height: calc(20 * var(--u)); color: var(--ink-soft); font-variant-numeric: lining-nums; } .vs-in { padding-bottom: var(--s-3); } .vs-ch { display: flex; align-items: baseline; gap: var(--s-3); width: 100%; text-align: start; font-family: var(--f-you); font-size: var(--t-2); line-height: 1.35; color: var(--ink-soft); padding: calc(3 * var(--u)) 0; } .vs-ch:hover, .vs-ch[aria-pressed=true] { color: var(--ink); } .vs-ch[aria-pressed=true] .pp-t { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: .25em; }
+.desk-panel .pp-row.scene:has(.pp-w) { display: flex; gap: var(--s-3); align-items: baseline; } .pp-row.scene .pp-w { font-style: normal; }
 .desk-then { position: absolute; inset: 0; z-index: 5; overflow: hidden auto; scrollbar-width: thin; background: var(--leaf); color: var(--ink); font-family: var(--f-you); font-size: var(--write); line-height: var(--line); outline-offset: -4px; } .desk-then[hidden] { display: none; }
-.then-in { width: calc(var(--measure) + 12px); margin: 0 auto; padding: calc(var(--line) * 3) 0 40vh; font-variant-numeric: oldstyle-nums; } .desk-then .ed-opening { padding-inline: 6px; padding-top: calc(var(--line) * 1); } .then-same { color: var(--ink-soft); padding: 0 6px; }
+.then-in { width: calc(var(--measure) + 12px); margin: 0 auto; padding: calc(var(--line) * 3) 0 40vh; font-variant-numeric: oldstyle-nums; } .desk-then .ed-opening { padding-inline: 6px; padding-top: calc(var(--line) * 1); }
 .desk-then del { color: var(--ink-soft); text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: var(--accent); } .desk-then ins { text-decoration: none; background: color-mix(in srgb, var(--accent) 17%, transparent); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, transparent); } .then-par { margin-inline-start: .15em; font-family: var(--f-label); font-size: .8em; }
 .desk-then.plain ins { display: none; } .desk-then.plain del { color: inherit; text-decoration: none; } .desk-then.plain .then-par { display: none; } .desk-then .ed-def { font-size: .84em; line-height: 1.5; } .desk-then .ed-def .ed-ref { margin-inline-end: .4em; } .then-in.order .cm-line { padding-block: calc(var(--line) * .15); } .then-in.order .ed-h { padding-top: calc(var(--line) * .6); }
 .desk-then del + ins { margin-inline-start: .18em; }

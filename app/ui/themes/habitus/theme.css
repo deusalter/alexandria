@@ -76,7 +76,7 @@ html[data-theme=habitus] {
 html[data-theme=habitus][data-light=night] {
   --ground: #07090B;
   --ground-2: #0C0F12;
-  --leaf: #0C0F12;
+  --leaf: #12161A;
   --ink: #D2CEC0;
   --ink-soft: #9D998C;
   --ground-ink: #D2CEC0;
@@ -213,10 +213,10 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head + .blk::first-line {
+html[data-theme=habitus] .reader .text-head + p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
-  letter-spacing: 0.07em;
+  letter-spacing: calc(.07em + var(--open-by, 0em));
 }
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
@@ -439,10 +439,19 @@ html[data-theme=habitus] .note .nd {
   margin-bottom: 3px;
 }
 html[data-theme=habitus] .note .nt {
-  font-family: var(--f-you); font-size-adjust: none; font-size: .86em; /* the typewriter reports a false x-height */
+  font-family: var(--f-you); font-size-adjust: none; font-size: 14px; /* the typewriter reports a false x-height */
   font-style: normal;
   color: var(--ink-you);
 }
+/* A typewriter has no italic: what is stressed is underlined, as typists do. */
+html[data-theme=habitus] .writing-page .ed-em,
+html[data-theme=habitus] :is(.note, .fnote) .nt :is(em, i) {
+  font-style: normal;
+  text-decoration: underline 1px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=habitus] .gloss .gf a { text-underline-offset: 4px; text-decoration-thickness: 1px; }
 html[data-theme=habitus] .note.k-objection,
 html[data-theme=habitus] .note.k-question {
   border-left: 1.5px solid var(--p-you);
@@ -509,18 +518,20 @@ html[data-theme=habitus] .conf .cn {
    ========================================================================== */
 html[data-theme=habitus] .margin.left > .gloss,
 html[data-theme=habitus] .margin.left > .summon {
-  /* Stay cleanly inside .margin.left so slips clear .pn at every width; .hb-leaf extends behind their right edge. */
+  /* A slip is pinned to the board beside the leaf: the leaf begins 12px inside the margin (.hb-leaf), the slip ends before it. */
   left: 8px;
-  right: 0;
+  right: 20px;
 }
 @media (max-width: 1500px) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon {
     left: 0;
-    right: 0;
+    right: 18px;
   }
 }
 @media (max-width: 1120px) {
+  html[data-theme=habitus] .margin.left > .gloss,
+  html[data-theme=habitus] .margin.left > .summon { right: 12px; }
   html[data-theme=habitus] .summon.composer {
     padding: 10px 11px;
   }
@@ -634,6 +645,12 @@ html[data-theme=habitus] .mk-agent[data-agent=claude] {
 html[data-theme=habitus] .mk-agent[data-agent=claude]::after {
   background:
     repeating-linear-gradient(135deg, var(--p-claude) 0 1px, transparent 1px 4px) 0 0 / 8px 100% no-repeat,
+    var(--g-claude);
+}
+
+html[data-theme=habitus][data-light=night] .mk-agent[data-agent=claude]::after {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--p-claude) 62%, var(--g-claude)) 0 1px, transparent 1px 4px) 0 0 / 8px 100% no-repeat,
     var(--g-claude);
 }
 
@@ -1167,3 +1184,9 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+
+/* The leaf runs on under your margin: what stands there keeps off its edge. */
+html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
+
+/* the slip is narrow: its three words keep to one line */
+html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }

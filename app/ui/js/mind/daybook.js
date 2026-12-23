@@ -7,9 +7,12 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
+import { openMenu } from '../menu.js';
+import { offer, takesBack, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -85,18 +88,21 @@ async function beside(k) {
 }
 
 let fresh = null; // today before it has a file: { date, text, making, timer, late }
+let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
-  const text = f.text;
+  const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
+    f.has?.(entry.id);
     if (f.text !== text) write(f.id, f.text);
-    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
+    f.arriving = true;
+    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {}).finally(() => (f.arriving = false));
   } catch (e) {
     if (!f.late) toast('Not saved yet. Trying again.');
     f.late = true;
@@ -170,24 +176,23 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days',
-      onclick: async e => { // what you have just written goes first
-        const k = kept.get(yoursId);
-        if (!k || !(unsaved(k) || k.busy) || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        e.preventDefault();
-        await send(k);
-        for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
-        if (unsaved(k)) await send(k);
-        go(daysHref(k.id));
-      } }, 'Earlier'));
+    if (yoursId) dayMenu(row, yoursId, DAYS[d.getDay()]);
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
+  // What you are writing today, and the empty box that has the cursor, keep today's place: what came from
+  // elsewhere meanwhile, a quick note for one, goes under it.
+  const address = location.hash,
+    held = cursor === address,
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
   const writing = !book && only !== 'notes',
-    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)));
-  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
+  // Your words on their way: what the server may already have of them is not set beside them.
+  const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
+    coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   for (const x of days) {
-    if (own && x.id === own.id) continue;
+    if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
     else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
   }
@@ -210,10 +215,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at.filter(x => x.size)); // a day with nothing on it yet has no line
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -221,6 +227,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       row.classList.add('found');
     }
   }
+  if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
   addEventListener('focus', turn);
@@ -228,9 +235,12 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Redraw when an entry is added outside this page (for instance from the quick-note slip),
   // without interrupting anything currently being typed here.
   let stale = false;
+  // Empty, and never written in since it was drawn: a box you emptied still has your words to undo.
+  const emptyBox = () => (document.activeElement?.matches('.db-write:not([data-typed])') && !document.activeElement.value ? document.activeElement : null);
   const editingHere = () =>
     Boolean(
       P.leaf.contains(document.activeElement) &&
+      !emptyBox() &&
       document.activeElement?.closest?.('textarea, input, [contenteditable="true"], .sheet-edit')
     );
   const offArchive = on('archive:changed', e => {
@@ -254,6 +264,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   P.leaf.addEventListener('focusout', onFocusOut);
   P.stop.push(() => {
+    const box = emptyBox();
+    if (box && P.leaf.contains(box)) {
+      cursor = address;
+      queueMicrotask(() => (cursor = null)); // only for the drawing that follows at once
+    }
     removeEventListener('focus', turn);
     offArchive();
     P.leaf.removeEventListener('focusout', onFocusOut);
@@ -304,8 +319,9 @@ function yours(P, m) {
       el.classList.add('md-block');
       return el;
     }),
-    h('div', { class: 'sheet-end' }),
   );
+  direct(still.children);
+  still.append(h('div', { class: 'sheet-end' }));
   const open = async (at, box = -1) => {
     let k;
     try {
@@ -389,7 +405,7 @@ function inBook(a, alone) {
     .join(' · ');
   const row = h(
     'div',
-    { class: 'db-note' },
+    { class: 'db-note', ...runs(a.note || quote || '') },
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
@@ -397,6 +413,32 @@ function inBook(a, alone) {
     h('div', { class: 'live-hn-actions db-do' }, h('a', { class: 'db-from', href }, where || 'Open'), noteActions(a, row, redraw)),
   );
   return row;
+}
+
+/** What can be done with a day of yours: its weekday is the button. A second entry of a day has no weekday, and
+    shows a mark when you are on it. */
+function dayMenu(row, id, weekday) {
+  const copy = () =>
+    opened(id).then(
+      k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
+      e => toast(e.message),
+    );
+  const earlier = async () => { // what you have just written goes first
+    const k = kept.get(id);
+    if (!k || !(unsaved(k) || k.busy)) return go(daysHref(id));
+    await send(k);
+    for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
+    if (unsaved(k)) await send(k);
+    go(daysHref(k.id));
+  };
+  const items = [
+    { label: 'Earlier days', act: earlier },
+    { label: 'Use as a template', act: copy },
+  ];
+  const said = row.querySelector('.db-date > span'),
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : '▾');
+  if (said) said.replaceChildren(button);
+  else row.firstChild.append(button);
 }
 
 /** Today is always open to be written on. Its file is made with the first words. */
@@ -409,14 +451,45 @@ function writeToday(P, has) {
   if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
   fresh ||= { date: today, text: '' };
   const f = fresh;
-  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
-  box.value = f.text;
+  const box = h('textarea', { class: 'mk-you db-write', rows: 1, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
+  box.value = f.text || f.given || ''; // given: what a template wrote, kept in a file once you write on it
   const fit = () => {
     box.style.height = 'auto';
     box.style.height = box.scrollHeight + 'px';
   };
+  const names = offer('day', {
+    start: !made && !box.value && !f.cleared, // what you took out stays out
+    empty: () => !box.value.trim(),
+    vars: () => ({ date: today }),
+    give: (text, at, own) => {
+      hold();
+      box.value = text;
+      f.given = box.value; // as the field holds it, which has one kind of line end
+      fit();
+      names.sync();
+      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+      box.setSelectionRange(to, to);
+      if (!own) box.focus({ preventScroll: true });
+    },
+    back: () => box.focus(),
+  });
+  takesBack(box, () => f.given);
+  f.has = id => { // today has its file: what can be done with a day of yours can be done with it
+    const row = box.closest('.db-day');
+    if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
+  };
+  box.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+  });
+  /* The days below do not move up when the names go. */
+  const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
   box.addEventListener('input', () => {
+    box.dataset.typed = '';
+    hold();
     fit();
+    names.sync();
+    if (!box.value) (f.cleared = true), (f.given = null);
+    if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);
     if (f.id)
@@ -430,7 +503,7 @@ function writeToday(P, has) {
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
-  return box;
+  return h('div', { class: 'db-new' }, box, names);
 }
 /** Puts the cursor where today is written. */
 export function toToday(P) {
@@ -446,7 +519,8 @@ export function toToday(P) {
 
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
-  const edge = h('div', { class: 'fe' }),
+  const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
+    edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
       edge.replaceChildren();
@@ -455,7 +529,17 @@ function foreEdge(P, scroll, at) {
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
         months = new Set(at.map(x => x.date.slice(0, 7))).size,
         named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
-        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        jump = (cls, say, row) =>
+          h('button', {
+            type: 'button',
+            class: cls,
+            onclick: e => {
+              to(row);
+              if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
+              const first = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              first.focus({ preventScroll: true });
+            },
+          }, say),
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';
@@ -509,7 +593,7 @@ function foreEdge(P, scroll, at) {
     tip.textContent = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
     tip.hidden = false;
     tip.style.top = n.r.top - P.side.getBoundingClientRect().top + 'px';
-    if (e.buttons) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (e.buttons) to(n.l.some[0].row);
   });
   edge.addEventListener('pointerleave', () => {
     tip.hidden = true;
@@ -517,7 +601,7 @@ function foreEdge(P, scroll, at) {
   edge.addEventListener('pointerdown', e => {
     if (e.target.closest('.fe-year')) return;
     const n = nearest(e.clientY);
-    if (n) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (n) to(n.l.some[0].row);
   });
   scroll.addEventListener('scroll', where, { passive: true });
   if (at.length < 2) return;
