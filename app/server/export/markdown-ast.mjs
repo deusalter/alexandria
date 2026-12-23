@@ -569,8 +569,38 @@ function isOrderedListLine(line) {
   return /^([ \t]{0,3})(\d{1,9})[.)]\s+(.*)$/.exec(line);
 }
 
+/** How far in each line of a poem stands, in ems: half for every space, and all of them closer when the farthest would leave the page. */
+export function verseEms(indents = []) {
+  const most = Math.max(0, ...indents), each = most > 24 ? 12 / most : 0.5;
+  return indents.map((n) => Math.round(n * each * 100) / 100);
+}
+
 function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
+}
+
+/** The cells of a line of a table. `\|`, and a bar in code or in a link like [[this|one]], stay inside a cell. */
+function cellsOf(line, want) {
+  const kept = (x) => x.replace(/(?<!\\)\|/g, '\\|'), text = String(line).trim().replace(/^\|/, '').replace(/\[\[[^[\]]*\]\]/g, kept);
+  const parted = (t) => { const cells = t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')); if (cells.length > 1 && !cells[cells.length - 1]) cells.pop(); return cells; };
+  // A bar between two backticks is in code when the row has its number of cells that way, and not without.
+  const cells = parted(text); if (!want || cells.length === want) return cells;
+  const code = parted(text.replace(/(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)/g, kept)); return code.length === want ? code : cells;
+}
+/** The table that begins on line i: how many lines it has, where its columns stand, and the cells of each row; or null. */
+function tableAt(lines, i) {
+  const head = lines[i], under = lines[i + 1];
+  if (!head?.includes('|') || !under || !/^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(under) || !under.includes('|')) return null;
+  const marks = cellsOf(under), rows = [cellsOf(head, marks.length)];
+  if (rows[0].length !== marks.length) return null;
+  // A poem may have a line of dashes: a table of one column is closed on both sides.
+  if (marks.length === 1 && !/^\s*\|.*\|\s*$/.test(under)) return null;
+  let end = i + 2;
+  while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !isFenceLine(lines[end]) && !isBlockquoteLine(lines[end])) rows.push(cellsOf(lines[end++], marks.length));
+  // A row with more cells than the first keeps them all.
+  const wide = Math.max(...rows.map((r) => r.length));
+  const aligns = Array.from({ length: wide }, (_, c) => (/^:-+:$/.test(marks[c]) ? 'center' : /-:$/.test(marks[c] || '') ? 'right' : 'left'));
+  return { lines: end - i, aligns, rows: rows.map((r) => Array.from({ length: wide }, (_, c) => r[c] || '')) };
 }
 
 function isFootnoteDefLine(line) {
@@ -743,16 +773,26 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
+    // Table; its first row is the head, when there is anything in it
+    const table = tableAt(lines, i);
+    if (table) {
+      const [head, ...rows] = table.rows.map((r) => r.map((c) => ({ inlines: parseInlines(c, options) })));
+      blocks.push({ type: 'table', aligns: table.aligns, head: table.rows[0].some(Boolean) ? head : null, rows });
+      i += table.lines;
+      continue;
+    }
+
     // Pandoc line-block / verse (`| line`)
     if (isVerseLine(line)) {
-      const verseLines = [];
+      const verseLines = [], indents = []; // the spaces before a line are its place in the poem
       while (i < lines.length) {
         const vm = isVerseLine(lines[i]);
-        if (!vm) break;
+        if (!vm || (verseLines.length && tableAt(lines, i))) break;
+        indents.push(/^ */.exec(vm[1] || '')[0].length);
         verseLines.push(parseInlines((vm[1] || '').trimEnd(), options));
         i++;
       }
-      blocks.push({ type: 'verse', lines: verseLines });
+      blocks.push({ type: 'verse', lines: verseLines, indents });
       continue;
     }
 
@@ -829,7 +869,8 @@ function parseBlocksFromLines(lines, options) {
           isUnorderedListLine(cur) ||
           (omCur && parseInt(omCur[2], 10) === 1) ||
           pictureAt(cur) ||
-          isVerseLine(cur))
+          isVerseLine(cur) ||
+          tableAt(lines, i))
       ) {
         break;
       }
@@ -869,23 +910,44 @@ function findCodeSpanEnd(line, pos) {
 }
 
 /**
- * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
- * and stopping if a nested `<!--` appears first.
- * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
- * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ * Scan `line` starting at `startIdx` for the matching `-->` that brings comment nesting depth to 0,
+ * skipping inline code spans. When `isBlockComment` is true and a nested `<!--` was encountered
+ * (`sawNested`), the outermost `-->` that brings depth to 0 must end the line (trailing whitespace
+ * allowed), so a stray line-start `<!--` followed by a real comment and an ordinary `A --> B` arrow
+ * never swallows the prose between them, while non-nested multi-line comments can still close mid-line.
+ * Returns `{ end, depth, sawNested }` where `end` is the index of the closing `-->` (or -1 if still open).
  */
-function findCommentCloseOnLine(line, startIdx) {
+function findCommentCloseOnLine(line, startIdx, initialDepth = 1, isBlockComment = false, initialSawNested = false) {
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
       const endCode = findCodeSpanEnd(line, i);
       if (endCode !== -1) { i = endCode; continue; }
     }
-    if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) return i;
+    if (line.startsWith('<!--', i)) {
+      depth += 1;
+      sawNested = true;
+      i += 4;
+      continue;
+    }
+    if (line.startsWith('-->', i)) {
+      if (depth === 1) {
+        if (!(isBlockComment && sawNested) || line.slice(i + 3).trim() === '') {
+          return { end: i, depth: 0, sawNested };
+        }
+        // Mid-line arrow `A --> B` cannot close a nested line-starting multi-line block comment.
+        i += 3;
+        continue;
+      }
+      depth -= 1;
+      i += 3;
+      continue;
+    }
     i++;
   }
-  return -1;
+  return { end: -1, depth, sawNested };
 }
 
 function isInlineCommentBoundary(line) {
@@ -903,10 +965,12 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDepth = 1, initialSawNested = false) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (!isBlockComment && isInlineCommentBoundary(line)) return false;
@@ -923,27 +987,20 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
     }
     if (inFence) continue;
 
-    // Scan line using the exact same closer rule as the stripping loop.
-    if (findCommentCloseOnLine(line, 0) !== -1) return true;
-    // Abort if a nested `<!--` appears before any closer on this line.
-    let i = 0;
-    while (i < line.length) {
-      if (line[i] === '`') {
-        const endCode = findCodeSpanEnd(line, i);
-        if (endCode !== -1) { i = endCode; continue; }
-      }
-      if (line.startsWith('<!--', i)) return false;
-      i++;
-    }
+    // Scan line using the exact same nested depth & block-end rule as the stripping loop.
+    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment, sawNested);
+    if (res.end !== -1) return true;
+    depth = res.depth;
+    sawNested = res.sawNested;
   }
   return false;
 }
 
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
- * and inline code spans.
- * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
- *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * and inline code spans, including nested `<!-- ... -->` comments inside multi-line comments.
+ * - A nested line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
+ *   at the end of a line (so a stray `<!--` + real comment + `A --> B` arrow never swallows prose).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
  *   `>`-only quote breaks, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
@@ -955,13 +1012,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let inComment = false;
+  let commentDepth = 0;
+  let commentSawNested = false;
   let inBlockComment = false;
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
-    if (!inComment) {
+    if (commentDepth === 0) {
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
         if (!inFence) {
@@ -985,17 +1043,20 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let res = '';
     let i = 0;
     while (i < line.length) {
-      if (inComment) {
-        const end = findCommentCloseOnLine(line, i);
-        if (end === -1) {
+      if (commentDepth > 0) {
+        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment, commentSawNested);
+        if (closed.end === -1) {
           if (keepCurrentComment) res += line.slice(i);
+          commentDepth = closed.depth;
+          commentSawNested = closed.sawNested;
           i = line.length;
         } else {
-          if (keepCurrentComment) res += line.slice(i, end + 3);
-          inComment = false;
+          if (keepCurrentComment) res += line.slice(i, closed.end + 3);
+          commentDepth = 0;
+          commentSawNested = false;
           inBlockComment = false;
           keepCurrentComment = false;
-          i = end + 3;
+          i = closed.end + 3;
         }
         continue;
       }
@@ -1021,13 +1082,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
-        if (sameLineEnd !== -1) {
-          if (isScholar) res += line.slice(i, sameLineEnd + 3);
-          i = sameLineEnd + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
-          inComment = true;
+        if (sameLine.end !== -1) {
+          if (isScholar) res += line.slice(i, sameLine.end + 3);
+          i = sameLine.end + 3;
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
+          commentDepth = sameLine.depth;
+          commentSawNested = sameLine.sawNested;
           inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
@@ -1045,7 +1107,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     }
 
     // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
-    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
+    if (res.trim() !== '' || (line.trim() === '' && commentDepth === 0)) {
       out.push(res);
     }
   }
@@ -1216,6 +1278,10 @@ export function parseAuthorField(author) {
   if (parts.length === 1) return [{ literal: s }];
   return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
 }
+
+/** An essay is set as one text with its notes numbered through; one as long as a book, or with parts, as a book. */
+export const ESSAY_WORDS = 20000;
+export const isShortEssay = (ms) => ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0;
 
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
