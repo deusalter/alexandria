@@ -60,6 +60,14 @@ export function rangeOf(block, start, end) {
   return range;
 }
 
+// Where a range begins on the page. The hyphen drawn where a word is broken counts, for the browser, as part of the letter
+// after it, and stands on the line before, or on the page before.
+export function headOf(range) {
+  const n = range.startContainer, i = range.startOffset; let r = null;
+  if (n.nodeType === 3 && i && n.data[i - 1] === SHY && i < n.length) { const c = document.createRange(); c.setStart(n, i); c.setEnd(n, i + 1); r = [...c.getClientRects()].pop(); }
+  return r || range.getClientRects()[0] || range.getBoundingClientRect();
+}
+
 export const blockAt = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-block]') || null;
 
 // What is selected, block by block, in the book's own offsets. Whitespace at either end is not part of it.

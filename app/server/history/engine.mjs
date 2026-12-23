@@ -640,6 +640,7 @@ export async function readAllSnapshotManifests(archiveDir) {
       continue;
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
+      rec.files = rec.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string');
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {
@@ -1135,6 +1136,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     let removedObjects = 0;
     let freedBytes = 0;
     let removedCopies = 0;
+    let stuck = 0; // kept copies of what was forgotten that are still on the disk
     // Copies of the page in `.trash/` are listed among its earlier days, so they go with them.
     for (const name of new Set(trashed)) {
       const abs = safeResolve(base, '.trash', name);
@@ -1163,8 +1165,8 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         await fs.unlink(info.abs);
         removedObjects += 1;
         freedBytes += info.size;
-      } catch {
-        // Do not count locked files as removed.
+      } catch (err) {
+        if (err.code !== 'ENOENT' && removedObjRefs.has(objRel)) stuck += 1;
       }
     }
 
@@ -1176,6 +1178,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       removedObjects,
       removedCopies,
       freedBytes,
+      stuck,
       // Days that could not be read, so may still name what was forgotten.
       unreadableDays,
     };
