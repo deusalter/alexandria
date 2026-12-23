@@ -65,13 +65,21 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await runner.check('in the smallest window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
-    await open(page, '#settings/look'); await page.setViewportSize({ width: 600, height: 800 }); const wrong = [];
-    for (const t of themes) {
+  await runner.check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+    await open(page, '#settings/look'); const wrong = [];
+    for (const width of [600, 800]) for (const t of themes) {
+      await page.setViewportSize({ width, height: 800 });
       await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
       const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
-      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t}: ${w}`));
+      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t} at ${width}: ${w}`));
+    }
+    // Whose the book in hand is, where there is not room for all of it, ends with a sign that there is more.
+    await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(() => { location.hash = '#library'; });
+    for (const t of ['proof', 'glossa', 'habitus']) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForSelector('.lib-by');
+      const by = await page.evaluate(async () => { const el = document.querySelector('.lib-by'); el.textContent = 'Dante Alighieri, translated by Henry Wadsworth Longfellow and somebody else'; await document.fonts.ready; const r = el.getBoundingClientRect(), box = el.parentElement.getBoundingClientRect(); return [el.scrollWidth > el.clientWidth + 1 || r.width > box.width + 1, getComputedStyle(el).textOverflow === 'ellipsis' && r.right <= box.right + 1]; });
+      if (!by[0]) wrong.push(`${t}: the line is not too long, so nothing is tried`); else if (!by[1]) wrong.push(`${t}: whose the book is breaks off without a sign`);
     }
     await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
