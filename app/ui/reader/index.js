@@ -157,10 +157,10 @@ export function mount(host, route, ctx) {
   function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); }
 
   // ---- going somewhere, and back again ----
-  const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at }; };
+  const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, was: true }; };   // was: you were there, and did not ask for it
   function leave(to) { const p = spot(); if (p) trail.push({ ...p, to }); if (trail.length > 20) trail.shift(); }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3 }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
+  async function go(p, again = () => go(p)) { try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: !p.was, to: p.to || p.block }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) tellPlace(); else trail.pop(); }
   async function back() { const p = trail.pop(); if (!p) return; const rest = trail; if (!await go(p, back)) { trail = [...rest, p]; return; } trail = rest; tellPlace(); scroller.querySelector('.column')?.focus({ preventScroll: true }); }
@@ -325,8 +325,8 @@ export function mount(host, route, ctx) {
     const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null;
     if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; }
-    else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
-    else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
+    else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0, was: true };
+    else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id };
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
     const there = await go(p, again); coming?.remove(); if (dead) return false;

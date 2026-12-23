@@ -373,7 +373,7 @@ export function makeNotes(o) {
     const x = right ? c.right - 6 : c.left + 6, left = right && g.spread ? c.left + g.measure + g.fold : c.left;
     let p = document.caretPositionFromPoint(right ? Math.min(x, left + g.measure - 6) : x, e.clientY); let b = p && blockAt(p.offsetNode);
     if (!b) { p = document.caretPositionFromPoint(left + g.measure / 3, e.clientY); b = p && blockAt(p.offsetNode); }
-    if (!b || !b._text || !page.col.contains(b)) return null;
+    if (!b || !b._text || !page.col.contains(b) || b.matches('.shut')) return null;   // no note on words you cannot see
     const s = sentenceAt(b._text, Math.min(offsetAt(b, p.offsetNode, p.offset), b._text.length - 1)); if (s.end <= s.start) return null;
     return { page, right, part: { block: b.dataset.block, el: b, ...s, quote: b._text.slice(s.start, s.end) } };
   }

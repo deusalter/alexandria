@@ -505,6 +505,62 @@ try {
     await page.waitForFunction(() => !document.querySelector('.shut'));
   });
 
+  await runner.check('what stands beside a folded paragraph goes with it, and what you look for or ask about is not shut', async () => {
+    const text = book('The Salt Road').texts[1], [first, said, mine, far] = [0, 3, 4, 30].map(i => text.blocks[i]), keep = [text.blocks[10].id];
+    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude');
+    fs.mkdirSync(mind, { recursive: true });
+    fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-1', agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: said.id, title: 'Tolls', text: 'Counted from the harbour.' }) + '\n');
+    await post('/api/annotations', { textId: text.id, block: mine.id, start: 0, end: 5, quote: mine.text.slice(0, 5), kind: 'note', note: 'Mine to keep' });
+    const reading = page.locator('.book .gloss', { hasText: 'Counted from the harbour.' }), note = page.locator('.book .note', { hasText: 'Mine to keep' });
+    const both = async want => { for (const x of [reading, note]) await x.waitFor({ state: want ? 'visible' : 'hidden' }); };
+    const shut = id => page.locator(`.shut[data-block="${id}"]`).count(), fold = async () => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
+    await at('reader/' + text.id);
+    await both(true);
+    await fold();
+    await both(false);
+    // The empty margin beside a line starts no note on words you cannot see.
+    const line = await page.locator(`[data-block="${far.id}"]`).boundingBox(), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
+    await page.mouse.click(column.x + column.width / 2, line.y + line.height / 2);
+    must((await shut(far.id)) === 1 && !(await page.evaluate(() => document.activeElement.closest('.note'))), 'a note was begun beside a folded line');
+    // In a narrow window they stand under their paragraph, and go with it too.
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.waitForSelector('.book.narrow');
+    await both(false);
+    for (const x of [said, mine]) await page.locator(`[data-block="${x.id}"]`).click();
+    await both(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForSelector('.book.narrow', { state: 'detached' });
+    await both(true);
+    // Words you look for in the book open the line they stand in, and no other.
+    const open = () => page.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block), text.id), before = await open();
+    await page.keyboard.press('f');
+    await page.keyboard.type(far.text.slice(0, far.text.indexOf(':')));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), far.id);
+    const now = await open(), other = [...now.filter(id => id !== far.id && !before.includes(id)), ...before.filter(id => !now.includes(id))];
+    must(!other.length, 'other lines were opened or shut: ' + other);
+    // What you are asking about stays where it is, with the question.
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => !document.querySelector('.shut'));
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await at('reader/' + text.id);
+    await both(true);
+    await page.keyboard.press('@');
+    await page.locator('.dlg').waitFor();
+    await fold();
+    must((await page.locator('.dlg').isVisible()) && !(await shut(first.id)) && (await shut(said.id)) === 1, 'the question went with its paragraph');
+    await page.keyboard.press('Escape');
+    // The paragraph an address names is not shut either, and nothing is left behind to go back to.
+    await page.evaluate(() => window.alexandria.revert());
+    await at('reader/' + text.id + '?at=' + far.id);
+    await page.locator(`[data-block="${far.id}"]`).waitFor();
+    await fold();
+    must(!(await shut(far.id)) && (await shut(said.id)) === 1 && !(await page.locator('.way-back').count()), 'you were sent somewhere');
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => !document.querySelector('.shut'));
+    await page.unroute('**/api/agents');
+  });
+
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [
       { name: 'Kept accounts', ids: [book('A Winter Ledger').id] },
