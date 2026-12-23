@@ -40,24 +40,24 @@ function plate(work) {
   return el;
 }
 
-/** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
+/** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
     t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
-  reading: (t, big, book, on = t.said(big ? {} : { least: 14, most: 32 })) => [
+  reading: (t, big, book, most = big ? 58 : 32, on = t.said(big ? { most } : { least: 14, most })) => [
     book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
         on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
       of(t.name, t.part || t.work.author)),
   ],
-  found: (t, big) => [
+  found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
       i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
+      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, most)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
@@ -117,16 +117,20 @@ export function mount(main, route, ctx) {
   lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, formOf(made.things[0]) === 'reading')));
+    let drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
+    const bare = t => { const was = drawn; drawn ||= formOf(t) === 'reading'; return was; };
+    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t))));
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
-    // A long unfinished sentence under the rule gives way before the page has to be scrolled.
-    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing');
-    const settle = () => { for (const most of draft ? [34, 26, 18, 12] : [0]) { if (draft) draft.replaceChildren(...DRAW.writing(its, false, null, most).filter(Boolean)); fit(lead); if (sheet.scrollHeight <= sheet.clientHeight + 1) break; } };
+    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: a passage that leads ends sooner,
+    // and of a long sentence of yours under the rule the end is shown.
+    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), passages = book.kind !== 'writing' && book.kind !== 'question';
+    const over = el => el.scrollHeight > el.clientHeight + 1, say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
+    const settle = () => { for (const [yours, most] of [[34, 58], [34, 42], [26, 42], [26, 30], [18, 30], [12, 24]]) { if (draft) say(draft, its, false, yours); if (passages) say(lead, book, true, most); fit(lead); if (!over(sheet) && !over(lead)) break; } };
     keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
