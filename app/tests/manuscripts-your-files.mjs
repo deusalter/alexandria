@@ -82,13 +82,32 @@ try {
     assert.equal((await d.chapter(2)).text, 'The toll.\n');
   });
 
-  await check('a chapter whose file is gone, and yours has the name its title gives', async () => {
+  await check('and your file is a chapter of the draft still, with a number of its own', async () => {
+    for (const body of [{ n: 2 }, {}]) {
+      const d = await draft();
+      await d.save([[1, 'One']]);
+      await d.put('02-toll-house.md', YOURS);
+      const shown = ({ manuscript, texts }) => manuscript.chapters.map((c) => [c.n, c.title, texts[`0${c.n}`].text]);
+      assert.deepEqual(shown(await getDraft(d.dir, d.id)), [[1, 'One', 'First.\n'], [2, 'Toll House', YOURS]]);
+      const after = [[1, 'One', 'First.\n'], [2, 'Toll House', 'The toll.\n'], [3, 'Toll House', YOURS]];
+      assert.deepEqual(shown(await restoreVersion(d.dir, d.id, d.version, body)), after);
+      await d.save([[1, 'One'], [2, 'Toll House'], [3, 'Toll House']], { 3: 'My own notes, and more.\n' });
+      assert.deepEqual(shown(await getDraft(d.dir, d.id)), [...after.slice(0, 2), [3, 'Toll House', 'My own notes, and more.\n']]);
+      const { manuscript } = await d.save([[1, 'One'], [2, 'Toll House'], [3, 'Toll House'], [4, 'New']], { 4: 'New.\n' }).then(() => getDraft(d.dir, d.id));
+      assert.equal(manuscript.chapters.length, 4);
+      assert.deepEqual(await d.files(), ['01-one.md', '02-toll-house.md', '03-toll-house.md', '04-new.md']);
+    }
+  });
+
+  await check('a chapter whose file is gone has the file with its number: its words are in the version made before', async () => {
     const d = await draft();
     await d.remove('02-toll.md');
     await d.put('02-toll-house.md', YOURS);
     await restoreVersion(d.dir, d.id, d.version, { n: 2 });
-    assert.equal(await d.read('02-toll-house.md'), YOURS);
-    assert.deepEqual(await d.chapter(2), { file: '02-toll.md', text: 'The toll.\n' });
+    assert.deepEqual(await d.chapter(2), { file: '02-toll-house.md', text: 'The toll.\n' });
+    const trash = path.join(d.dir, '.trash');
+    const kept = await Promise.all((await fs.readdir(trash)).map((x) => fs.readFile(path.join(trash, x), 'utf8').catch(() => '')));
+    assert.ok(kept.includes(YOURS));
   });
 
   await check('a program that saves a chapter without saying which words it began from takes no file of yours', async () => {
