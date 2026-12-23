@@ -12,6 +12,11 @@ await check('words are broken only where the language allows, and nothing is los
   const soft = hy.soften(s); return [soft.replaceAll(SHY, '') === s, soft.replaceAll(SHY, '-').split(' ')];
 }, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantuck-eter,', 'hy-phen-ation,', 'water.', '‘Nantuck-eter’', '’con-sid-er-a-tion’', 'The', 'considerable']]);
 
+await check('a chapter whose title is its number is numbered once', async () => {
+  const { saysTheSame } = await import('/ui/reader/book.js');
+  return [['Chapter 12', 'CHAPTER XII'], ['Book 4', 'Book IV.'], ['Section 1', 'I'], ['Section 3', '3.'], ['Prologue', 'PROLOGUE'], ['Chapter 1', 'BOOK I'], ['Chapter 12', 'CHAPTER XIII'], ['Chapter 1', 'Loomings'], ['Chapter 5', 'V. Of the Schools'], ['Chapter 6', 'Mix'], ['Volume 1', 'Vol. I'], ['Stave 1', 'STAVE I'], ['Discourse 2', 'DISCOURSE II.'], ['Chapter 0', '0'], ['Chapter 99', 'Ill'], ['Chapter 1009', 'Mix'], ['Chapter 98', 'IIC'], ['Letter 3', 'Lecture III']].map(([l, t]) => saysTheSame(l, t));
+}, [true, true, true, true, true, false, false, false, false, false, true, true, true, true, false, false, false, false]);
+
 await check('each language is broken by its own rules, and a German noun like any other word', async () => {
   const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), said = { 'de-DE': 'Die Straßenbahnhaltestelle und der Schmetterling. Und dann', fr: 'L’homme s’entretenait aujourd’hui d’appartements. Et puis', es: 'Extraordinariamente la caballería, corazones. Ya está', it: 'Dell’architettura straordinaria. Così sia', pt: 'Os corações desenvolviam conversações. Fim ali', nl: 'Een buitengewone onafhankelijkheid. Tot dan', da: 'En usædvanlig selvstændighed. Slut her', pl: 'Nadzwyczajne opowiadała historie. No tak', el: 'Στις ανθρώπινες πολιτείες. Τέλος εδώ', la: 'Quousque tandem abutere patientia. Finis hic' }, out = {};
   for (const [lang, s] of Object.entries(said)) { const soft = (await hyphenatorFor(lang)).soften(s); out[lang] = soft.replaceAll(SHY, '') === s ? soft.replaceAll(SHY, '-') : 'lost: ' + soft; } return out;
@@ -61,8 +66,8 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'j', kind: 'letter', dateline: 'Lon\u00ADdon, a Wednes\u00ADday', signature: 'Your friend,\nElea\u00ADnor', text: 'Lon\u00ADdon, a Wednes\u00ADday\nWords here.\nYour friend,\nElea\u00ADnor' },
     { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.' },
   ];
-  for (const b of blocks) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
-    const el = setBlock(b, { soften, marks, n: 7 }); if (b.first) opening(el, 'first'); document.body.append(el); if (['j', 'k'].includes(b.id) && !el.querySelector('span[hidden]')) bad.push([b.id, 'its hyphens can be seen in small capitals']); const s = el._text;
+  for (const b of blocks) for (const keys of [null, () => '⌃⌘ C']) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
+    const el = setBlock(b, { soften, marks, keys, n: 7 }); if (el.querySelectorAll('[data-as]').length !== (keys && b.strong ? 1 : 0)) bad.push([b.id, 'a key is not drawn once']); if (b.first) opening(el, 'first'); document.body.append(el); if (['j', 'k'].includes(b.id) && !el.querySelector('span[hidden]')) bad.push([b.id, 'its hyphens can be seen in small capitals']); const s = el._text;
     for (let i = 0; i < s.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || (s[i] !== '\n' && r.toString().replaceAll(s.includes('\u00AD') ? '\u0000' : '\u00AD', '') !== s[i])) bad.push([b.id, i, r.toString()]); }
     el.remove();
   }

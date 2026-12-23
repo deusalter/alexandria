@@ -211,6 +211,10 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 html[data-theme=tacet] .page.studio .desk-sides .column {
   box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
 
 html[data-theme=tacet] .column {
   background: var(--leaf);
@@ -234,6 +238,11 @@ html[data-theme=tacet] .page.studio .column {
   border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
+}
+
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .page.studio .text-title {

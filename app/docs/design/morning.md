@@ -28,7 +28,7 @@ The first two are both right, on different days. So neither is *the* morning pag
 One thing leads and has the upper part of the page to itself; the others stand under a rule. Each has its own form, and none is a smaller copy of another.
 
 - **Your sentence** runs across the whole page, as large as its length allows, and ends at the caret.
-- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage.
+- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage. One book is drawn on a page: if the one you are reading stands under another, it is only its words.
 - **What was found**: the two passages stand apart, one high and one low, and the thread runs from one to the thought to the other, across the page.
 - **The question** stands alone, large, in the voice of whoever asks it, in from the edge.
 
@@ -44,7 +44,13 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 
 An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
-It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is.
+It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is. On a day with nothing new, when the app alone would open where you stopped, an agent's page still opens.
+
+You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed. Of the page that stands it is told which things are on it, not the words; what you keep from agents is in neither. Nobody watches it being made: the page you have stands, and the other takes its place when it comes. If you have gone on by then you are not called back, and it stands there when you return. A change of light or theme is made wherever you are; anything else that was asked for is let be. If none comes, nothing changes. A question typed there is answered in words, like anywhere else.
+
+An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
+
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask.
 
 ## Coming and going
 
@@ -56,4 +62,4 @@ It is made while you are away, only where *A few a day* is chosen for unasked lo
 
 ## Room
 
-At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a sentence of yours is set as large as its length allows, in any script; of a very long one, the end. With one thing only, that thing has the whole page.
+At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a sentence of yours is set as large as its length allows, in any script; of a very long one, the end; one that is only a little longer stays whole, and no more of your own words is left out than wins room. A long passage that leads ends sooner before it comes down on the rule. With one thing only, that thing has the whole page.
