@@ -93,6 +93,8 @@ export async function openChapter(id, from = A) {
     Returns a function that lets them go. */
 export function keepChapter(id) {
   inUse.add(id); A.pinText(id);
+  // Read again between its coming and its being drawn, the archive has it no more: bring it once again.
+  if (!A.isTextLoaded(id) || !A.isWorkTextsLoaded(A.get(id).workId)) openChapter(id).then(() => emit('archive:named', { id }), () => {});
   A.prefetchNeighbours(id);
   return () => { inUse.delete(id); A.unpinText(id); };
 }
