@@ -24,6 +24,7 @@ import {
   noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
 import {
@@ -35,18 +36,18 @@ import {
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
-const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
+const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
 
 // In-process registry of currently streaming runs so stopConversation(threadId) can abort cleanly.
-const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
+export const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -54,7 +55,7 @@ function httpError(statusCode, message) {
   return err;
 }
 
-function normalizeSurface(place) {
+export function normalizeSurface(place) {
   if (typeof place !== 'string' || !place.trim()) return 'reader';
   const cleaned = place.trim().toLowerCase().replace(/^#/, '').split(/[/?:#\s]/)[0];
   if (VALID_SURFACES.has(cleaned)) return cleaned;
@@ -77,7 +78,7 @@ function extractBlockText(block) {
   return text.trim();
 }
 
-function normalizeAnchorInput(rawAnchor) {
+export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
@@ -106,7 +107,7 @@ function splitParagraphs(text) {
   return parts.length > 0 ? parts : [cleaned];
 }
 
-function makeGloss(paragraphs) {
+export function makeGloss(paragraphs) {
   const firstPara = (paragraphs[0] || '').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim();
   if (!firstPara) return '';
   const sentMatch = firstPara.match(/^(.+?[.!?])(?:\s|$)/);
@@ -115,7 +116,7 @@ function makeGloss(paragraphs) {
   return words.length <= 40 ? words.join(' ') : words.slice(0, 39).join(' ') + '…';
 }
 
-async function loadAnchorContextBlocks(archiveDir, anchor) {
+export async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
 
@@ -171,13 +172,10 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
           const fullBlockId = blockSpec.includes(':') ? blockSpec : `${textId}:${blockSpec}`;
           const numMatch = blockSpec.match(/(\d+)$/);
           const blockNum = numMatch ? Number(numMatch[1]) : NaN;
-          idx = blocks.findIndex((b, i) => {
-            if (!b) return false;
-            if (b.id === blockSpec || b.id === fullBlockId) return true;
-            if (b.n !== undefined && String(b.n) === blockSpec) return true;
-            if (!Number.isNaN(blockNum) && (b.n === blockNum || i + 1 === blockNum)) return true;
-            return false;
-          });
+          // Its own address first: a count is only a guess, and where paragraphs are counted from 0 it finds the one before.
+          idx = blocks.findIndex((b) => b && (b.id === blockSpec || b.id === fullBlockId));
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks[blockNum - 1] ? blockNum - 1 : -1;
         }
         if (idx < 0 && quote) {
           const needle = quote.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -223,7 +221,7 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-async function nextThreadId(archiveDir) {
+export async function nextThreadId(archiveDir) {
   const summonsDir = safeResolve(archiveDir, 'summons');
   await ensureDir(summonsDir);
   const counterPath = safeResolve(summonsDir, '.counters.json');
@@ -253,7 +251,7 @@ async function nextThreadId(archiveDir) {
   return `s-${String(next).padStart(2, '0')}`;
 }
 
-async function saveThreadRecord(archiveDir, thread) {
+export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
   await atomicWriteJson(dest, thread);
   return thread;
@@ -811,7 +809,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
  * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
  * and crux comparisons never re-send material that was marked private after those turns ran.
  */
-async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
+export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
@@ -996,6 +994,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const resolvedArchiveDir = path.resolve(archiveDir);
   const thread = await getConversation(resolvedArchiveDir, threadId);
   if (!thread) throw httpError(404, `Conversation "${threadId}" not found.`);
+  if (Array.isArray(thread.two)) throw httpError(409, TWO_ANSWER);
 
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   let lastHumanIdx = -1;
@@ -1250,6 +1249,9 @@ async function saveUnifiedArrangement(archiveDir, { agent, place, graph, scope, 
  * enforces privacy exclusions, records outbound disclosure, updates own memory when emitted,
  * and persists the thread atomically as a plain JSON file under <archive>/summons/.
  */
+/** Its turns have claims and a word on each of them: only two.mjs writes them. */
+const TWO_ANSWER = 'Two agents answer in this conversation. Reply to both.';
+
 export async function runConversationTurn(
   archiveDir,
   {
@@ -1304,6 +1306,7 @@ export async function runConversationTurn(
     if (!existingThread) {
       throw httpError(404, `Conversation "${cleanThreadId}" not found.`);
     }
+    if (Array.isArray(existingThread.two)) throw httpError(409, TWO_ANSWER);
   }
 
   // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).
@@ -1407,6 +1410,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
     });
+    if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
 
   if (existingThread && (replyToTurn || reusedPromptTurn)) {

@@ -1,5 +1,6 @@
 /* Habitus — theme manifest, morphology engine, and slots. Ported from design/directions/02-tafel. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const TAU = Math.PI * 2, PI = Math.PI;
 const NS = 'http://www.w3.org/2000/svg';
@@ -469,6 +470,7 @@ kit.registerTheme({
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
+    strand,
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
     shelf(el, ctx) {

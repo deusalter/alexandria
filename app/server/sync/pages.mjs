@@ -109,7 +109,7 @@ export function giveIds(entries) {
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
- * date, and the day it has: `{ file, long, undated, date }`;
+ * date, the day it has, and the id that is written in it: `{ file, long, undated, date, says }`;
  * `names`, the names of all the files, and `dir`, where they are.
  */
 export async function idsOfEntries(dirAbs) {
@@ -143,8 +143,9 @@ export async function idsOfEntries(dirAbs) {
     shown.push({ date, undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
-  for (const [id, { rel, long, undated, date }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated, date });
-  return { dir: dirAbs, carried, besides, given, names: new Set(names) };
+  // Two files can have one `id` written in them, when you copied one: then only the first is known by it.
+  for (const [id, { rel, long, undated, date }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) === id ? null : long, undated, date, says: own(rel) });
+  return { dir: dirAbs, carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, own(name)])) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */
@@ -168,15 +169,22 @@ export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slic
  * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
  * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
  * its number, it is a chapter itself.
+ *
+ * Beside a chapter that the app named, `01-quay 2.md` is a copy. Beside a file that you put there, `Rome 2.md` is
+ * another one of yours.
  */
 export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
-  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  if (!m) {
+    const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    return yours ? null : copy;
+  }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
   const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
   const n = numberOf(named);
   const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
-    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+    && !copyOfChapter(s, siblingNames));
   const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
   return {
