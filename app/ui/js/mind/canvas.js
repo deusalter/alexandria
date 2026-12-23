@@ -3,7 +3,7 @@
 import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { extractBlockSlice, extractHeadingSlice } from './embed.js';
@@ -936,7 +936,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
         openMenu(e.currentTarget, items, { label: 'This canvas' });
       },
     },
-    '▾',
+    arrow(),
   );
 
   const leaf = h(

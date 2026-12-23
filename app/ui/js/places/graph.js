@@ -13,7 +13,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { PLACES, back, go, redraw } from '../router.js';
@@ -274,7 +274,7 @@ export function mount(main) {
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, GRAPHS[gid].name),
-    h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+    arrow(),
   );
   const foot = h('div', { class: 'gfoot even' }, which),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over

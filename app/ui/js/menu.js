@@ -17,11 +17,14 @@ export function closeMenu(focus = true) {
   return true;
 }
 
+/** The arrow of a button that opens a menu. It is drawn: no face of the app has the letter, so it looked different on every computer. */
+export const arrow = () => h('i', { class: 'arrow', 'aria-hidden': 'true' });
+
 /** Opens a menu at a button; the same button closes it again.
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
-export function openMenu(button, items, { within = document.body, label = button.textContent.replace('▾', '').trim() } = {}) {
+export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
   closeMenu(false);
   const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i

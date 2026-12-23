@@ -1,7 +1,7 @@
 /* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
 import { api } from '../archive.js';
 import { h } from '../dom.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
@@ -160,7 +160,7 @@ async function one(P, path, naming) {
           { label: 'This template' },
         ),
     },
-    '▾',
+    arrow(),
   );
   const scroll = h('div', { class: 'ns scroller' }, h('header', { class: 'ns-head' }, title, more), h('div', { class: 'ns-body' }, body.el));
   P.leaf.append(scroll);

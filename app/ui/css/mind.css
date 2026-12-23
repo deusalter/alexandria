@@ -13,7 +13,6 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
 .nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
-.mb-more { white-space: pre; }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
 .mind-empty p { font: var(--t-4)/1.4 var(--f-body, var(--f-text)); }
@@ -170,12 +169,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-write::placeholder { color: var(--ink-soft); opacity: 1; }
 .today .db-text { min-height: calc(96 * var(--u)); }
 .db-day:has(+ .today) { margin-bottom: 0; }
+.db-day:has(> .db-note):has(+ .today) { margin-bottom: var(--s-5); }
 .db-day:has(+ .today) :is(.db-write, .db-text) { min-height: calc(56 * var(--u)); }
 .db-text { font: var(--t-3)/1.55 var(--f-you); }
 .mind .db-text h3 { font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); margin: 0 0 var(--s-1); }
 .mind .db-text .sheet > * + *, .mind .db-text p + p { margin-top: .7em; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
-.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-2); }
+.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
@@ -244,8 +244,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-call-head { display: flex; align-items: center; }
 .md-call-toggle { display: inline-flex; align-items: center; min-height: calc(28 * var(--u)); gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: start; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
-.md-call-toggle[aria-expanded="false"] .md-call-chev::after { content: '▸'; }
-.md-call-toggle[aria-expanded="true"] .md-call-chev::after { content: '▾'; }
+.md-call-chev::after { content: ""; display: inline-block; width: .42em; height: .42em; margin-inline-end: .2em; border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: translateY(-.12em) rotate(-45deg); }
+.md-call-toggle[aria-expanded="true"] .md-call-chev::after { transform: translateY(-.2em) rotate(45deg); }
 .sheet .md-call-body > * + * { margin-top: .6em; }
 .md-call.is-folded > .md-call-body { display: none; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }

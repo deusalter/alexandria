@@ -118,6 +118,14 @@ await Promise.all([
     const p = await open(); await p.evaluate(() => at('First', 2)); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('*First* paragraph'), 'the word'); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('First paragraph'), 'and off');
     equal(await p.evaluate(() => { at('Third'); return document.querySelector('.ed-em')?.textContent; }), 'paragraph', 'signs hidden'); await p.evaluate(() => at('One')); await p.keyboard.type('"Don\'t--" '); ok((await ch(p, 'c4')).startsWith('“Don’t—” One'), 'curled: ' + await ch(p, 'c4'));
   }),
+  t.runner.check('a list and a quotation stand as they print, and not a letter of them is changed', async () => {
+    const T = 'Before.\n\n- one\n- two\n  - three\n\nAfter.\n\nMore.\n\n1. first\n2. second\n\n# Name\n\n> quoted\n\nIn the year\n1986. Not a list.', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    const seen = () => p.evaluate(() => [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => [l.textContent, l.className.replace(/cm-line|cm-activeLine/g, '').trim()].join(' | ')));
+    await p.evaluate(() => at('Before.')); const was = await seen();
+    equal(was, ['Before. | ed-p', '• one | ed-li apart', '• two | ed-li', '  • three | ed-li deep1', 'After. | ed-p apart', 'More. | ed-p ind', '1. first | ed-li apart', '2. second | ed-li', 'Name | ed-h', 'quoted | ed-q apart', 'In the year | ed-p apart', '1986. Not a list. | ed-line'], 'each line');
+    await p.evaluate(() => at('two')); equal((await seen())[2], '- two | ed-li', 'the sign itself, where the caret is'); equal(await ch(p, 'c1'), T, 'the words');
+    await press(p, 'Backspace'); equal((await ch(p, 'c1')).slice(0, 20), 'Before.\n\n- one\ntwo\n', 'Backspace before its first letter takes the sign'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'and one undo gives it back');
+  }),
   t.runner.check('the undo history outlives the editor', async () => {
     const p = await open(); await p.evaluate(() => at('One')); await p.keyboard.type('Kept. '); await press(p, 'Control+a', 'Delete');
     equal(await p.evaluate((m) => { const u = JSON.parse(JSON.stringify(E.packUndo(v.state))), doc = v.state.doc; ed.destroy(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc, undo: u }); window.v = ed.view; while (K.undo(v)); const r = all(); ed.destroy(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc, undo: { selection: { nothing: 1 }, history: 5 } }); window.v = ed.view; return [r, all().length]; }), [WAS, 4], 'undone after closing; a broken history is dropped');

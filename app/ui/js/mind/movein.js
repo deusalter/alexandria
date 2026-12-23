@@ -8,7 +8,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { enc, forget, HOME } from './folders.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 
 const MANY = 6; // names given for one reason
 const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', exclude: 'Leave out' };
@@ -185,7 +185,7 @@ function table(page) {
       open = S.open.has(f.path),
       name = f.path ? last(f.path) : last(S.path);
     const where = b(
-      [TO[to], h('i', { 'aria-hidden': 'true' }, '▾')],
+      [TO[to], arrow()],
       e =>
         openMenu(
           e.currentTarget,
