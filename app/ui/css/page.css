@@ -6,7 +6,6 @@
 .book .reading-body { zoom: 1; padding-top: 0; }
 html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--read); line-height: var(--line); font-variant-numeric: oldstyle-nums proportional-nums;
   font-kerning: normal; font-variant-ligatures: common-ligatures; text-rendering: optimizeLegibility; hanging-punctuation: none; }
-.book ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
 
 /* The opening: arrive, then read. */
 .book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * 5); text-align: var(--opening, start); }
