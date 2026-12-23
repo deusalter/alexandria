@@ -161,6 +161,58 @@ try {
     assert.equal(parsed3.parts.length, 2, `Expected 2 real parts, got ${JSON.stringify(parsed3.parts)}`);
     assert.ok(parsed3.chapters.some((c) => c.title === 'Chapter One'), `Missing Chapter One: ${JSON.stringify(parsed3.chapters.map((c) => c.title))}`);
     assert.ok(parsed3.chapters.some((c) => c.title === 'Chapter Two'), `Missing Chapter Two: ${JSON.stringify(parsed3.chapters.map((c) => c.title))}`);
+
+    // Single part with trailing back matter (Author's Note / Glossary / Appendix A: Maps) stays a part
+    const mdSinglePartWithMatter = [
+      '# Book',
+      '',
+      '## Part One',
+      '### Chapter 1',
+      'Alpha.',
+      '### Chapter 2',
+      'Beta.',
+      '## Author\'s Note',
+      'Text.',
+      '## Glossary',
+      'Terms.',
+    ].join('\n');
+    const parsed4 = await parseDraftBuffer(Buffer.from(mdSinglePartWithMatter, 'utf8'), 'single-part-matter.md');
+    assert.equal(parsed4.parts.length, 1, `Expected 1 part, got ${JSON.stringify(parsed4.parts)}`);
+    assert.ok(parsed4.chapters.some((c) => c.title === 'Chapter 1') && parsed4.chapters.some((c) => c.title === 'Chapter 2'));
+
+    // Single filled part plus an empty second part (work in progress) stays a part
+    const mdWipParts = [
+      '# Book',
+      '',
+      '## Part One',
+      '### The Arrival',
+      'Alpha.',
+      '### The Departure',
+      'Beta.',
+      '## Part Two',
+    ].join('\n');
+    const parsed5 = await parseDraftBuffer(Buffer.from(mdWipParts, 'utf8'), 'wip.md');
+    assert.equal(parsed5.parts.length, 1, `Expected 1 active part, got ${JSON.stringify(parsed5.parts)}`);
+    assert.ok(parsed5.chapters.some((c) => c.title === 'The Arrival') && parsed5.chapters.some((c) => c.title === 'The Departure'));
+
+    // Single part with a two-line introduction and named chapters stays a part
+    const mdPartIntro = [
+      '# Book',
+      '',
+      '## Part One',
+      '',
+      'In which we begin.',
+      'And go on.',
+      '',
+      '### The Arrival',
+      'A.',
+      '',
+      '### The Departure',
+      'B.',
+    ].join('\n');
+    const parsed6 = await parseDraftBuffer(Buffer.from(mdPartIntro, 'utf8'), 'part-intro.md');
+    assert.equal(parsed6.parts.length, 1, `Expected 1 part with two-line intro, got ${JSON.stringify(parsed6.parts)}`);
+    assert.ok(parsed6.chapters.some((c) => c.title === 'The Arrival') && parsed6.chapters.some((c) => c.title === 'The Departure'));
   });
 
   await check('Multi-line HTML comments containing a nested <!-- ... --> comment are stripped cleanly', () => {

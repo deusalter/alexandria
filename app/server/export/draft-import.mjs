@@ -2433,14 +2433,16 @@ function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
   });
 }
 
-const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|appendix(?:\s+\S+)?|notes|endnotes|acknowledg(?:e)?ments?|colophon|index|about\s+the\s+author)$/i;
+const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|further\s+reading|appendix(?:\b.*)?|notes|endnotes|author'?s?\s+note|about\s+the\s+(?:author|book)|acknowledg(?:e)?ments?(?:\s+and\s+thanks)?|thanks|glossary|colophon|index)$/i;
 
 function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
   const candidates = [];
+  const allPartLevelLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
     if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
+    allPartLevelLines.add(h.lineIndex);
     const children = [];
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
@@ -2452,7 +2454,7 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
 
   if (partLevel === 2) {
     const candidateLines = new Set(candidates.map((c) => c.heading.lineIndex));
-    const otherH2s = headings.filter((h) => h.level === 2 && !candidateLines.has(h.lineIndex));
+    const otherH2s = headings.filter((h) => h.level === 2 && !allPartLevelLines.has(h.lineIndex));
 
     // If sibling `##` headings are explicitly numbered chapters ("## Chapter 1"), `##` is the chapter level.
     const hasExplicitChapterSiblingH2 = otherH2s.some((h) => {
@@ -2461,8 +2463,18 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
     });
     if (hasExplicitChapterSiblingH2) return new Set();
 
-    // Multiple `## Part ...` headings with `###` children are genuine parts, even alongside Dedication/Conclusion or part intros.
-    if (candidates.length >= 2) {
+    // If any candidate has explicit chapter children (`### Chapter 1`, `### I`, etc.), treat it as a part
+    // regardless of trailing matter headings or intro text.
+    const hasExplicitChapterChild = candidates.some(({ children }) =>
+      children.some((c) => {
+        const clean = extractHeadingFootnoteRefs(c.title).title.trim();
+        return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
+      })
+    );
+    if (hasExplicitChapterChild) return candidateLines;
+
+    // Two or more `## Part ...` headings (including an empty draft part such as `## Part Two`) indicate real parts.
+    if (allPartLevelLines.size >= 2) {
       return candidateLines;
     }
 
@@ -2473,20 +2485,28 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
     );
     if (hasOrdinaryChapterH2) return new Set();
 
-    // A lone `## Part ...` heading with substantial body prose (not just an epigraph or short intro line)
+    // A lone `## Part ...` heading with multi-paragraph or lengthy non-blockquote body prose
     // before non-chapter `###` subheadings is a chapter with subheadings, not a part.
+    // A single short intro paragraph or blockquote epigraph stays a part.
     const { heading, children } = candidates[0];
-    const hasExplicitChapterChild = children.some((c) => {
-      const clean = extractHeadingFootnoteRefs(c.title).title.trim();
-      return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
-    });
-    if (!hasExplicitChapterChild && Array.isArray(lines)) {
-      const between = lines
-        .slice(heading.lineIndex + 1, children[0].lineIndex)
-        .map((l) => l.trim())
-        .filter((l) => l !== '' && !l.startsWith('>'));
-      const joined = between.join(' ');
-      if (between.length >= 2 || joined.length > 120) {
+    if (Array.isArray(lines)) {
+      const paragraphs = [];
+      let cur = [];
+      for (let li = heading.lineIndex + 1; li < children[0].lineIndex; li++) {
+        const trimmed = lines[li].trim();
+        if (!trimmed) {
+          if (cur.length) {
+            paragraphs.push(cur.join(' '));
+            cur = [];
+          }
+          continue;
+        }
+        if (trimmed.startsWith('>')) continue;
+        cur.push(trimmed);
+      }
+      if (cur.length) paragraphs.push(cur.join(' '));
+      const totalChars = paragraphs.reduce((sum, p) => sum + p.length, 0);
+      if (paragraphs.length >= 2 || totalChars > 240) {
         return new Set();
       }
     }
