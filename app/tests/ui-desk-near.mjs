@@ -2,7 +2,7 @@
 // is asked only after your yes. The answers here have the shape the server gives them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { around, freeAt, samePlace } from '../ui/desk/near.js';
+import { around, cutTo, freeAt, names, samePlace } from '../ui/desk/near.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { startServer } from '../server/index.mjs';
 import { authenticateContext } from './ui-harness.mjs';
@@ -81,6 +81,15 @@ const checks = [
   }),
   () => check('going elsewhere stops the question that is under way', async () => {
     const { p, asked } = await open({ answer: () => new Promise(() => {}) }), stopped = []; p.on('requestfailed', (r) => { if (r.url().includes('while-writing')) stopped.push(r.url()); }); await put(p, FIRST); await p.keyboard.type(' alone'); await within(() => asked.length === 1, 'asked'); await p.keyboard.type(' still'); await p.waitForTimeout(500); equal([asked.length, stopped.length], [1, 0], 'one at a time, and it goes on while you write'); await p.evaluate(() => { AX.state.page.view.dispatch({ selection: { anchor: AX.state.page.view.state.doc.length } }); }); await within(() => stopped.length === 1, 'stopped');
+  }),
+  () => check('a quotation is cut between words, best at a stop or a comma; a book is named without its author where that says it twice', () => {
+    const to = (n) => (t) => t.length <= n, q = 'They will not use their memories, and they will trust to the written characters. More follows here.'; equal([200, 82, 60, 40, 24].map((n) => cutTo(q, to(n))), [q, q.slice(0, q.indexOf('.') + 1), 'They will not use their memories, and they will trust to …', 'They will not use their memories …', 'They will not use …'], 'cut'); const none = cutTo('记忆是写作的敌人也是写作的朋友因为它从来不会忘记任何事情', to(12)); ok(none.endsWith(' …') && none.length > 5, 'without spaces: ' + none);
+    equal([names('Ralph Waldo Emerson', 'Emerson’s Essays'), names('Henry David Thoreau', 'Walden, and On The Duty Of Civil Disobedience'), names('Plato', 'Phaedrus'), names('', 'On Ink')], [['Emerson’s Essays'], ['Henry David Thoreau, Walden, and On The Duty Of Civil Disobedience', 'Walden, and On The Duty Of Civil Disobedience', 'Walden'], ['Plato, Phaedrus', 'Phaedrus'], ['On Ink']], 'names');
+  }),
+  () => check('nothing in the margin is cut off: up to three lines of whole words, and the name of the book whole', async () => {
+    const quote = 'It only waits for a reader who comes back to it, and it does not complain when nobody comes for a very long time, because paper has always been more patient than the people who write on it.', { p } = await open({ answer: () => [{ ...ONE, quote, author: 'Bartholomew Quillington', title: 'Ink, and On the Patience of Paper in Difficult Times', judged: true, agent: 'claude', relation: 'agrees' }] }); await put(p, FIRST); await p.keyboard.type(' alone'); await p.waitForSelector(slip);
+    const [words, name, lines, cut] = await p.evaluate(() => { const w = document.querySelector('.near-words'), s = document.querySelector('.near-by span'); return [w.textContent, s.textContent, Math.round(w.offsetHeight / parseFloat(getComputedStyle(w).lineHeight)), s.scrollWidth > s.clientWidth]; }); equal([lines, cut, name], [3, false, 'Ink'], 'whole: ' + words); const bare = words.replace(/ …$/, ''); ok(quote.startsWith(bare) && !/[a-z]/.test(quote[bare.length]), 'between words: ' + words); await p.keyboard.press('Alt+w'); await p.waitForSelector('.near.whole'); ok((await p.textContent('.near-words')).includes(quote), 'opened, all of it');
+    await p.keyboard.press('Escape'); await p.waitForSelector('.near:not(.whole)'); equal(await p.textContent('.near-words'), words, 'folded as before');
   }),
   () => check('when you pause it comes beside your paragraph, moves nothing, stays while you type, and goes with the paragraph', async () => {
     const { p, asked, file } = await open(); await put(p, FIRST); await p.waitForTimeout(500); equal(asked.length, 0, 'not for looking'); await p.keyboard.type(' alone'); const was = await tops(p); await p.waitForSelector(slip); equal(await tops(p), was, 'nothing moved'); equal(asked.length, 1, 'asked once, not at every key'); equal([asked[0].paragraph, asked[0].manuscriptId, asked[0].dismissedRefs, 'judge' in asked[0]], [FIRST + ' alone.', t.MS, [], false], 'what is asked');

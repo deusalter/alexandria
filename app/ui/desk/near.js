@@ -12,7 +12,7 @@ import { indexAt, section } from '../studio/text.js';
 // Whether there is such a thing at all. You turn it off under Type.
 export const READY = true;
 
-const REST = 2500, BREATH = 500, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
+const REST = 2500, BREATH = 700, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
 // Words of any script, also where no space parts them. Little words of Latin script do not count.
 const CUT = new Intl.Segmenter(undefined, { granularity: 'word' }), wordsOf = (t) => new Set([...CUT.segment(t.toLowerCase())].filter((s) => s.isWordLike && !/^[a-z0-9]{1,2}$/.test(s.segment)).map((s) => s.segment));
 // The sentence of yours that an open slip is about, underlined as lightly as can be, as long as it says what it said.
@@ -40,6 +40,18 @@ const sitting = { asked: false }, SITTINGS = 3;
 /** The words around a quotation, as whole sentences where they are near: [before, after]. */
 export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
+}
+
+/** As much of a quotation as fits(text) allows: whole sentences or as far as a comma where that keeps most of it, and never a part of a word. */
+export function cutTo(text, fits) {
+  if (fits(text)) return text; let ends = [...text.matchAll(/\s+/g)].map((m) => m.index); if (ends.length < text.length / 30) ends = [...CUT.segment(text)].filter((s) => s.isWordLike && s.index).map((s) => s.index);   // scripts that put no space between words
+  const said = (n) => { const t = text.slice(0, n).trimEnd(); return /[.!?。！？]["”’)]*$/.test(t) ? t : t.replace(/[\s,;:–—-]+$/, '') + ' …'; }; let lo = 0, hi = ends.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(said(ends[mid]))) lo = mid; else hi = mid - 1; }
+  const most = ends[lo] ?? 0, at = (re) => ends.slice(0, lo + 1).findLast((n) => n >= most * .6 && re.test(text.slice(0, n))); return said(at(/[.!?。！？]["”’)]*$/) ?? at(/[,;:、，；]$/) ?? most);
+}
+/** How a book may be named where there is little room, the best first. The last may take a second line; none is ever cut. */
+export function names(author, title) {
+  const plain = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, ''), first = /^[\p{L}\p{N}]+/u.exec(plain(title || ''))?.[0], its = author && first?.length > 2 && plain(author).match(/[\p{L}\p{N}]+/gu)?.includes(first), short = (title || '').split(/[:;(]|, (?=and |or )/)[0].trim();
+  return [...new Set([its ? '' : [author, title].filter(Boolean).join(', '), title, short].filter(Boolean))];
 }
 
 // room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
@@ -104,15 +116,22 @@ export function makeNear(room) {
 
   // ---- how it stands ----
   const from = () => (it.provenance === 'human' && it.relation === 'earlier' ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
+  const mine = () => it.provenance === 'human' || !it.title, named = () => (mine() ? [from(), ...(it.relation === 'earlier' ? ['You have written this already'] : [])] : names(it.author, it.title));
   // After the update that is going on, never inside it.
+
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }
   // How it bears on the paragraph is said only by an agent that has read both, and signs it.
   function draw() {
     if (it.asks) return drawAsks();
-    const held = el?.contains(document.activeElement), agent = it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', null, from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
+    const held = el?.contains(document.activeElement), agent = it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
     el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, title: keyLabel('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
-    el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
+    el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.short || it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
+  }
+  // The folded slip in this width: so many lines of its words, and a name that is whole.
+  function fit(lines, width) {
+    if (!el || it.asks || whole) return; el.style.width = width + 'px'; const p = el.querySelector('.near-words'), s = el.querySelector('.near-by span'), high = parseFloat(getComputedStyle(p).lineHeight) * (lines + .5);
+    it.short = cutTo(it.quote, (t) => { p.textContent = t; return p.offsetHeight < high; }); p.textContent = it.short; s.className = ''; it.name = named().find((t) => { s.textContent = t; return s.scrollWidth <= s.clientWidth; }); it.wraps = !it.name; s.textContent = it.name ||= named().at(-1); s.className = it.wraps ? 'wraps' : ''; it.lines = lines; it.width = width;
   }
   // Before your agent is asked for the first time: what goes out, and your yes or no.
   function drawAsks() {
@@ -125,12 +144,12 @@ export function makeNear(room) {
   }
   // Beside its paragraph, where nothing else stands. A footnote that needs the place has it.
   function settle(first) {
-    if (!el) return; const mine = it; if (first) el.style.width = Math.min(room.sides().P.right.getBoundingClientRect().width, 300) + 'px'; room.view().requestMeasure({ key: keys, read: (view) => {
+    if (!el) return; const mine = it; if (first) { const w = Math.min(room.sides().P.right.getBoundingClientRect().width, 300); el.style.width = w + 'px'; if (w >= 150) { fit(2, w); it.low = el.offsetHeight; fit(3, w); } } room.view().requestMeasure({ key: keys, read: (view) => {
       if (!el || it !== mine || !stand) return null; const P = room.sides().P, body = P.body.getBoundingClientRect(), m = P.right.getBoundingClientRect(), a = view.coordsAtPos(stand.p.from, 1), b = view.coordsAtPos(Math.min(stand.p.to, view.state.doc.length), -1); if (!a || !b) return first ? { gone: true } : null; if (room.narrow() || m.width < 150) return { gone: true };
-      const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
-      if (first) { const from = Math.max(top, page.top - body.top + GAP); let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
-      const y = top + dy; return { x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
-    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; el.style.width = Math.min(g.w, 300) + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !sitting.asked) { sitting.asked = true; room.store.set('near.asked', room.store.get('near.asked', 0) + 1); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
+      let lines = it.lines; const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
+      if (first) { const from = Math.max(top, page.top - body.top + GAP); const place = (H) => { let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } return y; }; let y = place(H); if (y == null && it.low < H) { y = place(it.low); lines = 2; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
+      const y = top + dy; return { lines, x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
+    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; const w = Math.min(g.w, 300); if (!it.asks && !whole && (w !== it.width || g.lines !== it.lines)) fit(g.lines, w); else el.style.width = w + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !sitting.asked) { sitting.asked = true; room.store.set('near.asked', room.store.get('near.asked', 0) + 1); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
   }
 
   // ---- what you do with it ----
