@@ -29,10 +29,11 @@ npm run seed                    ten public-domain books into app/dev-archive (ig
 npm start -- --port <yours>     never 4180 or 4173: the owner uses those
 npm run check                   parses every script, about a second
 node tests/run.mjs reader notes   the suites with these words in their names
+node scripts/on-github.mjs reader notes   the same on a machine at GitHub, from your pushed branch
 ```
 
 - Every worktree uses its own port and its own archive. Tests take a free port from the system and a temporary archive.
-- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, once, when your pull request is ready. Here, run the suites your change touches.
+- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, once, when your pull request is ready. Here, run the suites your change touches, and when there are more than two or three, or this computer is full, let GitHub run them: `node scripts/on-github.mjs ui-studio any-day`. That works for a draft too.
 - GitHub has no desktop window and no Windows. If your change touches `desktop/`, or how files are written, moved or locked, also run `desktop`, `durability` and `export-backup` here.
 - Run one browser at a time, close browsers and servers you start, and stop only processes you started.
 - Keep checks quick: wait for a condition, not a fixed time. Split long ones so they run side by side.

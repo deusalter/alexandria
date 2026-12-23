@@ -27,7 +27,7 @@ try {
   });
   const at = async n => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Bar/${n}.md`); await page.waitForSelector('.sheet .md-block'); await page.waitForFunction(() => window.__ready); };
   const shows = words => page.waitForFunction(w => document.querySelector('.sheet').innerText.includes(w), words);
-  const count = () => fs.readdirSync(root).length;
+  const count = () => fs.readdirSync(root).filter(n => n.includes('(yours')).length;
   const block = words => page.locator('.sheet .md-block', { hasText: words }).first();
   const top = words => block(words).evaluate(x => Math.round(x.getBoundingClientRect().top));
   const edit = async words => { await block(words).click({ position: { x: 2, y: 8 } }); await page.waitForSelector('.md-edit:focus'); };
@@ -39,7 +39,7 @@ try {
     put('Tides', 'High at one.\r\n\r\nLow at six.\r\n'); await shows('High at one.');
     await edit('Low at six.'); await page.keyboard.press('End'); await page.keyboard.type(' Or seven.');
     await waitForCondition(() => is('Tides') === 'High at one.\r\n\r\nLow at six. Or seven.\r\n', 'not in the file: ' + JSON.stringify(is('Tides')));
-    must(count() === files, 'a second copy was made');
+    must(count() === files, 'a second copy was made: ' + fs.readdirSync(root));
   });
   await runner.check('the cursor stays between the same letters, and its line where it was, whatever comes above it', async () => {
     await at('Log'); await block('Sounding 20:').scrollIntoViewIfNeeded(); await edit('Sounding 20:');
@@ -51,7 +51,26 @@ try {
     put('Log', is('Log').replace('Sounding 20: four', 'Sounding 20: about four')); await page.waitForFunction(() => /about four/.test(document.activeElement.value));
     const then = await box(); must(then.a === 9 && then.z === 11 && Math.abs(then.top - was.top) <= 1, 'its own line written: ' + JSON.stringify(then));
     await page.keyboard.press('ArrowLeft'); await page.keyboard.type('0');
-    await waitForCondition(() => is('Log').includes('Sounding 020: about four') && is('Log').startsWith('Begun again.'), 'what was typed then'); must(count() === files, 'a second copy was made');
+    await waitForCondition(() => is('Log').includes('Sounding 020: about four') && is('Log').startsWith('Begun again.'), 'what was typed then'); must(count() === files, 'a second copy was made: ' + fs.readdirSync(root));
+  });
+  await runner.check('what is written above and below at once, or begins like your line, does not take the cursor', async () => {
+    for (const [name, was, now, line, words, want] of [
+      ['Two', '# Pilot\n\nAsk at the mill.\n', '# Pilot and much longer\n\nAsk at the mill.\n\nThe end.\n', 'Ask at', 'Ask at the mill.', 'XAsk at the mill.'],
+      ['List', '- bread\n- milk\n', '- bread\n- eggs\n- milk\n', 'bread', null, '- Xmilk'],
+      ['Wind', 'Fog.\n\nThe wind drops.\n', 'Fog.\n\nThe tide turns.\n\nThe wind drops.\n', 'The wind', 'The wind drops.', 'XThe wind drops.'],
+    ]) {
+      put(name, was); await at(name); await edit(line);
+      await page.evaluate(w => { const b = document.activeElement, i = w ? b.value.indexOf(w) : b.value.indexOf('milk'); b.setSelectionRange(i, i); }, words);
+      put(name, now); await page.waitForFunction(([w, t]) => (document.querySelector('.sheet').innerText + document.activeElement.value).includes(w) && document.activeElement.matches('.md-edit') && t, [{ Two: 'The end.', List: 'eggs', Wind: 'The tide turns.' }[name], true]);
+      await page.keyboard.type('X'); await waitForCondition(() => is(name).includes('X'), name + ' was not saved');
+      must(is(name) === now.replace(want.replace('X', ''), want), name + ': ' + JSON.stringify(is(name)));
+    }
+    must(count() === files, 'a second copy was made');
+  });
+  await runner.check('when the line you were in is gone, nothing you type goes into another', async () => {
+    put('Gone', 'One.\n\nThe ferry did not run.\n\nThree.\n'); await at('Gone'); await edit('The ferry');
+    put('Gone', 'One.\n\nThree.\n'); await page.waitForFunction(() => !document.querySelector('.md-edit') && !/ferry/.test(document.querySelector('.sheet').textContent));
+    await page.keyboard.type('X'); await page.waitForTimeout(900); must(is('Gone') === 'One.\n\nThree.\n', is('Gone'));
   });
   await runner.check('a page you only read stays at the lines you are at', async () => {
     await at('Log'); await page.evaluate(() => { const s = document.querySelector('.ns.scroller'); s.scrollTop = s.scrollHeight / 2; });
@@ -63,7 +82,7 @@ try {
   await runner.check('an empty line at the end is still yours to write on', async () => {
     await at('Pilot'); await page.click('.sheet-end'); await page.waitForSelector('.md-edit:focus');
     put('Pilot', 'Ask at the mill, early.\n'); await shows('early.'); must(is('Pilot') === 'Ask at the mill, early.\n', 'the file was touched');
-    await page.keyboard.type('Bring rope.'); await waitForCondition(() => is('Pilot').startsWith('Ask at the mill, early.\n\nBring rope.'), is('Pilot')); must(count() === files, 'a second copy was made');
+    await page.keyboard.type('Bring rope.'); await waitForCondition(() => is('Pilot').startsWith('Ask at the mill, early.\n\nBring rope.'), is('Pilot')); must(count() === files, 'a second copy was made: ' + fs.readdirSync(root));
   });
   await runner.check('words you have selected to copy stay selected, and the new ones come after', async () => {
     await at('Tides'); await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('.sheet .md-block')));

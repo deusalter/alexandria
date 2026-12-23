@@ -2,6 +2,7 @@
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { samePlace } from './same-place.js';
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
@@ -409,12 +410,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       const box = open?.box;
       const room = bare(), sel = box && !room && [box.selectionStart, box.selectionEnd].map(x => x + open.start);
       if (room) shut();
-      const next = plain(t), least = Math.min(src.length, next.length);
-      let head = 0, tail = 0;
-      while (head < least && src[head] === next[head]) head++;
-      while (tail < least - head && src[src.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
-      const same = src.length - tail, by = next.length - src.length, // from here on all is as it was, only further on
-        moves = at => (at <= head ? at : at >= same ? at + by : Math.min(at, same + by)),
+      const next = plain(t), moves = samePlace(src, next),
         place = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
       // what holds still: the lines you write in, or the first block in view
       const view = el.closest('.scroller'), edge = view?.getBoundingClientRect().top ?? 0,
@@ -429,14 +425,15 @@ export function sheet({ text, ctx, onChange, complete }) {
       open = null;
       hide();
       paint();
-      if (room || (sel && !blocks.length)) atEnd();
-      else if (sel) {
-        const [a, z] = sel.map(moves), i = place(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
+      const [a, z] = sel ? sel.map(moves) : [];
+      if (room) atEnd();
+      else if (sel && a != null && blocks.length) {
+        const i = place(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
         edit(b, within(a), el.children[i]);
-        open.box.setSelectionRange(within(a), within(z));
+        open.box.setSelectionRange(within(a), within(z ?? a));
       } else if (focus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
       const now = open?.box || (held?.isConnected ? held : stays != null && el.children[place(stays)]);
-      if (view && now && was != null && (box || was < edge || first > 0)) view.scrollTop += now.getBoundingClientRect().top - was;
+      if (view && now && was != null && (open || was < edge || first > 0)) view.scrollTop += now.getBoundingClientRect().top - was;
     },
     destroy() {
       hide();

@@ -25,10 +25,10 @@ git push origin v0.2.0
 
 ## Unsigned builds (what you will see right now)
 
-Builds are not code-signed yet.
+No build carries a developer certificate yet.
 
 - **Windows:** Windows SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway**.
-- **macOS 15 and later:** the app is signed ad hoc (`desktop/after-pack.cjs`), which needs no certificate and tells macOS nothing about who made it. Apple has not notarised it, so the first opening is refused:
+- **macOS:** the app is signed ad hoc (`desktop/after-pack.cjs`), which needs no certificate and tells macOS nothing about who made it. Apple has not notarised it, so the first opening is refused (on macOS 14 and earlier, Control-click → **Open** is enough):
   1. Open the `.dmg` for your Mac (`arm64` for Apple silicon, `x64` for Intel), drag **Alexandria** into **Applications** and double-click it.
   2. macOS says **“Alexandria” Not Opened**: *Apple could not verify “Alexandria” is free of malware that may harm your Mac or compromise your privacy.* Click **Done**. **Move to Trash** is the highlighted button, so do not press Return.
   3. Open **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** beside Alexandria, and confirm with your Mac password or Touch ID. Once per downloaded version.

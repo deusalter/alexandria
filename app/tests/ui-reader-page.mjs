@@ -1,7 +1,7 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
 import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
 
-const t = await openReader(), check = t.runner.check, M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
@@ -10,6 +10,16 @@ await t.together([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
+  }),
+  () => check('a theme that measures the paragraphs does not lay a long chapter out again for each of them', async () => {
+    const p = await t.page('#reader/t-phaedrus-1'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
+    for (const theme of ['tacet', 'engine', 'habitus', 'lucubration', 'selvedge']) { const was = await layouts(); await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await settle(p); await settle(p); const n = await layouts() - was; ok(n < many / 2, `${theme}: ${n} times for ${many} paragraphs`); }
+  }),
+  () => check('after a restart, a chapter not yet here says what to do', async () => {
+    const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
+    await p.route('**/api/texts/t-moby-dick-120', (r) => r.fulfill({ status: 403, json: { error: said, code: 'invalid_token' } })); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector(`.saying .read-status >> text=${said}`);
+    await p.setViewportSize({ width: 800, height: 700 }); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; }); await settle(p); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector('.read-foot.tall .read-status >> text=Alexandria restarted.');
+    equal(await p.evaluate(() => { const a = document.querySelector('.read-status').getBoundingClientRect(); return [...document.querySelectorAll('.read-foot .acts button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top; }).length; }), 0, 'over no button'); await p.close();
   }),
   () => check('in every theme lines are filled one after another, and the first line has no hyphen inside it', async () => {
     const p = await t.page(M + '42'); for (const theme of ['mordant', 'tacet', 'legenda', 'lucubration', 'selvedge']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); equal(await p.evaluate(() => [...document.querySelectorAll('.book p.blk')].filter((e) => getComputedStyle(e).textWrapStyle !== 'auto').length), 0, theme); }
@@ -101,7 +111,7 @@ await t.together([
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
     });
-    equal(is, was, 'after a late scroll');
+    ok(Math.abs(is - was) <= 1, `after a late scroll: ${is} instead of ${was}`);   // a rounded place may differ by one
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
     ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
