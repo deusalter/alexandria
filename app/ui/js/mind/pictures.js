@@ -6,7 +6,7 @@ import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
 import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
-import { choice, toast } from '../pieces.js';
+import { choice, markChoice, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -14,7 +14,7 @@ import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throw
 import { pictures } from './easel.js';
 
 const BLANK = 'blank';
-let place = null, // while it is open: { show(c) }
+let place = null, // while it is open: { show(c, words), fly }
   last = null, // the sheet you had before you
   wish = '', // written, and not yet given to an agent
   over = null; // the picture the first sheet lies on, to have it changed
@@ -24,15 +24,12 @@ const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 async function paint(what, then = () => {}) {
   store.set('lastAgent', what.agent);
   const c = await make(what);
-  if (!c) return;
-  last = c.id;
-  if (what.wish === wish.trim() && what.from === over) ((wish = ''), (over = null)); // it has been granted
-  if (place) then(c, await place.show(c));
-  else
-    toast(`${agentName(c.agent)} has painted “${c.title}” of your graph.`, 9000, {
-      label: 'See it',
-      run: () => (go('#graph/pictures'), then(c)),
-    });
+  if (!c && !making?.failed) return; // you stopped it
+  last = c ? c.id : BLANK;
+  if (c && what.wish === wish.trim() && what.from === over) ((wish = ''), (over = null)); // it has been granted
+  if (place) return c && then(c, await place.show(c, `${c.title} is done.`));
+  const words = c ? `${agentName(c.agent)} has painted “${c.title}” of your graph.` : making.failed;
+  toast(words, 9000, { label: 'See it', run: () => (go('#graph/pictures'), c && then(c)) });
 }
 /** The same, asked for in words: you see it come about, and then your graph wears it. wear(id, from) puts it on. */
 export function paintFor(what, wear) {
@@ -146,7 +143,11 @@ export function picturesPlace(main, graph) {
     const { c } = s,
       on = graph.dressed()?.id === c.id;
     s.foot.replaceChildren(
-      h('h2', { class: 'sh-title', dir: 'auto' }, c.title),
+      h(
+        'h2',
+        { class: 'sh-title', dir: 'auto', 'data-long': c.title.length > 48 ? 'very' : c.title.length > 30 ? 'a bit' : null },
+        c.title,
+      ),
       h(
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
@@ -196,7 +197,7 @@ export function picturesPlace(main, graph) {
         label: 'Undo',
         run: () =>
           undo().then(
-            c => (last = c.id) && !gone && draw().then(() => bring(c.id)),
+            c => ((last = c.id), place?.show(c)),
             e => toast(e.message),
           ),
       });
@@ -254,7 +255,7 @@ export function picturesPlace(main, graph) {
         say(e.message);
       }
     };
-    const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents ? names() : []));
+    const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents?.length ? names() : []));
     const names = () => [
       h('span', { 'aria-hidden': 'true' }, 'Ask'),
       ...agents.map(a =>
@@ -292,6 +293,12 @@ export function picturesPlace(main, graph) {
       acts.replaceChildren(stop(m, 'Not now'));
       if (at === BLANK) yes.focus({ preventScroll: true });
     }
+    const which = choice('Which graph', Object.entries(PAINTED), graph, g => {
+        graph = g;
+        store.set('graph.painted', g);
+        draw_();
+      }),
+      fromFile = h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file');
     const stop = (m, word) => h('button', { type: 'button', class: 'mbt sh-stop', onclick: () => m.stop() }, word);
     function draw_() {
       const m = making && !making.failed ? making : null,
@@ -329,16 +336,9 @@ export function picturesPlace(main, graph) {
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
+      markChoice(which, graph);
       if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: afresh }, 'A blank sheet'));
-      else
-        acts.replaceChildren(
-          choice('Which graph', Object.entries(PAINTED), graph, g => {
-            graph = g;
-            store.set('graph.painted', g);
-            draw_();
-          }),
-          h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file'),
-        );
+      else if (acts.firstChild !== which) acts.replaceChildren(which, fromFile); // else the one you are on stays under your hand
       if (making?.failed) say(making.failed);
       else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, 'No agent is installed on this computer.')]));
     }
@@ -357,7 +357,7 @@ export function picturesPlace(main, graph) {
       try {
         const c = await takeIn(f);
         last = c.id;
-        if (!gone) await draw().then(() => bring(c.id));
+        await place?.show(c);
       } catch (e) {
         toast(e.message, 6000);
       }
@@ -395,15 +395,17 @@ export function picturesPlace(main, graph) {
     e => toast(e.message),
   );
 
-  place = {
+  const mine = (place = {
     fly: graph.fly,
-    async show(c) {
+    /** One that has just been kept. words: said once it is there, when it is the sheet you were waiting at. */
+    async show(c, words) {
       await draw();
-      bring(c.id, { slow: false }); // it is the sheet you were looking at
-      said.textContent = `${c.title} is done.`;
+      if (gone) return;
+      bring(c.id, { slow: !words });
+      if (words) said.textContent = words;
       return sheets.get(c.id)?.img;
     },
-  };
+  });
   onKey(['ArrowRight', 'PageDown'], () => step(1));
   onKey(['ArrowLeft', 'PageUp'], () => step(-1));
   onKey(['Home'], () => step(-1e4));
@@ -418,7 +420,7 @@ export function picturesPlace(main, graph) {
   return {
     destroy() {
       gone = true;
-      place = null;
+      if (place === mine) place = null;
       clearTimeout(resting);
       off();
       removeEventListener('resize', stay);

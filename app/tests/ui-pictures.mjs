@@ -189,13 +189,103 @@ try {
     fs.rmSync(file);
   });
 
+  const LONG = {
+    ...MADE,
+    title: 'What the Lamp Leaves on the Water When the Last Boat Has Gone Out Past the Bar',
+    reason: 'A long line of light lies on the harbour, and everything you wrote lies on it as the boats do, '.repeat(3).slice(0, 298) + '.',
+  };
+  /** Claude Code paints one, with nothing to mend. */
+  const paints = async (composition, meanwhile = async () => {}) => {
+    const n = await page.evaluate(() => window.asked.length);
+    await page.keyboard.press('Home');
+    await page.locator('.sh-blank .choice >> text=Cloisonné').click();
+    await page.click('.sh-who button[data-agent=claude]');
+    await asked(n + 1);
+    await meanwhile();
+    if (!composition) return says('done', { error: 'Claude Code has reached its limit.' });
+    await says('done', { composition });
+    await asked(n + 2);
+    await says('done', { done: true });
+  };
+  const library = async () => {
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+  };
+  const back = async () => {
+    await page.evaluate(() => (location.hash = '#graph/pictures'));
+    await page.waitForSelector('.pictures[data-ready]');
+  };
+
+  await runner.check('it is there when it is done, though you have been somewhere else, and another theme came meanwhile', async () => {
+    await page.fill('.sh-blank input.sh-title', 'a lamp');
+    await paints(LONG, async () => {
+      await library();
+      await back();
+      await page.evaluate(() => window.alexandria.direct([{ verb: 'theme.switch', params: { theme: 'tacet' } }]));
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+      await page.waitForSelector('.pictures[data-ready] .sh-blank[data-making]');
+    });
+    await middle(LONG.title);
+    must((await page.inputValue('.sh-blank input.sh-title')) === '', 'the wish still stands on the blank sheet');
+  });
+
+  await runner.check('a long title and a long reason stand whole in the window', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const [foot, sheets] = await page
+      .waitForFunction(() => {
+        const [a, b] = ['.sh[data-here] .sh-foot', '.sheets'].map(s => document.querySelector(s).getBoundingClientRect().bottom);
+        return innerWidth === 1280 && [a, b];
+      })
+      .then(h => h.jsonValue());
+    must(foot <= sheets, `the words end ${Math.round(foot - sheets)} px below the sheets`);
+    const others = await page.evaluate(() =>
+      [...document.querySelectorAll('.sh:not([data-here]) .sh-foot')].map(f => getComputedStyle(f).opacity),
+    );
+    must(others.length && others.every(o => o === '0'), `the words of the others stand there as well: ${others}`);
+    await page.setViewportSize({ width: 900, height: 560 });
+  });
+
+  await runner.check('one with the title of one you threw away shows its own picture', async () => {
+    const src = () => page.evaluate(() => document.querySelector('.sh[data-here] img').currentSrc);
+    const first = await src();
+    await page.waitForTimeout(760);
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(t => ![...document.querySelectorAll('.sh-title')].some(e => e.textContent === t), LONG.title);
+    await paints({ ...LONG, pane: { colour: 'coal' } });
+    await middle(LONG.title);
+    must((await src()) !== first, 'it has the address of the old one');
+  });
+
+  await runner.check('you are told of one that failed while you were elsewhere, and find your wish again', async () => {
+    await page.fill('.sh-blank input.sh-title', 'a storm');
+    await paints(null, library);
+    await page.waitForFunction(() => /reached its limit/.test(document.getElementById('toast').textContent));
+    await page.click('#toast button');
+    await page.waitForSelector('.pictures[data-ready] .sh-blank[data-here] .sh-failed');
+    must((await page.inputValue('.sh-blank input.sh-title')) === 'a storm', 'the wish has gone');
+    await page.fill('.sh-blank input.sh-title', '');
+  });
+
+  await runner.check('arrows go from graph to graph, and the keyboard stays there', async () => {
+    const on = () => page.evaluate(() => (document.activeElement.closest('.sh-blank .choice') ? document.activeElement.textContent : null));
+    await page.locator('.sh-blank .choice [aria-checked=true]').focus();
+    const seen = [await on()];
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+      seen.push(await on());
+    }
+    must(seen.every(Boolean) && new Set(seen).size === 3, `it is on ${seen}`);
+  });
+
   await runner.check('arrows leaf from sheet to sheet', async () => {
+    await page.evaluate(() => document.activeElement.blur());
     const at = () => page.evaluate(() => [...document.querySelectorAll('.sh')].findIndex(s => 'here' in s.dataset));
     for (const [key, want] of [
       ['Home', 0],
       ['ArrowRight', 1],
-      ['End', 2],
-      ['ArrowLeft', 1],
+      ['End', 3],
+      ['ArrowLeft', 2],
     ]) {
       await page.keyboard.press(key);
       await page.waitForTimeout(200);

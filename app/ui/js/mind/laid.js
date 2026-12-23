@@ -94,7 +94,7 @@ export const LAID = {
     check: p => {
       if (p.id === 'none') p.id = null;
       const c = p.id && known().find(x => x.id === p.id);
-      if (c) Object.assign(p, { graph: c.graph, title: c.title, maker: c.agent });
+      if (c) Object.assign(p, { graph: c.graph, title: c.title, maker: c.agent, made: c.made });
       return p.id === null || p.title ? null : 'There is no such picture of your graph.';
     },
     said: p => (p.id ? `put “${p.title}” on your graph` : 'took the picture off your graph'),
