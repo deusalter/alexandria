@@ -27,7 +27,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 const AGENT = ['', '', 'Claude', 'Codex', 'Antigravity'];
 const PROV_LONG = ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const GLASS_NAME = ['clear antique glass', 'rippled glass, blown by hand', 'seeded glass', 'reeded glass', 'fractured glass'];
-let YEAR_END = new Date().getFullYear() + 0.999;
+const YEAR_END = LAST_YEAR + 0.999;
 // the stone the window is set in (CSS px): the words live on it, not on the glass (zero in embed/hosted mode)
 const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : { top: 44, bottom: 46, side: 14 };
 
@@ -90,11 +90,7 @@ function boot() {
 async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
-  let maxY = new Date().getFullYear();
-  for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
-  YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
-  if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(Math.floor(YEAR_END));
+  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(LAST_YEAR);
   R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -519,7 +515,7 @@ function buildMeta() {
     return yr !== null ? formatSignedYear(yr) : null;
   });
   W.byYear = new Map();
-  for (let i = 0; i < W.N; i++) { const y = W.year[i]; W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
+  for (let i = 0; i < W.N; i++) { const y = Math.min(W.year[i], LAST_YEAR); W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
 }
 const LIVE_TYPE_LABELS = {
   work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage',
@@ -2205,7 +2201,7 @@ const VERBS = {
       (async () => {
         for (const i of pick) {
           if (token !== rest.tourToken) break;
-          state.year = state.yearTarget = W.year[i] + 0.999; state.yearRate = 0;
+          state.year = state.yearTarget = Math.min(YEAR_END, W.year[i] + 0.999); state.yearRate = 0;
           flyTo(W.incX[i], W.incY[i] - 30 / cellZoom(i, 200), cellZoom(i, 200), 1.2);
           const q = quoteOf(i);
           showCaption(`<div class="cap-year">${W.year[i]}</div>${q ? `<div class="cap-q">“${esc(short(q))}”</div>` : ''}<div class="cap-src">${esc(cellLabel(i))} · ${esc(bname(W.cl[i]))}</div><div class="cap-small" style="color:${AGC[a]}">a tour by ${AGN[a]}</div>`, true);
@@ -2222,7 +2218,7 @@ const VERBS = {
   },
   time: {
     run: async (a, T, p, snap) => {
-      if (p.sweep) { const [y0, y1] = p.sweep; const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 >= 2026 ? YEAR_END : y1 + 0.999; state.yearRate = (state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
+      if (p.sweep) { const [y0, y1] = [p.sweep[0] ?? FIRST_YEAR, p.sweep[1] ?? LAST_YEAR].map((y) => Math.min(LAST_YEAR, Math.round(y))); const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 + 0.999; state.yearRate = Math.abs(state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
       if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; state.year = state.yearTarget = Math.min(YEAR_END, +p.year + 0.999); state.yearRate = 0; return { said: `set the year scale to ${p.year}` }; }
       return { refused: 'time needs a year or a sweep.' };
     },

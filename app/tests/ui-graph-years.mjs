@@ -26,12 +26,14 @@ for (const n of [1, 2, 3])
   });
 put('memory/yours/2025-04-02-walk.md', '---\ntitle: A walk at low water\n---\n\nThe bar was dry.\n');
 put('memory/yours/2028-03-02-ice.md', '---\ntitle: Ice in the harbour\n---\n\nIt bore a man.\n');
+put('memory/yours/2030-05-01-regatta.md', '---\ntitle: The regatta\n---\n\nStill to come.\n');
 
 let srv = null,
   browser = null;
 try {
   srv = await startRealServer({ archiveDir: dir });
   browser = await launchBrowser();
+  const planet = {};
   let shown = null; // one graph at a time: five of them are too much for a slow computer
   const open = async name => {
     await shown?.close();
@@ -50,7 +52,7 @@ try {
   };
 
   await runner.check('Planet: what you wrote this year is land, and is among what is marked', async () => {
-    const page = await open('planet');
+    const page = (planet.page = await open('planet'));
     const { year, last, things, counted, at } = await page.evaluate(() => {
       const { W, S } = window.__planet,
         at = W.g.nodes.findIndex(n => n.label === 'Ice in the harbour');
@@ -66,14 +68,45 @@ try {
     );
     await page.waitForFunction(i => window.__planet.S.visRecs?.includes(i), at);
   });
+  await runner.check('Planet: a year it does not tell apart is the nearest it does, and what is older stands', async () => {
+    const { page } = planet;
+    for (const [params, want] of [
+      [{ to: 2010, over: 0 }, 2013],
+      [{ from: 2030, to: 2035, over: 0 }, 2028],
+      [{ from: 2027, to: 2020, over: 0 }, 2020],
+    ]) {
+      const [year, books, at] = await page.evaluate(async params => {
+        await window.graph.direct([{ agent: 'claude-code', verb: 'years', target: {}, params, reason: '' }]);
+        const { W, S } = window.__planet,
+          at = Math.floor(S.year) - 2013 + 1;
+        return [Math.floor(S.year), W.massifYear.reduce((n, m) => n + m[at], 0), at];
+      }, params);
+      must(year === want && at > 0, `${JSON.stringify(params)} leads to ${year}`);
+      must(books > 0, `in ${year} there is no land`);
+    }
+  });
   await runner.check('Cloisonné: the scale of years ends with this one', async () => {
     const page = await open('cloisonne');
     const [from, to] = await page.evaluate(() => ['.from', '.to'].map(s => document.querySelector('#scrub ' + s).textContent));
     must(from === '2013' && to === '2028', `${from} to ${to}`);
+    const lit = await page.evaluate(() => [window.__cloisonne.state.year, Math.max(...window.__cloisonne.W.yearF)]);
+    must(lit[1] < lit[0], `what has a date still to come has no light: ${lit}`);
+    for (const [sweep, want] of [
+      [[2020, 2026], 2026.999],
+      [[2027, 2020], 2020.999],
+      [[2020, 2031], 2028.999],
+    ]) {
+      const [target, rate] = await page.evaluate(async sweep => {
+        await window.graph.direct([{ agent: 'claude-code', verb: 'time', target: null, params: { sweep, over: 4 }, reason: '' }]);
+        return [window.__cloisonne.state.yearTarget, window.__cloisonne.state.yearRate];
+      }, sweep);
+      must(Math.abs(target - want) < 1e-6 && rate >= 0, `${sweep.join(' to ')} goes to ${target}, at ${rate}`);
+    }
   });
   for (const name of ['celestial', 'murmuration', 'pixelfield']) await runner.check(`${name} is drawn`, () => open(name));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 process.exit(runner.finish() ? 1 : 0);

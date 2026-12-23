@@ -2,6 +2,8 @@
 // Hierarchy (bloom > lot > cell), importance-sized circle layout, exact power diagram (weighted Voronoi),
 // the lead network as a graph, and routing of gold seams along it. Pure JS, deterministic.
 
+import { LAST_YEAR } from '../../years.js';
+
 export const KIND = { contains: 0, wrote: 1, annotates: 2, echoes: 3, cites: 4, recalls: 5, drafts: 6, inferred: 7, bridges: 8, links: 9 };
 export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
 export const TYPE_NAMES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
@@ -520,7 +522,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   for (let i = 0; i < N; i++) {
     let f = hash(i * 3 + 1) * 0.98;
     const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const m = +d.slice(5, 7), dd = +d.slice(8, 10); f = ((m - 1) * 30.5 + dd) / 366; } }
-    yearF[i] = year[i] + f;
+    yearF[i] = year[i] > LAST_YEAR ? LAST_YEAR + 0.98 : year[i] + f; // a date still to come lies with this year
   }
   const world = {
     yearF, opal,
