@@ -520,6 +520,7 @@ export class ImportQueue extends EventEmitter {
 
   _emitRemoved(id) {
     this.emit('change', { type: 'removed', id });
+    if (this.awayRoots.size) this._emitAway();
   }
 
   _emitSnapshot() {
@@ -543,6 +544,11 @@ export class ImportQueue extends EventEmitter {
 
   _emitAway() {
     this.emit('change', { type: 'away', away: this._away() });
+  }
+
+  /** A folder that was read just now is there: what waited for it goes on. */
+  _isThere(root) {
+    if (this.awayRoots.delete(root)) this._emitAway();
   }
 
   /** When the disk of an item is gone, the item waits for it, with all the others from there. */
@@ -685,6 +691,7 @@ export class ImportQueue extends EventEmitter {
     };
 
     this.records.push(rec);
+    this._isThere(rec.sourceRoot);
     await this._persist();
     this._emitItem(rec);
     this._kickWorker();
@@ -742,6 +749,7 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
       added.push(rec);
     }
+    this._isThere(resolvedFolder);
 
     await this._persist();
     for (const rec of added) {
@@ -819,6 +827,7 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
       added.push(rec);
     }
+    for (const rec of added) this._isThere(rec.sourceRoot);
     if (added.length > 0) {
       await this._persist();
       for (const rec of added) this._emitItem(rec);
@@ -972,6 +981,10 @@ export class ImportQueue extends EventEmitter {
       }
       remaining.push(rec);
     }
+    if (this.awayRoots.size) { // nothing waits for them now
+      this.awayRoots.clear();
+      this._emitAway();
+    }
 
     if (dismiss && dismissed > 0) {
       this.records = remaining;
@@ -1090,6 +1103,14 @@ export class ImportQueue extends EventEmitter {
         if (hasMoreWaiting) await this._schedulePersist();
         else await this._persist();
         if (this.records.includes(rec)) this._emitItem(rec);
+        return;
+      }
+
+      // Only its cover was to come, and you have deleted the book meanwhile. It is not added again.
+      if (rec.calibreMeta?.onlyCover) {
+        this.records = this.records.filter((r) => r !== rec);
+        await this._persist();
+        this._emitRemoved(rec.id);
         return;
       }
 
