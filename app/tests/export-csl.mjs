@@ -234,7 +234,7 @@ try {
       const docText = xmlToText(docXml);
       const fnText = xmlToText(fnXml);
 
-      assert.ok(settingsXml.includes('<w:numRestart w:val="eachSect"/>'), 'Word must restart footnotes per chapter section');
+      assert.ok(settingsXml.includes('<w:numRestart w:val="continuous"/>') && !docXml.includes('eachSect'), 'The notes of an essay are numbered through');
       assert.ok(docText.includes(st.heading), `DOCX (${st.id}) missing heading "${st.heading}"`);
       for (const wText of expectedWorksStrings) {
         assert.ok(docText.includes(wText), `DOCX (${st.id}) works mismatch: missing "${wText}"`);
@@ -316,16 +316,17 @@ try {
     const pdfRes = await exportManuscriptPdf(archiveDir, ms.id, {
       citationStyle: 'house-notes',
       includeHalfTitle: false,
-      rectoChapters: false,
     });
     assert.ok(pdfRes.buffer.subarray(0, 5).toString('latin1') === '%PDF-');
-    assert.ok(pdfRes.pageCount >= 2);
+    assert.ok(pdfRes.pageCount >= 1);
     assert.equal(pdfRes.footnoteCount, 5, 'Expected 3 notes in ch1 + 2 notes in ch2 = 5 total footnotes');
 
-    // Word preview restarts footnote numbering at 1 per chapter section
-    const wordPre = await previewExport(archiveDir, ms.id, 'docx', { preset: 'essay', citationStyle: 'house-notes' });
-    const fnNums = [...wordPre.html.matchAll(/data-fn-id="\d+">(\d+)<\/span>/g)].map((m) => Number(m[1]));
-    assert.deepEqual(fnNums, [1, 2, 3, 1, 2], `Word preview must restart footnotes per chapter: got ${JSON.stringify(fnNums)}`);
+    // Notes begin again at 1 in each chapter, and run through an essay whose parts share the page
+    for (const [options, want] of [[{ preset: 'essay' }, [1, 2, 3, 4, 5]], [{ preset: 'essay', pageBreakChapters: true }, [1, 2, 3, 1, 2]], [{ preset: 'manuscript' }, [1, 2, 3, 1, 2]]]) {
+      const { html } = await previewExport(archiveDir, ms.id, 'docx', { ...options, citationStyle: 'house-notes' });
+      const fnNums = [...html.matchAll(/data-fn-id="\d+">(\d+)<\/span>/g)].map((m) => Number(m[1]));
+      assert.deepEqual(fnNums, want, `${JSON.stringify(options)}: got ${JSON.stringify(fnNums)}`);
+    }
   });
 
   await check('Note marks look past <!-- ax-quote --> markers and drop preceding line-break space across all formats', async () => {

@@ -1,4 +1,5 @@
   // ---------------------------------------------------------------------------------------------
+  /* global A */ // what server/corpus.mjs puts before this
   // Helpers. All are non-enumerable, so JSON.stringify(ALEXANDRIA) is still pure data.
   // Every id in the corpus is globally unique; the helpers below resolve any of them.
   // ---------------------------------------------------------------------------------------------
@@ -440,6 +441,7 @@
       })
       .then(function (data) {
         delete WORK_TEXTS_INFLIGHT[workId];
+        if (A.loadWorkTexts !== loadWorkTexts) return A.loadWorkTexts(workId); // the archive was read again meanwhile
         var list = (data && Array.isArray(data.texts)) ? data.texts : [];
         var ix = index();
         var merged = [];
@@ -570,6 +572,7 @@
       })
       .then(function (payload) {
         delete LOAD_INFLIGHT[tid];
+        if (A.loadText !== loadText) return A.loadText(id, opts); // the archive was read again meanwhile
         if (!payload || typeof payload !== 'object') {
           throw new Error('Could not load chapter.');
         }

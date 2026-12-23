@@ -49,7 +49,7 @@ try {
 
   await check('a book is found, kept from agents by keyboard, and given back', async () => {
     await page.fill('.see-find', 'soundings'); await row('The Northern Soundings').waitFor(); equal(await shown(), [['The Northern Soundings', 'Book by Clara Fenwick', 'Agents may read']], 'Found');
-    await row('The Northern Soundings').locator('[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft');
+    await row('The Northern Soundings').locator('[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft'); ok(!await isExcluded(dir, work.id) && (await shown())[0][2] === 'Agents may read', 'an arrow changes what agents may read'); await page.keyboard.press('Enter');
     await waitForCondition(() => isExcluded(dir, work.id), 'it can still be sent');
     await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Private'), 'the keyboard is gone from it');
     await page.fill('.see-find', ''); await row('The Northern Soundings').waitFor(); await turn('The Northern Soundings', 'Agents may read');
@@ -87,8 +87,25 @@ try {
     await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
     await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
     await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
-    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor(); ok(!/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
     equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
+  });
+
+  await check('a no is said at once, and taken back only when it could not be kept', async () => {
+    const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.see-writing'), yes = () => line.getByRole('radio', { name: 'Yes' }), no = () => line.getByRole('radio', { name: 'No' }); await yes().click(); await line.getByText(/Claude Code may read/).waitFor();
+    let on; const held = new Promise(r => { on = r; }); await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }); });
+    await no().click(); const said = await line.innerText(), at = await page.evaluate(() => document.activeElement.dataset.id); on(); ok(/may Claude Code read/.test(said) && !/Claude Code may read/.test(said), 'the agent still may: ' + said); equal(at, 'no', 'The focus');
+    await line.getByText(/Claude Code may read/).waitFor(); equal((await kept()).allowed, true, 'What is kept'); await page.unroute('**/api/discoveries/settings');
+    await no().click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor();
+  });
+
+  await check('a no pressed right after a yes is what is kept, also when the yes is slow', async () => {
+    const line = page.locator('.see-writing'), sent = []; let on; const held = new Promise(r => { on = r; });
+    await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); const { allowed } = r.request().postDataJSON().whileWriting; sent.push(allowed); if (allowed) await held; await r.continue(); });
+    await line.getByRole('radio', { name: 'Yes' }).click(); await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(() => sent.includes(false), 'the no waits for the yes');
+    await page.evaluate(() => { window.__said = []; new MutationObserver(() => __said.push(document.querySelector('.see-writing').innerText)).observe(document.querySelector('.see-writing').parentNode, { childList: true }); });
+    on(); await waitForCondition(() => sent.length === 3, 'the no is not sent after the yes'); await page.waitForFunction(() => window.__said.length); await page.unroute('**/api/discoveries/settings');
+    equal((await getDiscoverySettings(dir)).whileWriting.allowed, false, 'What is kept'); ok(!(await page.evaluate(() => __said)).some(x => /Claude Code may read/.test(x)), 'it says for a moment that the agent may'); equal(await line.locator('[aria-checked=true]').innerText(), 'No', 'The answer');
   });
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
@@ -109,6 +126,28 @@ try {
     await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
     await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
     equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
+  });
+
+  await check('a long list says how many there are, comes with a press, and leaves the keyboard on the first that came', async () => {
+    const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
+    fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
+    const rows = page.locator('.see-row:not(.see-open)'), on = () => page.evaluate(() => document.activeElement.closest('.see-row')?.querySelector('.see-name').textContent);
+    await start(); await page.fill('.see-find', 'taken shoal'); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
+    await page.getByRole('button', { name: '200 more of 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 212, 'not 200 more'); equal(await on(), name(13), 'After the first press');
+    await page.getByRole('button', { name: 'All 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 230, 'not all'); equal(await on(), name(213), 'After the second');
+    const rules = async () => (await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers })).text(), before = await rules(), top = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((n, e) => n + e.scrollTop, 0)), was = await top();
+    for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'Enter', ' ']) await page.keyboard.press(k); await waitForCondition(async () => await top() !== was, 'an arrow does not scroll'); equal(await rules(), before, 'What agents may read, after keys on a row that came');
+    ok(await page.locator('.see-row', { hasText: name(213) }).getByRole('radio', { name: 'Agents may read' }).getAttribute('aria-checked') === 'true', 'a key changed a row'); await page.keyboard.press('Tab'); equal(await on(), name(213), 'Tab goes on to its choice');
+    ok(await page.locator('.see-what .see-name').first().evaluate(e => e.textContent.length > 80 && e.scrollWidth <= e.clientWidth + 1), 'a title is cut');
+    await page.fill('.see-find', 'taken'); await waitForCondition(async () => await rows.count() === 12, 'other words do not begin again');
+  });
+
+  await check('Earlier leaves the keyboard on the first call that came', async () => {
+    for (let i = 0; i < 60; i++) await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
+    await start(); await waitForCondition(async () => await page.locator('.see-open').count() === 50, 'not fifty at first');
+    await page.getByRole('button', { name: 'Earlier' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await page.locator('.see-open').count() > 60, 'no more came');
+    equal(await page.evaluate(() => [...document.querySelectorAll('.see-open')].indexOf(document.activeElement)), 50, 'The keyboard');
+    await page.setViewportSize({ width: 640, height: 800 }); const wide = await page.locator('.see-open').first().evaluate(e => e.querySelector('.see-name').clientWidth / e.clientWidth); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide);
   });
 
   await check('no script failed', () => equal(errors, [], 'Errors'));

@@ -7,7 +7,7 @@ if (typeof window !== 'undefined' && window !== window.top) {
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const MENU_ACTION_CHANNEL = 'desktop:menu-action';
-const UPDATE_PROGRESS_CHANNEL = 'desktop:update-progress';
+const UPDATE_STATE_CHANNEL = 'desktop:update-state';
 const MEMORY_ADDED_CHANNEL = 'desktop:memory-added';
 const ALLOWED_MENU_ACTIONS = new Set([
   'navigate',
@@ -55,7 +55,8 @@ const desktopApi = Object.freeze({
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
   openDownloadedUpdate: () => ipcRenderer.invoke('desktop:open-downloaded-update'),
-  onUpdateProgress: (listener) => {
+  getUpdateState: () => ipcRenderer.invoke('desktop:get-update-state'),
+  onUpdateState: (listener) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event, payload) => {
       if (!payload || typeof payload !== 'object') return;
@@ -65,9 +66,9 @@ const desktopApi = Object.freeze({
         // Isolate page listener errors.
       }
     };
-    ipcRenderer.on(UPDATE_PROGRESS_CHANNEL, wrapped);
+    ipcRenderer.on(UPDATE_STATE_CHANNEL, wrapped);
     return () => {
-      ipcRenderer.removeListener(UPDATE_PROGRESS_CHANNEL, wrapped);
+      ipcRenderer.removeListener(UPDATE_STATE_CHANNEL, wrapped);
     };
   },
   onMenuAction: (listener) => {

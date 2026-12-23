@@ -3,30 +3,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { inspectAndSanitizeImage, extractDominantSpineColor } from './common.mjs';
+import { inspectAndSanitizeImage, extractDominantSpineColor, withWorkLock } from './common.mjs';
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const UNKNOWN_TITLES = new Set(['', 'untitled', 'unknown']);
 const UNKNOWN_AUTHORS = new Set(['', 'unknown', 'anonymous', 'anon']);
-
-const workLocks = new Map();
-
-function withWorkLock(lockKey, fn) {
-  const prev = workLocks.get(lockKey) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  const tail = next.then(
-    () => {
-      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
-    },
-    () => {
-      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
-    }
-  );
-  workLocks.set(lockKey, tail);
-  return next;
-}
 
 function assertSafeSegment(value, label) {
   if (
@@ -605,7 +588,13 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    await renameWithRetry(bookDir, trashDir);
+    const { closeWorkSourceStreams } = await import('../routes/pdf-source.mjs');
+    const releaseSourceGuard = await closeWorkSourceStreams(archiveDir, safeId);
+    try {
+      await renameWithRetry(bookDir, trashDir);
+    } finally {
+      releaseSourceGuard();
+    }
 
     const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';

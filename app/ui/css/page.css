@@ -6,7 +6,6 @@
 .book .reading-body { zoom: 1; padding-top: 0; }
 html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--read); line-height: var(--line); font-variant-numeric: oldstyle-nums proportional-nums;
   font-kerning: normal; font-variant-ligatures: common-ligatures; text-rendering: optimizeLegibility; hanging-punctuation: none; }
-.book ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
 
 /* The opening: arrive, then read. */
 .book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * 5); text-align: var(--opening, start); }
@@ -17,9 +16,9 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
-/* Words that run from right to left turn the column; what stands beside it keeps its side. Joined letters are not spaced, nor slanted by the computer. */
-.book[dir=rtl] { direction: ltr; } .book[dir=rtl] :is(.column, .fnote) { direction: rtl; font-synthesis: none; } html .book[dir=rtl] :is(.column, .fnote), html .book[dir=rtl] :is(.column, .fnote) *, html .book[dir=rtl] p.first::first-line { letter-spacing: 0 !important; }
-html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book[dir=rtl] :is(.text-title, .blk-h) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
+/* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
+.book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl), html .book p.first:dir(rtl)::first-line { letter-spacing: 0 !important; }
+html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(1.35em - .34em); }
@@ -40,6 +39,8 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: 1.35em; }
 .book .dateline, .book .signature { text-align: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
+/* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
+.book :is(.sc, .speaker, .dateline, .signature):is(:lang(de), :lang(la)), .book p.first:is(:lang(de), :lang(la))::first-line { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
@@ -96,7 +97,7 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
 .book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
-html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); }   /* one number in one place */
+html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book .tethers .no.back { text-anchor: start; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); } html .book.numbered .tethers .no.back { transform: translateX(calc(28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
@@ -178,13 +179,15 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
-.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
+.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
 .book .note:is(:focus-within, .held) .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
 .book .note.folded .note-acts { display: none; }
 .book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
 .book .flash, .book mark.hl.flash { outline: none; animation: page-flash 1.4s ease-out; } @keyframes page-flash { 0%, 30% { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
+@property --came { syntax: '<number>'; inherits: true; initial-value: 0; } .book .came { --came: 24; animation: page-came 1.4s ease-out forwards; } @keyframes page-came { 0%, 30% { --came: 24; } 100% { --came: 0; } }   /* without motion the light is there, and then it is not */
+::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
 ::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
 ::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
@@ -203,7 +206,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .pp-row { padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 52px); cursor: pointer; font-family: var(--f-text); position: relative; } .pp-row:hover { background: var(--wash-1); } .pp-row[aria-selected=true] { background: var(--wash-2); }
 .pp-row.here::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-row.chapter { font-size: var(--t-3); line-height: 1.3; display: flex; } .pp-n { position: absolute; left: 0; width: calc(var(--edge, 52px) - var(--s-2)); text-align: end; color: var(--ink-soft); font-size: var(--t-2); line-height: calc(17 * var(--u, 1px) * 1.3); font-variant-numeric: oldstyle-nums tabular-nums; }
-.pp-row.words { font-size: var(--t-2); line-height: 1.45; } .pp-line b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.pp-row.words { font-size: var(--t-2); line-height: 1.45; } .pp-line b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); } .pp-row :is(.pp-t, .pp-note, .pp-q, .pp-line) { text-align: left; }   /* a list begins at one edge, whichever way its words run */
 .pp-note { display: block; font-family: var(--f-you); font-style: italic; font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-you); } .pp-note + .pp-q { color: var(--ink-soft); display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pp-head { padding: var(--s-4) var(--s-4) var(--s-1) var(--edge, 52px); font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: 1.3; color: var(--ink-soft); }
 

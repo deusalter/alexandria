@@ -41,25 +41,25 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
 }));
 
   within('in the Studio', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
-    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); const from = await p.evaluate(() => AX.state.page.view.state.doc.length);
+    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('Control+End'); const from = await p.evaluate(() => AX.state.page.view.state.doc.length);
     await through(p, () => p.evaluate((n) => AX.state.page.view.state.doc.toString().slice(n), from), async (want) => JSON.stringify(await ask('GET', `/api/manuscripts/${ms.id}/draft`)).includes(want)); await p.context().close();
   });
 
   within('in a footnote', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
-    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+f'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+f'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
     await through(p, () => p.evaluate(() => document.activeElement.textContent), async (want) => JSON.stringify(await ask('GET', `/api/manuscripts/${ms.id}/draft`)).includes('[^1]: ' + want)); await p.context().close();
   });
 
   within('in a note beside your own words', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
-    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+m'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    const p = await open('#studio/' + ms.id); await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+m'); await p.waitForFunction(() => document.activeElement.classList.contains('nt'));
     await through(p, () => field(p), async (want) => (await draft()).includes(want)); await p.context().close();
   });
 
   within('a new note with nothing in it yet stays while the window changes, and so does a question', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
     const p = await open('#studio/' + ms.id); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); await p.waitForFunction(() => window.AX?.state.page?.view);
     const sizes = async () => { for (const width of [800, 1280, 800, 1280, 800]) { await p.setViewportSize({ width, height: 800 }); await p.waitForTimeout(350); } };
-    await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+m'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await sizes(); await p.keyboard.type('The first word of it.'); ok(await field(p) === 'The first word of it.', 'the note: ' + await field(p)); await waitForCondition(async () => (await draft()).includes('The first word of it.'), 'not saved');
-    await p.setViewportSize({ width: 1280, height: 800 }); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Alt+a'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); await p.keyboard.type('alpha '); await sizes(); await p.keyboard.type('beta '); ok(await field(p) === 'alpha beta ', 'the question: ' + await field(p));
+    await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Alt+m'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await sizes(); await p.keyboard.type('The first word of it.'); ok(await field(p) === 'The first word of it.', 'the note: ' + await field(p)); await waitForCondition(async () => (await draft()).includes('The first word of it.'), 'not saved');
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('Alt+a'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); await p.keyboard.type('alpha '); await sizes(); await p.keyboard.type('beta '); ok(await field(p) === 'alpha beta ', 'the question: ' + await field(p));
     await p.setViewportSize({ width: 1280, height: 800 }); for (const to of ['fairsheet', 'mordant', 'legenda']) { const going = p.evaluate((theme) => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme }, reason: 'You asked for it.' }]); }, to); await p.keyboard.type('abcdefghijklmnop ', { delay: 6 }); await going; }
     ok(await field(p) === 'alpha beta ' + 'abcdefghijklmnop '.repeat(3), 'the question, by an agent: ' + await field(p)); await p.context().close();
   });

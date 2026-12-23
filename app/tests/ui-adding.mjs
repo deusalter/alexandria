@@ -33,7 +33,9 @@ try {
   });
   await runner.check('a folder is a collection, folders inside it included, and other files are left alone', async () => {
     put('Sea books/One Sea.md', words('One Sea')); put('Sea books/more/Two Seas.txt', 'Two seas met there.\n\nNobody could say where the one ended.'); put('Sea books/cover.png', 'x'); put('Sea books/.hidden.md', words('Hidden')); put('Sea books/.obsidian/Notes.md', words('Kept by a program')); put('Sea books/node_modules/pkg/README.md', words('Read me'));
-    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(7); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 2, mine.map((w) => w.title).join());
+    put('Sea books/Harbour Article.html', '<!doctype html><html><head><title>Harbour Article</title></head><body><h1>Harbour Article</h1><p>A saved web page about tides and breakwaters.</p></body></html>');
+    put('Sea books/Harbour Article_files/ad-frame.html', '<!doctype html><html><head><title>Ad Frame</title></head><body><p>Tracker subframe that must not become a book.</p></body></html>');
+    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(8); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 3 && !mine.some((w) => /Ad Frame/i.test(w.title)), mine.map((w) => w.title).join());
     await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
   });
   await runner.check('Stop stops, and what was added stays', async () => {
@@ -79,6 +81,16 @@ try {
     await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .primary')), 'the keyboard is left nowhere');
     let more = n + 2; for (const at of ['.lib-hand a.word', '.lib-lead [aria-label^="Order"]']) { await page.locator(at).focus(); more++; await files.setInputFiles(put(`Now ${more}.md`, words(`Now ${more}`))); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === more, 'it is not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate((at) => document.activeElement.matches(at), at), 'the keyboard has left ' + at); }
     await page.locator('.adding > .word').first().click(); ok(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.lib-lead')).zIndex) > 20), 'a book can lie over it'); await rows.getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !await line.isVisible(), 'the row stays');
+  });
+  await runner.check('a menu above the shelf stays open while books arrive, and they stand there once you have chosen', async () => {
+    const menu = page.locator('.menu-list[role=menu]'), shelf = () => page.locator('.shelf [role=option]').count(), n = await shelf();
+    const comes = async (name) => { const there = (await works()).length; await files.setInputFiles(put(name + '.md', words(name))); await waitForCondition(async () => (await works()).length === there + 1 && !await line.isVisible(), name + ' is not added', 20000); await page.waitForTimeout(700); };
+    await page.locator('.lib-lead [aria-label^="Order"]').click(); await page.keyboard.press('ArrowDown'); const row = await page.evaluate(() => document.activeElement.textContent);
+    await comes('While a menu is open'); ok(await menu.isVisible() && await page.evaluate(() => document.activeElement.textContent) === row, 'the menu is gone, or the row you were on');
+    await page.keyboard.press('Enter'); await waitForCondition(async () => await shelf() === n + 1, 'it is not on the shelf after you chose');
+    ok((await page.locator('.lib-lead [aria-label^="Order"]').innerText()).trim() === row.trim(), 'what you chose is not taken');
+    await page.locator('.lib-lead [aria-label^="Order"]').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
+    await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead [aria-label^="Order"]')), 'the keyboard has left the button');
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');

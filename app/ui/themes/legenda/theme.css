@@ -178,9 +178,13 @@ html[data-theme=legenda] ::selection {
   background: color-mix(in srgb, var(--lg-yolk) 48%, transparent);
   color: inherit;
 }
+html[data-theme=legenda][data-light=night] ::selection { background: color-mix(in srgb, var(--lg-yolk) 14%, transparent); }
 html[data-theme=legenda] .k {
   font-size: max(10px, .92em);
 }
+
+/* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 

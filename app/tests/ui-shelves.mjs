@@ -22,6 +22,8 @@ const wrong = (page) => page.evaluate(() => {
   if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
   const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight');
+  // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit; the frame of the keyboard lies over the first pixels.
+  for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 5, S.top + 5], [B.bottom > S.bottom + 3 && B.top < S.bottom - 5, S.bottom - 5]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
   for (const b of books) {
     const said = [...b.querySelectorAll('span')].filter((s) => s.textContent.trim() && !s.querySelector('span') && s.offsetHeight), name = b.getAttribute('aria-label');
@@ -40,7 +42,7 @@ const wrong = (page) => page.evaluate(() => {
 });
 
 try {
-  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration']; // Mordant's has a test of its own
+  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
@@ -56,6 +58,23 @@ try {
       await page.locator('.shelf').focus(); await page.keyboard.press('Home'); const start = await id(); await page.keyboard.press('End'); ok(await id() !== start, 'End did nothing');
       let left = []; await waitForCondition(async () => !(left = await wrong(page)).length, 'after End', 3000).catch(() => { throw new Error('after End: ' + left.slice(0, 5).join('; ')); });
       if (n > 10) { const end = await id(); await page.keyboard.press('ArrowUp'); ok(await id() !== end, 'up did nothing'); await page.keyboard.press('ArrowDown'); await waitForCondition(async () => !(await wrong(page)).length, 'after up and down'); }
+      if (n > 80) {
+        // One notch of the wheel goes on by a whole row, and one back returns.
+        const top = () => page.locator('.shelf').evaluate((e) => e.scrollTop); let bad = [], was = 0;
+        await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top'); await page.mouse.move(width / 2, 420);
+        for (const by of [100, 100, -100]) {
+          let now = was, still = 0; await page.mouse.wheel(0, by);
+          await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });
+          was = now;
+        }
+        // A window of another size, after you have scrolled and chosen a book there: whole rows again, and the book you chose.
+        await page.mouse.wheel(0, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
+        const full = page.viewportSize(), chosen = await page.evaluate(() => { const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect(), mid = [...shelf.querySelectorAll('[role=option]')].map((b) => [b, Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().bottom - S.top - S.bottom) / 2)]).sort((a, b) => a[1] - b[1])[0][0]; mid.click(); return mid.id; });
+        for (const size of [{ ...full, height: full.height - 80 }, { width: full.width - 140, height: full.height - 30 }, full]) {
+          await page.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await page.setViewportSize(size); await page.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
+          bad = await wrong(page); ok(!bad.length, `the window at ${size.width}×${size.height}: ${bad.slice(0, 3).join('; ')}`); ok(await id() === chosen, 'another book is chosen');
+        }
+      }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }

@@ -610,6 +610,32 @@ await check('Research projects & notes HTTP CRUD, filtering, and DOI/ISBN lookup
   });
 });
 
+await check('A source that was looked up is taken in, once', async () => {
+  await withServer(async ({ baseUrl }) => {
+    // Crossref, without the network.
+    const message = { type: 'journal-article', title: ['Phantom Reefs'], author: [{ given: 'Tobias', family: 'Reuss' }], issued: { 'date-parts': [[2019, 6, 1]] }, DOI: '10.1016/j.jhg.2019.01.004' };
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /^https:\/\/api\.crossref\.org\//);
+      return new Response(JSON.stringify({ message }), { headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      const take = () => fetch(`${baseUrl}/api/scholar/lookup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ doi: '10.1016/j.jhg.2019.01.004', confirm: true, save: true, onDuplicate: 'skip' }),
+      });
+      const first = await take();
+      const { saved, error } = await first.json();
+      assert.deepEqual([first.status, error, saved?.title], [201, undefined, 'Phantom Reefs']);
+      assert.equal((await take()).status, 409, 'it is there already');
+      const { sources } = await (await fetch(`${baseUrl}/api/scholar/sources`)).json();
+      assert.deepEqual(sources.map((s) => s.id), [saved.id]);
+    } finally {
+      globalThis.fetch = rawFetch;
+    }
+  });
+});
+
 await check('Bad inputs, path traversal, and wrong HTTP methods return clean 400/405 errors', async () => {
   await withServer(async ({ baseUrl, port }) => {
     const trav = await rawHttpGet(port, '/api/scholar/sources/..%2F..%2Fetc%2Fpasswd');

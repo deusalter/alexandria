@@ -207,6 +207,70 @@ await check('catches missing HTML <script src>/<link href>, missing CSS url(...)
   }
 });
 
+await check('finds a name that is used and that nobody declares, with file and line, in every folder and for the place it runs in', () => {
+  const dir = makeFixture({
+    // Joined without a clash: one side renamed the list, the other used it.
+    'server/engine.mjs': "import { readdir } from 'node:fs/promises';\nexport async function prune(dir) {\n  const kept = await readdir(dir);\n  return finish(keptManifests);\n}\nfunction finish(x) { return x; }\n",
+    'server/window.mjs': 'export const width = () => innerWidth;\n',
+    'ui/js/place.js': "export const a = process.env.HOME;\nexport const b = document.title;\nexport function c() { close(); }\n",
+    'ui/js/classic.js': '(function () { drawn = later; })();\n',
+    'desktop/preload.cjs': "const { ipcRenderer } = require('node:events');\nif (!ipcRenderer) return;\nwindow.x = documents;\n",
+    'scripts/tool.mjs': 'console.log(process.argv, `${argument}`);\n',
+    'tests/one.mjs': "export const run = (page) => page.evaluate(() => { window.told = []; told.push(AX, heard); });\n",
+  });
+  try {
+    const res = runCheck(dir);
+    const said = res.output.split('\n').filter((l) => /nobody declares/.test(l)).sort();
+    assert.deepEqual(said, [
+      "desktop/preload.cjs:3: nobody declares 'documents'",
+      "scripts/tool.mjs:1: nobody declares 'argument'",
+      "server/engine.mjs:4: nobody declares 'keptManifests'",
+      "server/window.mjs:1: nobody declares 'innerWidth'",
+      "tests/one.mjs:1: nobody declares 'heard'",
+      "ui/js/classic.js:1: nobody declares 'drawn'",
+      "ui/js/classic.js:1: nobody declares 'later'",
+      "ui/js/place.js:1: nobody declares 'process'",
+      "ui/js/place.js:3: nobody declares 'close'",
+    ], res.output);
+    assert.equal(res.status, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check('knows every way a name is declared', () => {
+  const dir = makeFixture({
+    'server/ways.mjs': [
+      '/* global fromElsewhere, andThis */',
+      "import def, { one as two, 'a b' as three } from './more.mjs';",
+      "import * as all from './more.mjs';",
+      "export { one as again } from './more.mjs';",
+      "export * from './more.mjs';",
+      'export { def as mine, two };',
+      'const { a, b: { c = three, ...rest }, [all.key]: d = a } = def, [e, , f = e, ...g] = rest;',
+      'hoisted(); function hoisted() { late = 1; return arguments.length; } var late;',
+      'if (a) { var inner = 1; } console.log(inner, c, d, f, g);',
+      'const fact = function self(n, { m = n } = {}) { return n ? self(n - 1) : m; };',
+      'class K extends Array { static #n = 0; [e] = d; static { var s = K.#n; this.s = s; } get size() { return super.length; } static make() { return new.target ?? new K(); } }',
+      'const Named = class Inner { again = Inner; };',
+      'for (const x of g) for (let i = 0, n = x; i < n; i++) { outer: for (const k in x) { if (k) continue outer; break outer; } }',
+      'try { fact(); } catch ({ message: why }) { console.log(why); } try { Named(); } catch { andThis(); }',
+      'switch (a) { case 1: { let y = 2; console.log(y); break; } default: let z = 1; console.log(z, { a, b: 1, fromElsewhere }.b); }',
+      'let p, q; [p, q = p] = [1]; ({ p, x: q } = { p: 1, x: 2 }); q ??= p?.q?.[p]; p.nobody.knows = q;',
+      "if (typeof Bun !== 'undefined') console.log(import.meta.url, await import('./more.mjs'), globalThis.Bun, `${p}`, /nobody/.test(undefined), NaN);",
+      'export default async (x = 1, ...more) => { for await (const y of more) yieldless(x, y); }; const yieldless = (v) => ({ v, async *gen() { yield v; } });',
+      '',
+    ].join('\n'),
+    'server/more.mjs': "export default {}; export const one = 1, key = 'k'; export { one as 'a b' };\n",
+  });
+  try {
+    const res = runCheck(dir);
+    assert.equal(res.status, 0, res.output);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await check('handles statement regexes after } and if (...), CSS strings containing /*, and page-relative Worker paths', () => {
   const dir = makeFixture({
     'ui/index.html': '<!doctype html><script type="module" src="js/app.js"></script>\n',

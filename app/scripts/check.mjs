@@ -1,4 +1,4 @@
-// Fast static checks: every script parses, local imports and exports resolve,
+// Fast static checks: every script parses and uses no name that nobody declares, local imports and exports resolve,
 // fixed-path dynamic imports and workers exist, page/stylesheet assets exist,
 // and nothing in the app reaches into the design prototypes.
 import fs from 'node:fs';
@@ -596,6 +596,7 @@ export async function checkApp(rootDir = DEFAULT_APP) {
 
   const files = walk(root);
   const scripts = [];
+  const commonjs = [];
   const htmlFiles = [];
   const cssFiles = [];
   const srcCache = new Map();
@@ -623,6 +624,7 @@ export async function checkApp(rootDir = DEFAULT_APP) {
       if (cm) problems.push(`${rel}:${lineAt(src, cm.index)}: conflict marker`);
     }
     if (/\.(js|mjs)$/.test(f)) scripts.push(f);
+    else if (f.endsWith('.cjs')) commonjs.push(f);
     else if (f.endsWith('.html')) htmlFiles.push(f);
     else if (f.endsWith('.css')) cssFiles.push(f);
   }
@@ -663,6 +665,21 @@ export async function checkApp(rootDir = DEFAULT_APP) {
         if (lm) errLine = lm[1];
       }
       problems.push(`${errLine ? `${rel}:${errLine}` : rel}: ${esmErr.message}`);
+    }
+  }
+
+  // Names that nobody declares.
+  const finder = await import('./undeclared.mjs').catch((err) => problems.push(`scripts/undeclared.mjs: ${err.message.split('\n')[0]} (npm ci brings what is missing)`) && null);
+  for (const f of finder ? [...scripts, ...commonjs] : []) {
+    const abs = path.resolve(f);
+    if (syntaxBad.has(abs)) continue;
+    const rel = relOf(f);
+    try {
+      for (const { name, line } of finder.undeclared(readSrc(abs), { place: rel.split('/')[0], module: vmModules.has(abs), commonjs: f.endsWith('.cjs') })) {
+        problems.push(`${rel}:${line}: nobody declares '${name}'`);
+      }
+    } catch (err) {
+      problems.push(`${rel}${err.loc ? `:${err.loc.line}` : ''}: ${err.message}`);
     }
   }
 
