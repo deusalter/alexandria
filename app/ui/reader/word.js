@@ -101,7 +101,7 @@ export function makeWord(o) {
     const word = field.value.trim(), turn = ++asked;
     if (!all) { language.textContent = ''; list.replaceChildren(); o.light(word); }
     if (!word) return;
-    const slow = setTimeout(() => { if (turn === asked) language.textContent = '…'; }, 300);
+    const slow = setTimeout(() => { if (turn === asked) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
     const query = new URLSearchParams({ word, ...passage, ...(all && { places: 'all' }) });
     try {
       const answer = await o.api('GET', '/api/dictionary/lookup?' + query);
