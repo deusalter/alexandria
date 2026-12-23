@@ -16,9 +16,10 @@ const url = '/api/import/highlights/waiting';
 /** How many words of title and author two books share. */
 const words = b => new Set(fold(`${b.title} ${b.author}`).split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 3));
 const like = (a, b) => { const theirs = words(a); return [...words(b)].filter(x => theirs.has(x)).length; };
-/** Your books, for a menu: those this one could be, a line, and all the others by title. */
+const called = w => String(w.short || w.title);
+/** Your books, for a menu: those this one could be, a line, and all the others by name. */
 function likely(b) {
-  const all = A.works.filter(w => !w.guide).map(w => [like(w, b), w]).sort((x, y) => String(x[1].title).localeCompare(String(y[1].title)));
+  const all = A.works.filter(w => !w.guide).map(w => [like(w, b), w]).sort((x, y) => called(x[1]).localeCompare(called(y[1]), undefined, { numeric: true }));
   const near = all.filter(([n]) => n).sort((x, y) => y[0] - x[0]).slice(0, 12), rest = all.filter(x => !near.includes(x)), books = of => of.map(([, w]) => w);
   return [...books(near), ...(near.length && rest.length ? [null] : []), ...books(rest)];
 }
@@ -63,7 +64,7 @@ export function mountWaiting(page, app) {
 
   function drawWords() {
     const b = inHand(), w = here(b), busy = looking === b.key, held = head.contains(document.activeElement) && document.activeElement.className;
-    const which = A.works.some(x => !x.guide) ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-disabled': busy ? 'true' : null, onclick: () => looking || openMenu(which, likely(b).map(x => x && { label: x.short || x.title, act: () => match(b, x) }), { within: words, label: 'Match a book' }) }, busy ? 'Looking…' : w ? 'Match another book' : 'Match a book') : null;
+    const which = A.works.some(x => !x.guide) ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-disabled': busy ? 'true' : null, onclick: () => looking || openMenu(which, likely(b).map(x => x && { label: called(x), act: () => match(b, x) }), { within: words, label: 'Match a book' }) }, busy ? 'Looking…' : w ? 'Match another book' : 'Match a book') : null;
     head.replaceChildren(
       h('div', null, h('p', { class: 'lib-by' }, b.author || ''), h('h2', { class: 'lib-title' + (b.title.length > 44 ? ' long' : '') }, b.title),
         h('p', { class: 'lib-of' }, `${count(b.items.length, 'highlight')} from ${FROM[b.source] || b.source}` + (w ? ', not found in your edition' : ''))),
