@@ -2611,6 +2611,8 @@ export class ArchiveIndex extends EventEmitter {
               conflictsCount: syncRes.conflicts.length,
             });
           }
+          // The last second version is gone: say so too, or an open window goes on showing it.
+          if (!syncRes.conflicts.length) syncChanges.push({ kind: 'sync', action: 'resolved' });
         } catch {
           // Non-fatal: continue normal indexing
         }

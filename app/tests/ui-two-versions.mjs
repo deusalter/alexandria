@@ -158,6 +158,19 @@ try {
     await page.locator('.tw-side').first().click();
     fs.unlinkSync(file(`Live.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Live');
   });
+  await runner.check('words you wrote by hand stay when the other version changes, also after you went back to both', async () => {
+    two('Words'); await open('Words'); await button('Put together').press('Enter');
+    await page.fill('.tw-hand', 'My own words.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    fs.writeFileSync(file(`Words.${COPY}.md`), theirs.replace('Seven', 'Ten')); await page.waitForTimeout(1000);
+    await button('Put together').press('Enter'); must((await page.inputValue('.tw-hand')) === 'My own words.', 'they are gone');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('when the last one in the archive is settled elsewhere, the page and the tab know', async () => {
+    const all = dir => fs.readdirSync(dir, { recursive: true }).map(x => path.join(dir, String(x))).filter(x => /sync-conflict/.test(x)), copies = () => all(path.join(srv.archiveDir, 'memory')).concat(all(path.join(srv.archiveDir, 'notes')));
+    two('Last'); await open('Last'); for (const x of copies()) fs.unlinkSync(x);
+    await page.getByRole('link', { name: 'Open the page' }).waitFor(); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Last');
+    await page.waitForSelector('a#two', { state: 'detached' });
+  });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
   await runner.check('the page could be driven', () => { throw e; });

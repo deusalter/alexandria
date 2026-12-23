@@ -59,4 +59,5 @@ on('route', mark);
 on('address', mark); // the Reader and the Studio write where you are as you go
 on('archive:named', mark);
 on('sync', look);
+on('notes:elsewhere', ({ paths }) => two.some(x => x.domain === 'note' && (!paths || paths.has(x.relPath.replace(/^memory\/notes\//, '')))) && look()); // it may be one again
 addEventListener('focus', look); // you may come from the other computer's words having just arrived

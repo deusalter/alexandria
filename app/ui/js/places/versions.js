@@ -27,6 +27,7 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page two' }), id = decodeURIComponent(route.arg || '');
   main.append(page);
   let back = null; // from your hand to both
+  let one = false; // it was settled elsewhere
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
   const says = v => h('div', { class: 'tw-who' }, h('b', null, v.by || (v === c.current ? 'This page' : 'The other')), h('span', null, when(v.mtime)));
@@ -40,6 +41,7 @@ export function mount(main, route, ctx) {
       const done = await api('POST', `/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { ...body, rev: c.rev });
       await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(e => console.error(e))]); // what every page knows of it
       left.delete(id);
+      for (const k of written.keys()) if (k.startsWith(id + '\n')) written.delete(k);
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
@@ -56,7 +58,7 @@ export function mount(main, route, ctx) {
     const side = (name, a, b) => h('button', {
       type: 'button', class: 'tw-side', 'aria-pressed': String(!!picks[i]?.[name]),
       'aria-label': none(a) ? 'Nothing here' : null,
-      onclick: e => { const p = (picks[i] ||= {}); p[name] = !p[name]; const took = picks[i][name]; e.currentTarget.setAttribute('aria-pressed', String(took)); row.classList.toggle('chosen', !!(picks[i].mine || picks[i].theirs)); page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs))); },
+      onclick: e => { const p = (picks[i] ||= {}); p[name] = !p[name]; const took = picks[i][name]; e.currentTarget.setAttribute('aria-pressed', String(took)); row.classList.toggle('chosen', !!(picks[i].mine || picks[i].theirs)); page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs))); if (!took) follow(); },
     }, inside(a, b));
     const row = h('div', { class: 'tw-fork' + (picks[i]?.mine || picks[i]?.theirs ? ' chosen' : ''), role: 'group', 'aria-label': 'Where they differ' }, side('mine', x.mine, x.theirs), side('theirs', x.theirs, x.mine));
     return row;
@@ -94,15 +96,16 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
   /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
-  const yours = () => busy || gone || !!back || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
+  const yours = () => busy || gone || !!back || [...written.keys()].some(k => k.startsWith(id + '\n')) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
   async function follow() {
-    if (!c || yours()) return;
+    if (!c || one || yours()) return;
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; } catch (e) { if (e.status !== 404) return; }
     if (yours() || (now && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
-    const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], had = all().indexOf(document.activeElement);
+    const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], had = all().indexOf(document.activeElement), same = () => [...page.querySelectorAll('.tw-same')], opened = same().map(x => !x.querySelector('.tw-more'));
     await read();
     if (gone) return;
+    if (same().length === opened.length) same().forEach((x, i) => opened[i] && x.querySelector('.tw-more')?.click());
     if (page.querySelector('.tw')) page.querySelector('.tw').scrollTop = top;
     if (had >= 0) (all()[had] || page.querySelector('a, button'))?.focus({ preventScroll: true });
   }
@@ -112,6 +115,7 @@ export function mount(main, route, ctx) {
     catch (e) {
       if (gone) return;
       back = null;
+      one = e.status === 404;
       page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, e.status === 404 ? 'There is one version now' : 'It could not be read'),
         e.status === 404 ? h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes') : press('Try again', read, 'main big')));
       return false;
