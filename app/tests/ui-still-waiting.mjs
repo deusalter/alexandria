@@ -31,7 +31,9 @@ const checks = [
   ['a question beside your paragraph, while another window is in front', async () => {
     const { app, page, paragraph } = await writing(() => ({ asks: true }));
     const counted = () => page.evaluate(async () => (await import('/ui/js/store.js')).store.get('near.asked', {}));
-    await page.evaluate(() => { document.hasFocus = () => false; }); // as if you had gone to another program
+    await page.evaluate(() => { // as if you had gone to another program the moment it came
+      new MutationObserver((m, seen) => { if (document.querySelector('.near.asks')) { document.hasFocus = () => false; seen.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+    });
     await paragraph('Everyone who owns more books than they have read believes that the shelf remembers for them.');
     await page.waitForSelector('.near.there.asks');
     await app.quiet('A question you have not seen');
