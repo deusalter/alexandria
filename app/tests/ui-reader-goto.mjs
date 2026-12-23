@@ -26,9 +26,11 @@ await check('a share of a book is the words that stand there; near its name it i
 });
 await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
-  const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20, shown); await p.mouse.click(line.width * .612, line.y + 1);
+  const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20 && shown.endsWith(' …'), shown);
+  await p.waitForFunction(() => { const s = document.querySelector('.page-run'), end = parseFloat(getComputedStyle(s).getPropertyValue('--fade-end')); return end > 0 && s.getBoundingClientRect().bottom - end <= document.querySelector('.thread-label').getBoundingClientRect().top; });   // no line of the text behind it
+  await p.mouse.click(line.width * .612, line.y + 1);
   await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-44' && document.querySelector('.way-back')); const at = await p.evaluate(() => { const x = AX.state.page.flow.place(), el = AX.state.page.flow.active.blocks.get(x.block)?.el; return { book: x.book, words: el?._text.slice(x.at).replace(/\s+/g, ' ') || '', name: AX.state.page.flow.active.title }; });
-  ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, 20)), at.words.slice(0, 60) + ' / ' + shown);
+  ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, -2)) && /^\s/.test(at.words.slice(shown.length - 2)), 'whole words: ' + at.words.slice(0, 60) + ' / ' + shown);
   await p.click('.way-back'); await p.waitForFunction(() => AX.state.page.id === 't-moby-dick-44'); await p.close();
 });
 await check('Find knows "37%" and "page 214", and says when a book has no such page', async () => {
