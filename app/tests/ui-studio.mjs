@@ -12,7 +12,7 @@ const here = (p) => p.waitForFunction(() => AX.state.page?.view);
 const words = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).slice(1));
 const caret = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 8), h); });
 const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
-const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
 const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
 
 // Four at a time: each opens the whole app.
@@ -111,7 +111,7 @@ const checks = [
   () => check('a part without chapters takes pasted paragraphs as a new chapter; a note leaves the footnote a chapter begins with whole', async () => {
     const NOTE = '[^1]: They were tired.', a = await t.archive({ title: 'Parts', parts: [{ n: 1, title: 'Out' }, { n: 2, title: 'Back' }], chapters: [{ n: 1, title: 'Toll', part: 1, text: NOTE }, { n: 2, title: 'Sea', part: 1, text: NOTE + '\n\nNobody spoke[^1].\n' }] }), p = await open(a, `/${t.MS}/01`), P = ['The tide was out, and nobody had thought to say so to the men who stood along the wall.', 'Ines counted them twice.']; await here(p);
     await put(p, 'Back'); await p.evaluate((s) => { const d = new DataTransfer(); d.setData('text/plain', s); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, P.join('\r\n\r\n')); await p.keyboard.type(' Then she slept.');
-    await within(() => Object.entries(a.files()).some(([n, x]) => +n > 2 && x.trim() === P.join('\n\n') + ' Then she slept.'), 'the words in a file of their own'); const c = a.meta().chapters.at(-1); equal([a.meta().chapters.length, c.part, a.meta().parts.map((x) => x.title)], [3, 2, ['Out', 'Back']], 'a chapter of that part');
+    await within(() => Object.entries(a.files()).some(([n, x]) => +n > 2 && x.trim() === P.join('\n\n') + ' Then she slept.'), 'the words in a file of their own'); await within(() => a.meta().chapters.length === 3, 'and in the list'); const c = a.meta().chapters.at(-1); equal([a.meta().chapters.length, c.part, a.meta().parts.map((x) => x.title)], [3, 2, ['Out', 'Back']], 'a chapter of that part');
     await put(p, 'Toll'); await p.keyboard.press('Control+Alt+m'); await p.keyboard.press('Escape'); await within(() => p.evaluate(() => AX.state.page.view.state.doc.toString().includes('Toll\n[^1]: They')), 'one you think better of leaves nothing behind');
     for (const name of ['Toll', 'Sea']) { await put(p, name); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('Why?'); await p.keyboard.press('Enter'); }
     await within(() => a.files()['01'] === '<!-- Why? -->\n\n' + NOTE && a.files()['02'] === NOTE + '\n\n<!-- Why? -->Nobody spoke[^1].\n', 'the footnotes'); await p.reload(); await here(p); equal((await words(p)).at(-1).trim().split('\n\n').at(-1), 'Ines counted them twice. Then she slept.', 'opened again');
