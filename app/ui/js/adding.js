@@ -27,7 +27,8 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
-let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, works: new Set() };
+const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, noted: 0, removed: 0, works: new Set() });
+let hlSummary = noHighlights();
 let hlDirty = false;
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
@@ -46,9 +47,9 @@ function hear(item) {
         hlSummary.placed += Number(item.highlights.placed) || 0;
         hlSummary.waiting = Math.max(0, hlSummary.waiting + (Number(item.highlights.waiting) || 0) - (Number(item.highlights.fromWaiting) || 0));
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
-        hlSummary.named += Number(item.highlights.named) || 0;
+        for (const k of ['named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
-        if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+        if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
       }
@@ -91,8 +92,9 @@ function highlightsLine(h) {
       ? (h.waiting === 1 ? '1 waits for its book.' : `${h.waiting.toLocaleString()} wait for their book.`)
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
+  if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
   if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
-  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : 'No highlights found in that file.';
+  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
   return parts.join(' ');
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
@@ -105,7 +107,7 @@ function settle() {
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
     const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
     added = []; shown = 0;
-    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, works: new Set() };
+    hlSummary = noHighlights();
     await drawn;
     const away = !there && !line, left = asked().length;
     const hlNote = highlightsLine(heard);

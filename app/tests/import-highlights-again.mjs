@@ -1,0 +1,106 @@
+// The same file of highlights again, as it is a month later: nothing twice, nothing back that you removed, and the notes
+// you wrote since on the highlights that are here.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { detectHighlightFormat, importHighlightsBuffer, listWaitingHighlights, parseKindleHtml, restoreWaitingHighlight, trashWaitingHighlight } from '../server/import/highlights.mjs';
+import { importBuffer } from '../server/import/index.mjs';
+import { deleteAnnotation, updateAnnotation } from '../server/writes.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ')}`);
+  }
+}
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-highlights-again-'));
+const LINES = ['The harbour was quiet when the last boat came in.', 'Nobody on the quay asked where she had been.', 'A lamp was lit in the window above the chandlery.'];
+let shelves = 0;
+async function shelf() {
+  const dir = path.join(root, `shelf-${++shelves}`);
+  const { work } = await importBuffer(dir, Buffer.from(`---\ntitle: Harbour Light\nauthor: Ada Tester\n---\n\n# One\n\n${LINES.join('\n\n')}\n`), 'harbour.md');
+  const marks = async () => (await fs.readFile(path.join(dir, 'notes', `${work.id}.jsonl`), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return { dir, marks };
+}
+const clip = (n, { text = LINES[n - 1], note, book = 'Harbour Light (Ada Tester)' } = {}) => `${book}\r\n- Your Highlight on Location ${n * 10}-${n * 10 + 2} | Added on Tuesday, March ${n + 4}, 2024 9:14:09 PM\r\n\r\n${text}\r\n==========\r\n${note ? `${book}\r\n- Your Note on Location ${n * 10 + 2} | Added on Tuesday, March ${n + 4}, 2024 9:15:09 PM\r\n\r\n${note}\r\n==========\r\n` : ''}`;
+const bring = (dir, ...clips) => importHighlightsBuffer(dir, Buffer.from(clips.join('')), 'My Clippings.txt');
+
+await check('a mark you removed stays out when the grown file comes again, and what is new comes in', async () => {
+  const { dir, marks } = await shelf();
+  await bring(dir, clip(1), clip(2));
+  const [one] = await marks();
+  await deleteAnnotation(dir, one.id);
+  const again = await bring(dir, clip(1), clip(2), clip(3));
+  assert.deepEqual([again.placed, again.duplicates, again.removed], [1, 1, 1]);
+  assert.deepEqual((await marks()).map((m) => m.quote), [LINES[1], LINES[2]]);
+  for (const m of await marks()) await deleteAnnotation(dir, m.id);
+  const third = await bring(dir, clip(1), clip(2), clip(3));
+  assert.deepEqual([third.placed, third.removed], [0, 3], 'also the last one of its book');
+  assert.deepEqual(await marks(), []);
+});
+
+await check('one that waits and was thrown away stays away, and comes back once from the trash', async () => {
+  const { dir } = await shelf();
+  const other = { book: 'Another Shore (Ben Tester)', text: 'Salt and rope and tar.' };
+  await bring(dir, clip(1, other));
+  const [{ id }] = (await listWaitingHighlights(dir)).items;
+  await trashWaitingHighlight(dir, id);
+  assert.equal((await bring(dir, clip(1, other))).removed, 1);
+  assert.equal((await listWaitingHighlights(dir)).total, 0);
+  await restoreWaitingHighlight(dir, id);
+  assert.equal((await bring(dir, clip(1, other))).duplicates, 1);
+  assert.equal((await listWaitingHighlights(dir)).total, 1);
+});
+
+await check('a note you wrote since goes to the highlight that is here, and to one that waits', async () => {
+  const { dir, marks } = await shelf();
+  const other = { book: 'Another Shore (Ben Tester)', text: 'Salt and rope and tar.' };
+  await bring(dir, clip(1), clip(2), clip(1, other));
+  const [before] = await marks();
+  const again = await bring(dir, clip(1, { note: 'Too quiet.' }), clip(2), clip(1, { ...other, note: 'I can smell it.' }));
+  assert.deepEqual([again.placed, again.waiting, again.noted, again.duplicates], [0, 0, 2, 1]);
+  const all = await marks();
+  assert.equal(all.length, 2);
+  assert.deepEqual([all[0].id, all[0].kind, all[0].note, all[0].date, all[0].start], [before.id, 'note', 'Too quiet.', before.date, before.start]);
+  assert.deepEqual((await listWaitingHighlights(dir)).items.map((i) => i.note), ['I can smell it.']);
+  for (const file of [[clip(1), clip(2)], [clip(1, { note: 'Too quiet.' })]]) assert.equal((await bring(dir, ...file)).duplicates, file.length, 'the file from before, or the same again');
+  assert.equal((await marks()).length, 2);
+});
+
+await check('a note of your own is not written over: the one from the device comes beside it', async () => {
+  const { dir, marks } = await shelf();
+  await bring(dir, clip(1));
+  const [one] = await marks();
+  await updateAnnotation(dir, one.id, { note: 'Mine, written here.' });
+  await bring(dir, clip(1, { note: 'Too quiet.' }));
+  assert.deepEqual((await marks()).map((m) => m.note), ['Mine, written here.', 'Too quiet.']);
+});
+
+await check('Kindle’s page with its tags closed the wrong way round', async () => {
+  const page = `<html><body><div class='bodyContainer'><div class='bookTitle'>Harbour Light</div><div class='authors'>Ada Tester</div><div class='sectionHeading'>One</div>
+<h3 class='noteHeading'>Highlight(<span class='highlight_yellow'>yellow</span>) - Page 3 · Location 45</div><div class='noteText'>${LINES[0]}</h3>
+<h3 class='noteHeading'>Note - Page 3 · Location 45</div><div class='noteText'>Too quiet.</h3>
+<h3 class='noteHeading'>Highlight(<span class='highlight_blue'>blue</span>) - Page 4 · Location 60</div><div class='noteText'>${LINES[1]}</h3>
+</div></body></html>`;
+  assert.deepEqual(parseKindleHtml(page).map((i) => [i.quote, i.note]), [[LINES[0], 'Too quiet.'], [LINES[1], '']]);
+  const right = page.replace(/<\/div><div class='noteText'>/g, "</h3><div class='noteText'>").replace(/\.<\/h3>/g, '.</div>');
+  assert.deepEqual(parseKindleHtml(right), parseKindleHtml(page));
+});
+
+await check('a text with an underlined heading and a list is a text', async () => {
+  const text = 'Plans\n==========\n\nShopping\n- Milk | monday 3\n- Bread | tuesday\n\nAnd then the sea.\n';
+  assert.equal(detectHighlightFormat('plans.txt', Buffer.from(text)), null);
+  assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Shopping list\n- Milk | monday\n\nPlans\n==========\n')), null);
+  assert.equal(detectHighlightFormat('My Clippings.txt', Buffer.from('\uFEFF' + clip(1))), 'kindle-clippings');
+});
+
+await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+console.log(`failed: ${failed}`);
+process.exitCode = failed ? 1 : 0;
