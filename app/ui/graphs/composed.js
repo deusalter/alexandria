@@ -13,8 +13,9 @@ import { read, check, glsl, value, fromLight, toLight, GLSL, FormulaError } from
 export const STILL = 20; // the second a composition stands still at
 const FASTEST = 3, // beats a second: more than that flashes
   DEAREST = 900; // for one part, where an addition is 1
-const time = { kind: 'number', rate: 1, most: 1e5 };
-/* name: [what it means, its place in the shader, its most when that is not 1] */
+const LONGEST = 1e5; // seconds, then the clock begins again
+/* name: [what it means, its place in the shader, its most when that is not 1, its least when that is not 0]. What the
+   graph works out itself is kept between the two (within), so that what is found about a formula is true of it. */
 const THING = {
   age: ['how old it is among the person’s things: 0 the newest, 1 the oldest', 'fact(who, 0).x'],
   ties: ['how much it is tied to: 0 nothing, 1 the most', 'fact(who, 0).y'],
@@ -30,23 +31,27 @@ const THING = {
 /* the same for a whole group, where a place belongs to a group and to no one thing of it */
 const { whole, ...GROUP } = THING;
 const PLACE = {
-  x: ['across the picture, 0 in the middle, 1 as far to the right as the picture is half high', 'here.x', 2],
-  y: ['up the picture, -1 the bottom, 1 the top', 'here.y', 1],
-  time: ['seconds', 'uClock', 1e5],
+  x: ['across the picture, 0 in the middle, 1 as far to the right as the picture is half high', 'here.x', 4, -4],
+  y: ['up the picture, -1 the bottom, 1 the top', 'here.y', 1, -1],
+  time: ['seconds', 'uClock', LONGEST],
 };
 const GLOBE = {
-  gx: ['a place on the globe, for patterns that do not slide when it turns: gx, gy and gz, each -1 to 1', 'd.x'],
-  gy: ['', 'd.y'],
-  gz: ['', 'd.z'],
+  gx: ['a place on the globe, for patterns that do not slide when it turns: gx, gy and gz, each -1 to 1', 'd.x', 1, -1],
+  gy: ['', 'd.y', 1, -1],
+  gz: ['', 'd.z', 1, -1],
   rim: ['0 in the middle of the globe, 1 at its edge', 'madeRim'],
   sun: ['0 away from the sun, 1 towards it', 'lit'],
   day: ['0 on the night side, 1 on the day side', 'day'],
   border: ['1 on the line between two groups', 'madeBorder'],
 };
 const PANE = {
-  px: ['across this one pane, -1 to 1', 'uv.x'],
-  py: ['up this one pane, -1 to 1', 'uv.y'],
+  px: ['across this one pane, -1 to 1', 'uv.x', 1, -1],
+  py: ['up this one pane, -1 to 1', 'uv.y', 1, -1],
   heart: ['0 at the metal, 1 in the middle of the pane', 'hgt'],
+};
+const TIED = {
+  strength: ['how many ties it stands for: 1 the most between two groups, 0.3 a single one'],
+  agent: ['1 when an agent supposed it, or most of them'],
 };
 
 /* a direction in the sky or on the globe, for patterns that stay with it when it turns */
@@ -205,7 +210,7 @@ export const PARTS = {
     },
     ties: {
       about: 'the lines between things, seen when a flock has come down',
-      knows: { strength: ['0 the weakest of them, 1 the strongest'], agent: ['1 when an agent supposed it'] },
+      knows: TIED,
       gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
     },
   },
@@ -258,7 +263,7 @@ export const PARTS = {
     },
     ties: {
       about: 'the roads between two groups that are tied to each other',
-      knows: { strength: ['0 the weakest of them, 1 the strongest'], agent: ['1 when an agent supposed it'] },
+      knows: TIED,
       gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
     },
     thing: {
@@ -294,7 +299,7 @@ export const PARTS = {
     },
     ties: {
       about: 'the wires laid over the glass between two groups that are tied to each other',
-      knows: { strength: ['0 the weakest of them, 1 the strongest'], agent: ['1 when an agent supposed it'] },
+      knows: TIED,
       gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
     },
     lead: {
@@ -320,7 +325,9 @@ const problem = (where, text) => {
   throw new FormulaError(`${where}: ${text}`);
 };
 const kindsOf = knows =>
-  Object.fromEntries(Object.entries(knows).map(([k, v]) => [k, k === 'time' ? time : { kind: 'number', rate: 0, most: v[2] || 1 }]));
+  Object.fromEntries(Object.entries(knows).map(([k, [, , hi = 1, lo = 0]]) => [k, { kind: 'number', lo, hi, slide: +(k === 'time') }]));
+const within = ([, place, hi = 1, lo = 0]) =>
+  !place || /^(uClock$|fact\(|float\()/.test(place) ? place : `clamp(${place}, ${lo.toFixed(1)}, ${hi.toFixed(1)})`;
 const NAME = /^[A-Za-z_]\w{0,23}$/;
 
 /* What a composition holds besides its parts. */
@@ -358,7 +365,7 @@ export function compose(made) {
   for (const [part, said] of Object.entries(made)) {
     if (BESIDES.includes(part)) continue;
     if (!Object.hasOwn(parts, part)) problem(part.slice(0, 40), `${made.graph} has no such part. It has ${Object.keys(parts).join(', ')}`);
-    out[part] = partOf(part, object(said, part), parts[part], colours, trees);
+    if (Object.keys(object(said, part)).length) out[part] = partOf(part, said, parts[part], colours, trees);
   }
   if (!Object.keys(out).length) problem('composition', `it says nothing about ${Object.keys(parts).join(', ')}`);
   const groups = Object.fromEntries(
@@ -366,11 +373,18 @@ export function compose(made) {
   );
   return { graph: made.graph, title: line(made.title, 80), reason: ended(line(made.reason, 1000), 300), parts: out, groups };
 }
+/** The same, for a graph that is to wear it. otherwise: what the parts are that it says nothing about. */
+export function composeFor(graph, made, otherwise = {}) {
+  if (Object.hasOwn(PARTS, object(made ?? null, 'composition').graph) && made.graph !== graph)
+    problem('graph', `this is the ${graph}, and the composition is for the ${made.graph}`);
+  const composed = compose(made);
+  return { ...composed, parts: { ...compose({ graph, ...otherwise }).parts, ...composed.parts } };
+}
 
 function partOf(part, said, known, colours, trees) {
-  const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k]) => [k, 'colour'])) };
+  const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k, v]) => [k, check(['colour', v], {})])) };
   const places = {
-    ...Object.fromEntries(Object.entries(known.knows).map(([k, v]) => [k, v[1]])),
+    ...Object.fromEntries(Object.entries(known.knows).map(([k, v]) => [k, within(v)])),
     ...Object.fromEntries(colours.map(([k, v]) => [k, glsl(['colour', v.toLowerCase()])])),
   };
   for (const [k] of [...colours, ...trees])
@@ -383,9 +397,9 @@ function partOf(part, said, known, colours, trees) {
     left = left.filter(([k, tree]) => {
       try {
         const is = check(tree, kinds);
-        mine.set(k, { tree, is, code: glsl(tree, places, kinds), uses: usesOf(tree) });
+        places[k] = `n_${mine.size}`; // by its number: what an agent called it is no word of the shader
+        mine.set(k, { tree, is, place: places[k], code: glsl(tree, places, kinds), uses: usesOf(tree) });
         kinds[k] = is;
-        places[k] = 'n_' + k;
         return false;
       } catch (e) {
         why[k] = e.message;
@@ -417,9 +431,9 @@ function partOf(part, said, known, colours, trees) {
       for (const k of uses) if (!mine.has(k) && Object.hasOwn(why, k)) blame(k);
       const is = check(tree, kinds);
       if (is.kind !== kind) throw new FormulaError(`it gives a ${is.kind}, and should give a ${kind}`);
-      if (is.beat > FASTEST)
+      if (!(is.beat <= FASTEST))
         throw new FormulaError(
-          `it beats ${Number.isFinite(is.beat) ? is.beat.toFixed(1) : 'more and more'} times a second; at most ${FASTEST}`,
+          `it could flash ${Number.isFinite(is.beat) ? is.beat.toFixed(1) : 'more and more'} times a second, and at most ${FASTEST} is allowed: make what moves slower, wider or softer`,
         );
       uses.forEach(needs);
       cost += is.cost;
@@ -438,7 +452,7 @@ function partOf(part, said, known, colours, trees) {
   for (const k of used) cost += mine.get(k).is.cost;
   if (cost > DEAREST) problem(part, `it is too much to draw: ${cost}, at most ${DEAREST}. clouds costs 40, noise 12, most others 1 to 4`);
   const code =
-    [...used].map(k => `  ${mine.get(k).is.kind === 'colour' ? 'vec3' : 'float'} n_${k} = ${mine.get(k).code};\n`).join('') +
+    [...used].map(k => `  ${mine.get(k).is.kind === 'colour' ? 'vec3' : 'float'} ${mine.get(k).place} = ${mine.get(k).code};\n`).join('') +
     gives.map(g => g.line).join('');
   return {
     at: known.at,
@@ -470,8 +484,9 @@ export function into(source, composed, pixels = false) {
   const defines = ['#define MADE', pixels && '#define F_PIXELS'];
   for (const [name, p] of Object.entries(composed.parts))
     if (p.code && source.includes(p.at)) defines.push(`#define HAS_${name.toUpperCase()}`);
-  for (const p of Object.values(composed.parts))
-    for (const k of p.uses) if (source.includes(p.at)) defines.push(`#define USES_${k.toUpperCase()}`);
+  for (const [name, p] of Object.entries(composed.parts))
+    for (const k of p.uses)
+      if (source.includes(p.at) && Object.hasOwn(PARTS[composed.graph][name].knows, k)) defines.push(`#define USES_${k.toUpperCase()}`);
   let out = source.replace(/^(#version 300 es\r?\n)/, `$1${defines.filter(Boolean).join('\n')}\n`).replace('MADE_TOOLS', () => TOOLS);
   for (const [graph, parts] of Object.entries(PARTS))
     if (graph === composed.graph)
@@ -489,7 +504,7 @@ export function numbered(graph, kept = {}) {
 }
 
 /** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. In the last row the same
-    of each group. works: the archive's, which say when each was last opened. kept: the numbers its groups go by. */
+    of each group: the middle of its things, and whose most of them are. works: the archive's, which say when each was last opened. kept: the numbers its groups go by. */
 export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   const { nodes, edges } = graph,
     numbers = numbered(graph, kept),
@@ -541,18 +556,21 @@ export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   // the same for each group: what is true of its things on average
   const groups = 1 + Math.max(0, ...nodes.map(n => n.cluster || 0)),
     ofGroups = new Float32Array(1024 * 4),
-    many = new Uint32Array(groups);
+    many = new Uint32Array(groups),
+    theirs = Array.from({ length: groups }, () => [0, 0, 0]); // how many from a book, from the person, from agents
   nodes.forEach((n, i) => {
     const g = n.cluster || 0;
     many[g]++;
-    for (const k of [0, 1, 2, 3, 5]) ofGroups[g * 8 + k] += data[i * 8 + k];
+    theirs[g][Math.min(2, data[i * 8 + 5])]++;
+    for (const k of [0, 1, 2, 3]) ofGroups[g * 8 + k] += data[i * 8 + k];
   });
   const share = Array.from({ length: groups }, (_, g) => ofGroups[g * 8 + 1] / (many[g] || 1)),
     byShare = spread(share);
   for (let g = 0; g < groups; g++) {
-    for (const k of [0, 1, 2, 3, 5]) ofGroups[g * 8 + k] /= many[g] || 1;
+    for (const k of [0, 1, 2, 3]) ofGroups[g * 8 + k] /= many[g] || 1;
     ofGroups[g * 8 + 1] = byShare(share[g]);
     ofGroups[g * 8 + 4] = numberOf(g);
+    ofGroups[g * 8 + 5] = theirs[g].indexOf(Math.max(...theirs[g]));
     ofGroups[g * 8 + 6] = (g * 0.618034 + 0.31) % 1;
   }
   data.set(ofGroups, 1024 * 4 * (rows - 1));
@@ -604,12 +622,31 @@ export function wardrobe(gl, programs, sources) {
     return (worn = next);
   };
 }
+/** Of how many ties a line stands for, out of the most that one does: their strength. */
+export const strength = (n, most) => 0.3 + 0.7 * Math.sqrt(Math.min(1, n / Math.max(1, most)));
+const STEPS = 11;
+/** For a shader that draws ties: tieOf(strength, agent) is their colour, and how much of them is seen. */
+export const TIES = `
+uniform vec4 uTies[${2 * STEPS}];
+vec4 tieOf(float strength, bool agent){ return uTies[int(clamp(strength, 0.0, 1.0) * ${STEPS - 1}.0 + 0.5) + (agent ? ${STEPS} : 0)]; }`;
+/** What it reads: [r, g, b, seen] for each strength, and again for the ties an agent supposed. colour, seen: what they
+    are where the composition says nothing. */
+export const tiesOf = (composed, colour, seen) =>
+  new Float32Array(
+    [0, 1].flatMap(agent =>
+      Array.from({ length: STEPS }, (_, i) => {
+        const at = { strength: i / (STEPS - 1), agent },
+          t = composed.parts.ties;
+        return [...(t?.value('colour', at) || colour), t?.value('seen', at) ?? seen];
+      }).flat(),
+    ),
+  );
 /** Before drawing with one of them: what is true of each thing, and the time, which stands still for whoever asked for no movement. */
 export function dress(gl, worn, { u }, time, reduced, unit = 5) {
   gl.activeTexture(gl.TEXTURE0 + unit);
   gl.bindTexture(gl.TEXTURE_2D, worn.facts);
   gl.uniform1i(u.uFacts ?? null, unit);
-  gl.uniform1f(u.uClock ?? null, reduced ? STILL : time);
+  gl.uniform1f(u.uClock ?? null, reduced ? STILL : time % LONGEST);
 }
 
 const written = c => toLight(c).map(v => Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));

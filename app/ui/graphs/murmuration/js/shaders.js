@@ -1,6 +1,7 @@
 // GLSL for Murmuration. Conventions: world units with y up; uCenter = camera centre (world);
 // uZoom = device px per world unit; uViewport = backing-store size in device px.
 // Everything that flies is evaluated from (cluster, sheet-uv, time) so it is deterministic.
+import { TIES } from '../../composed.js';
 
 export const TRI_VS = `#version 300 es
 out vec2 vUv;
@@ -426,6 +427,10 @@ uniform int uTexW, uNTexW;
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uDpr, uRoostG, uNearG, uBridgeG, uFocusOn;
 out float vAcross, vHw, vT, vLen, vConf, vA; out vec3 vInk; flat out int vKind;
+#ifdef MADE
+flat out vec4 vTie;
+${TIES}
+#endif
 ${COMMON}
 ${INKS}
 float landed(int i, out vec2 p){
@@ -479,6 +484,9 @@ void main(){
   else a *= 1.0 - smoothstep(0.75 * diag, 1.6 * diag, len);
   vA = a * fade;
   vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * (aSel > 1.5 ? 1.0 : 0.8);
+#ifdef MADE
+  vTie = tieOf(0.3, prov > 1);
+#endif
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
@@ -491,7 +499,7 @@ in float vAcross, vHw, vT, vLen, vConf, vA; in vec3 vInk; flat in int vKind;
 uniform float uDpr;
 out vec4 o;
 #ifdef MADE
-uniform vec4 uTie;
+flat in vec4 vTie;
 #endif
 float line(float x, float hw){ return clamp(hw + 0.5 - abs(x), 0.0, 1.0); }
 void main(){
@@ -518,7 +526,7 @@ void main(){
   }
   if (a * vA < 0.002) discard;
 #ifdef MADE
-  o = vec4(uTie.rgb, 1.0) * a * vA * uTie.a; return;
+  o = vec4(vTie.rgb, 1.0) * a * vA * vTie.a; return;
 #endif
   o = vec4(vInk * a * vA, 0.0);
 }`;
@@ -531,10 +539,14 @@ precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in vec2 aTS;
 layout(location=1) in vec4 aAB;        // home centroids of the two groups
 layout(location=2) in vec4 aInfo;      // count, radius a, radius b, level
-layout(location=3) in vec2 aClu;       // their flocks
+layout(location=3) in vec4 aClu;       // their flocks, how strong it is, and whether most of it is an agent's
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uDpr, uG0, uG1, uFocusOn, uWScale;
 out float vAcross, vHw, vA;
+#ifdef MADE
+flat out vec4 vTie;
+${TIES}
+#endif
 ${COMMON}
 void main(){
   int ca = int(aClu.x + 0.5), cb = int(aClu.y + 0.5);
@@ -566,6 +578,9 @@ void main(){
   float hw = 0.5 * wpx * (0.45 + 0.55 * sin(3.14159 * t));
   p += n * aTS.y * (hw + 1.0);
   vAcross = aTS.y * (hw + 1.0); vHw = hw; vA = a;
+#ifdef MADE
+  vTie = tieOf(aClu.z, aClu.w > 0.5);
+#endif
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
@@ -573,7 +588,7 @@ export const BUNDLE_FS = `#version 300 es
 precision highp float;
 in float vAcross, vHw, vA;
 #ifdef MADE
-uniform vec4 uTie;
+flat in vec4 vTie;
 #endif
 out vec4 o;
 void main(){
@@ -582,7 +597,7 @@ void main(){
   float k = 1.0 - 0.35 * step(1.6, vHw) * smoothstep(0.25, 0.5, abs(fract(vAcross / 1.7) - 0.5));
   if (a * vA < 0.002) discard;
 #ifdef MADE
-  o = vec4(uTie.rgb, 1.0) * a * k * vA * uTie.a; return;
+  o = vec4(vTie.rgb, 1.0) * a * k * vA * vTie.a; return;
 #endif
   o = vec4(vec3(1.55, 1.58, 1.52) * a * k * vA, 0.0);
 }`;
