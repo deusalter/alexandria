@@ -80,8 +80,8 @@ try {
     await page.locator('.dl-line').fill('Who put the lamp out?');
     await page.locator('.dl-errand').click();
     await page.locator('.et-most').waitFor();
-    equal(await text('.sl-what'), 'The Harbour ▾', 'What it reads');
-    equal(await text('.et-calls'), '5 calls to Claude Code, 40 at most ▾', 'What it means');
+    equal(await text('.sl-what'), 'The Harbour', 'What it reads');
+    equal(await text('.et-calls'), '5 calls to Claude Code, 40 at most', 'What it means');
     await waitForCondition(() => page.evaluate(() => document.querySelector('.reading-body').getBoundingClientRect().bottom >= document.querySelector('.dl-slip').getBoundingClientRect().bottom), 'the page ends behind the slip');
     await page.locator('.sl-what').click();
     equal(await page.getByRole('menu').getByRole('menuitemradio').or(page.getByRole('menu').getByRole('menuitem')).allInnerTexts().then(x => x.map(t => t.trim())), ['The Harbour', 'Lights', 'Some books…'], 'The choices');
