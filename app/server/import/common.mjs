@@ -404,8 +404,9 @@ export async function resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, o
 
   const booksDir = safeResolve(archiveDir, 'books');
 
-  // 1. If exact same source file is already in books/, reuse its workId (unless forceNewId is requested).
-  if (cleanHash && !options.forceNewId) {
+  // 1. If exact same source file is already in books/, reuse its workId (unless forceNewId is requested). Whoever has
+  // just asked an index of all books says so (`sourceIsNew`): each is read here, and that for every book that is added.
+  if (cleanHash && !options.forceNewId && !options.sourceIsNew) {
     let entries = [];
     try {
       entries = (await fs.readdir(booksDir, { withFileTypes: true }))

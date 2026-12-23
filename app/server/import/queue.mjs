@@ -957,7 +957,7 @@ export class ImportQueue extends EventEmitter {
           if (updated) finalWork = updated;
         }
         this._recordWorkInDupIndex(finalWork, { isNewDir: false });
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, [`books/${finalWork.id}`]).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(finalWork);
@@ -1077,6 +1077,7 @@ export class ImportQueue extends EventEmitter {
         ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
+        ...(rec.mode === 'normal' ? { sourceIsNew: true } : {}), // asked above, and once more before it is written
         onBeforeWrite: async (workMeta) => {
           if (controller.signal.aborted || rec.state !== 'reading') {
             throw makeAbortError();
@@ -1117,7 +1118,8 @@ export class ImportQueue extends EventEmitter {
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      // Only this book is named: to look through all of them for each one that comes takes longer the more there are.
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : [finalWork?.id ? `books/${finalWork.id}` : 'books'];
       await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
 
       const oldStaged = rec.stagedPath;
