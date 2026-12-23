@@ -213,6 +213,14 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(t => ![...document.querySelectorAll('.sh-title')].some(e => e.textContent === t), LONG.title);
+    const under = await page.evaluate(() => {
+      const t = document.getElementById('toast').getBoundingClientRect();
+      return [...document.querySelectorAll('.sh[data-here] .sh-foot :is(button, input)')].filter(e => {
+        const b = e.getBoundingClientRect();
+        return b.width && b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top;
+      }).length;
+    });
+    must(!under, `the word about it lies over ${under} of what you can press`);
     await paints({ ...LONG, colours: { coal: '#200604', moss: '#2c8a5c' }, pane: { colour: 'moss' } });
     await middle(LONG.title);
     must((await src()) !== first, 'it has the address of the old one');
