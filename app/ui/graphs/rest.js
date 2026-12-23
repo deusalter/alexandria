@@ -92,6 +92,7 @@ export function createRest(opts = {}) {
   let inTick = false;
   let lastNow = 0;
   let needDraw = false;
+  let seen = []; // waiting for the next picture to be drawn
   let lastWakeAt = performance.now();
   let windRaw = (!reduced && calmSec > 0) ? 1 : 0;
   let windEased = windRaw;
@@ -207,6 +208,7 @@ export function createRest(opts = {}) {
     inTick = true;
     try {
       if (frameFn) frameFn(now, dt, windEased, real);
+      if (grain === 1) for (const fn of seen.splice(0)) fn();
     } finally {
       inTick = false;
     }
@@ -218,7 +220,7 @@ export function createRest(opts = {}) {
 
     const wantBusy = !!busyFn();
     const wantDecor = decorOn && (stayAwake || inCalmWindow || windRaw > 0);
-    if (wantBusy || wantDecor || needDraw || grain !== 1) {
+    if (wantBusy || wantDecor || needDraw || grain !== 1 || seen.length) {
       schedule();
     } else {
       lastNow = 0;
@@ -350,6 +352,11 @@ export function createRest(opts = {}) {
     },
     wake,
     nudge,
+    /** Calls fn when the next picture has been drawn in full, while its pixels can still be read. */
+    after(fn) {
+      seen.push(fn);
+      nudge();
+    },
     setSleeping(on) {
       sleepHidden = !!on;
       syncHidden();

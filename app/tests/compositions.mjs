@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Compositions on the server (server/compositions.mjs) with a stand-in agent: what an agent is told and shown, that nothing
+// private is among it, what comes back while it writes, and the ones that are kept as plain files.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { buildAgentInvocation, setConversationRunner } from '../server/agents/cli.mjs';
+import { startServer } from '../server/index.mjs';
+import { prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
+import { setExclusion } from '../server/memory/index.mjs';
+import { compose, PARTS } from '../ui/graphs/composed.js';
+import { FUNCTIONS } from '../ui/graphs/formula.js';
+import { again, ask, vocabulary } from '../ui/graphs/telling.js';
+
+let failed = 0;
+const test = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL: ${name} — ${String(e?.message || e).replace(/\s+/g, ' ')}`);
+  }
+};
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]);
+const MADE = {
+  graph: 'planet',
+  title: 'Harbour in Fog',
+  colours: { fog: '#8d99a3', lamp: '#ffb54a' },
+  names: { near: '1 - age' },
+  land: { colour: 'mix(fog, lamp, near)' },
+  reason: 'What you read last burns like a lamp.',
+};
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-compositions-'));
+const write = async (file, what) => {
+  await fs.mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+  await fs.writeFile(path.join(dir, file), typeof what === 'string' ? what : JSON.stringify(what));
+};
+for (const [id, title] of [
+  ['w-pilots', 'The Pilots of <b>Skerry</b>'],
+  ['w-letters', 'Letters Nobody May See'],
+]) {
+  const t = `t-${id.slice(2)}-1`,
+    blocks = [1, 2, 3].map(n => ({
+      id: `${t}:${n}`,
+      n,
+      type: 'para',
+      text: `Line ${n} of ${id}, long enough to be a paragraph of its own.`,
+    }));
+  await write(`books/${id}/meta.json`, { id, title, author: 'A. Pell', year: 1900 + title.length });
+  await write(`books/${id}/text/${t}.json`, { id: t, workId: id, title: 'One', blocks });
+}
+const srv = await startServer({ archiveDir: dir, port: 0 }),
+  base = `http://${srv.host}:${srv.port}`;
+const call = (method, url, body) =>
+  fetch(base + url, {
+    method,
+    headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+const events = async res =>
+  (await res.text())
+    .split('\n\n')
+    .filter(Boolean)
+    .map(f => [/event: (.*)/.exec(f)[1], JSON.parse(/data: (.*)/.exec(f)[1])]);
+let given = null,
+  answer = '';
+setConversationRunner(async o => {
+  given = o;
+  for (let i = 0; i < answer.length; i += 40) o.onDelta(answer.slice(i, i + 40));
+});
+const look = over => call('POST', '/api/compositions/ask', { agent: 'claude', graph: 'planet', picture: JPEG.toString('base64'), ...over });
+
+try {
+  await test('an agent is told every function, every part and everything a part knows', () => {
+    const graph = {
+      nodes: [
+        { label: 'A book', type: 'work', cluster: 0, year: 1851, provenance: 'book' },
+        { label: 'A note', type: 'note', cluster: 1, year: 2026, provenance: 'human' },
+      ],
+      edges: [{ source: 0, target: 1 }],
+      clusters: [
+        { id: 'c-a', name: 'A book' },
+        { id: 'c-n', name: 'Notes' },
+      ],
+    };
+    for (const name of Object.keys(PARTS)) {
+      const text = ask(name, graph);
+      for (const f of Object.keys(FUNCTIONS))
+        if (/^[a-z]/.test(f) && f !== 'if' && f !== 'pow') assert.match(text, new RegExp(`\\b${f}\\b`), `${name}: ${f}`);
+      for (const [part, p] of Object.entries(PARTS[name]))
+        for (const k of [...Object.keys(p.gives), ...Object.keys(p.knows)])
+          assert.match(vocabulary(name), new RegExp(`\\b${k}\\b`), `${name}.${part}.${k}`);
+      assert.match(text, /0 {2}A book \(a book\): 1 thing, age 1/);
+      assert.match(text, /Notes \(the person’s own\)/);
+      assert.match(ask(name, graph, { kept: { 'c-a': 7 } }), /7 {2}A book/, 'a group goes by the number it was given');
+      const shut = ask(name, graph, { withheld: new Set([1]), nameless: true });
+      assert.ok(!/Notes \(/.test(shut) && /keeps them private/.test(shut));
+      assert.match(
+        again(name, graph, { title: 'X' }, { round: 1, rounds: 2, refused: 'land.light: no' }),
+        /could not draw it: land\.light: no/,
+      );
+    }
+  });
+
+  await test('an agent is shown the picture, told the groups, and its palette comes while it writes', async () => {
+    answer = `Here it is:\n${JSON.stringify(MADE)}`;
+    const said = await events(await look({ wish: 'Something like the sea in November' }));
+    assert.ok(given.image.equals(JPEG) && given.agent === 'claude' && given.useMcp === false);
+    assert.match(given.prompt, /Something like the sea in November/);
+    assert.match(
+      given.prompt,
+      /<archive-material>[\s\S]*The Pilots of b Skerry[\s\S]*<\/archive-material>/,
+      'a title cannot step out of its fence',
+    );
+    assert.deepEqual(
+      said.slice(0, -1).map(([kind, d]) => [kind, d.name || d.title]),
+      [
+        ['title', 'Harbour in Fog'],
+        ['colour', 'fog'],
+        ['colour', 'lamp'],
+      ],
+    );
+    const [kind, { composition: c }] = said.at(-1);
+    assert.equal(kind, 'done');
+    assert.equal(c.agent, 'claude');
+    assert.ok(Object.keys(c.groups).length >= 2, 'it remembers which group has which number');
+    compose(c);
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.equal(items[0].purpose, 'graph:compose');
+    assert.match(JSON.stringify(items[0]), /A picture of your graph, with the names on it/);
+    assert.match(JSON.stringify(items[0]), /Letters Nobody May See/);
+  });
+
+  await test('what the app cannot draw is said in words, and a mended one is asked for with it', async () => {
+    answer = JSON.stringify({ ...MADE, land: { colour: 'glow(fog)' } });
+    const [[, first]] = (await events(await look())).slice(-1);
+    assert.match(first.refused, /land\.colour.*glow/);
+    answer = JSON.stringify(MADE);
+    const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
+    assert.equal(mended.composition.title, MADE.title);
+    assert.match(
+      given.prompt,
+      /WHAT YOU HAVE MADE\n.*glow\(fog\)[\s\S]*could not draw it: land\.colour/,
+      'it is told what it wrote and why it was refused',
+    );
+    answer = 'I would rather not.';
+    assert.match((await events(await look())).at(-1)[1].refused, /JSON/);
+    answer = '{"done": true}';
+    const [[, last]] = (await events(await look({ composition: MADE, round: 2, rounds: 2, notes: ['Moby-Dick is hard to read.'] }))).slice(
+      -1,
+    );
+    assert.deepEqual(last, { done: true });
+    assert.match(given.prompt, /This is look 2 of 2/);
+    assert.match(given.prompt, /Moby-Dick is hard to read/);
+    for (const [over, status] of [
+      [{ picture: 'aGVsbG8=' }, 400],
+      [{ agent: 'nobody' }, 400],
+      [{ graph: 'constructor' }, 400],
+      [{ composition: { ...MADE, sea: 'blue' } }, 400],
+    ])
+      assert.equal((await look(over)).status, status, JSON.stringify(over).slice(0, 60));
+  });
+
+  await test('what is private is neither told, nor shown, nor listed', async () => {
+    await setExclusion(dir, 'w-letters');
+    assert.deepEqual(await (await call('GET', '/api/compositions/picture-for-agents')).json(), { names: false });
+    given = null;
+    assert.equal((await look()).status, 409, 'a picture with every name on it is not sent');
+    assert.equal(given, null);
+    answer = JSON.stringify(MADE);
+    const [[kind, { composition }]] = (await events(await look({ nameless: true }))).slice(-1);
+    assert.equal(kind, 'done');
+    assert.ok(!/Nobody May See/.test(given.prompt) && /Skerry/.test(given.prompt));
+    assert.match(JSON.stringify(composition.groups), /letters/, 'the app itself remembers its number');
+    for (const over of [{ composition }, { attempt: composition, refused: 'land.colour: no' }]) {
+      given = null;
+      await events(await look({ nameless: true, round: 1, rounds: 2, ...over }));
+      assert.match(given.prompt, /WHAT YOU HAVE MADE\n\{"graph":"planet"/);
+      assert.ok(!/letters/i.test(given.prompt.split('WHAT YOU HAVE MADE')[1]), 'looking at it again tells nothing more');
+    }
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.ok(!/Nobody May See/.test(JSON.stringify(items[0])));
+  });
+
+  await test('one is kept as two plain files, listed, handed on without your things, and thrown away into the trash', async () => {
+    const keep = over =>
+      call('POST', '/api/compositions', {
+        composition: { ...MADE, groups: { 'c-w-pilots': 3 }, script: undefined, ...over },
+        agent: 'codex',
+        wish: 'The sea',
+        picture: JPEG.toString('base64'),
+      });
+    const { composition: one } = await (await keep()).json(),
+      { composition: two } = await (await keep()).json();
+    assert.deepEqual([one.id, two.id], ['harbour-in-fog', 'harbour-in-fog-2']);
+    const file = JSON.parse(await fs.readFile(path.join(dir, 'compositions', `${one.id}.json`), 'utf8'));
+    assert.deepEqual([file.agent, file.wish, file.land.colour, file.groups], ['codex', 'The sea', MADE.land.colour, { 'c-w-pilots': 3 }]);
+    assert.ok(Buffer.from(await (await call('GET', `/api/compositions/${one.id}/picture`)).arrayBuffer()).equals(JPEG));
+    await fs.writeFile(path.join(dir, 'compositions', 'broken.json'), '{ "graph": "planet", ');
+    const { compositions } = await (await call('GET', '/api/compositions')).json();
+    assert.deepEqual(compositions.map(c => c.id).sort(), [one.id, two.id], 'a broken one is not offered');
+    const handed = await (await call('GET', `/api/compositions/${one.id}/file`)).json();
+    assert.deepEqual(Object.keys(handed).sort(), ['agent', 'colours', 'graph', 'land', 'names', 'title']);
+    assert.equal((await call('DELETE', `/api/compositions/${one.id}`)).status, 200);
+    assert.equal((await call('GET', `/api/compositions/${one.id}/picture`)).status, 404);
+    const kept = (await fs.readdir(path.join(dir, '.trash'), { recursive: true })).join(' ');
+    assert.match(kept, /harbour-in-fog\.json/);
+    assert.match(kept, /harbour-in-fog\.jpg/);
+    assert.equal((await keep({ land: { colour: 'glow(fog)' } })).status, 400);
+    assert.equal((await keep({ evil: { script: 'x' } })).status, 400);
+    for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
+  });
+
+  await test('each agent is given the picture its own way, and Antigravity may open that file and no other', async () => {
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-guard-')),
+      picture = { path: path.join(work, 'graph.jpg'), data: JPEG },
+      of = agent => buildAgentInvocation(agent, { executable: 'x', prefixArgs: [] }, work, 'Look.', { useMcp: false, picture });
+    const { message } = JSON.parse(of('claude').stdinText);
+    assert.equal(message.content[0].source.data, JPEG.toString('base64'));
+    assert.equal(message.content[1].text, 'Look.');
+    assert.equal(of('codex').args[of('codex').args.indexOf('-i') + 1], picture.path);
+    assert.match(of('antigravity').args.at(-1), /^-p=The picture is the file graph\.jpg/);
+    const session = await prepareIsolatedMcpInvocation('antigravity', dir, { workDir: work, useMcp: false, mayRead: picture.path });
+    try {
+      const guard = (name, args) =>
+        JSON.parse(
+          spawnSync(process.execPath, [path.join(work, '.agents', 'alexandria-guard.mjs')], {
+            input: JSON.stringify({ toolCall: { name, args } }),
+            encoding: 'utf8',
+          }).stdout,
+        ).decision;
+      assert.equal(guard('read_file', { Path: picture.path }), 'allow');
+      assert.equal(guard('view_file', { AbsolutePath: 'graph.jpg' }), 'allow');
+      for (const [name, args] of [
+        ['read_file', { Path: path.join(dir, 'state.json') }],
+        ['read_file', { Path: path.join(work, '..', 'graph.jpg') }],
+        ['read_file', {}],
+        ['write_file', { Path: picture.path }],
+        ['run_command', { Path: picture.path }],
+      ])
+        assert.equal(guard(name, args), 'deny', `${name} ${JSON.stringify(args)}`);
+      const { permissions } = JSON.parse(await fs.readFile(session.settingsPath, 'utf8'));
+      assert.ok(permissions.deny.includes('command(*)') && permissions.deny.includes('write_file(*)'));
+    } finally {
+      await session.cleanup();
+      await fs.rm(work, { recursive: true, force: true });
+    }
+  });
+} finally {
+  setConversationRunner(null);
+  await srv.close();
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);
