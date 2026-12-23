@@ -1515,10 +1515,12 @@ function readManuscriptTitlePage(paras, author) {
     else if (/^by\s+\S/i.test(text) && i === rest.length - 1) by = text.replace(/^by\s+/i, '');
     else return null;
   }
+  // Whatever else the page said (an address above the title, another name beside the count) is named to you.
   const first = page[0].plainText.split('\t');
-  const name = (author || by).trim().toLowerCase();
-  const other = page.slice(1, at).length > 0 || (first.length > 1 && first[0].trim().toLowerCase() !== name);
-  return { length, title: page[at].plainText, subtitle, author: by, other };
+  const names = [author, by].map((n) => String(n || '').trim().toLowerCase());
+  const other = page.slice(1, at).map((p) => p.plainText.trim());
+  if (first.length > 1 && first[0].trim() && !names.includes(first[0].trim().toLowerCase())) other.unshift(first[0].trim());
+  return { length, title: page[at].plainText.trim(), subtitle, author: by, other };
 }
 
 /**
@@ -1607,7 +1609,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
 
   let title = coreProps.title || '';
   let subtitle = coreProps.subtitle || '';
-  const byline =
+  let byline =
     (typeof options.byline === 'string' && options.byline.trim()) ||
     (typeof options.author === 'string' && options.author.trim()) ||
     coreProps.author ||
@@ -1618,10 +1620,14 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // A title page set as a manuscript's gives the title and who wrote it; it is not a chapter.
   const titlePage = readManuscriptTitlePage(paras, coreProps.author);
   if (titlePage) {
-    title ||= titlePage.title;
-    subtitle ||= titlePage.subtitle;
-    addWarning(warnings, titlePage.other
-      ? 'The title page was read as the title and author. Its other lines, such as an address, were not kept.'
+    // The page is what you see and may have retyped; the file's properties still say what it was. The page wins,
+    // unless the two differ only in capitals, since the format sets the title in capitals.
+    const newer = (page, kept) => (page && page.toLowerCase() !== String(kept).trim().toLowerCase() ? page : kept);
+    title = newer(titlePage.title, title);
+    subtitle = newer(titlePage.subtitle, subtitle);
+    if (!options.byline?.trim?.() && !options.author?.trim?.()) byline = newer(titlePage.author, byline);
+    addWarning(warnings, titlePage.other.length
+      ? `The title page was read as the title and author. These lines of it were not kept: ${titlePage.other.join(' / ')}`
       : 'The title page was read as the title and author.');
   }
   const framed = removeEndMark(paras, Boolean(titlePage));
@@ -1848,8 +1854,8 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   return {
     title: effectiveFinalTitle,
     subtitle: finalSubtitle,
-    byline: byline || titlePage?.author || '',
-    author: byline || titlePage?.author || '',
+    byline,
+    author: byline,
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, effectiveFinalTitle),

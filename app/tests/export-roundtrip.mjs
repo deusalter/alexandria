@@ -13,7 +13,7 @@ import { atomicWriteJson, safeResolve, wordCount } from '../server/fs-atomic.mjs
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
-import { importDraftBuffer } from '../server/export/draft-import.mjs';
+import { importDraftBuffer, parseDraftBuffer } from '../server/export/draft-import.mjs';
 
 let failed = 0;
 
@@ -160,6 +160,18 @@ function build100kManuscriptData() {
   }
 
   return { parts, chapters };
+}
+
+// The file with words of its pages changed and nothing else, as after typing in Word.
+function retype(buffer, changes) {
+  const zip = new AdmZip(buffer);
+  let xml = zip.readAsText('word/document.xml');
+  for (const [old, now] of changes) {
+    assert.ok(xml.includes(old), old);
+    xml = xml.replaceAll(old, now);
+  }
+  zip.updateFile('word/document.xml', Buffer.from(xml));
+  return zip.toBuffer();
 }
 
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-roundtrip-100k-'));
@@ -320,7 +332,15 @@ try {
       assert.equal(back.manuscript.title, 'The Salt Road', named);
       assert.equal(back.manuscript.author, 'Clara Fenwick', named);
       if (options.includeTitlePage !== false) assert.equal(back.manuscript.subtitle, 'A novel', named);
+      const { warnings } = await parseDraftBuffer(out.buffer, out.filename);
+      if (options.authorAddress) assert.ok(warnings.some((w) => w.includes('12 Quay Lane / clara@example.org')), 'the lines left out are named: ' + warnings);
     }
+
+    // Retyped on the page in Word, which leaves the file's properties as they were.
+    const out = await exportManuscriptDocx(tmpDir, ms.id, {});
+    const retyped = retype(out.buffer, [['THE SALT ROAD', 'THE COAST ROAD'], ['>Clara Fenwick<', '>C. F. Reyes<']]);
+    const back = await importDraftBuffer(tmpDir, retyped, out.filename);
+    assert.deepEqual([back.manuscript.title, back.manuscript.author], ['THE COAST ROAD', 'C. F. Reyes']);
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
