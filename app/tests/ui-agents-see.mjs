@@ -2,7 +2,7 @@
 // Settings, Agents: what they may read and what was sent to them, seen and changed where it stands.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isExcluded, recordOutbound } from '../server/memory/privacy.mjs';
+import { isExcluded, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -54,6 +54,16 @@ try {
     await page.fill('.see-find', ''); await row('The Northern Soundings').waitFor(); await turn('The Northern Soundings', 'Agents may read');
     await waitForCondition(async () => !await isExcluded(dir, work.id), 'it is still private');
     await page.fill('.see-find', 'nothing like this'); await page.locator('.see-none', { hasText: 'Nothing found' }).waitFor();
+  });
+
+  await check('a copy of a private note stands there as private, and is opened by itself', async () => {
+    const copy = "Bench (Work PC's conflicted copy 2024-05-01)", at = name => path.join(dir, 'memory', 'notes', 'Workshop', name);
+    fs.writeFileSync(at(copy + '.md'), 'Words.\n'); await setExclusion(dir, 'note:Workshop/Bench.md'); fs.unlinkSync(at('Bench.md'));
+    const its = page.locator('.see-row:not(.see-open)').filter({ hasText: 'conflicted copy' }), say = async want => waitForCondition(async () => await its.locator('[aria-checked=true]').textContent() === want, 'it does not say ' + want);
+    await start(); await its.waitFor(); await say('Private'); equal(await isNoteAllowedForAgents(dir, `Workshop/${copy}.md`), false, 'Before');
+    await its.getByRole('radio', { name: 'Agents may read' }).click(); await reads(`Workshop/${copy}.md`, true); await say('Agents may read');
+    await start(); await row('Bench').waitFor(); equal(await its.count(), 0, 'Opened, it is no longer among what is private');
+    await setExclusion(dir, 'note:Workshop/Bench.md', false); await setAllowance(dir, `note:Workshop/${copy}.md`, false); await start();
   });
 
   await check('what cannot be kept goes back to what it is', async () => {

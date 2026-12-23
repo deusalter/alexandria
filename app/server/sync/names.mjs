@@ -105,7 +105,9 @@ export function detectCloudPlaceholder(fileName, stat = null) {
   return null;
 }
 
-function buildSiblingLookup(siblingNames) {
+/** The names beside a file, ready to be asked many times: `parseConflictFilename` takes it in place of a list. */
+export function buildSiblingLookup(siblingNames) {
+  if (siblingNames instanceof Map) return siblingNames;
   const map = new Map();
   if (!siblingNames) return map;
   for (const name of siblingNames) {
@@ -142,6 +144,26 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'privacy' ||
     top === 'summons'
   );
+}
+
+/**
+ * The name a sync program's copy was made from, by its own name alone and whether or not that file is still
+ * there; null for any other name. For what must rather hold once too often, such as who may read a page.
+ */
+export function originalNameOf(fileName) {
+  const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
+  for (const [re, ext] of [
+    [SYNCTHING_CONFLICT_RE, 5],
+    [DROPBOX_CONFLICT_RE, 5],
+    [ALEXANDRIA_CONFLICT_RE, 5],
+    [GIT_TOOL_CONFLICT_RE, 6],
+    [ONEDRIVE_HOST_CONFLICT_RE, 3],
+    [ONEDRIVE_MAC_CONFLICT_RE, 3],
+  ]) {
+    const m = re.exec(base);
+    if (m) return `${m[1]}${m[ext] || ''}`;
+  }
+  return null;
 }
 
 /**

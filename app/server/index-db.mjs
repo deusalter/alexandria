@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder } from './sync/pages.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -47,6 +47,7 @@ const CHAPTER_TX_SLICE = 6;
 const MAX_SYNC_SLICE_MS = 12;
 const ASYNC_BLOCK_READ_BATCH = 16;
 const COLD_HEADSTART_MS = 35;
+const SWEEP_TELLS_EVERY_MS = 2000;
 const WATCH_DEBOUNCE_MS = 50;
 
 function yieldEventLoop() {
@@ -1144,9 +1145,10 @@ CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
 /** The person's entries with the ids the page knows them by: [{ rel_path, m }]. Two files may ask for the same id. */
 export function memoryEntries(db) {
   const rows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
-  rows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
+  const byRel = new Map(rows.map((r) => [r.rel_path, r]));
   const seen = new Set();
-  return rows.map((r) => {
+  return entriesInOrder([...byRel.keys()], naturalSort).map((rel) => {
+    const r = byRel.get(rel);
     const m = parseCachedJson(r.data_json);
     let id = r.raw_id || m.id;
     if (seen.has(id)) {
@@ -1431,7 +1433,10 @@ export class ArchiveIndex extends EventEmitter {
       ),
 
       countAnnotations: db.prepare('SELECT COUNT(*) AS c FROM annotations'),
-      allAnnotationsRaw: db.prepare('SELECT file_name, seq, file_work_id, raw_json FROM annotations'),
+      allAnnotationsRaw: db.prepare(`
+        SELECT a.file_name, a.seq, a.file_work_id, a.raw_json, a.data_json, s.author AS said_author, s.title AS said_title
+        FROM annotations a LEFT JOIN search_docs s ON s.ref_key = 'note-row:' || a.file_name || ':' || a.seq
+      `),
       deleteAnnotationsByFile: db.prepare('DELETE FROM annotations WHERE file_name = ?'),
       selectAnnotationsByFile: db.prepare('SELECT seq, id FROM annotations WHERE file_name = ?'),
       upsertAnnotation: db.prepare(`
@@ -1801,7 +1806,7 @@ export class ArchiveIndex extends EventEmitter {
         for (let i = 0; i < diskBookDirs.length; i++) {
           if (this.closed || !this.db) return;
           const dirName = diskBookDirs[i];
-          const prep = await this._prepareBookChanges(dirName, existingFiles);
+          const prep = await this._prepareBookChanges(dirName, this._rowsOfBook(dirName));
           if (this.closed || !this.db) return;
           if (prep.hasChanges) {
             const applied = await this._applyPreparedBookSliced(prep);
@@ -2214,14 +2219,24 @@ export class ArchiveIndex extends EventEmitter {
       .map((d) => d.name);
     if (this.closed || !this.db) return;
     const indexed = this.db.prepare('SELECT dir_name FROM works').all().map((r) => r.dir_name);
+    const inQueue = async (work) => {
+      const task = this._syncQueue.then(work);
+      this._syncQueue = task.catch(() => {});
+      return task;
+    };
+    const found = { changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, since: performance.now() };
     try {
       for (const dirName of new Set([...onDisk, ...indexed])) {
-        const task = this._syncQueue.then(() => this._sweepBook(dirName));
-        this._syncQueue = task.catch(() => {});
-        await task;
+        await inQueue(() => this._sweepBook(dirName, found));
         if (this.closed) return;
+        if (performance.now() - found.since > SWEEP_TELLS_EVERY_MS) this._tellOfSweep(found);
         await yieldEventLoop();
       }
+      // The marks are matched with their books once, after the last book, also when an earlier sweep was cut short.
+      await inQueue(() => {
+        if (!this.closed && this.db && this.getMeta('marks_due')) found.changes.push(...this._reconcileAnnotationsIfNeeded());
+      });
+      this._tellOfSweep(found);
     } catch (err) {
       if (this.closed) return;
       if (isCorruptDbError(err)) {
@@ -2233,26 +2248,31 @@ export class ArchiveIndex extends EventEmitter {
     await this.sync({ dirtyPaths: new Set(['notes', 'manuscripts', 'memory', 'summons', 'state.json']) });
   }
 
-  async _sweepBook(dirName) {
+  async _sweepBook(dirName, found) {
     if (this.closed || !this.db) return;
-    const t0 = performance.now();
+    const { scanned, updated, removed, changes } = await this._syncSingleBook(dirName, this._rowsOfBook(dirName));
+    if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
+    found.changes.push(...changes);
+    found.filesScanned += scanned;
+    found.filesUpdated += updated;
+    found.filesRemoved += removed;
+  }
+
+  /** Many books may have changed at once: the window hears of them together, now and then, not of each. */
+  _tellOfSweep(found) {
+    const { since, ...told } = found;
+    const now = performance.now();
+    if (told.changes.length === 0 && told.filesUpdated === 0 && told.filesRemoved === 0) return;
+    Object.assign(found, { changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, since: now });
+    if (this.closed || !this.db) return;
+    this.emit('change', { changed: true, revision: this._bumpRevision(), ...told, ms: Math.round((now - since) * 100) / 100 });
+  }
+
+  _rowsOfBook(dirName) {
+    if (this.closed || !this.db) return new Map();
     // '0' is the character after '/', so this is every file of the book and of no other.
     const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
-    const { scanned, updated, removed, changes } = await this._syncSingleBook(
-      dirName,
-      new Map(rows.map((row) => [row.rel_path, row]))
-    );
-    if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
-    this._reconcileAnnotationsIfNeeded();
-    this.emit('change', {
-      changed: true,
-      revision: this._bumpRevision(),
-      changes,
-      filesScanned: scanned,
-      filesUpdated: updated,
-      filesRemoved: removed,
-      ms: Math.round((performance.now() - t0) * 100) / 100,
-    });
+    return new Map(rows.map((row) => [row.rel_path, row]));
   }
 
   getRevision() {
@@ -2734,7 +2754,7 @@ export class ArchiveIndex extends EventEmitter {
       const onlyFiles = !touchedBookDirs.has(dirName) && !touchedBookMetaDirs.has(dirName)
         ? touchedBookTextFiles.get(dirName)
         : null;
-      const stats = await this._syncSingleBook(dirName, existingFiles, {
+      const stats = await this._syncSingleBook(dirName, this._rowsOfBook(dirName), {
         onlyTextFiles: onlyFiles,
         forceMeta: touchedBookMetaDirs.has(dirName),
       });
@@ -2779,7 +2799,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     } else {
       const alone = await copiesLeftAlone(this.archiveDir, [...touchedMemPaths]);
-      for (const relPath of new Set([...touchedMemPaths, ...alone])) {
+      for (const relPath of entriesInOrder(new Set([...touchedMemPaths, ...alone]), naturalSort)) {
         const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
         filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
         changes.push(...stats.changes);
@@ -2911,9 +2931,8 @@ export class ArchiveIndex extends EventEmitter {
       for (const name of rawNames) if (await copyOfEntry(memDir, name, rawNames)) copies.add(name);
       const entries = rawNames
         .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && !copies.has(name))
-        .map((name) => `${memRelDir}/${name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .map((name) => `${memRelDir}/${name}`);
+      diskMemRels.push(...entriesInOrder(entries, naturalSort));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3087,9 +3106,8 @@ export class ArchiveIndex extends EventEmitter {
       const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
       const entries = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-        .map((d) => `${memRelDir}/${d.name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .map((d) => `${memRelDir}/${d.name}`);
+      diskMemRels.push(...entriesInOrder(entries, naturalSort));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3682,6 +3700,8 @@ export class ArchiveIndex extends EventEmitter {
     if (this.closed || !this.db || !prep.hasChanges) {
       return { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
     }
+    // Written before the book is, so that marks still find their chapters if the app closes between the two.
+    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
     const applied = await this._applyPreparedBookSliced(prep);
     return { scanned: prep.scanned, ...applied };
   }
@@ -3759,17 +3779,27 @@ export class ArchiveIndex extends EventEmitter {
     };
   }
 
+  /** Matches every mark with its chapter again, and gives the changes: the marks that had to be written. */
   _reconcileAnnotationsIfNeeded() {
+    const changes = [];
     const countRow = this._stmts.countAnnotations.get();
-    if (!countRow || Number(countRow.c) === 0) return;
+    const nfc = (text) => sqlStr(text).normalize('NFC');
 
     this._runTx(() => {
+      if (this.getMeta('marks_due')) this.setMeta('marks_due', '');
+      if (!countRow || Number(countRow.c) === 0) return;
       const rows = this._stmts.allAnnotationsRaw.all();
       for (const r of rows) {
         let parsed;
         try { parsed = JSON.parse(r.raw_json); } catch { continue; }
         if (!parsed || typeof parsed !== 'object') continue;
         const { hasExplicitId, norm } = this._resolveAnnotationRow(parsed, r.file_work_id);
+        const data = JSON.stringify(norm);
+        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const author = wRow ? sqlStr(wRow.author) : '';
+        const title = wRow ? sqlStr(wRow.short) : sqlStr(norm.workId);
+        // Most marks belong to books that did not change: what already stands there is not written again.
+        if (data === r.data_json && nfc(author) === r.said_author && nfc(title) === r.said_title) continue;
         this._stmts.upsertAnnotation.run(
           sqlStr(r.file_name),
           sqlInt(r.seq),
@@ -3785,25 +3815,27 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(norm.quote),
           sqlStr(norm.note),
           r.raw_json,
-          JSON.stringify(norm)
+          data
         );
-        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const id = sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`);
+        changes.push({ kind: 'annotation', action: 'updated', id, workId: norm.workId, textId: norm.textId });
         const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
         this._stmts.upsertSearch.run(
           `note-row:${r.file_name}:${r.seq}`,
           'note',
-          sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`),
+          id,
           sqlStr(norm.workId),
           sqlNullableStr(norm.textId),
           sqlStr(norm.target),
-          wRow ? sqlStr(wRow.author) : '',
-          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          author,
+          title,
           sqlStr(norm.kind),
           sqlStr(norm.date),
           sqlStr(content)
         );
       }
     });
+    return changes;
   }
 
   async _syncSingleNoteFile(fileName, existingFiles) {

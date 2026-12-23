@@ -68,9 +68,9 @@ async function open({ beforeSweep = null } = {}) {
 function slowly(idx) {
   const seen = { books: 0, hold: 25 };
   const sweep = idx._sweepBook.bind(idx);
-  idx._sweepBook = async (dirName) => {
+  idx._sweepBook = async (dirName, found) => {
     await new Promise((r) => setTimeout(r, seen.hold));
-    await sweep(dirName);
+    await sweep(dirName, found);
     seen.books += 1;
   };
   return seen;
@@ -118,6 +118,72 @@ try {
       idx.close();
     }
   });
+
+  await check('Many changed books: the marks are matched once, and the window hears of the books together', async () => {
+    await fs.mkdir(path.join(archive, 'notes'), { recursive: true });
+    for (const b of [1, 2]) {
+      const lines = [1, 2, 3].map((n) => JSON.stringify({ id: `m-${b}-${n}`, date: '2025-03-01', kind: 'note', target: `${chapterId(b, CHAPTERS + 1)}:1`, quote: 'Plain', start: 0, end: 5, note: `Kestrel ${n}` }));
+      await fs.writeFile(path.join(archive, 'notes', `${book(b)}.jsonl`), `${lines.join('\n')}\n`);
+    }
+    const marks = (idx) => idx.db.prepare('SELECT text_id FROM annotations').all();
+    const before = await open();
+    try {
+      await until('the marks', () => marks(before).length === 6);
+      assert.ok(marks(before).every((m) => m.text_id === null), 'Their chapter is not there yet');
+    } finally {
+      before.close();
+    }
+
+    for (let b = 1; b <= BOOKS; b++) await writeChapter(b, CHAPTERS + 1, 'Plain words that came while it was closed.');
+    let matched = 0;
+    const heard = [];
+    const watchMarks = (i) => { const match = i._reconcileAnnotationsIfNeeded.bind(i); i._reconcileAnnotationsIfNeeded = () => { matched += 1; return match(); }; };
+    let seen;
+    let idx = await open({ beforeSweep: (i) => { watchMarks(i); seen = slowly(i); i.on('change', (c) => { if (c.changes.some((x) => x.kind === 'work' || x.kind === 'text')) heard.push(c); }); } });
+    try {
+      // Closed before the end: the books looked at are up to date, their marks not yet.
+      await until('some of the books', () => seen.books >= 4);
+      idx.close();
+      assert.equal(matched, 0, 'Not after every book');
+      idx = await open({ beforeSweep: (i) => { watchMarks(i); seen = slowly(i); seen.hold = 0; i.on('change', (c) => { if (c.changes.some((x) => x.kind === 'work' || x.kind === 'text')) heard.push(c); }); } });
+      await until('the marks to follow their books', () => marks(idx).every((m) => m.text_id !== null));
+      await until('the sweep to end', () => !idx._warmReconciling);
+      assert.equal(matched, 1, `The marks were matched ${matched} times`);
+      assert.ok(heard.length >= 1 && heard.length <= 2, `The window heard of ${BOOKS} books ${heard.length} times`);
+      assert.equal(marks(idx).length, 6);
+    } finally {
+      idx.close();
+    }
+  });
+
+  for (const [what, cut] of [
+    ['between a book and its marks', (i) => { const apply = i._applyPreparedBookSliced.bind(i); i._applyPreparedBookSliced = async (p) => { await apply(p); i.close(); return { updated: 0, removed: 0, changes: [] }; }; }],
+    ['with only the marks left to match', (i) => { i._reconcileAnnotationsIfNeeded = () => { i.close(); return []; }; }],
+  ]) {
+    await check(`Closed ${what}, the next opening matches them, and tells a window that is open`, async () => {
+      const n = what.startsWith('between') ? CHAPTERS + 2 : CHAPTERS + 3;
+      const mark = { id: `m-cut-${n}`, date: '2025-03-01', kind: 'note', target: `${chapterId(3, n)}:1`, quote: 'Plain', start: 0, end: 5, note: 'Heron' };
+      await fs.appendFile(path.join(archive, 'notes', `${book(3)}.jsonl`), `${JSON.stringify(mark)}\n`);
+      const textOf = (idx) => idx.db.prepare('SELECT text_id FROM annotations WHERE id = ?').get(mark.id)?.text_id;
+      let idx = await open();
+      await until('the mark', () => textOf(idx) === null);
+      await until('the sweep to end', () => !idx._warmReconciling && !idx._warmBgTimer);
+      idx.close();
+      await writeChapter(3, n, 'Plain words of a heron.');
+      idx = await open({ beforeSweep: cut });
+      await until('the app to close', () => idx.closed);
+      const heard = [];
+      idx = await open({ beforeSweep: (i) => i.on('change', (c) => heard.push(c)) });
+      try {
+        const revision = idx.getRevision();
+        await until('the mark to find its chapter', () => textOf(idx) === chapterId(3, n));
+        await until('the window to hear of it', () => heard.some((c) => c.changes.some((x) => x.kind === 'annotation' && x.id === mark.id)));
+        assert.ok(idx.getRevision() > revision, 'What is kept by revision is made again');
+      } finally {
+        idx.close();
+      }
+    });
+  }
 
   await check('A chapter that was only read is not a changed one, and a rewritten one is', async () => {
     const idx = await open();

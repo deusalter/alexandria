@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// A page that is shown although its name looks like a copy is as private as the page it may be a copy of, and an
+// entry keeps its id, and with it its mark, whatever comes to lie beside it.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index.mjs';
+import { isExcluded } from '../server/memory/privacy.mjs';
+import { isNoteAllowedForAgents } from '../server/notes/privacy.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`);
+  }
+}
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-copies-private-'));
+const dir = path.join(root, 'archive');
+const at = (rel) => path.join(dir, ...rel.split('/'));
+const put = async (rel, text) => {
+  await fs.mkdir(path.dirname(at(rel)), { recursive: true });
+  await fs.writeFile(at(rel), text);
+};
+const yours = (name) => `memory/yours/${name}.md`;
+const note = (name) => `memory/notes/${name}.md`;
+const plain = (title, text) => `---\ndate: 2025-04-02\ntitle: ${title}\n---\n\n${text}\n`;
+const withId = (id, title, text) => `---\nid: ${id}\ndate: 2025-04-05\ntitle: ${title}\n---\n\n${text}\n`;
+
+await put(yours('Walk'), plain('Walk', 'To the harbour.'));
+await put(yours('Rome'), withId('h-rome', 'Rome', 'The first morning.'));
+await put(yours('Bread'), withId('h-bread', 'Bread', 'Rye.'));
+await put(note('Tide'), 'High.\n');
+await put(note('Moor'), 'Peat.\n');
+await put(note('Setup'), 'Every computer.\n');
+
+let srv = null;
+let base = '';
+const open = async () => {
+  srv = await startServer({ archiveDir: dir, port: 0 });
+  base = `http://127.0.0.1:${srv.port}`;
+};
+const ask = async (method, url, body) => {
+  const res = await fetch(base + url, {
+    method,
+    headers: { 'X-Alexandria-Token': srv.token, Origin: base, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  assert.ok(res.ok, `${method} ${url}: ${res.status} ${res.ok ? '' : await res.text()}`);
+  return res.json();
+};
+const entries = async () => Object.fromEntries(((await ask('GET', '/api/corpus.json')).memories || []).map((m) => [m.source.replace(/\.md$/, ''), m.id]));
+const until = async (names) => {
+  const end = Date.now() + 6000;
+  let got = await entries();
+  while (!names.every((n) => got[n]) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 60));
+    got = await entries();
+  }
+  return got;
+};
+const again = async () => {
+  await srv.close();
+  await fs.rm(path.join(dir, '.alexandria'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await open();
+};
+const shut = (ref) => ask('POST', '/api/privacy/exclusions', { ref });
+const allow = (ref) => ask('POST', '/api/privacy/exclusions', { ref, allow: true });
+const hidden = async (names) => {
+  const ids = await until(names);
+  for (const n of names) {
+    assert.ok(ids[n], `${n} is shown`);
+    assert.equal(await isExcluded(dir, ids[n]), true, `${n} (${ids[n]}) is kept from agents`);
+  }
+  return ids;
+};
+
+try {
+  await open();
+  let walk = '';
+  const copies = ['Walk 2', 'Walk (1)', 'Walk - Copy'];
+
+  await check('an entry without an id keeps the one it has, and stays private, beside others that look like it', async () => {
+    walk = (await until(['Walk'])).Walk;
+    await shut(walk);
+    for (const n of copies) await put(yours(n), plain('Walk', `To the harbour, ${n}.`));
+    const ids = await hidden(['Walk', ...copies]);
+    assert.equal(ids.Walk, walk);
+    assert.equal(new Set(Object.values(ids)).size, Object.keys(ids).length, 'Every entry has an id of its own');
+  });
+
+  await check('also when the index is made again from the files', async () => {
+    await again();
+    assert.equal((await hidden(['Walk', ...copies])).Walk, walk);
+  });
+
+  await check('an entry you call private stays so when another of that day takes its id', async () => {
+    await put(yours('Apples'), plain('Apples', 'From the market.'));
+    await hidden(['Walk', ...copies]);
+    await again();
+    await hidden(['Walk', ...copies]);
+    await fs.unlink(at(yours('Walk')));
+    await again();
+    await hidden(copies);
+  });
+
+  await check('an entry beside a private one of nearly the same name is private, and others are not', async () => {
+    await shut('h-rome');
+    await put(yours('Rome 2'), withId('h-rome-again', 'Rome again', 'The second morning.'));
+    await put(yours('Bread 2'), withId('h-bread-again', 'Bread again', 'Wheat.'));
+    await put(yours('Romeo'), withId('h-rome-o', 'Romeo', 'A play.'));
+    await until(['Rome 2', 'Bread 2', 'Romeo']);
+    assert.deepEqual(await Promise.all(['h-rome', 'h-rome-again', 'h-bread', 'h-bread-again', 'h-rome-o'].map((id) => isExcluded(dir, id))), [true, true, false, false, false]);
+  });
+
+  const tide = "Tide (Work PC's conflicted copy 2024-05-01)";
+  const moor = 'Moor.sync-conflict-20240501-101010-ABCDEFG';
+  const reads = (name) => isNoteAllowedForAgents(dir, `${name}.md`);
+  const bothSay = async (name, may) => {
+    assert.equal(await reads(name), may, `${name}: agents may read it`);
+    assert.equal(await isExcluded(dir, `note:${name}.md`), !may, `${name}: the other check says the same`);
+  };
+
+  await check('a copy of a private note stays private when the note is gone, moved or renamed', async () => {
+    for (const n of ['Tide', 'Moor', 'Setup']) await shut(`note:${n}.md`);
+    await put(note(tide), 'Low.\n');
+    await put(note(moor), 'Heather.\n');
+    await put(note('Setup-iMac'), 'Only this one.\n');
+    await put(note('Setup-list'), 'What to buy.\n');
+    await fs.unlink(at(note('Tide')));
+    await ask('GET', '/api/notes/list?sync=1');
+    await ask('POST', '/api/notes/move', { from: 'Moor.md', to: 'Land/Moorland.md' });
+    const list = (await ask('GET', '/api/notes/list?sync=1&recursive=1')).notes.map((n) => n.path);
+    for (const n of [tide, moor, 'Land/Moorland']) assert.ok(list.includes(`${n}.md`), `${n} is shown: ${list}`);
+    for (const n of [tide, moor, 'Land/Moorland', 'Setup', 'Setup-iMac']) await bothSay(n, false);
+    await bothSay('Setup-list', true);
+  });
+
+  await check('each is said to be private, and can be opened to agents by itself', async () => {
+    const ids = await until(['Rome 2', 'Walk 2']);
+    const { alike } = await ask('GET', '/api/privacy/exclusions');
+    assert.equal(alike['h-rome-again'], 'h-rome');
+    assert.equal(alike[ids['Walk 2']], walk);
+    assert.equal(alike[`note:${tide}.md`], 'note:Tide.md');
+    assert.equal(alike['note:Setup-iMac.md'], 'note:Setup.md');
+    assert.ok(!('h-bread-again' in alike) && !('note:Setup-list.md' in alike));
+    for (const ref of ['h-rome-again', ids['Walk 2'], `note:${tide}.md`, 'note:Setup-iMac.md']) {
+      await allow(ref);
+      assert.equal(await isExcluded(dir, ref), false, `${ref} is open`);
+    }
+    await bothSay(tide, true);
+    assert.equal(await isExcluded(dir, 'h-rome'), true);
+    assert.equal(await isExcluded(dir, ids['Walk (1)']), true);
+    assert.ok(!('h-rome-again' in (await ask('GET', '/api/privacy/exclusions')).alike));
+  });
+} finally {
+  if (srv) await srv.close();
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+}
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);

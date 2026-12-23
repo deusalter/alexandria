@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
@@ -5,6 +6,7 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const privacyQueues = new Map();
@@ -148,6 +150,11 @@ export function evaluateAgentAccess(privacyDoc, relPath, { isFolder = false } = 
     if (ex) return { allowed: false, matchedRule: ex };
     const al = findAllowed(nRef);
     if (al) return { allowed: true, matchedRule: al };
+    // A sync program's copy is as private as the note it was made from, also when that one is gone.
+    for (const rel of originalsOfNote(normalizeNotePath(relPath))) {
+      const first = findExcluded(noteRef(rel));
+      if (first) return { allowed: false, matchedRule: first };
+    }
   }
 
   for (const folder of ancestorFolders(relPath, isFolder)) {
@@ -407,6 +414,19 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     const allow = rewriteList(doc.allow);
 
     if (!changed) return;
+
+    // The rule goes with the note; copies a sync program made of it stay behind, and stay private.
+    const from = `note:${fromRel}`.toLowerCase();
+    if (!isFolder && doc.items.some((x) => x.ref.toLowerCase() === from)) {
+      const folder = path.posix.dirname(fromRel);
+      const said = new Set([...items, ...allow].map((x) => x.ref.toLowerCase()));
+      for (const name of await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => [])) {
+        const rel = folder === '.' ? name : `${folder}/${name}`;
+        if (said.has(`note:${rel}`.toLowerCase())) continue;
+        if (!originalsOfNote(rel).some((r) => `note:${r}`.toLowerCase() === from)) continue;
+        items.push({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() });
+      }
+    }
 
     items.sort((a, b) => a.ref.localeCompare(b.ref));
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
