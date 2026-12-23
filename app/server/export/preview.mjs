@@ -2,9 +2,10 @@
  * What an export will look like, page by page, before it is saved. The pages are made from the export itself: the print
  * book's own HTML and its own paginator, the chapters inside the EPUB, the paragraphs and styles inside the Word file,
  * the text of the Markdown. The result is one HTML page for a frame, which answers through window.stage:
- *   ready            -> { count, single, starts: [{ title, page }], over, warnings }
+ *   ready            -> { count, single, starts: [{ title, page, id }], over, warnings }; id: the chapter's file, in a book and an e-book
  *   show(page, how)  shows the opening that page is in; how: { turn: ms }
- *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy); spot: that point now, or null
+ *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy); spot: that point now and how much of
+ *                    the width is seen, or null
  */
 import { around, facesFor } from '../../ui/js/faces.js';
 import crypto from 'node:crypto';
@@ -13,6 +14,7 @@ import { buildBook, buildPaginatorScript } from './pdf.mjs';
 import { exportManuscriptDocx } from './docx.mjs';
 import { exportManuscriptEpub } from './epub.mjs';
 import { exportManuscriptMarkdown } from './markdown.mjs';
+import { loadManuscriptForExport } from './markdown-ast.mjs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const FACES = '/ui/fonts/';
@@ -34,14 +36,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 `;
 const STAGE = `
 window.stage = (() => {
-  const open = document.getElementById('open'), bound = document.body.classList.contains('bound'), back = document.documentElement.dir === 'rtl'; const gap = bound ? 0 : 26; let book = null, at = 1, scale = 1, near = null;
+  const open = document.getElementById('open'), bound = document.body.classList.contains('bound'), back = document.documentElement.dir === 'rtl'; const gap = bound ? 0 : 26; let book = null, at = 1, scale = 1, near = null, seen = 1;
   // Which pages lie open together: the first page of a bound book is alone on the right.
   const pair = (n) => book.single ? [n] : bound ? (n < 2 ? [0, 1] : [n - n % 2, n - n % 2 + 1]) : [n - (n + 1) % 2, n - (n + 1) % 2 + 1];
   const side = (n, which) => { const s = document.createElement('div'); s.className = 'side ' + which; s.style.left = (which === 'right' && !book.single ? book.w + gap : 0) + 'px'; s.style.width = book.w + 'px'; s.style.height = book.h + 'px'; if (n < 1 || n > book.count) return null; s.append(book.sheet(n)); return s; };
   const edges = () => { open.querySelectorAll('.edge').forEach((e) => e.remove()); if (!bound || book.single) return; const [first, last] = pair(at), most = Math.min(24, 6 + book.count / 24);
     for (const [part, left] of [[(first - 1) / book.count, !back], [(book.count - last) / book.count, back]]) { if (part <= 0) continue; const e = document.createElement('i'), w = Math.max(2.5, Math.round(part * most / 2.5) * 2.5); e.className = 'edge'; e.style.width = w + 'px'; e.style.left = (left ? -w : book.w * 2) + 'px'; open.prepend(e); } };
   const fit = () => { if (!book) return; const across = book.single ? book.w : book.w * 2 + (bound ? 40 : gap), W = innerWidth, H = innerHeight, whole = Math.min(W / across, H / (book.h + 8)); scale = near ? Math.max(whole * 1.4, Math.min(1.5, (W - 24) / (book.w * 1.04))) : whole;
-    const w = (book.single ? book.w : book.w * 2 + gap) * scale, h = book.h * scale; let x = (W - w) / 2, y = Math.max(0, (H - h) / 2);
+    const w = (book.single ? book.w : book.w * 2 + gap) * scale, h = book.h * scale; seen = Math.min(1, W / w); let x = (W - w) / 2, y = Math.max(0, (H - h) / 2);
     if (near) { x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, W / 2 - near.x * w)); y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, H / 2 - near.y * h)); near.x = w <= W ? .5 : (W / 2 - x) / w; near.y = h <= H ? .5 : (H / 2 - y) / h; }
     open.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')'; };
   let turning = 0;
@@ -58,8 +60,8 @@ window.stage = (() => {
     old.forEach((x) => x.remove());
   }
   addEventListener('resize', fit);
-  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
-  return { ready, show, pair, get at() { return at; }, get spot() { return near && { ...near }; }, near(yes, x = .5, y = .3) { near = yes ? { x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); } };
+  const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: (book.starts || []).map((s, i) => ({ ...s, id: window.__ALEX_CHAPTERS__[i] })), over: book.over || 0, folios: book.folios || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
+  return { ready, show, pair, get at() { return at; }, get spot() { return near && { ...near, seen }; }, near(yes, x = .5, y = .3) { near = yes ? { x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); } };
 })();
 `;
 // Sheets the paginator has made. label: what each says its number is.
@@ -69,10 +71,10 @@ const LAY_SHEETS = (after = '') => `async function lay() {
   return { count: all.length, w, h, folios, over: r.overflowSheets, starts: r.chapterStarts.map((s) => ({ title: s.title, page: s.physicalPage })), sheet: (n) => all[n - 1] };
 }`;
 
-function page({ title, css, body, script, bound, night, lang = 'en', dir = 'ltr', warnings = [] }) {
+function page({ title, css, body, script, bound, night, lang = 'en', dir = 'ltr', warnings = [], chapters = [] }) {
   const nonce = crypto.randomBytes(16).toString('base64');
   const cleanWarnings = Array.isArray(warnings) ? warnings : [];
-  const safeWarnings = JSON.stringify(cleanWarnings)
+  const inScript = (x) => JSON.stringify(x)
     .replace(/</g, '\\u003c')
     .replace(/-->/g, '--\\u003e')
     .replace(/\u2028/g, '\\u2028')
@@ -80,7 +82,7 @@ function page({ title, css, body, script, bound, night, lang = 'en', dir = 'ltr'
   return {
     nonce,
     warnings: cleanWarnings,
-    html: `<!DOCTYPE html><html lang="${esc(lang)}" dir="${dir}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}${dir === 'rtl' ? '#open .side { direction: rtl; }' : ''}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">window.__ALEX_WARNINGS__=${safeWarnings};\n${script}\n${STAGE}</script></body></html>`,
+    html: `<!DOCTYPE html><html lang="${esc(lang)}" dir="${dir}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}${dir === 'rtl' ? '#open .side { direction: rtl; }' : ''}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">window.__ALEX_WARNINGS__=${inScript(cleanWarnings)};\nwindow.__ALEX_CHAPTERS__=${inScript(chapters)};\n${script}\n${STAGE}</script></body></html>`,
   };
 }
 
@@ -91,7 +93,7 @@ async function book(archiveDir, msId, options, night) {
   // The fonts it names on this disk are the ones this server hands out.
   const css = part(/<style>([\s\S]*?)<\/style>/).replace(/url\("file:[^"]*?\/ui\/fonts\/([^"]*)"\)/g, (_, f) => `url("${FACES}${f}")`);
   const body = part(/<body>([\s\S]*)<script>/), script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
-  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: own.lang, dir: own.dir, warnings });
+  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: own.lang, dir: own.dir, warnings, chapters: ms.chapters.map((c) => c.file) });
 }
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif' };
@@ -117,7 +119,7 @@ ${facesFor('Literata, Georgia, serif')}
   return { count: pages.length, w: 480, h: 720, starts, sheet(n) { const [d, i] = pages[n - 1], s = document.createElement('div'); s.className = 'screen'; if (d.dataset.kind === 'cover') s.append(d.firstElementChild.cloneNode()); else { const c = d.cloneNode(true); c.style.left = 48 - i * 424 + 'px'; c.style.clipPath = 'inset(0 ' + -i * 424 + 'px 0 ' + i * 424 + 'px)'; s.append(c); } return s; } };
 }`;
   const title = /<dc:title>([\s\S]*?)<\/dc:title>/.exec(opf)?.[1] || '';
-  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, lang, dir, warnings });
+  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, lang, dir, warnings, chapters: (await loadManuscriptForExport(archiveDir, msId, options)).chapters.map((c) => c.file) });
 }
 
 // ---- Word: its own paragraphs, styles, header and notes ----

@@ -56,21 +56,21 @@ export function makePress(o) {
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
-  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
-  const back = (p) => { if (p.page) return p.page; const same = info.starts[p.i]?.title === p.title ? p.i : info.starts.findIndex((s) => s.title === p.title), i = same < 0 ? p.i : same;   // a chapter may have come before it since
+  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, id: info.starts[i].id, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
+  const back = (p) => { if (p.page) return p.page; const known = p.id ? info.starts.findIndex((s) => s.id === p.id) : -1, called = info.starts.flatMap((s, k) => s.title === p.title ? [k] : []), i = known >= 0 ? known : called.length ? called.reduce((a, b) => Math.abs(b - p.i) <= Math.abs(a - p.i) ? b : a) : p.i;   // a chapter may have come before it since
     if (i != null && info.starts[i]) { const from = info.starts[i].page, to = info.starts[i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
   const leave = () => { if (info) left.set(ms.id + ' ' + form().id, { place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting); hold.after(sheet); return; }
-    const mine = ++coming, here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage?.spot : here?.spot, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    const mine = ++coming, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
     const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
-      const got = await s.ready; if (dead || mine !== coming) return; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) s.near(true, spot.x, spot.y); ruler(); tell(); under.hidden = false;
+      const got = await s.ready; if (dead || mine !== coming) return; const here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) s.near(true, Math.abs(spot.seen - s.spot.seen) < .01 ? spot.x : s.spot.x, spot.y); ruler(); tell(); under.hidden = false;
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -96,7 +96,7 @@ export function makePress(o) {
   let wheeled = 0; hold.addEventListener('wheel', (e) => { if (!stage) return; e.preventDefault(); if (close) return stage.pan(e.deltaX, e.deltaY); const now = performance.now(); if (now - wheeled < 260 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheeled = now; step((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
   const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, [role=radiogroup], .menu-word')) return false; if (!stage) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, [role=radiogroup], .menu-word')) return false; if (!stage) { if (e.key !== 'Escape' || !close || !hold.querySelector('.coming')) return false; close = false; const l = left.get(ms.id + ' ' + form().id); if (l) l.close = false; return true; }   // the pages are on their way
     if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { stage.pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (e.key === 'Escape' && close) { look(false); return true; } if (/^z$/i.test(e.key)) { look(!close); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;
   }
