@@ -1,5 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
+import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
@@ -259,7 +260,9 @@ function newVersions(desktop) {
 
 function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(version ? line('Version', version) : null, news && news.row), builtWith());
+  const guide = line('The guide', word('Read', () => openGuide()));
+  api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
   return news && news.stop;
 }
 
