@@ -383,12 +383,38 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
 .mind :is(.ns-title, .md-edit, .db-write, .nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
+.nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
+.mind .nc-name:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
+.mind .ns-title:focus-visible { box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
+.mind .db-write:placeholder-shown:focus-visible { box-shadow: inset 0 -2px 0 var(--focus, var(--accent)) !important; } /* inside: a day is drawn within its own edges */
+@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .db-write:placeholder-shown):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
 .mind .fp .ns-title { margin: 0 0 var(--s-5) calc(116 * var(--u)); }
 .fp-row { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); padding: var(--s-3) 0; text-decoration: none; color: inherit; content-visibility: auto; contain-intrinsic-size: auto calc(84 * var(--u)); }
 .fp-late b { color: var(--ink-soft); }
+/* templates: their names lie under an empty page, in your own hand; on their page they are rows like notes */
+.tp-names { display: flex; flex-direction: column; align-items: flex-start; margin-top: 1lh; }
+.tp-names[hidden] { display: none; }
+.tp-names > * { font: inherit; font-family: var(--f-you); color: var(--ink-soft); text-align: left; text-decoration: none; padding: 0; }
+.tp-names > :is(:hover, :focus-visible) { color: var(--ink); }
+.ns-body:has(.tp-names:not([hidden])) .sheet-end { min-height: 1lh; }
+.db-new { font: var(--t-3)/1.55 var(--f-you); }
+.ns-body:has(.tp-names:not([hidden])) .md-edit + .sheet-end { min-height: 0; margin: 0; }
+.db-new .db-write { display: block; }
+.db-new:has(.tp-names:not([hidden])) .db-write { min-height: 0; }
+.db-then[aria-expanded=true] { opacity: 1; }
+.db-date .db-then.is-day { position: relative; top: 0; padding: 0; opacity: 1; font: inherit; }
+.db-date .db-then.is-day::after { content: ""; position: absolute; inset: calc((100% - 28 * var(--u)) / 2) 0; }
+.db-date button.db-then:not(.is-day) { font: var(--t-2)/1 var(--f-label); padding: var(--s-2); }
+.db-date button.db-then:not(.is-day):hover { text-decoration: none; }
+.db-date button.db-then:not(.is-day):focus-visible { outline-offset: calc(-2 * var(--u)) !important; } /* the row clips what is above it */
+.nc-foot .mbt[aria-current] { color: var(--ground-ink); }
+.db-day:is(:hover, :focus-within) .db-then.is-day, .db-date .db-then.is-day[aria-expanded=true] { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
+.mind .tp-kind { margin: calc(var(--s-5) + var(--s-3) - var(--s-1)) 0 var(--s-2) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
+.fp-row.tp-row { padding: var(--s-1) 0; contain-intrinsic-size: auto calc(34 * var(--u)); }
+.tp-every { margin-left: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
 a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .fp-when { font: var(--t-1)/calc(26 * var(--u)) var(--f-label); color: var(--ink-soft); text-align: right; padding-right: var(--s-4); }
 .fp-row b { display: block; font: 400 var(--t-4)/1.3 var(--f-you); }
@@ -876,3 +902,7 @@ html .dk-pile .leaf p { text-decoration: none; }
   .path > .pa-turn { grid-row: 3; }
   .path > .pa-turn.on { grid-column: 2; }
 }
+.pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+.det-names { grid-column: 2; }
+.det-row:not(.in) > .det-names { display: none; }
+.det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
