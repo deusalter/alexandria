@@ -147,7 +147,12 @@ async function load(id, o, free) {
     async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
-    async patch(what) { const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
+    // It counts everywhere at once, and is taken back when the archive refuses it.
+    async patch(what) {
+      const was = meta, now = (m) => { meta = m; o.onMeta?.(meta); }, sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); now({ ...meta, ...what }); let r;
+      try { r = await sent; } catch (e) { now({ ...meta, ...Object.fromEntries(Object.keys(what).filter((k) => meta[k] === what[k]).map((k) => [k, was[k]])) }); throw e; } finally { patching.delete(sent); }
+      if ('title' in what && meta.title === what.title && r.manuscript?.title) now({ ...meta, title: r.manuscript.title }); return meta;
+    },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
