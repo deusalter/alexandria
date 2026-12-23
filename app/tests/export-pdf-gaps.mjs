@@ -312,71 +312,65 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
 
   await check('Facing verso/recto spreads balance when verso ends one line short, without adding a sparse extra last page', async () => {
     // 1. Real spread balancing check using actual sheet padding bounds (not a nonexistent class).
-    // Mixing 1-line and 3-line paragraphs across multiple pages triggers widow/orphan avoidance on a
-    // verso page (leaving it 1 line short), while long paragraphs run across the facing recto page.
+    // Two-line paragraphs (~84 chars each) cannot split (orphans=2, widows=2). Placing one 1-line
+    // paragraph on page 2 (verso) makes page 2 hold 31 of 32 lines (exactly 1 line short), while
+    // long paragraphs run across page 3 (recto) and beyond so facing-page balance is exercised.
     const p1 = 'Short watch entry.';
-    const p3 = 'Along the northern headland the lantern burned steadily through the mist while the watchmen checked the moorings and entered every sounding into the ledger.';
+    const p2 = 'The harbour lantern burned steadily through the fog while watchmen checked the moorings.';
     const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(5).trim();
-    let totalCheckedSpreads = 0;
-    let worstSpreadDiff = 0;
-    const debugVersos = [];
-    for (const shift of [0, 1, 2]) {
-      const spreadMd = [
-        ...Array.from({ length: shift }, () => p1),
-        ...Array.from({ length: 24 }, (_, i) => (i % 5 === 0 ? p1 : `${p3} Entry ${i + 1}.`)),
-        ...Array.from({ length: 6 }, () => pLong),
-      ].join('\n\n');
-      const spreadMs = await makeMs(`ms-spread-balance-${shift}`, 'Spread Balance', spreadMd);
-      const spreadBuilt = await buildBook(archiveDir, spreadMs, {
-        trimSize: '5x8',
-        includeHalfTitle: false,
-        rectoChapters: false,
-      });
-      const spreadCheck = await withPage(spreadBuilt.html, async () => {
-        await document.fonts.ready;
-        const stats = window.__ALEX_PAGINATE__();
-        const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet:not(.is-blank)'));
-        const gapOf = (sh) => {
-          const r = sh.getBoundingClientRect();
-          const cs = getComputedStyle(sh);
-          const top = r.top + (parseFloat(cs.paddingTop) || 72);
-          const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 72);
-          const height = bottom - top;
-          const last = sh.querySelector('.page-body')?.lastElementChild;
-          if (!last || last.tagName !== 'P') return null;
-          const lineH = parseFloat(getComputedStyle(last).lineHeight) || 18;
-          const fullLines = Math.floor((height + 0.5) / lineH);
-          const fullGap = Math.max(0, height - fullLines * lineH);
-          const gap = bottom - last.getBoundingClientRect().bottom;
-          return { gap: Number(gap.toFixed(1)), extraShort: Number((gap - fullGap).toFixed(1)), lineH: Number(lineH.toFixed(1)) };
-        };
-        let checkedSpreads = 0;
-        let maxDiff = 0;
-        const versos = [];
-        for (let i = 0; i < sheets.length - 2; i++) {
-          const v = sheets[i];
-          const r = sheets[i + 1];
-          if (v.dataset.side !== 'verso' || r.dataset.side !== 'recto') continue;
-          if (v.querySelector('.chapter-opener') || r.querySelector('.chapter-opener')) continue;
-          const gv = gapOf(v);
-          const gr = gapOf(r);
-          if (!gv || !gr) continue;
-          versos.push({ page: i + 1, gv, gr });
-          if (gv.extraShort >= gv.lineH * 0.6 && gv.extraShort <= gv.lineH * 1.45) {
-            checkedSpreads++;
-            const diff = Math.abs(gv.gap - gr.gap);
-            if (diff > maxDiff) maxDiff = diff;
-          }
+    const spreadMd = [
+      ...Array.from({ length: 15 }, (_, i) => `${p2} (${i + 1})`),
+      p1,
+      ...Array.from({ length: 18 }, (_, i) => `${p2} (${i + 16})`),
+      ...Array.from({ length: 6 }, () => pLong),
+    ].join('\n\n');
+    const spreadMs = await makeMs('ms-spread-balance', 'Spread Balance', spreadMd);
+    const spreadBuilt = await buildBook(archiveDir, spreadMs, {
+      trimSize: '5x8',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+    const spreadCheck = await withPage(spreadBuilt.html, async () => {
+      await document.fonts.ready;
+      const stats = window.__ALEX_PAGINATE__();
+      const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet:not(.is-blank)'));
+      const gapOf = (sh) => {
+        const r = sh.getBoundingClientRect();
+        const cs = getComputedStyle(sh);
+        const top = r.top + (parseFloat(cs.paddingTop) || 72);
+        const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 72);
+        const height = bottom - top;
+        const last = sh.querySelector('.page-body')?.lastElementChild;
+        if (!last || last.tagName !== 'P') return null;
+        const lineH = parseFloat(getComputedStyle(last).lineHeight) || 18;
+        const fullLines = Math.floor((height + 0.5) / lineH);
+        const fullGap = Math.max(0, height - fullLines * lineH);
+        const gap = bottom - last.getBoundingClientRect().bottom;
+        return { gap: Number(gap.toFixed(1)), extraShort: Number((gap - fullGap).toFixed(1)), lineH: Number(lineH.toFixed(1)) };
+      };
+      let checkedSpreads = 0;
+      let maxDiff = 0;
+      const versos = [];
+      for (let i = 0; i < sheets.length - 2; i++) {
+        const v = sheets[i];
+        const r = sheets[i + 1];
+        if (v.dataset.side !== 'verso' || r.dataset.side !== 'recto') continue;
+        if (v.querySelector('.chapter-opener') || r.querySelector('.chapter-opener')) continue;
+        const gv = gapOf(v);
+        const gr = gapOf(r);
+        if (!gv || !gr) continue;
+        versos.push({ page: i + 1, gv, gr });
+        if (gv.extraShort >= gv.lineH * 0.6 && gv.extraShort <= gv.lineH * 1.45) {
+          checkedSpreads++;
+          const diff = Math.abs(gv.gap - gr.gap);
+          if (diff > maxDiff) maxDiff = diff;
         }
-        return { stats, checkedSpreads, maxDiff, versos };
-      });
-      assert.equal(spreadCheck.stats.overflowSheets, 0);
-      totalCheckedSpreads += spreadCheck.checkedSpreads;
-      if (spreadCheck.maxDiff > worstSpreadDiff) worstSpreadDiff = spreadCheck.maxDiff;
-      debugVersos.push({ shift, versos: spreadCheck.versos });
-    }
-    assert.ok(totalCheckedSpreads >= 1, `Test fixture must exercise at least one one-line-short verso spread: ${JSON.stringify(debugVersos)}`);
-    assert.ok(worstSpreadDiff <= 8, `Facing verso/recto spread differed by ${worstSpreadDiff.toFixed(1)}px`);
+      }
+      return { stats, checkedSpreads, maxDiff, versos };
+    });
+    assert.equal(spreadCheck.stats.overflowSheets, 0);
+    assert.ok(spreadCheck.checkedSpreads >= 1, `Test fixture must exercise at least one one-line-short verso spread: ${JSON.stringify(spreadCheck.versos)}`);
+    assert.ok(spreadCheck.maxDiff <= 8, `Facing verso/recto spread differed by ${spreadCheck.maxDiff.toFixed(1)}px: ${JSON.stringify(spreadCheck.versos)}`);
 
     // 2. Generated book that fits cleanly in 5 full pages must NOT gain a sparse 6th page from facing-page balance
     let seed = 78 * 101 + 7;
