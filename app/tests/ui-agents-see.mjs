@@ -85,7 +85,7 @@ try {
     const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.see-writing'), yes = () => line.getByRole('radio', { name: 'Yes' }), no = () => line.getByRole('radio', { name: 'No' }); await yes().click(); await line.getByText(/Claude Code may read/).waitFor();
     let on; const held = new Promise(r => { on = r; }); await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }); });
     await no().click(); const said = await line.innerText(), at = await page.evaluate(() => document.activeElement.dataset.id); on(); ok(/may Claude Code read/.test(said) && !/Claude Code may read/.test(said), 'the agent still may: ' + said); equal(at, 'no', 'The focus');
-    await line.getByText(/Claude Code may read/).waitFor(); equal((await kept()).allowed, true, 'What is kept'); await page.unrouteAll({ behavior: 'wait' });
+    await line.getByText(/Claude Code may read/).waitFor(); equal((await kept()).allowed, true, 'What is kept'); await page.unroute('**/api/discoveries/settings');
     await no().click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor();
   });
 
@@ -103,7 +103,7 @@ try {
 
   await check('the command is copied whole, for an agent that is here', async () => {
     const { claude } = await (await fetch(srv.baseUrl + '/api/mcp/commands', { headers: srv.headers })).json();
-    await page.locator('.see-command').first().waitFor(); equal(await page.locator('.see-command').count(), 1, 'Commands');
+    equal(await page.locator('.see-command').count(), 1, 'Commands');
     await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
     await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
     equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
