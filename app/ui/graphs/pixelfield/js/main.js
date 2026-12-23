@@ -620,6 +620,45 @@ function traceOverlap(q, v, sem) {
   }
   return hits;
 }
+// Where land is, as the shader draws it, so that a title can step off its own shore: the density on a coarse grid, made once for a
+// layout, and from it how much land there is above and to the left of each place, so that any box is asked with four numbers.
+let shore = { of: -1 }, stepped = { of: '', to: [] };
+function landAt(sem) {
+  if (shore.of !== R.fields) {
+    const wide = FS2 / 2, m = Math.ceil(bounds[2] / wide) + 2, D = new Float32Array(m * m), reach = 6;
+    for (let i = 0; i < N; i++) {
+      const gx = (X[i] - bounds[0]) / wide, gy = (Y[i] - bounds[1]) / wide, amp = 0.55 + attr[4 * i + 2] / 255;
+      for (let y = Math.max(0, Math.ceil(gy - reach)); y <= Math.min(m - 1, gy + reach); y++) {
+        for (let x = Math.max(0, Math.ceil(gx - reach)); x <= Math.min(m - 1, gx + reach); x++) {
+          const d2 = ((x - gx) ** 2 + (y - gy) ** 2) * wide * wide;
+          D[y * m + x] += amp * (FG2 * Math.exp(-d2 / (2 * FS2 * FS2)) + (d2 < 9 * FS1 * FS1 ? FG1 * Math.exp(-d2 / (2 * FS1 * FS1)) : 0));
+        }
+      }
+    }
+    shore = { of: R.fields, D, m, cell: wide / 2, side: (m - 1) * 2, tone: 0, sum: null };
+  }
+  const L = shore, tone = Math.max(0.025, Math.floor((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40);   // the first tone the shader prints, in steps
+  if (tone !== L.tone) {
+    const { D, m, side } = L, far = -Math.log(1 - Math.min(0.99, tone)), sum = new Int32Array((side + 1) * (side + 1));
+    for (let y = 0; y < side; y++) for (let x = 0, row = 0; x < side; x++) {
+      const i = (y >> 1) * m + (x >> 1), dx = x & 1, dy = y & 1;
+      if ((D[i] + D[i + dx] + D[i + dy * m] + D[i + dx + dy * m]) / 4 > far) row++;
+      sum[(y + 1) * (side + 1) + x + 1] = sum[y * (side + 1) + x + 1] + row;
+    }
+    L.tone = tone; L.sum = sum;
+  }
+  return L;
+}
+// the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
+const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
+// how much land lies under a box on the sheet
+function landUnder(q, v, L) {
+  const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
+  const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
+  if (x0 >= L.side || y0 >= L.side) return 0;
+  const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
+  return L.sum[Y1 * w + X1] - L.sum[y0 * w + X1] - L.sum[Y1 * w + x0] + L.sum[y0 * w + x0];
+}
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
@@ -732,6 +771,7 @@ function drawOverlay(v, sem, now) {
       const b = makeBitmap(c.name.toUpperCase(), LABEL_FONT, labelPx, 'tab');
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
+    const laid = [];
     order.forEach((c) => {
       const [bx, by] = toBuf(v, c.x, c.y), rr = Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK);
       if (bx < -v.w * 0.3 || by < -v.h * 0.3 || bx > v.w * 1.3 || by > v.h * 1.3) return;
@@ -808,8 +848,52 @@ function drawOverlay(v, sem, now) {
       if (!placed) { c.lastPlace = null; return; }
       c.lastPlace = { tag: placed.b.tag, ci: placed.ci };
       placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
-      occ.push(placed.q); letterOcc.push(placed.q);
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3] });
+      occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
+    });
+    // Once all have their place, a title that lies on land steps straight off it to free paper, or else to the nearest there is around
+    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
+    const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
+    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
+      if (!landUnder(q, v, land)) return null;
+      const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
+      const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
+      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => k === c.k || away(r, x, y) > own); };
+      const free = (r, most) => open(r) && !landUnder([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most);
+      // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
+      const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
+        for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
+          const r = [x, y, x + w, y + h];
+          if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
+        }
+        return null;
+      };
+      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
+      // squares for as long as its own shape is the nearest. Among many shapes that is soon over, and the title stays where it was.
+      const least = () => {
+        let most = landUnder(q, v, land) / 4, to = null;
+        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
+        for (let s = 0, on = true; on && s <= far; s += 4) {
+          on = false;
+          for (let d = -s; d <= s; d += 4) for (const [x, y] of [[x0 + d, y0 - s], [x0 + d, y0 + s], [x0 - s, y0 + d], [x0 + s, y0 + d]]) {
+            const r = [x, y, x + w, y + h];
+            if (r[0] < 2 || r[1] < 2 || r[2] > v.w - 2 || r[3] > v.h - 2 || !nearest(r)) continue;
+            on = true;
+            const much = landUnder(r, v, land);
+            if (much < most && open(r)) { most = much; to = r; }
+          }
+        }
+        if (to) to.forEach((n, k) => { q[k] = n; });
+        return to;
+      };
+      const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
+      const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
+      return off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]))
+        || off(2, around) || off(2, around, Infinity) || least();   // over a red trace rather than over its own shape
+    }) };
+    stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
+    for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
+      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
@@ -828,7 +912,7 @@ function drawOverlay(v, sem, now) {
         drawFaded({ ...b, w: b.c.width, h: b.c.height }, Math.round(x * K), Math.round(y * K), tf, v, K, b.sc || 1);
         octx.setTransform(K, 0, 0, K, 0, 0);
       } else drawFaded(b, x, y, tf, v);
-    });
+    }
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
@@ -3079,6 +3163,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
+  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
+  shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
 resize();
 $('#nN').textContent = fmt(N); $('#nE').textContent = fmt(E); $('#nC').textContent = C; $('#seed').textContent = String(SEED).padStart(4, '0');
