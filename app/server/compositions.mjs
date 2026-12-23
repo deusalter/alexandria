@@ -202,6 +202,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const said_ = await streamAgentReply({
     agent,
     prompt,
+    typed: wish,
     archiveDir,
     signal,
     useMcp: false,
