@@ -11,6 +11,7 @@ const at = files.find((f) => read(f).id === ID), long = read(at), words = files.
 long.blocks = Array.from({ length: 2300 }, (_, i) => ({ id: `${ID}:${i + 1}`, n: i + 1, kind: 'p', text: words[i % words.length].text, ...(i % 6 === 3 ? { refs: [{ at: 60, id: `${ID}:fn${i}`, mark: '1' }] } : {}) }));
 long.footnotes = long.blocks.filter((b) => b.refs).map((b) => ({ id: b.refs[0].id, mark: '1', block: b.id, paragraphs: ['See what is said of this in the chapter before, and compare the edition of that year.'] }));
 fs.writeFileSync(path.join(dir, at), JSON.stringify(long));
+const EMPTY = 't-moby-dick-100', none = files.find((f) => read(f).id === EMPTY); fs.writeFileSync(path.join(dir, none), JSON.stringify({ ...read(none), blocks: [], footnotes: [] }));
 
 // How many elements the browser styled while something was done, and who made it.
 let n = 0; async function styled(p, doing) {
@@ -56,6 +57,11 @@ await check('the place is the first words in sight, wherever you jump', async ()
     } return out;
   }, ID); equal(JSON.stringify(wrong), '[]', 'every place'); 
   await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
+});
+await check('a chapter without a word in it can be scrolled past its title', async () => {
+  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await still(p);
+  const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 40; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
+  equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
 await check('the way back keeps the keyboard while the page moves under it', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
