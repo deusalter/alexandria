@@ -174,7 +174,7 @@ export function makeNear(room) {
   const back = () => { room.view().focus(); drop(); };
   // You put it away. Beside the paragraph you are in, nothing else comes; if it stood beside the last one, what is looked for here still may.
   function still() { quiet = !stand?.went; }
-  function later() { counts(it.whom); by(stand, room.view().state, true); still(); if (quiet) halt(); drop(); }
+  function later() { counts(it.whom); quiet = by(stand, room.view().state, true) && !stand.went; if (quiet) halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; still(); back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
