@@ -556,29 +556,34 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 
 // ---------- HTML Metadata, JSON-LD, & Boilerplate Stripping ----------
 
-// Whole CSS class/id tokens representing page chrome (never matched on layout modifiers like "has-sidebar" or article headings/sections)
+// Whole CSS class/id tokens representing page chrome (never matched on layout/state modifiers like "has-sidebar" or "comments-section-enabled")
 const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
+const STATE_MODIFIER_SUFFIX_RE =
+  /[-_](?:enabled|disabled|open|closed|active|inactive|shown|hidden|visible|allowed|disallowed|on|off|count|available|ready|supported|present)$/i;
 
 const BOILERPLATE_TOKEN_RE =
-  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|sidebar-widget|sidebar-box|widget|widgets|widget-area|widget-wrap|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal-notice|legal-footer|copyright|privacy-notice|terms-notice)$/i;
+  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|sidebar-widget|sidebar-box|aside-widget|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal-notice|legal-footer|copyright|privacy-notice|terms-notice)$/i;
 
 const BOILERPLATE_COMPOUND_RE =
-  /(?:^|[-_])(?:comments?-area|comment-list|comment-section|comments-section|comments-wrapper|comment-thread|comment-respond|comment-form|reader-comments|user-comments|widget-area|widget-wrap|sidebar-widget|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)(?:$|[-_])/i;
+  /(?:^|[-_])(?:comments?-area|comment-list|comment-section|comments-section|comments-wrapper|comment-thread|comment-respond|comment-form|reader-comments|user-comments|sidebar-widget|aside-widget|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)$/i;
 
-// Containers that represent comments, widgets, or page chrome rather than a page-layout wrapper
-// (so an inner .post-content or <article class="comment"> inside them must never rescue them).
+// Containers that unambiguously represent comments, sidebar widgets, or page chrome rather than a
+// page-layout or page-builder wrapper (so an inner .post-content or <article class="comment"> inside
+// them must not rescue them). Never match generic `widget`/`widget-wrap` used by Blogger/Elementor/SiteOrigin.
 const STRICT_CHROME_CONTAINER_RE =
-  /^(?:comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|widget|widgets|widget-area|widget-wrap|sidebar-widget|sidebar-box|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|share-bar|share-buttons|share-links|social-share|newsletter-box|newsletter-signup|subscribe-box|subscription-box|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|ad-slot|ad-container|ad-banner)$/i;
+  /^(?:comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|sidebar-widget|sidebar-box|aside-widget|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|share-bar|share-buttons|share-links|social-share|newsletter-box|newsletter-signup|subscribe-box|subscription-box|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|ad-slot|ad-container|ad-banner)$/i;
 
 const POST_OR_LAYOUT_CLASS_RE =
-  /^(?:post|entry|story|article|row|container|container-fluid|wrap|wrapper|layout|grid|page|site|site-content|page-content|main-content|content-wrap|content-wrapper|page-wrap|page-wrapper|layout-wrap|layout-wrapper)$/i;
+  /^(?:post|post-wrap|post-wrapper|entry|entry-wrap|entry-wrapper|story|story-wrap|story-wrapper|article|article-wrap|article-wrapper|row|container|container-fluid|wrap|wrapper|layout|grid|page|site|site-content|page-content|main-content|content-wrap|content-wrapper|page-wrap|page-wrapper|layout-wrap|layout-wrapper)$/i;
+
+const PAGE_BUILDER_WIDGET_RE = /^(?:blog|so-panel|sow-|elementor-|vc_|et_pb_|wp-block-)/i;
 
 const COMMENT_OR_CARD_ARTICLE_RE =
   /\b(?:comment|comments|comment-body|comment-content|comment-list|comment-item|reply|related|card|teaser|promo)\b/i;
 
 // Secondary non-story sibling containers (ignored only when outside a real <article> on a page that already has one)
 const UNRELATED_SIBLING_RE =
-  /^(?:about|about-us|about-site|about-author|author-bio|author-info|author-box|bio|colophon|site-info|site-description|meta-box)$/i;
+  /^(?:about|about-us|about-site|about-author|author-bio|author-info|author-box|bio|colophon|site-info|site-description|meta-box|widget|widgets|widget-area)$/i;
 
 const POSITIVE_CONTENT_RE =
   /\b(?:article|article-body|article-content|post-content|post-body|entry-content|entry-body|story-body|story-content|main-content|page-content|markdown-body|prose|reading-body|rich-text|text-body|blog-post)\b/i;
@@ -950,6 +955,10 @@ function isPositiveContentContainer(node) {
   return Boolean(sig && POSITIVE_CONTENT_RE.test(sig) && !COMMENT_OR_CARD_ARTICLE_RE.test(sig));
 }
 
+function isModifierToken(tok) {
+  return LAYOUT_MODIFIER_TOKEN_RE.test(tok) || STATE_MODIFIER_SUFFIX_RE.test(tok);
+}
+
 function isStrictChromeContainer(node) {
   if (!isElement(node)) return false;
   const t = tagName(node);
@@ -959,7 +968,7 @@ function isStrictChromeContainer(node) {
   const classTokens = rawClass ? rawClass.split(/\s+/).filter(Boolean) : [];
   if (classTokens.some((tok) => POST_OR_LAYOUT_CLASS_RE.test(tok))) return false;
   const tokens = rawId && t !== 'section' ? [...classTokens, rawId] : classTokens;
-  return tokens.some((tok) => !LAYOUT_MODIFIER_TOKEN_RE.test(tok) && (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)));
+  return tokens.some((tok) => !isModifierToken(tok) && (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)));
 }
 
 function inspectPageWrapperForm(node) {
@@ -1043,7 +1052,7 @@ function inspectPageWrapperForm(node) {
       const idTok = t !== 'section' ? getAttr(n, 'id').trim() : '';
       const toks = idTok ? [...clsToks, idTok] : clsToks;
       const hasLayout = clsToks.some((tok) => POST_OR_LAYOUT_CLASS_RE.test(tok));
-      if (!hasLayout && !isPositiveContentContainer(n) && toks.some((tok) => !LAYOUT_MODIFIER_TOKEN_RE.test(tok) && (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)))) {
+      if (!hasLayout && !isPositiveContentContainer(n) && toks.some((tok) => !isModifierToken(tok) && (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)))) {
         return;
       }
     }
@@ -1149,10 +1158,11 @@ function isBoilerplateContainer(node, { insideArticle = false, insideContent = f
     tokensToCheck.push(rawId);
   }
 
+  const isPageBuilderWidget = classTokens.some((tok) => PAGE_BUILDER_WIDGET_RE.test(tok));
   let matchedChrome = false;
   let matchedStrictChrome = false;
   for (const tok of tokensToCheck) {
-    if (LAYOUT_MODIFIER_TOKEN_RE.test(tok)) continue;
+    if (isModifierToken(tok)) continue;
     if (BOILERPLATE_TOKEN_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
       matchedChrome = true;
       if (STRICT_CHROME_CONTAINER_RE.test(tok) || BOILERPLATE_COMPOUND_RE.test(tok)) {
@@ -1160,7 +1170,7 @@ function isBoilerplateContainer(node, { insideArticle = false, insideContent = f
       }
       continue;
     }
-    if (pageHasMainArticle && !insideArticle && t !== 'section' && UNRELATED_SIBLING_RE.test(tok)) {
+    if (pageHasMainArticle && !insideArticle && !isPageBuilderWidget && t !== 'section' && UNRELATED_SIBLING_RE.test(tok)) {
       matchedChrome = true;
     }
   }

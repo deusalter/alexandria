@@ -1263,8 +1263,8 @@ async function main() {
           `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="author-bio">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></main>`,
         ],
         [
-          'widget-area-in-article',
-          `<article>${repeatP(10)}<p>STORY_KEEP</p><div class="widget-area">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></article>`,
+          'sidebar-widget-in-article',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p><div class="sidebar-widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></article>`,
         ],
         [
           'layout-inside-main-content',
@@ -1281,6 +1281,68 @@ async function main() {
         const txt = ch.blocks.map((b) => b.text || '').join('\n');
         assert.ok(txt.includes('STORY_KEEP'), `Clutter case ${slug} dropped main story`);
         assert.ok(!txt.includes('CLUTTER_MUST_DROP'), `Clutter case ${slug} kept 80+ word clutter`);
+      }
+
+      // 19. Page-builder widget containers (Blogger, Elementor, SiteOrigin) and state-modifier classes
+      //     (e.g. comments-section-enabled) must NEVER drop or truncate the article
+      const builderCases = [
+        [
+          'blogger-widget-blog',
+          `<div class="widget Blog"><div class="post hentry"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-standalone',
+          `<div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-in-article',
+          `<article><div class="entry-content">${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></div></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'siteorigin-in-article',
+          `<article><div class="entry-content"><p>Short lead paragraph.</p><div class="so-panel widget widget_sow-editor">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></article>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'article-with-plain-widget-body',
+          `<article>${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="widget">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'comments-section-enabled-wrapper',
+          `<div class="post-wrapper comments-section-enabled"><div class="post-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'blogger-vs-long-column-sidebar',
+          `<div class="widget Blog"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div><div class="column">${repeatP(9)}<p>SIDEBAR_COLUMN_TEXT</p></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+      ];
+      for (const [slug, bodyHtml, mustKeep, mustNotOnly] of builderCases) {
+        const html = `<!doctype html><html><head><title>Builder ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const r = await importWebPage(dir, `https://example.org/builder-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/builder-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        for (const needle of mustKeep) {
+          assert.ok(txt.includes(needle), `Builder case ${slug} dropped expected text ${needle}`);
+        }
+        for (const forbidden of mustNotOnly) {
+          assert.ok(!txt.includes(forbidden), `Builder case ${slug} picked sidebar instead of main post`);
+        }
       }
     });
   } finally {
