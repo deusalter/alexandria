@@ -123,4 +123,5 @@ try {
   await srv.close();
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+console.log(`failed: ${failed}`);
 if (failed) process.exitCode = 1;
