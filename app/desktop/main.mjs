@@ -686,7 +686,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await new Promise((r) => setTimeout(r, 30));
       await waitForInFlightWrites(4000);
       if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
-        const isOpenComposer = flushResult.reason === 'open-composer';
+        const isOpenComposer = flushResult.reason === 'open-composer' && !flushResult.unsaved;
         const res = dialog.showMessageBoxSync(mainWindow, {
           type: 'warning',
           title: 'Unsaved writing',
@@ -1152,12 +1152,10 @@ function rebuildMenu() {
               cancelId: 1,
             });
             if (res !== 0) return;
-            bypassUnloadPrompt = true; // asked and answered
+            bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
             win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
           }
-          lastCloseSaveFailed = Boolean(
-            flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer'
-          );
+          lastCloseSaveFailed = closeSaveFailed(flushResult);
           await waitForInFlightWrites(4000);
           if (!win.isDestroyed()) {
             win.webContents.reload();
@@ -1284,6 +1282,9 @@ function rebuildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/** What `flushRendererSaves` came to: words that could not be saved, not only a field that stands open. */
+const closeSaveFailed = (r) => Boolean(r && r.saved === false && r.dirty === true && (r.reason !== 'open-composer' || r.unsaved));
+
 function flushRendererSaves(win, opts = {}) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
@@ -1303,7 +1304,7 @@ function flushRendererSaves(win, opts = {}) {
       const res = payload && typeof payload === 'object' ? payload : { saved: true, dirty: false };
       finish(res);
     };
-    const timer = setTimeout(() => finish({ saved: false, dirty: true }), 2400);
+    const timer = setTimeout(() => finish({ saved: false, dirty: true }), 3500); // the page waits two seconds for a save, and copies what is left
     ipcMain.on('desktop:close-ready', onReady);
     try {
       win.webContents.send('desktop:prepare-close', opts);
@@ -1830,9 +1831,9 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
             quitRequested = false;
             return;
           }
-          bypassUnloadPrompt = true; // asked and answered
+          bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
         }
-        lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer');
+        lastCloseSaveFailed = closeSaveFailed(flushResult);
         await new Promise((r) => setTimeout(r, 30));
         await waitForInFlightWrites(4000);
         if (windowStateTracker) {

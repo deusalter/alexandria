@@ -410,7 +410,8 @@ function findOpenUnsavedComposers() {
       }
       continue;
     }
-    const base = composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
+    // What stands in the line of a question was never sent, also when it was there as the line opened again.
+    const base = el.matches('.dl-line') ? '' : composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
     // Ignore empty fields AND untouched pre-filled edit fields (e.g. opening an existing note without editing it).
     if (val.trim().length > 0 && val !== base) {
       fields.push(el);
@@ -507,10 +508,10 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   await notes;
   await copyUnsaved('last');
   if (studio) {
-    // Its words are kept. A question half typed beside them is not: you are asked, as you are everywhere else.
-    const asking = saved ? findOpenUnsavedComposers().filter((el) => el.matches('.dl-line')) : [];
+    // Its words are kept, here if not in the archive. A question half typed beside them is not: you are asked, as you are everywhere else.
+    const asking = findOpenUnsavedComposers().filter((el) => el.matches('.dl-line'));
     if (freeze) for (const field of asking) field.readOnly = true;
-    ready(asking.length ? { saved: false, dirty: true, reason: 'open-composer' } : { saved, dirty: !saved });
+    ready(asking.length ? { saved: false, dirty: true, reason: 'open-composer', unsaved: !saved } : { saved, dirty: !saved });
     return;
   }
   const info = syncTrackedEditor();
