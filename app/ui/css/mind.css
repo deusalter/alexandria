@@ -204,7 +204,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-text .sheet > .md-block { content-visibility: visible; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
-.md-edit:focus { outline: none; } .md-edit.both { unicode-bidi: plaintext; text-align: start; } /* each paragraph in it runs its own way */
+.md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
 .md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
 .mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); }
