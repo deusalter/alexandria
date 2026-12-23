@@ -200,7 +200,7 @@ export const head = (s, most) => { if (count(s) <= most) return s; const ends = 
 function marked(m) {
   const a = !m.gone && A.annotations.find(x => x.id === m.id && x.workId === m.work), w = a && a.quote && A.get(m.work);
   if (!w) return null;
-  const t = { kind: 'marked', id: m.id, work: w, a, kept: m, name: bookName(w.id), part: '', note: a.note || '', href: `#reader/${a.textId}?at=${a.id}`, said: () => ({ before: '', words: a.quote, after: '' }) };
+  const t = { kind: 'marked', id: m.id, work: w, a, kept: m, name: bookName(w.id), part: '', note: a.note || '', href: `#reader/${a.textId}?at=${a.id}`, said: ({ most = 60 } = {}) => ({ before: '', words: clause(a.quote, most), after: '' }) };
   t.load = async () => {
     const text = await A.loadText(a.textId).catch(() => null), b = text && (text.blocks || []).find(x => x.id === a.target), all = (b && b.text) || '';
     if (text && text.title !== w.title && text.title !== w.short) t.part = text.title || '';
@@ -259,7 +259,7 @@ function plan(now, by = null, back = null) {
   const things = [writing(), reading(), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean), fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   if (!things.length) return null;
   // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
-  const marks = ((page ? page.marked : back) || []).map(marked).filter(Boolean).slice(0, page ? 3 : fresh.length ? 1 : Math.max(1, FULL - things.length));
+  const marks = ((page ? page.marked : back) || []).filter(m => !m.laid).map(marked).filter(Boolean).slice(0, page ? 3 : fresh.length ? 1 : Math.max(1, FULL - things.length));
   things.push(...marks); if (!page) fresh.push(...marks.slice(0, 1));
   const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && shelf(null, day, shown);
   if (quiet) things.push(quiet);
@@ -289,7 +289,10 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   const things = own.filter(t => t.kind !== 'shelf' && t.kind !== 'marked' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q)), about = q && (A.get(q.about) || {}), w = q && workOf(q.about);
   if (id) things.push(found(id, shown));
   const a = s && A.annotations.find(x => x.target === s.ref && x.quote && (x.quote.includes(s.quote) || s.quote.includes(x.quote)));
-  if (a) things.push(marked((page.marked || []).find(m => m.id === a.id && m.work === a.workId) || { id: a.id, work: a.workId }));
+  if (a) { // one that did not come back by itself is kept for the day too, with what you do with it, and stands only on this page
+    let m = (page.marked ||= []).find(m => m.id === a.id && m.work === a.workId); if (!m) page.marked.push((m = { id: a.id, work: a.workId, laid: true }));
+    things.push(marked(m));
+  }
   else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
   if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
   const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, 4);

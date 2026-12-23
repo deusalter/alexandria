@@ -70,6 +70,26 @@ try {
     }
     await p.context().close();
   });
+  await runner.check('a long answer beside a mark that leads stays clear of what is under the rule, and is sent with the pointer', async () => {
+    const words = ('The chair is his own, and he has known it since the first winter that he kept the light. '.repeat(4).trim() + '\n\n').repeat(2).trim(), p = await start('2027-03-06T08:00:00Z', '#library');
+    for (const side of ['l', 'r']) {
+      await p.evaluate(async ([side, work]) => { const { store } = await import('/ui/js/store.js'), { go } = await import('/ui/js/router.js'); go('#library'); await new Promise((r) => requestAnimationFrame(r)); store.set('morning', { page: { day: '2027-03-06', lead: 'marked', side, order: ['reading'], marked: [{ id: 'a-900', work, seen: true }] }, past: [] }); go('#morning'); }, [side, work.id]);
+      await p.waitForSelector(`.morning.is-set[data-side=${side}] .mn-leaf.mn-lead`); await act(p, 'Answer').click(); await p.fill('.mn-line', words);
+      const r = await p.evaluate(() => { const at = (s) => document.querySelector(s).getBoundingClientRect(), b = at('.mn-acts button'), line = at('.mn-line'); return { hit: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.textContent, over: line.bottom > b.top + 1, down: b.bottom > at('.mn-rest').top, note: at('.mn-note').bottom > line.top + 1, scrolls: document.querySelector('.mn-sheet').scrollHeight - document.querySelector('.mn-sheet').clientHeight, lines: line.height > 60 }; });
+      assert.deepEqual(r, { hit: 'Answer', over: false, down: false, note: false, scrolls: 0, lines: true }, side); if (side === 'l') { await act(p, 'Cancel').click(); await p.waitForSelector('.mn-line', { state: 'detached' }); }
+    }
+    await act(p, 'Answer').click(); await p.waitForSelector('a.mn-note'); assert.ok(await p.evaluate(() => { const n = document.querySelector('a.mn-note'); return n.getBoundingClientRect().bottom <= document.querySelector('.mn-rest').getBoundingClientRect().top; }), 'your answer stands on the rule');
+    assert.ok(fs.readdirSync(path.join(dir, 'memory/yours')).some((f) => fs.readFileSync(path.join(dir, 'memory/yours', f), 'utf8').includes(words)), 'not your words'); await p.context().close();
+  });
+
+  await runner.check('a mark an agent chose for its page stays as you left it: kept, or let go', async () => {
+    const lay = (day) => { fs.mkdirSync(path.join(dir, 'mornings'), { recursive: true }); fs.writeFileSync(path.join(dir, 'mornings', day + '.json'), JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'passage', order: ['reading'], passage: { ref: other.id, quote: other.text.trim() } }, why: '' }] })); };
+    const times = (id) => log().filter((e) => e.type === 'shown' && e.annotationId === id).length, was = times('a-901'); lay('2027-03-07'); lay('2027-03-08');
+    let p = await start('2027-03-07T08:00:00Z', '#morning', true); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); assert.equal(await text(p, '.mn-lead mark.hl'), other.text.trim()); await kept((s) => s.morning.page.marked?.[0]?.seen, 'it is not kept that it was seen');
+    await act(p, 'Keep').click(); await p.waitForFunction(() => /Kept/.test(document.querySelector('.mn-acts').textContent)); await kept((s) => s.morning.page.marked[0].done === 'keep', 'not kept'); await p.reload(); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); assert.equal(await text(p, '.mn-acts'), 'Kept'); assert.equal(times('a-901'), was + 1, 'said twice'); await p.context().close();
+    p = await start('2027-03-08T08:00:00Z', '#morning', true); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); await act(p, 'Let it go').click(); await p.waitForFunction(() => document.querySelector('.morning.is-set') && !document.querySelector('.mn-leaf')); await kept((s) => s.morning.page.marked[0].gone, 'not let go'); await p.reload(); await stands(p); assert.equal(await p.locator('.mn-leaf').count(), 0, 'it is back'); await p.context().close();
+  });
+
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
