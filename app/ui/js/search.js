@@ -7,7 +7,7 @@ import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, isNote, stem, toNote } from './mind/folders.js';
+import { asRead, isNote, lastNotes, stem, toNote } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
@@ -148,15 +148,18 @@ function find(typed) {
   const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
-/** Before anything is typed: where you have been, and what you can do. */
+/** Before anything is typed: where you have been, the notes you were in last, and what you can do. */
+let recent = []; // those notes, as they were last asked for
+const noteAt = hash => { const m = /^#human-memory\/n\/([^?]+)/.exec(hash); return m ? m[1].split('/').map(decodeURIComponent).join('/') : null; };
 function lately() {
   const last = store.get('lastAnswer', null), here = state.route && placeName(state.route), seen = new Set([here]), out = [];
   if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
   for (let i = trail.at - 1; i >= 0 && out.length < 7; i--) {
-    const e = trail.entries[i], name = e && placeName(parse(e.hash)); if (!e || seen.has(name)) continue;
+    const e = trail.entries[i], path = e && noteAt(e.hash), name = e && (path ? stem(path) : placeName(parse(e.hash))); if (!e || seen.has(name)) continue;
     seen.add(name); out.push({ group: 'Lately', name, back: trail.at - i });
   }
-  return [...out, ...doable().filter(x => out.length < 3 || !/^\d$/.test(x.key)).map(x => ({ ...x, group: 'Go and do' }))];
+  const here2 = noteAt(location.hash), notes = recent.filter(n => n.path !== here2 && !seen.has(n.title || stem(n.path))).slice(0, 5).map(n => ({ group: 'Notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: [] }));
+  return [...out, ...notes, ...doable().filter(x => out.length < 3 || !/^\d$/.test(x.key)).map(x => ({ ...x, group: 'Go and do' }))];
 }
 
 // ---------- the screen ----------
@@ -254,6 +257,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
+  lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
 
   field.addEventListener('input', () => {
     typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;

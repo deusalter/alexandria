@@ -172,6 +172,20 @@ async function run() {
       assert.equal(tasks.json.tasks.length, 1);
     });
 
+    await check('a name is found with a slip or letters left out, names that have it as typed always first', async () => {
+      for (const [p, content] of [['Near/Low water.md', 'The slip is bare.'], ['Near/Lamps on bridges.md', 'Lit at dusk.'], ['Near/Lobsters.md', 'In pots.'], ['Near/From the pier.md', 'A view.'], ['Near/Masonry.md', 'The form of an arch.']]) {
+        assert.equal((await apiJson(base, 'POST', '/api/notes/file', { path: p, content })).status, 201);
+      }
+      const named = async (q) => (await apiJson(base, 'GET', `/api/notes/list?q=${encodeURIComponent(q)}`)).json.notes.map((n) => n.path.replace(/^Near\/|\.md$/g, ''));
+      for (const q of ['lwo watr', 'lw watre']) assert.deepEqual((await named(q)).slice(0, 1), q === 'lw watre' ? [] : ['Low water'], q);
+      for (const q of ['lmp brdg', 'lamsp', 'lam bri', 'bridges lamps']) assert.equal((await named(q))[0], 'Lamps on bridges', q);
+      assert.deepEqual(await named('lob'), ['Lobsters', 'Lamps on bridges']);
+      // A slip is not forgiven while something says what you typed.
+      assert.deepEqual(await named('form'), ['Masonry']);
+      assert.deepEqual(await named('zzqx'), []);
+      assert.deepEqual(await named('"lwo watr"'), [], 'quoted words are taken as they are');
+    });
+
     // 4. Issue #38 blocking regression: moving a note into an existing folder with `#` or `[`
     //    must keep path-style wiki-links working (bare stem when unique; skip without corrupting if colliding)
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {

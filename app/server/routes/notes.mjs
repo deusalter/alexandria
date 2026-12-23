@@ -81,7 +81,8 @@ export const routes = [
       const limit = query.get('limit') ? Number(query.get('limit')) : 500;
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
-      const result = await listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync });
+      const among = query.getAll('path'); // these notes and no others, in this order
+      const result = await listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
       sendJson(res, 200, result);
     },
   },

@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
@@ -50,6 +50,7 @@ export async function note(P, at) {
   arrived();
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
+  if (P.path) wasIn(P.path);
   let mtime = n.mtimeMs,
     rev = n.rev || null,
     saved = n.content,
@@ -152,9 +153,11 @@ export async function note(P, at) {
       timer = setTimeout(save, 700);
     },
     complete: async q => {
-      const l = await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
+      // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
+      const last = q.trim() ? [] : (await lastNotes().catch(() => [])).filter(x => x.path !== P.path);
+      const l = last.length ? { notes: last } : await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
       const all = (l.notes || []).filter(x => isNote(x.path)),
-        same = x => all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
+        same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
       return all
         .filter(x => x.path !== P.path)
         .slice(0, 8)
@@ -264,6 +267,7 @@ export async function note(P, at) {
       return;
     }
     P.path = made.note.path;
+    wasIn(P.path);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     saved = text;
@@ -309,6 +313,7 @@ export async function note(P, at) {
     let refused = false;
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
+      wasIn(to, P.path);
       P.path = to;
       untitled = false;
       forget();

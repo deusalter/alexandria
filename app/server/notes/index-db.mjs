@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { farFrom, nameWords } from './near.mjs';
 
 const SCHEMA_VERSION = 5;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
@@ -1771,6 +1772,29 @@ function parseMarkedSnippet(rawMarked) {
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
  */
+/** The notes at these paths, those that are gone left out; shared says another file has the same name. */
+export function queryNamed(db, paths) {
+  const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
+  const alike = db.prepare('SELECT COUNT(*) AS c FROM files WHERE stem_lower = ?');
+  const rows = paths.slice(0, 50).map((p) => row.get(p)).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
+  return { total: rows.length, rows };
+}
+
+/** The names near what was typed that are not found yet: the nearest first, then the last written on. */
+function nearRows(db, q, scopeSql, scopeParams, seen) {
+  const typed = q.includes('"') ? [] : nameWords(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const found = [];
+  for (const r of db.prepare(`SELECT f.path, f.title, f.stem_lower, f.mtime_ms FROM files f WHERE 1 ${scopeSql}`).all(...scopeParams)) {
+    if (seen.has(r.path)) continue;
+    const far = Math.min(farFrom(typed, r.title), farFrom(typed, r.stem_lower));
+    if (far <= 2) found.push({ path: r.path, at: r.mtime_ms, far });
+  }
+  found.sort((a, b) => a.far - b.far || b.at - a.at);
+  const row = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+  return found.slice(0, 20).map(({ path: p, far }) => ({ ...row.get(p), far }));
+}
+
 export function queryListSearch(
   db,
   rawQuery,
@@ -1827,6 +1851,16 @@ export function queryListSearch(
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
+  // Then names that have it with letters left out, or by their first letters: before the words in notes.
+  const near = nearRows(db, q, scopeSql, scopeParams, seen);
+  const add = (rows) => {
+    for (const r of rows) {
+      seen.add(r.path);
+      combined.push({ ...r, match: null });
+    }
+  };
+  add(near.filter((r) => r.far < 2));
+
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
@@ -1854,6 +1888,9 @@ export function queryListSearch(
       // Malformed FTS syntax falls back cleanly to title matches
     }
   }
+
+  // A slip is forgiven only when nothing is called what you typed, or says it.
+  if (!combined.length) add(near);
 
   const page = combined.slice(off, off + cap);
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);

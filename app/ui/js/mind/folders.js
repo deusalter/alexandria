@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
 import { toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
@@ -88,6 +89,14 @@ function settle(list, rows) {
   }
   clear(at, null);
 }
+/* The notes you were in last, the newest first. Their paths are kept, and asked for before they are shown. */
+export const wasIn = (path, before) => store.set('notes.last', [path, ...store.get('notes.last', []).filter(p => p !== path && p !== before)].slice(0, 12));
+export async function lastNotes() {
+  const paths = store.get('notes.last', []);
+  if (!paths.length) return [];
+  return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
+}
+
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
