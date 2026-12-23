@@ -808,7 +808,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
   if (verb === 'draft.aim') {
     const refuse = (param, reason) => { refused.push({ index, verb, param, value: cleanParams[param], reason }); return false; };
     const { manuscript, words, until, day } = cleanParams;
-    if (!/^ms-/.test(manuscript) || (archiveIdx && !archiveIdx.has(manuscript))) return refuse('manuscript', `Manuscript "${manuscript}" does not exist in this archive.`);
+    if (!/^ms-[^/]+$/.test(manuscript) || (archiveIdx && !archiveIdx.has(manuscript))) return refuse('manuscript', `Manuscript "${manuscript}" does not exist in this archive.`);
     if (words === undefined && day === undefined) return refuse('words', 'draft.aim needs words, or day.');
     if (until !== undefined && words === undefined) return refuse('until', 'draft.aim needs words to have by that day.');
     const at = until === undefined ? null : new Date(until + 'T00:00:00Z');
