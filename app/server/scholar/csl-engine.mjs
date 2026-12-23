@@ -1652,7 +1652,7 @@ function extractSortKey(sortEl, item, ctx) {
       const mNodes = ctx.style.macros.get(keyEl.attrs.macro) || [];
       val = runsToText(renderSequence(mNodes, item, ctx, '').runs);
     } else if (keyEl.attrs.variable) {
-      const raw = item[keyEl.attrs.variable];
+      const raw = keyEl.attrs.variable === 'citation-number' ? ctx.citationNumber : item[keyEl.attrs.variable];
       if (raw && typeof raw === 'object' && Array.isArray(raw['date-parts'])) {
         const y = raw['date-parts'][0]?.[0];
         val = y != null ? String(y).padStart(6, '0') : '';
@@ -1939,13 +1939,14 @@ export function createCslProcessor({
   /** unread: nobody comes past this citation, so the ones after it are written as if it were not there. */
   function formatCitationCluster(clusterItems, { unread = false, ...options } = {}) {
     if (!unread) return formatCluster(clusterItems, options);
-    const seen = [...seenIds], notes = [...firstNoteNumberMap], last = lastSingleCite;
+    const seen = [...seenIds], notes = [...firstNoteNumberMap], last = lastSingleCite, counted = citedOrder.length;
     const out = formatCluster(clusterItems, options);
     seenIds.clear();
     for (const id of seen) seenIds.add(id);
     firstNoteNumberMap.clear();
     for (const [id, n] of notes) firstNoteNumberMap.set(id, n);
     lastSingleCite = last;
+    for (const id of citedOrder.splice(counted)) citationNumberMap.delete(id);
     return out;
   }
 
@@ -2173,8 +2174,13 @@ export function createCslProcessor({
     };
 
     const secondFieldAlign = Boolean(sectionAttrs['second-field-align']);
+    // In the order they are cited, unless the style sorts them. A work cited only where nobody comes is numbered after
+    // the ones that are read.
+    let next = citedOrder.length;
+    const numbers = new Map(uniqueItems.map((item) => [item.id, citationNumberMap.get(item.id) || (citedOrder.length ? ++next : null)]));
+    uniqueItems.sort((a, b) => numbers.get(a.id) - numbers.get(b.id));
     const prepared = uniqueItems.map((item) => {
-      const citNum = citationNumberMap.get(item.id) || null;
+      const citNum = numbers.get(item.id);
       const ySuf = yearSuffixMap.get(item.id) || '';
       const cacheKey = entryCacheScope
         ? `${entryCacheScope}\0${item.id}\0${ySuf}\0${styleUsesCitationNumber ? (citNum || 0) : 0}`

@@ -1130,6 +1130,19 @@ await check('a footnote nobody refers to does not take the full citation from a 
     const { chapterPlans } = await prepareManuscriptCitations(dir, { chapters: [{ rawText: 'One.\n\n[^old]: Cut: [@m, 5].' }, { rawText: 'The whale [@m, 5].' }] }, { citationStyle: 'chicago-note-bibliography', sources });
     assert.match([...chapterPlans.values()][1].citations[0].text, FULL);
   });
+  // In a style with numbers it takes none from the works that are read, and is counted after them.
+  const styleXml = `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>Numbers</title></info>
+    <citation><layout prefix="[" suffix="]" delimiter=", "><text variable="citation-number"/></layout></citation>
+    <bibliography><sort><key variable="citation-number"/></sort><layout><text variable="citation-number" suffix=". "/><text variable="title"/></layout></bibliography></style>`;
+  const numbered = await renderManuscriptCitations('One.\n\n[^old]: Cut: [@w].\n\nThe whale [@m].', { styleId: 'numbers', styleXml, sources });
+  assert.equal(numbered.citations[1].text, '[1]');
+  assert.deepEqual(numbered.bibliography.map((b) => b.text), ['1. Moby-Dick', '2. Walden']);
+  await withTempDir(async (dir) => {
+    await saveCustomStyle(dir, { id: 'numbers', xml: styleXml });
+    const { chapterPlans, works } = await prepareManuscriptCitations(dir, { chapters: [{ rawText: 'One.\n\n[^old]: Cut: [@w].' }, { rawText: 'The whale [@m].' }] }, { citationStyle: 'numbers', sources });
+    assert.equal([...chapterPlans.values()][1].citations[0].text, '[1]');
+    assert.deepEqual(works.map((b) => b.text), ['1. Moby-Dick', '2. Walden']);
+  });
 });
 
 await check('a footnote written about in a comment, in code or in a quotation is no footnote, and does not move Ibid.', async () => {
