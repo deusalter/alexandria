@@ -18,6 +18,7 @@ const files = {
   'Tides/Spring tide.md': 'High water. See [[Neap tide]] and [[Nowhere]].\n',
   'Tides/Charts/Neap tide.md': 'Low water.\n',
   'Tides/Charts/Old/Shoals.md': 'A shoal.\n',
+  'Tides/Charts/Old/Shoals-DESKTOP-9K2AB1C.md': 'A shoal, seen from another computer.\n',
   '.obsidian/app.json': '{}',
   'Board.canvas': '{"nodes":[],"edges":[]}',
   ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Tools/script ${i}.js`, 'x()'])),
@@ -69,11 +70,11 @@ try {
 
   await runner.check('the folders are listed with what is in them, and open one inside another', async () => {
     await start();
-    must((await row('Tides').textContent()).includes('3 notes'), 'the count of a folder holds the ones in it');
+    must((await row('Tides').textContent()).includes('4 notes'), 'the count of a folder holds the ones in it');
     must((await row('Tides/Charts').count()) === 0, 'it is open already');
     await row('Tides').locator('button.mv-name').click();
     must((await row('Tides/Charts').count()) === 1, 'it does not open');
-    must(/^6 notes/.test(await page.textContent('.mv-foot span')), 'every note is counted once: ' + (await page.textContent('.mv-foot span')));
+    must(/^7 notes/.test(await page.textContent('.mv-foot span')), 'every note is counted once: ' + (await page.textContent('.mv-foot span')));
     must(/Your days/.test(await row('Days').textContent()), 'dated notes are your days');
   });
 
@@ -92,7 +93,7 @@ try {
   await runner.check('a choice goes for the folders inside, and Leave out leaves them out', async () => {
     await send('Work', 'Leave out');
     await page.waitForSelector('.mv-row.out');
-    must(/^5 notes/.test(await page.textContent('.mv-foot span')), 'still counted');
+    must(/^6 notes/.test(await page.textContent('.mv-foot span')), 'still counted');
     const stays = await page.innerText('.mv-stays');
     must(/You leave it out\s+Work/.test(stays), stays);
     must(/Only Obsidian can show it\s+Board\.canvas/.test(stays), 'a canvas is not named: ' + stays);
@@ -125,6 +126,8 @@ try {
     must(/notes are here/.test(said) && /2 days/.test(said) && /1 link leads nowhere/.test(said), said);
     await page.click('summary >> text=link leads nowhere');
     must(/Nowhere/.test(await page.textContent('.mv-report [open] li')), 'the link is not named');
+    await page.click('summary >> text=1 file is a sync program’s copy of another one');
+    must(/Shoals-DESKTOP-9K2AB1C\.md\s*Shoals\.md/.test(await page.textContent('.mv-report')), 'a note that is left out of the lists is not named');
     must(
       !(await fetch(`${srv.baseUrl}/api/notes/list?recursive=1&q=Payroll`, { headers: srv.headers }).then(r => r.json())).notes.length,
       'what was left out came too',

@@ -28,6 +28,26 @@ async function ask(...args) {
   }
 }
 
+// GitHub answers 5,000 questions an hour, for everybody here together. A question it can answer with "nothing new"
+// is free, so a run is asked about by the mark (ETag) of the last answer.
+let seen = { etag: '', body: null };
+async function stateOf(id) {
+  for (let i = 0; ; i++) {
+    const args = ['api', '-i', `repos/{owner}/{repo}/actions/runs/${id}`, ...(seen.etag ? ['-H', `If-None-Match: ${seen.etag}`] : [])];
+    let said;
+    try { said = out('gh', ...args); } catch (err) {
+      said = String(err.stdout || '');
+      if (/^HTTP\/\S+ 304/.test(said)) return seen.body;
+      if (i === 4) throw err;
+      await wait(4);
+      continue;
+    }
+    const [head, ...rest] = said.split(/\r?\n\r?\n/);
+    seen = { etag: /^etag:\s*(.+?)\s*$/im.exec(head)?.[1] || '', body: JSON.parse(rest.join('\n\n')) };
+    return seen.body;
+  }
+}
+
 const branch = out('git', 'rev-parse', '--abbrev-ref', 'HEAD');
 const here = out('git', 'rev-parse', 'HEAD');
 const there = out('git', 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')[0];
@@ -53,8 +73,8 @@ console.log(`running on GitHub: ${await ask('run', 'view', String(id), '--json',
 let run;
 const end = Date.now() + 40 * 60000;
 do {
-  await wait(8);
-  run = JSON.parse(await ask('run', 'view', String(id), '--json', 'status,conclusion'));
+  await wait(10);
+  run = await stateOf(id);
 } while (run.status !== 'completed' && Date.now() < end);
 if (run.status !== 'completed') { console.log('No answer after 40 minutes.'); process.exit(1); }
 
