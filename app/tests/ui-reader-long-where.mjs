@@ -64,7 +64,7 @@ await check('it looks the same', async () => {
   // Where they differ, and what stands there.
   const q = await fresh(false); await open(q, 't-moby-dick-42');
   for (const [x, y] of [['before', 'before again'], ['after', 'after again'], ['before', 'after'], ['before again', 'after again']]) for (const k of Object.keys(shots[x])) if (shots[x][k] !== shots[y][k]) console.log(x, '|', y, '|', k, '|', JSON.stringify(await q.evaluate(async ([a, b]) => {
-    const px = async (s) => { const i = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height); };
+    const px = async (s) => { const i = await createImageBitmap(new Blob([Uint8Array.from(atob(s), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height); };
     const A = await px(a), B = await px(b); let l = 1e9, t = 1e9, r = -1, d = -1, n = 0, most = 0; for (let i = 0; i < A.data.length; i += 4) { const by = Math.max(...[0, 1, 2].map((c) => Math.abs(A.data[i + c] - B.data[i + c]))); if (!by) continue; const X = i / 4 % A.width, Y = Math.floor(i / 4 / A.width); n++; most = Math.max(most, by); l = Math.min(l, X); r = Math.max(r, X); t = Math.min(t, Y); d = Math.max(d, Y); }
     return { left: l, top: t, right: r, bottom: d, pixels: n, most, of: A.width + 'x' + A.height, there: document.elementsFromPoint((l + r) / 2, (t + d) / 2).slice(0, 4).map((e) => e.tagName + '.' + e.className) };
   }, [shots[x][k], shots[y][k]])));
