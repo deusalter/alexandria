@@ -61,15 +61,18 @@ export function checkList(host) {
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id), leave: true }, e.currentTarget, e.detail === 0) }, group.length === 1 ? group[0].leave : 'Leave them')
     : null);
 
-  const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
+  // A long title takes two lines at most; the whole of it is in its tooltip.
+  const name = (tag, props, text) => h(tag, { title: text, ...props }, h('span', { class: 'set-two' }, text));
+
+  const line = (named, problem, where, what, title) => h('div', { class: 'set-line' }, named,
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
   // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
-    it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
-    said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
+    it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
+    said || it.code === 'book' ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
-  const together = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
+  const together = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
     : null);
 
@@ -82,7 +85,7 @@ export function checkList(host) {
       if (group.length <= MANY) return [...head, ...group.map(it => row(it, !head.length))];
       const shown = open.has(code);
       const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), null, null, h('div', { class: 'set-wrong-acts' }, together(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} ${code === 'book' ? 'books' : 'files'}`), null, null, h('div', { class: 'set-wrong-acts' }, together(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 
