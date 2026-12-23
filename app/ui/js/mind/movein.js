@@ -55,6 +55,7 @@ function where(page) {
     value: S.path,
     placeholder: 'C:\\Users\\you\\Documents\\Vault',
     'aria-label': 'Where your vault is',
+    'data-unsent': '',
     spellcheck: 'false',
     autocomplete: 'off',
   });
