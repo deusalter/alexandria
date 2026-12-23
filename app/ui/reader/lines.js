@@ -25,6 +25,7 @@ function placesIn(el, wide) {
       const c = s[i];
       if (c === ' ' || c === HELD) { piece(i); const gap = near(last, ' ', next(i + 1)); if (c === ' ' && words && !whole) place(' ', n, i, { after: x + gap, gone: spaces + 1 }); x += gap; spaces++; last = ''; from = i + 1; }
       else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + near(last, '-', ''), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
+      else if (whole && i === s.length - 1 && DASH.test(c)) { piece(i + 1); place('-', n, i + 1); }   // a dash that holds on to the word before it: behind it a line may end
       else if (HARD.test(c) && !whole) { if (DASH.test(c) && i > from) { piece(i); place('-', n, i); } piece(i + 1); place('-', n, i + 1, { drawn: c === '-' }); }
       else if (c < ' ' || c > '\u2E7F') fine = false;
     }
@@ -43,17 +44,17 @@ function placesIn(el, wide) {
 
 // The lines that leave the least to forgive: the places where they end, or null when there is no way. less: by how much the
 // first lines are shorter than the others, for an indent or beside a large letter. dear: what a divided word costs at the end of
-// the n-th line, where a page ends there.
-function choose(P, W, less, em, dear) {
-  const N = less.length, best = [[{ cost: 0, ties: 0 }]], fits = (k, a, room) => P[k].x - P[a].after <= room + .02;
+// the n-th line, where a page ends there. hair: how far the widths may be off.
+function choose(P, W, less, em, dear, hair) {
+  const N = less.length, best = [[{ cost: 0, ties: 0 }]], fits = (k, a, room) => P[k].x - P[a].after <= room + hair;
   for (let j = 1; j < P.length; j++) {
     const b = P[j], got = [];
     for (let i = j - 1; i >= 0; i--) {
       const far = b.x - P[i].after; if (far > W + .02) break;
       for (let n = 0; n <= N; n++) {                       // the line that begins there is the n-th, or one of those that are all alike
-        const from = best[i][n], room = W - (less[n] || 0), left = room - far; if (!from || left < -.02) continue;
+        const from = best[i][n], room = W - (less[n] || 0), left = room - far; if (!from || left < hair - .04) continue;
         // The browser takes what still fits: behind this place nothing may fit that cannot be taken from it.
-        if (b.kind !== 'end') { let k = j + 1; while (k < P.length && P[k].after - P[i].after <= room && !((P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room))) k++; if (k < P.length && (P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room)) continue; }
+        if (b.kind !== 'end') { let k = j + 1; while (k < P.length && P[k].after - P[i].after <= room + hair && !((P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room))) k++; if (k < P.length && (P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room)) continue; }
         const gaps = b.spaces - P[i].gone, r = gaps ? left / gaps / (em * STRETCH) : left > .5 ? 9 : 0, ties = b.kind === SHY || b.drawn ? from.ties + 1 : 0;
         let cost = b.kind === 'end' ? (far < em * 2.2 ? 60 : 0) : 1 + 12 * Math.min(r, 9) ** 3; if (b.kind === SHY) cost += (b.stub ? 30 : 14) + (dear[n] || 0); if (ties > 1) cost += 40 * (ties - 1) ** 2;
         const m = Math.min(n + 1, N); if (!got[m] || from.cost + cost < got[m].cost) got[m] = { cost: from.cost + cost, from: i, n, ties };
@@ -91,7 +92,7 @@ export function makeLines() {
       const boxes = [], TALL = 80;                         // every piece a line of its own: a thousand of them are one text, set once and asked once
       for (const [key, { chain: [el, ...chain], all }] of want) {
         const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
-        let at = box; for (const e of chain) { const c = e.cloneNode(false); at.append(c); at = c; } const list = [...all], text = document.createTextNode(list.join('\n')); at.append(text); boxes.push([key, box, text, list]);
+        let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const list = [...all], text = document.createTextNode(list.join('\n')); at.append(text); boxes.push([key, box, text, list]);
       }
       col.append(...boxes.map((b) => b[1]));
       for (const [key, box, text, list] of boxes) {
@@ -101,17 +102,22 @@ export function makeLines() {
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
     const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), ...(el.classList.contains('first') ? behind(el, all[i]) : { P: all[i], less: [parseFloat(c.textIndent) || 0] }) }; }).filter((x) => x?.P && x.W > 0);
-    const done = [];
-    for (const { el, P, em, W, less } of jobs) {
-      const dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
-      const ends = choose(P, W, less, em, dear), take = []; if (!ends) continue; el._lines = ends.length + one; let a = 0, n = 0;
-      for (const j of ends) { const room = W - (less[n++] || 0) + 1; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
-      el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
-      const z = P[ends.at(-2)]; if (z) done.push([el, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
-    }
-    // Did it come out as it was reckoned? The last line says so, since each begins where the one before it ends. If not, the browser's own are better than half of each.
     const r = document.createRange(), letter = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1); };
-    const odd = done.filter(([, n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && b.left > a.left && Math.abs(b.top - a.top) < a.height / 2; }).map(([el]) => el); free(odd); return { set: done.length - odd.length, odd: odd.length };
+    const lead = (jobs, hair) => {
+      const done = [];
+      for (const job of jobs) {
+        const { el, P, em, W, less } = job, dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
+        const ends = choose(P, W, less, em, dear, hair), take = []; if (!ends) continue; el._lines = ends.length + one; let a = 0, n = 0;
+        for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
+        el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
+        const z = P[ends.at(-2)]; if (z) done.push([job, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
+      }
+      // Did it come out as it was reckoned? The last line says so, since each begins where the one before it ends.
+      const odd = done.filter(([, n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && b.left > a.left && Math.abs(b.top - a.top) < a.height / 2; }).map(([job]) => job); free(odd.map((x) => x.el)); return odd;
+    };
+    // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
+    // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
+    const odd = lead(jobs, .02); if (odd.length) lead(odd, 1.5);
   }
   return { set, free };
 }
