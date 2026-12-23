@@ -10,6 +10,9 @@ import { getExclusions, matchExclusion } from './privacy.mjs';
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
 const fold = (s) => String(s).normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const bare = (s) => s.replace(/\.(md|markdown)$/, '');
+/** The last step of a path, without what says which kind of file it is: the name as you would say it. */
+const FILE = /\.(?:md|markdown|txt|csv|tsv|canvas|base|excalidraw|pdf|epub|docx?|html?|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/;
+const spoken = (s) => bare(s.replace(/\/$/, '').split('/').pop()).replace(FILE, '');
 
 // Every way to write a link: what it points at, and the words for it. A text may also come as it stands in JSON, with
 // \" for a quotation mark and \n for a new line.
@@ -17,25 +20,25 @@ const TITLE = String.raw`(?:\\"(?:(?!\\")[^\n]){0,600}\\"|"(?:[^"\\]|\\[\s\S]){0
 /** What stands between an address and its title: a space, or a new line, also in a quotation. */
 const GAP = String.raw`(?:[ \t]+|[ \t]*(?:\r?\n|\\n)[ \t>]*)`;
 /** The address in the brackets of a link. One with a space in it is no link everywhere, but it says the name. */
-const TARGET = String.raw`(<[^<>\n]*>|(?:\\[()]|\\(?![()])|[^()\s\\]|\((?:[^()\n]|\([^()\n]*\))*\)| (?=[^\s)])(?!${TITLE}\s*\)))+)(?:${GAP}${TITLE})?\s*\)`;
+const TARGET = String.raw`(<[^<>\n]*>|(?:\\[()]|\\(?![()])|[^()\s\\]|\((?:[^()\n]|\([^()\n]*\))*\)| (?=[^\s)])(?!${TITLE}\s*\)))+)(?:${GAP}(${TITLE}))?\s*\)`;
 const WIKI = /(!?)\[\[((?:[^[\]]|\\n){1,600})\]\]/g;
 /** The words of a link, which may hold brackets of their own. */
 const SAID = String.raw`(?:\\[\s\S]|[^[\]\\])`;
 const INLINE = new RegExp(String.raw`(!?\[(?:${SAID}|\[(?:${SAID}|\[${SAID}*\])*\]){0,600}\])\(\s*${TARGET}`, 'g');
 /** An address whose link words were cut off before it. */
 const ADDRESS = new RegExp(String.raw`\]\(\s*${TARGET}`, 'g');
-/** [label]: address "title", also in a quotation or a list. */
+/** [label]: address "title", also in a quotation or a list, or after other words: "Note: [label]: address". */
 const DEFINITION = new RegExp(
-  String.raw`((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\]|\[t-[^\]\n]{1,80}\])(?=[ \t])))*[ \t]*\[)((?:\\.|[^\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
+  String.raw`((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*)?(?<!\])\[((?:\\.|[^[\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
   + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:md|markdown)(?=[ \t\r\n\\"]|$)|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?([ \t]*(?=\r?\n|\\n|"|$))?`,
   'gm',
 );
 /** [words][label], [label][] and [label], which stand for what the definition of the label points at. */
-const REFERENCE = new RegExp(String.raw`(?<![[\\])(\[((?:${SAID}|\[${SAID}*\]){1,600})\])(\[(${SAID}{0,600})\])?(?!\])`, 'g');
+const REFERENCE = new RegExp(String.raw`(?<!(?<!\\)\[)(\[((?:${SAID}|\[${SAID}*\]){1,600})\])(\[(${SAID}{0,600})\])?(?!\])`, 'g');
 /** A tag of HTML with what stands in it, and one that has words for what it points at, or what a cut left of them. */
 const INSIDE = String.raw`((?:"[^"]{0,2000}"|'[^']{0,2000}'|[^"'<>]){0,2000})`;
-const TAG = new RegExp(String.raw`<([a-z][a-z0-9]*)\b${INSIDE}>`, 'gi');
-const ANCHOR = new RegExp(String.raw`<(a|object|iframe|video|audio)\b${INSIDE}>(?:((?:(?!<\/\1\s*>)[\s\S]){1,2000})(?=<\/\1\s*>)|((?:(?!\\n)[^\n<"…]){1,200}))`, 'gi');
+const TAG = new RegExp(String.raw`<(?!archive-material\b)([a-z][a-z0-9-]*)\b${INSIDE}>`, 'gi');
+const ANCHOR = new RegExp(String.raw`<(a|object|iframe|video|audio|blockquote|q|ins|del|form|button)\b${INSIDE}>(?:((?:(?!<\/\1\s*>)[\s\S]){1,2000})(?=<\/\1\s*>)|((?:(?!\\n|<\/archive-material|"\s*(?:[,}\]]|$))[^\n…]){1,200}))`, 'gi');
 const POINTS = /((?:^|[\s"'])(?:[\w-]+[-:])?(?:href|src|data|poster|cite|action)\s*=\s*)(\\?"[^"]*"|'[^']*'|[^\s"'<>]+)/gi;
 /** The same in a tag that is cut or broken. */
 const HTML = /\b((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)/gi;
@@ -49,8 +52,9 @@ const STOP = String.raw`(?=\\n|\n|…|\.\.\.|"|<|$)`;
 const CUT_END = new RegExp(String.raw`\[\[(?![^[\]\n]{0,600}\]\])(${CUT}[^[\]\n"<]){1,600})`, 'g');
 /** `me]]` with its beginning cut off. */
 const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(?=\]\])`, 'g');
-/** `[Na` cut inside the words of a link. */
-const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]?\(?<?[./]*)${STOP}`, 'g');
+/** `[Na` cut inside the words of a link, or right behind them. Words in brackets that are closed again are words: [March 1851]. */
+const CLOSED = String.raw`(?:(?!\\n\\n|\n[ \t]*(?:\n|[-*] )|<\/archive-material)[^[\]]){0,600}\](?!\()`;
+const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]\((?!<[^<>\n]*>)<?[./]*)?${STOP}(?:(?="\s*[,}\]])|(?!${CLOSED}))`, 'g');
 /** The words of a link whose address was hidden, with their `[` or cut off before it. */
 const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\((?:<?(?:obsidian|file):\/*)?…)`, 'gi');
 /** `](path/Na` and `th/Name.md)`. */
@@ -166,18 +170,37 @@ function namedBy(names, part) {
 }
 
 /** Whether a text may hold a link, and a sign that ends a sentence. ’ is none: it stands in names. */
-const LINKS = /[[\]]|obsidian:|file:\/|\b(?:href|src)\s*=/i;
-const SENTENCE_END = /^(?:\\n|[。．，、！？；：…）」』】〉》”»›])/;
+const LINKS = /[[\]]|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=/i;
+const SENTENCE_END = /^(?:\\n|[。．，、！？；：）」』】〉》”»›]|…(?![\p{L}\p{N}]))/u;
 
 /** Where a path goes on, and where a step of it has ended. */
 const STEP = /(?:[\\/]|%(?:25)*(?:2f|5c))$/i;
 const GOES_ON = /^(?:[\\/]|%(?:25)*(?:2f|5c))[^\p{L}\p{N}%]*[\p{L}\p{N}%]/iu;
 
-/** The closed names in the links that a part of an address brings along, or null when there is none. */
+/**
+ * The closed names in the links that a part of an address brings along, or null when there is none. An address may bring
+ * another one along, and that one more: nobody writes three within each other, so what lies deeper is not sent.
+ */
+let depth = 0;
+const brought = new Map(); // what was answered while one address is read: its readings bring the same ones along again and again
 function broughtNames(names, part) {
-  const said = new Set();
-  const some = partReadings(part).filter((reading) => LINKS.test(reading) && hideIn(reading, names, { within: true, said }) !== reading);
-  return some.length ? [...said] : null;
+  if (!depth) {
+    brought.clear();
+    try { return readBrought(names, part); } finally { brought.clear(); }
+  }
+  const key = `${depth} ${part}`;
+  if (!brought.has(key)) brought.set(key, readBrought(names, part));
+  return brought.get(key);
+}
+function readBrought(names, part) {
+  const some = partReadings(part).filter((reading) => LINKS.test(reading));
+  if (!some.length) return null;
+  if (depth === 3) return [];
+  depth += 1;
+  try {
+    const said = new Set();
+    return some.filter((reading) => hideIn(reading, names, { within: true, said }) !== reading).length ? [...said] : null;
+  } finally { depth -= 1; }
 }
 
 /**
@@ -275,7 +298,14 @@ function closedTarget(names, target) {
       part?.names.forEach((name) => found.add(name));
     // A web address is no name of yours, whatever its path says.
     } else if (!/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(reading)) {
-      for (const name of readings(reading).map(targetName)) if (name && (names.has(name) || names.has(bare(name)))) found.add(name);
+      for (const one of readings(reading)) {
+        // As it stands, and without what it asks for: Mom?v=1
+        for (const name of new Set([targetName(one), targetName(one.replace(/\?[\s\S]*$/, ''))])) {
+          if (!name) continue;
+          if (names.has(name) || names.has(bare(name))) found.add(name);
+          else if (names.open(name) || names.open(bare(name))) break;
+        }
+      }
     }
   }
   return any || found.size ? { names: [...found] } : null;
@@ -287,7 +317,7 @@ function longNames(names) {
   if (!LONG.has(names)) {
     const long = new Set();
     names.some((name) => {
-      const file = bare(name.replace(/\/$/, '').split('/').pop());
+      const file = spoken(name);
       if (file.length >= 4) long.add(file);
       return false;
     });
@@ -298,6 +328,13 @@ function longNames(names) {
 
 /** Whether `target` names something closed. `names` is what `closedNames` answered. */
 export const namesClosed = (names, target) => Boolean(closedTarget(names, target));
+
+/** Whether it is a definition: words after [label]: are words, unless they are a path. */
+const isDefinition = ([, start, label, after, url, title, end]) => /[/%]|\.md\b/i.test(url)
+  || !(start === undefined || label.startsWith('^') || /\n/.test(after) || (title === undefined && end === undefined));
+
+/** What the definitions in a text say, for another that stands over it or beside it: only them, as a text of their own. */
+export const definitionsIn = (text) => (/\]:/.test(text) ? [...text.matchAll(DEFINITION)].filter(isDefinition).map((match) => match[0]).join('\n') : '');
 
 /**
  * The text with every link to a closed name hidden. `names` is what `closedNames` answered, `beside` a text whose definitions
@@ -310,18 +347,20 @@ function hideIn(text, names, { within = false, beside = '', said = null } = {}) 
     found?.names.forEach((name) => said?.add(name));
     return found;
   };
+  /** The same with what looks like a title: it may belong to the name, as in "Old ledger (new)". */
+  const target = (url, title) => address(url) || (title?.startsWith('(') ? address(`${url} ${title}`) : null);
   /** Whether your words for a hidden link say the name of anything closed, or a shorter one that the link points at. */
   const tells = (words, found) => {
-    const files = found.names.map((name) => bare(name.split('/').pop())).filter(Boolean);
+    const files = found.names.map(spoken).filter(Boolean);
     // As it stands, and without what makes a part of it bold.
     const some = [words, words.replace(/<[^<>]*>/g, '')].flatMap((said) => [said, said.replace(/[*~=`]/g, ''), said.replace(/[*~=`_]/g, '')]);
     return [...new Set(some)].flatMap((one) => readings(one)).some((one) => says(one) || files.some((name) => fold(one).includes(name)));
   };
   const labels = new Map(); // what the definitions are called: null for one that points at nothing closed
-  /** What a definition points at, if it is closed and this is a definition: words after [label]: are words, unless they are a path. */
-  const defined = ([, , label, after, url, title, end]) => {
-    const words = label.startsWith('^') || /\n/.test(after) || (title === undefined && end === undefined);
-    const found = words && !/[/%]|\.md\b/i.test(url) ? null : address(url);
+  /** What a definition points at, if it is closed. */
+  const defined = (match) => {
+    const [, , label, , url] = match;
+    const found = isDefinition(match) ? address(url) : null;
     const told = Boolean(found) && tells(label, found);
     if (!labels.get(fold(label))) labels.set(fold(label), found && { found, told });
     return found && { told };
@@ -360,18 +399,18 @@ function hideIn(text, names, { within = false, beside = '', said = null } = {}) 
   for (const definition of beside ? beside.matchAll(DEFINITION) : []) defined(definition);
   // First the addresses, which may hold a [[link]] themselves.
   return text
-    .replace(INLINE, (raw, label, url) => {
-      const found = address(url);
+    .replace(INLINE, (raw, label, url, title) => {
+      const found = target(url, title);
       if (!found) return raw;
       const bang = label.startsWith('!') ? '!' : '';
       return `${tells(label.slice(bang.length + 1, -1), found) ? `${bang}[…]` : label}(…)`;
     })
     .replace(DEFINITION, (...match) => {
-      const [raw, before, label, after, , , end = ''] = match;
+      const [raw, start = '', label, after, , , end = ''] = match;
       const found = defined(match);
-      return found ? `${before}${found.told ? '…' : label}${after}…${end}` : raw;
+      return found ? `${start}[${found.told ? '…' : label}${after}…${end}` : raw;
     })
-    .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
+    .replace(ADDRESS, (raw, url, title) => (target(url, title) ? '](…)' : raw))
     .replace(ANCHOR, (raw, name, inside, words, cut) => {
       const hidden = tag(name, inside);
       return hidden && tells(words ?? cut, { names: [...inside.matchAll(POINTS)].flatMap(([, , url]) => address(url)?.names || []) }) ? `${hidden}…` : raw;
@@ -415,7 +454,7 @@ function hideIn(text, names, { within = false, beside = '', said = null } = {}) 
     })
     .replace(CUT_ADDRESS_END, (raw, url) => (begins(url) ? '](…' : raw))
     .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw))
-    .replace(CUT_WORDS, (raw, words, rest) => (says(words) || (!rest && (begins(words) || breaksOff(words))) ? '[…' : raw))
+    .replace(CUT_WORDS, (raw, words, rest = '') => (says(words) || (!rest && (begins(words) || breaksOff(words))) ? '[…' : raw))
     // Where the address was hidden, your words for it stay only if they do not say the name.
     .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
 }
@@ -489,6 +528,8 @@ export async function closedNames(archiveDir) {
     }
   }
 
+  for (const name of [...names]) if (FILE.test(name) && !open.has(name.replace(FILE, ''))) names.add(name.replace(FILE, ''));
+
   const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`));
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
@@ -508,7 +549,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
 /** Whether a text that may be cut short could name a page at all. */
 export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text);

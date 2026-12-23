@@ -3,6 +3,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { COMMON } from '../ui/js/match.js';
 import { bare } from './bare.mjs';
+import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
@@ -1480,11 +1481,11 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
  * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
- * is hidden from the agent finds nothing either. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * is hidden from the agent finds nothing either (left out when nothing is). `isPrivate(id)` says it of a paragraph or a footnote of a chapter
  * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
  * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = (text) => text, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1531,12 +1532,14 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const rowsOf = (book) => (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, book));
     const rows = new Map(); // a chapter or an entry is read once, as it leaves
 
+    const contentOf = idx.db.prepare('SELECT content FROM search_docs WHERE doc_id = ?');
     /** A chapter's paragraphs and footnotes. A footnote is as private as the paragraph it stands under. */
-    const partsOf = (body) => [
+    const partsOf = (body, defined = '') => [
       ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
       ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
-    ].map((part) => ({ ...part, text: asSent(part.text), raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    ].map((part) => ({ ...part, text: asSent ? asSent(part.text, defined) : part.text, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
     const bodies = new Map();
+    const defined = new Map(); // what the definitions in a chapter say, which hold in all its paragraphs
     const chapters = (await rowsAsSeen(asked, {
       most: mostChapters,
       rowsFor: rowsOf(true),
@@ -1544,12 +1547,16 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
         if (!rows.has(id)) {
           const r = row.get(id);
           let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
-          if (text && isPrivate) {
+          const whole = text && asSent ? contentOf.get(id)?.content || '' : '';
+          const sent = text && asSent ? { ...r, title: asSent(r.title || '', whole), subtitle: asSent(r.subtitle || '', whole) } : r;
+          const named = sent.title !== r?.title || sent.subtitle !== r?.subtitle;
+          if (text && (isPrivate || named || (asSent && asSent(whole) !== whole))) {
             const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
             bodies.set(r.text_id, body);
-            const parts = partsOf(body);
-            const all = (some) => [r.title, r.subtitle, r.author, ...some].join(' ');
-            if (parts.some((p) => p.shut || p.text !== p.raw)) text = { key: id, row: r, raw: all(parts.map((p) => p.raw)), sent: all(parts.filter((p) => !p.shut).map((p) => p.text)) };
+            defined.set(r.text_id, definitionsIn(whole));
+            const parts = partsOf(body, defined.get(r.text_id));
+            const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
+            if (named || parts.some((p) => p.shut || p.text !== p.raw)) text = { key: id, row: sent, raw: all(r, parts.map((p) => p.raw)), sent: all(sent, parts.filter((p) => !p.shut).map((p) => p.text)) };
           }
           rows.set(id, text);
         }
@@ -1567,7 +1574,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
           else {
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = { ...r, title: asSent(r.title || '', text), subtitle: asSent(r.subtitle || '', text), content: asSent(text) };
+            const sent = asSent ? { ...r, title: asSent(r.title || '', text), subtitle: asSent(r.subtitle || '', text), content: asSent(text) } : { ...r, content: text };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }
@@ -1576,7 +1583,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       },
     })).map((id) => rows.get(id).entry);
 
-    if (!isPrivate) for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id))) bodies.set(id, body);
+    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !bodies.has(id)))) bodies.set(id, body);
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1592,7 +1599,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     for (const r of chapters) {
       const body = bodies.get(r.text_id);
       const from = pieces.length;
-      const all = partsOf(body);
+      const all = partsOf(body, defined.get(r.text_id));
       for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
       const parts = all.filter((p) => !p.shut);
       for (const p of parts) add(r, p.id, p.text, { under: p.under || null });

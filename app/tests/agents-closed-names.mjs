@@ -118,8 +118,8 @@ await check('a title with a colon is a title, and a cut link keeps no words that
   for (let i = 0; i <= link.length; i++) {
     for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `…${link.slice(i)}`, link.slice(i)]) {
       const sent = withoutNames(names, cut);
-      // Four letters or more of the name, in the words or the address.
-      assert.ok(!/\[Mari|[Ll]edger\]\(|quiet\/Mari|%20ledger\.md/.test(sent), JSON.stringify([cut, sent]));
+      // Four letters or more of the name, in the words or the address. Closed again and without an address, they are words in brackets.
+      assert.ok(!/\[Mari(?![^\]]*\](?:$|…))|[Ll]edger\]\(|quiet\/Mari|%20ledger\.md/.test(sent), JSON.stringify([cut, sent]));
     }
   }
   // A title that begins like an address.
@@ -267,6 +267,42 @@ await check('the words around a hidden address do not say its name either', asyn
   ]) assert.equal(await hideClosedNames(dir, text), sent);
 });
 
+await check('words in brackets stay as you wrote them, also when a private page has their name', async () => {
+  await note('vault/quiet/March.md', 'Sums.\n');
+  await note('vault/quiet/PrivateNote.txt', 'Sums.\n');
+  await note('vault/quiet/PrivateBoard.canvas', '{"nodes":[],"edges":[]}');
+  await syncNoteIndex(dir);
+  const all = await closedNames(dir);
+  const texts = ['Meeting notes [March 1851]', 'An editorial date [in March]', '[March]', 'The date [March\n1851] stands there.', 'The date [early\nMarch] stands there.', '[March ... 1851]', '[March … 1851] and then', 'So [March 1851]… and then', '[he wrote "March"] then', '[March "1851"] then', '[March <b>1851</b>] then',
+    'Read [about March]\n\n[about March]: Harbour.md', 'Read [about March][a] and [March](Harbour.md)\n\n[a]: Harbour.md "March"', '[^March]: a note', '- [ ] March\n- [x] about March', 'if (a[march]) b = [march, april];', '[ME]: March was cold.\nHe said [so]: March was cold.', '"March" (March) {March} <March> [March', 'It is 100%20 [March 1851]', '<b>March</b> <span title="March">March</span>', 'He [Marigold ledger] said', '[March 1851][1]', 'https://example.org/March?a=[March 1851]'];
+  const places = [(x) => x, (x) => `${x}\nNext line`, (x) => `${x}\n\nNext line`, (x) => `> ${x.replace(/\n/g, '\n> ')}`, (x) => `- ${x.replace(/\n/g, '\n  ')}\n- next`, (x) => JSON.stringify({ a: x, b: [x, 'c'] }), (x) => JSON.stringify([x]), (x) => `<archive-material ref="a" title="b">\n${x}\n</archive-material>`];
+  const wrong = [];
+  for (const text of texts) for (const place of places) {
+    if (/<March> \[March$/.test(text) && place !== places[0]) continue;
+    const at = place(text), sent = withoutNames(all, at);
+    // One that is never closed again may be a link that was cut.
+    if (sent.replace('[…', '[March') !== at || (sent !== at && !/\[March$/.test(text))) wrong.push(`${at}  →  ${sent}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('  ||  '));
+  for (const [text, sent] of [
+    ['[about PrivateNote](../quiet/PrivateNote.txt), [[quiet/PrivateNote.txt|about PrivateNote]] and <a href="../quiet/PrivateBoard.canvas">about PrivateBoard</a>', '[…](…), [[…]] and <a href="…">…</a>'],
+    ['Note: [March]: ../quiet/March.md "March"\nSee [March].', 'Note: […]: …\nSee […].'],
+    ['[t-open-1:3 [requested]] [March]: ../quiet/March.md "March"\nSee [March].', '[t-open-1:3 [requested]] […]: …\nSee […].'],
+    ['<archive-material ref="a" title="b">\n<object data="../quiet/March">March</object> <blockquote cite="../quiet/March">March</blockquote>\n</archive-material>', '<archive-material ref="a" title="b">\n<object data="…">…</object> <blockquote cite="…">…</blockquote>\n</archive-material>'],
+    ['[Mom](Mom.txt?v=1) [Mom](Mom?v=1) [PrivateNote](PrivateNote.txt?v=1)', '[Mom](Mom.txt?v=1) […](…) […](…)'],
+    ['\\\\[March] and \\[[about March][a]\\]\n\n[March]: ../quiet/March.md\n[a]: ../quiet/March.md', '\\\\[…] and \\[[…][a]\\]\n\n[…]: …\n[a]: …'],
+    ['<a href="../quiet/March.md"><b>March', '<a href="…">…'],
+    ['<a href="../quiet/March.md">say "March"', '<a href="…">…"'],
+    ['obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page…March', 'obsidian://…'],
+  ]) assert.equal(withoutNames(all, text), sent);
+  // An address that brings along an address that brings along an address takes no longer the deeper it goes.
+  let nested = 'Harbour and [[Harbour]]';
+  for (let n = 0; n < 9; n += 1) nested = `obsidian://new?a=1&amp;content=${encodeURIComponent(nested)}&amp;a=1!`;
+  const from = performance.now();
+  withoutNames(all, nested);
+  assert.ok(performance.now() - from < 1000, `${Math.round(performance.now() - from)} ms`);
+});
+
 await check('whatever way a link is written, neither its target nor its words say a closed name', async () => {
   for (const name of ['Mom & Dad', 'Old ledger (new)', 'Eva']) await note(`vault/quiet/${name}.md`, 'Sums.\n');
   await syncNoteIndex(dir);
@@ -328,7 +364,7 @@ await check('whatever way a link is written, neither its target nor its words sa
     for (const form of forms) {
       for (const place of places) {
         if (/^</.test(target) && /^<.*[>"]/.test(form(target, ''))) continue;
-        const text = place(form(target, 'about Eva'));
+        const text = place(form(target, 'about Marigold ledger'));
         tried += 1;
         if (withoutNames(all, text) !== text) wrong.push(`open: ${text}  →  ${withoutNames(all, text)}`);
       }
