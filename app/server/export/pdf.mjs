@@ -1116,6 +1116,64 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     return lastChild.getBoundingClientRect().bottom > allowedBottomFor(sheet) + 0.5;
   }
 
+  /**
+   * A table is never wider than its page. Addresses in it may break; then its letters are smaller; then its longest words
+   * break, and figures only when nothing else is left.
+   */
+  function fitTables(sec) {
+    const notes = Array.from(sec.querySelectorAll('.fn-def-template')).map((t) => t.content);
+    for (const root of [sec, ...notes]) {
+      for (const table of root.querySelectorAll('table')) {
+        const sheet = document.createElement('section');
+        sheet.className = 'book-sheet recto';
+        let at = sheet.appendChild(document.createElement('div'));
+        at.className = root === sec ? 'page-body' : 'page-footnotes';
+        if (root !== sec) { at = at.appendChild(document.createElement('div')); at.className = 'fn-item'; }
+        // Inside what it stands in: a quotation is narrower than the page.
+        const around = [];
+        for (let p = table.parentElement; p && p !== sec && !p.classList.contains('flow-content'); p = p.parentElement) around.unshift(p.cloneNode(false));
+        for (const el of around) at = at.appendChild(el);
+        const t = table.cloneNode(true), ruler = document.createElement('div');
+        at.append(ruler, t);
+        output.appendChild(sheet);
+        const room = ruler.getBoundingClientRect().width, wide = () => t.getBoundingClientRect().width > room + 0.5;
+        if (wide()) {
+          const body = parseFloat(getComputedStyle(t).fontSize), pt = 96 / 72;
+          const smaller = (least) => {
+            for (let s = parseFloat(getComputedStyle(t).fontSize); wide() && s > least; ) {
+              s = Math.max(least, s * 0.95);
+              t.style.fontSize = s.toFixed(2) + 'px';
+              t.style.setProperty('--beside', (6 * pt * Math.pow(s / body, 2)).toFixed(2) + 'px');
+            }
+          };
+          const breakable = (which) => {
+            const walker = document.createTreeWalker(t, NodeFilter.SHOW_TEXT), texts = [];
+            while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('.may-break')) texts.push(walker.currentNode);
+            for (const tn of texts) {
+              const parts = tn.nodeValue.split(/(\s+)/);
+              if (!parts.some(which)) continue;
+              tn.replaceWith(...parts.filter(Boolean).map((x) => {
+                if (!which(x)) return document.createTextNode(x);
+                const span = document.createElement('span');
+                span.className = 'may-break';
+                span.textContent = x;
+                return span;
+              }));
+            }
+          };
+          breakable((x) => x.length > 20 && /[/@_=.]/.test(x));
+          smaller(6.5 * pt);
+          for (const n of [20, 14, 10, 7]) if (wide()) breakable((x) => x.length > n && !/\d/.test(x));
+          smaller(5 * pt);
+          if (wide()) t.classList.add('may-break');
+          smaller(1);
+          table.replaceWith(t);
+        }
+        sheet.remove();
+      }
+    }
+  }
+
   // Process every top-level section in #book-source
   const sections = Array.from(source.children);
   for (const sec of sections) {
@@ -1141,6 +1199,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     // Flow section: chapter or bibliography
     if (rectoChapters) ensureRecto();
     const runningHead = sec.dataset.runningHead || bookHead;
+    fitTables(sec);
     const fnMap = new Map();
     for (const fnNode of sec.querySelectorAll('.fn-def-template')) {
       fnMap.set(fnNode.dataset.fnId, fnNode.innerHTML);
@@ -1379,6 +1438,10 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       }
       const last = b.lastElementChild;
       let sheetOverflowed = false;
+      for (const t of sh.querySelectorAll('table')) {
+        const r = t.getBoundingClientRect(), area = t.closest('.page-body, .page-footnotes').getBoundingClientRect();
+        if (r.left < area.left - 1.5 || r.right > area.right + 1.5) sheetOverflowed = true;
+      }
       if (last && !sh.classList.contains('kind-title-page') && !sh.classList.contains('kind-half-title') && !sh.classList.contains('kind-colophon') && !sh.classList.contains('kind-part')) {
         if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) sheetOverflowed = true;
       }
@@ -1911,7 +1974,7 @@ table {
   line-height: 1.3;
 }
 th, td {
-  padding: 2.4pt 6pt;
+  padding: 2.4pt var(--beside, 6pt);
   vertical-align: top;
   text-align: start;
   font-weight: 400;
@@ -1929,6 +1992,7 @@ th p, td p, .fn-item th p, .fn-item td p {
   text-align-last: auto;
   overflow-wrap: break-word;
 }
+table .may-break, table.may-break p { overflow-wrap: anywhere; }
 table.table-cont { margin-top: 0; }
 
 ul.flow-block, ol.flow-block {
