@@ -83,6 +83,12 @@ await Promise.all([
     await p.route('**/draft', (r) => r.abort()); await p.evaluate(() => { said.length = 0; type(1, 'Mine. '); }); await p.waitForFunction(() => said.some(Boolean)); await p.close(); fs.writeFileSync(a.file(1), 'Theirs too.');
     p = await c.newPage(); await p.close(); let refusing = true; await c.route(versions, (r) => refusing && r.request().method() === 'POST' ? r.abort() : r.continue()); p = await open(a, c); await p.waitForFunction(() => said.length); equal(a.files()['01'], 'Theirs too.', 'the same after the window was closed'); refusing = false; await saved(p); ok(a.files()['01'].startsWith('Mine. '), 'then yours'); equal(await theirs(), 2, 'both are there');
   }),
+  t.runner.check('an answer that comes after your own save does not take your newest words off the page', async () => {
+    const a = await t.archive(), p = await open(a); let free, held = 0; const wait = new Promise((r) => { free = r; });
+    await p.route('**/draft', async (r) => { if (r.request().method() !== 'GET' || held++) return r.continue(); const old = await r.fetch(); await wait; return r.fulfill({ response: old }); });
+    fs.writeFileSync(a.file(2), 'Theirs.'); await p.evaluate(() => { window.asked = draft.check(true); }); await until(() => held, 'the question'); await p.evaluate(() => { type(1, 'Newest. '); draft.patch({ title: 'A new title' }); }); await saved(p); await until(() => a.meta().title === 'A new title', 'the title');
+    free(); await p.evaluate(() => asked); equal(await p.evaluate(() => [texts()[1].slice(0, 8), texts()[2], draft.meta.title]), ['Newest. ', 'Theirs.', 'A new title'], 'the page'); await p.evaluate(() => type(1, 'More. ')); await saved(p); ok(a.files()['01'].startsWith('More. Newest. The'), 'the file'); equal(held > 1, true, 'asked again');
+  }),
   t.runner.check('two windows: what one writes reaches the other', async () => {
     const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => type(1, 'First window. ')); await saved(p); await q.evaluate(() => draft.check(true)); ok((await q.evaluate(() => texts()[1])).startsWith('First window. '), 'there');
     await p.evaluate(() => { v.dispatch(M.add(v.state, 3, 'chapter', draft.newN(), 'Added')); type(4, 'In the first.'); }); await saved(p); await q.evaluate(() => type(2, 'Second window. ')); await saved(q); equal(a.meta().chapters.length, 4, 'the added chapter stands'); equal(a.files()['04'], 'In the first.', 'with its words');
