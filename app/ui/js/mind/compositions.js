@@ -80,7 +80,8 @@ export function wear(c) {
 
 // ---------- the one being made ----------
 /** { agent, graph, wish, from, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
-    picture it is looking at; look: how often it has seen what it made. */
+    picture it is looking at; look: how often it has seen what it made. Before an agent is sent a picture of your graph for the
+    first time, you see it: asks is its address (true until it is drawn), names whether titles stand in it, and send() your yes. */
 export let making = null;
 
 const inBase64 = blob =>
@@ -111,6 +112,9 @@ const look = (m, payload) =>
     m.ctrl.signal.addEventListener('abort', () => no(Object.assign(new Error('Stopped.'), { stopped: true })), { once: true });
   });
 
+/** Which agents you have let see a picture of your graph, each 'names' or 'nameless'. */
+const seenBy = () => store.get('graph.shown-to', null) || {};
+
 /** Has an agent make one, or one like `from`, changed as you wish. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
 export async function make({ agent, graph, wish = '', from = null }) {
   if (making && !making.failed) return null;
@@ -124,6 +128,8 @@ export async function make({ agent, graph, wish = '', from = null }) {
     colours: [],
     look: 0,
     draft: null,
+    asks: !seenBy()[agent],
+    names: false,
     failed: null,
     ctrl: new AbortController(),
     stop() {
@@ -132,7 +138,7 @@ export async function make({ agent, graph, wish = '', from = null }) {
     },
   });
   const leave = () => {
-    if (m.draft) URL.revokeObjectURL(m.draft);
+    for (const src of [m.draft, m.asks]) if (typeof src === 'string') URL.revokeObjectURL(src);
     if (making === m) making = null;
     changed('making');
   };
@@ -141,6 +147,18 @@ export async function make({ agent, graph, wish = '', from = null }) {
     let { names } = await api('GET', '/api/compositions/picture-for-agents');
     const shown = { ...PATIENT, names };
     const [plain] = await pictures(graph, from, [shown]);
+    if (m.ctrl.signal.aborted) return null;
+    if (!seenBy()[agent] || (names && seenBy()[agent] === 'nameless')) {
+      [m.names, m.asks] = [names, URL.createObjectURL(plain)];
+      await new Promise((yes, no) => {
+        m.send = yes;
+        m.ctrl.signal.addEventListener('abort', no, { once: true });
+        changed('making');
+      });
+      store.set('graph.shown-to', { ...seenBy(), [agent]: names ? 'names' : 'nameless' });
+      URL.revokeObjectURL(m.asks);
+      m.asks = null;
+    }
     let good = null, // the last one that could be drawn
       best = null,
       picture = plain,
