@@ -246,6 +246,13 @@ await check('a chapter that cannot go back to its own place is not written over,
   let { items } = await run(dir);
   assert.deepEqual(items.map((i) => [i.problem, i.fix.kind]), [['Its chapters are out of order.', 'open']]);
   assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/003.json')), two);
+  // When it stands in its own place too, only the copy is written over.
+  await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
+  ({ items } = await run(dir));
+  assert.deepEqual(items.map((i) => [i.problem, i.fix.label]), [['The chapter “The Counterpane” is gone.', 'Bring it back']]);
+  await resolveCheck(dir, { id: items[0].id });
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, book, 'text/003.json'), 'utf8')), JSON.parse(three));
+  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/002.json')), two);
   // One book whole again, and one of which only a part comes back.
   const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
   await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
@@ -266,6 +273,12 @@ await check('what is offered follows the file the book came from', async () => {
   assert.equal((await look(dir)).items[0].fix.kind, 'open');
   await fs.rename(path.join(root, 'away.epub'), source);
   assert.equal((await look(dir)).items[0].fix.kind, 'book', 'it is there again');
+  const chapters = await Promise.all(['001', '003'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`), 'utf8')));
+  const write = (change) => Promise.all(['001', '003'].map((n, i) => fs.writeFile(path.join(dir, book, `text/${n}.json`), change(chapters[i]))));
+  await write((c) => c.replace(/"text": "/, '"text": "Other words. '));
+  assert.equal((await look(dir)).items[0].fix.kind, 'open', 'the chapters that stand there are not the ones it gives');
+  await write((c) => c);
+  assert.equal((await look(dir)).items[0].fix.kind, 'book', 'they are the same again');
   await lose(dir, `${book}/source.epub`);
   assert.equal((await look(dir)).items.find((i) => i.code === 'book').fix.kind, 'open', 'it is gone again');
 });

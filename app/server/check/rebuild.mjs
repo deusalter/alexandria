@@ -83,20 +83,24 @@ export async function ownFileStamp(base, dir) {
   const folder = path.join(base, ...dir.split('/'));
   const names = (await fs.readdir(folder).catch(() => [])).filter((n) => /^source\.[a-z0-9]+$/i.test(n)).sort();
   const stats = await Promise.all(names.map((n) => statOrNull(path.join(folder, n))));
-  return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs].join()).join('|');
+  return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs, stats[i]?.blocks > 0].join()).join('|'); // one brought down from the cloud has the same size and time
 }
 
-/** A chapter is not written over another one of the same book, unless that one goes back to its own place as well. */
+/** A chapter is not written over another one of the same book, unless that one stands elsewhere too or goes back to its place. */
 async function sparing(base, dir, rels, own) {
-  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(base, ...dir.split('/'), 'meta.json'), 'utf8')));
-  const read = async (rel) => readChapter(await fs.readFile(path.join(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)))?.id;
+  const folder = path.join(base, ...dir.split('/'));
+  const ids = new Set(chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'))));
   const placeOf = new Map([...own].filter(([rel]) => isChapter(rel)).map(([rel, bytes]) => [readChapter(bytes)?.id, rel]));
   const standing = new Map();
-  for (const rel of rels) if (isChapter(rel)) standing.set(rel, await read(rel));
+  for (const name of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
+    const id = readChapter(await fs.readFile(path.join(folder, 'text', name)).catch(() => Buffer.alloc(0)))?.id;
+    if (ids.has(id)) standing.set(`${dir}/text/${name}`, id);
+  }
   let given = rels.filter((rel) => own.has(rel));
   for (let n = -1; n !== given.length;) {
     n = given.length;
-    given = given.filter((rel) => !ids.includes(standing.get(rel)) || given.includes(placeOf.get(standing.get(rel))));
+    const kept = new Set([...standing].filter(([rel]) => !given.includes(rel)).map(([, id]) => id));
+    given = given.filter((rel) => !standing.has(rel) || kept.has(standing.get(rel)) || given.includes(placeOf.get(standing.get(rel))));
   }
   return given;
 }

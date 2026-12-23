@@ -66,7 +66,7 @@ const many = (n, one, more) => (n === 1 ? one : `${n.toLocaleString('en')} ${mor
 
 /** What is wrong with one book, said plainly: the chapters first. */
 export function saidOf(parts, { total, called }) {
-  const of = (is, why) => parts.filter((p) => p.is === is && p.why === why);
+  const of = (is, why) => parts.filter((p) => p.is === is && (p.lost ? 'gone' : p.why) === why);
   const said = [];
   const chapters = (list, how) => {
     if (!list.length) return;
@@ -90,9 +90,9 @@ export function saidOf(parts, { total, called }) {
 
 /** What stays so in a book that is left as it is, for the line will not be there to say it. */
 export function staysOf(parts, { total, called }) {
-  const chapters = parts.filter((p) => p.is === 'chapter' && (p.why === 'gone' || p.why === 'broken'));
+  const chapters = parts.filter((p) => p.is === 'chapter' && (p.why === 'gone' || p.why === 'broken' || p.lost));
   if (chapters.length) {
-    const how = chapters.every((p) => p.why === 'gone') ? 'gone' : chapters.every((p) => p.why === 'broken') ? 'unreadable' : 'missing';
+    const how = chapters.every((p) => p.why === 'gone' || p.lost) ? 'gone' : chapters.every((p) => p.why === 'broken') ? 'unreadable' : 'missing';
     const name = chapters.length === 1 && called(chapters[0].textId);
     if (chapters.length === total) return `${total === 1 ? 'Its words stay' : 'All its chapters stay'} ${how} in the Reader.`;
     return `${name ? `The chapter “${name}” stays` : chapters.length === 1 ? 'A chapter stays' : `${chapters.length.toLocaleString('en')} chapters stay`} ${how} in the Reader.`;
@@ -122,6 +122,8 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud }) {
   for (const rel of own) if (isChapter(rel)) here.set(path.posix.basename(rel), states[rel] ? states[rel][3] ?? null : undefined);
   const placed = new Map([...here].filter(([, id]) => ids.includes(id)).map(([name, id]) => [id, name]));
   const place = chapterPlaces(ids, here);
+  const atHome = (id) => here.get(place.get(id)) === id;
+  for (const id of placed.keys()) if (atHome(id)) placed.set(id, place.get(id)); // whatever other copy there is of it
   const wanting = new Set(ids.filter((id) => !placed.has(id)));
   // The book is read in the order of the names. When some changed places, all of those are put right.
   const order = [...placed].sort((a, b) => a[1].localeCompare(b[1], 'en', { numeric: true })).map(([id]) => ids.indexOf(id));
@@ -129,7 +131,10 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud }) {
   const names = new Set(place.values());
   if (astray.every(([, name]) => names.has(name))) for (const [id] of astray) wanting.add(id);
   // What stands where another belongs has to go back to its own place as well.
-  for (const id of wanting) if (ids.includes(here.get(place.get(id)))) wanting.add(here.get(place.get(id)));
+  for (const id of wanting) {
+    const there = here.get(place.get(id));
+    if (ids.includes(there) && !atHome(there)) wanting.add(there);
+  }
   for (const id of wanting) {
     const name = place.get(id);
     const rel = `${dir}/text/${name}`;
@@ -145,7 +150,8 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud }) {
         why = 'foreign';
       }
     }
-    parts.push({ rel, is: 'chapter', why, textId: id });
+    // Another chapter of the book stands in its place, and it is nowhere itself.
+    parts.push({ rel, is: 'chapter', why, textId: id, ...(why === 'moved' && !placed.has(id) ? { lost: true } : {}) });
   }
   const mine = new Set(own);
   const cover = coverFile(meta);

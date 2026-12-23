@@ -191,7 +191,7 @@ async function offerOwnFile(base, items, before, { full, until }) {
   let untried = false;
   for (const item of items) {
     const was = known.get(item.id);
-    item.source = await ownFileStamp(base, item.dir);
+    item.source = `${item.source || ''} ${await ownFileStamp(base, item.dir)}`; // its chapters are compared with it as well
     if (!full && was?.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
     const rels = (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
@@ -336,7 +336,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const file = book.parts.length === 1 ? book.parts[0].rel : book.dir;
       const stamp = book.parts.map((p) => [p.rel, p.why, ...(p.stamp || [])].join()).sort().join('|');
       found.push(makeItem('book', book.dir, {
-        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, problem: book.problem, stays: book.stays, ...(book.detail ? { detail: book.detail } : {}),
+        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, source: book.key, problem: book.problem, stays: book.stays, ...(book.detail ? { detail: book.detail } : {}),
         stamp: crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16),
       }));
     }
