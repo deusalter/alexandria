@@ -640,7 +640,7 @@ function landAt(sem) {
       }
     }
     // and the roads between the books: how much of them is at each half step of that grid (splatCurrents)
-    const cell = wide / 2, side = (m - 1) * 2, E = new Float32Array(side * side), F = AGG.flowArr || [];
+    const cell = wide / 2, side = (m - 1) * 2, E = new Float32Array(side * side), F = (state.original && AGG.base?.flow) || AGG.flowArr || [];
     for (let i = 0; i < F.length; i += 12) {   // every third print is close enough
       const gx = (F[i] - bounds[0]) / cell, gy = (F[i + 1] - bounds[1]) / cell, sig = F[i + 2] / cell, amp = 3 * F[i + 3], far = 2.5 * sig;
       for (let y = Math.max(0, Math.ceil(gy - far)); y <= Math.min(side - 1, gy + far); y++) {
@@ -2081,8 +2081,8 @@ function frame(now, dt, wind) {
   const arrU = { dev: LF ? devOn : null, mask: arrMaskScreen(v), plate: state.original ? 0 : (ARR.st.plate || 0) };
   if (L0) R.composite(L0, L1, prog, Wd, Hd, wipe, null, arrU); else R.composite(L1, LF, 0, Wd, Hd, wipe, loupe, arrU);
   R.endTimer();
+  mine.frame(dt, wind);   // before the titles, which keep clear of it
   drawOverlay(v, sem, now);
-  mine.frame(dt, wind);
   updateGlass(v, sem);
 
   const cpu = performance.now() - cpu0; cpuAvg = cpuAvg * 0.95 + cpu * 0.05;
@@ -3140,7 +3140,8 @@ function bringPoints(pts, free, near = z0 * 6.2) {
 }
 const joinApp = () => mine.join({
   graph: g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i) : deselect()), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
+  choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
+  chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },

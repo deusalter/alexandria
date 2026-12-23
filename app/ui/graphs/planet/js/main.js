@@ -1840,6 +1840,7 @@ function frame(now, dt, wind, real = dt) {
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
   if (dirty || camMoving || easeBusy || mine.busy()) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
+  mine.frame(dtWall, wind);   // before the names, which keep clear of it
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dtWall;
   const forceL = (S.forceLabel || 0) > 0;
@@ -1855,7 +1856,6 @@ function frame(now, dt, wind, real = dt) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
-  mine.frame(dtWall, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }

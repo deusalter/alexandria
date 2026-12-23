@@ -98,6 +98,44 @@ async function look(srv, [width, height], least, arranged) {
       must(a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3], `${name} and ${other} lie on each other`);
 }
 
+/** Something is chosen, and the app's card lies over the right side: no title stands under it, in a smaller window neither. */
+async function besideCard(srv) {
+  const CARD = 380;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(90000);
+  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
+  await page.waitForFunction(() => window.graph?.resting?.() && window.__pf.titles().length > 7);
+  const places = await page.evaluate(
+    card =>
+      Array.from({ length: 60 }, (_, i) => window.graph.at(i)).filter(
+        p => p && p[0] > 60 && p[0] < innerWidth - card && p[1] > 60 && p[1] < 700,
+      ),
+    CARD,
+  );
+  for (const [x, y] of places) {
+    await page.mouse.click(x, y);
+    if (await page.evaluate(() => window.graph.lit().length)) break;
+  }
+  must(await page.evaluate(() => window.graph.lit().length), 'nothing could be chosen');
+  await page.evaluate(card => window.postMessage({ type: 'graph.control', op: 'room', right: card, bottom: 64 }, '*'), CARD);
+  for (const width of [1280, 1100]) {
+    await page.setViewportSize({ width, height: 800 });
+    const under = card =>
+      window.__pf
+        .titles()
+        .filter(t => t.box[2] > innerWidth - card + 1)
+        .map(t => t.name);
+    await page.waitForFunction(w => innerWidth === w && window.graph.resting() && window.__pf.titles().length, width);
+    // the window's new size and the card's are told one after the other
+    await page.waitForFunction(`!(${under})(${CARD}).length`, null, { timeout: 10000 }).catch(() => {});
+    const names = await page.evaluate(`(${under})(${CARD})`);
+    must(!names.length, `${width} wide, under the card: ${names.join(', ')}`);
+  }
+  await ctx.close();
+}
+
 try {
   browser = await launchBrowser();
   for (const [shelf, { books, sizes }] of Object.entries(SHELVES)) {
@@ -112,6 +150,7 @@ try {
         );
       if (!books)
         await runner.check(`${shelf}, two of them pushed together by an agent: no title on another`, () => look(srv, SMALL, 8, TOGETHER));
+      if (!books) await runner.check(`${shelf}, with one chosen: no title stands under the card`, () => besideCard(srv));
     } finally {
       await srv.stop(true);
     }
