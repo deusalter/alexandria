@@ -1775,7 +1775,7 @@ const WORDS = new RegExp(`[${WORD}]+`, 'gu');
 
 /** Where a letter of plain(said) stands in what was written: [from, to]. Knowing it of every letter is slow, so only the piece that holds it is gone through that way. */
 function placeIn(said, index) {
-  for (const m of said.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+/g)) {
+  for (const m of said.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+|\s/g)) { // every letter is in one of them, or those after it would be counted wrong
     const long = plain(m[0]).length;
     if (index < long) { const { at, end } = bareWithPlaces(m[0]); return [m.index + at[index], m.index + end[index]]; }
     index -= long;
