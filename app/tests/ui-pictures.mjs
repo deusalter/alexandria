@@ -151,8 +151,7 @@ try {
     await page.click('.mind-menu >> text=Cloisonné');
     await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
     await page.waitForSelector('#graph-host[data-state=ready]');
-    // The picture goes when the graph is drawn again, which takes longer on a slow computer.
-    for (let i = 0; i < 100 && (await red()) >= 25; i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(700);
     must((await red()) < 25, `it is still worn: ${await red()}`);
   });
 
