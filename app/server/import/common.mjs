@@ -485,6 +485,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'timesRead',
   'lastOpened',
   'acquired',
+  'addedAt',
   'spineColor',
   'binding',
   'coverCustom',
@@ -1425,6 +1426,9 @@ export async function writeImportedWork(archiveDir, {
       finalMeta.cover = existingMeta.cover;
       if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
     }
+
+    // `acquired` is only a day: this keeps the order in which the books of one day came.
+    if (!existingMeta) finalMeta.addedAt = new Date().toISOString();
 
     checkAbort();
     await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);

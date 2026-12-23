@@ -21,7 +21,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/source.epub        the file as imported
   books/<work-id>/cover.<ext>        extracted cover image, when present
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
-  books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), spine colour and size, state, tags, collections, note
+  books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), addedAt (the moment, for the order within a day; older books have none), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
                                      a block may carry em, strong, sc: [[start, end]] and ruby: [[start, end, reading]], in letters of its text
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
