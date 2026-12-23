@@ -12,6 +12,7 @@ import {
   normalizeHref,
   parseInlines,
   parseMarkdown,
+  verseEms,
   smartenText,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
@@ -300,8 +301,8 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         afterBreak = true;
       } else if (block.type === 'verse') {
         // Never hyphenate verse lines
-        const lines = (block.lines || [])
-          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
+        const ems = verseEms(block.indents), lines = (block.lines || [])
+          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}${ems[i] ? ` style="margin-inline-start:${ems[i]}em"` : ''}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
           .join('');
         out.push(`<div class="flow-block verse"${way({ dir: block.dir })}>${lines}</div>`);
         afterBreak = true;
@@ -1573,8 +1574,7 @@ html, body {
   font-size: inherit;
   line-height: inherit;
   margin: 3.5pt 0;
-  margin-inline-start: 1.1em;
-  padding-inline-start: 0.7em;
+  margin-inline-start: 1.5em;
 }
 .fn-item ul.flow-block,
 .fn-item ol.flow-block,
@@ -1823,10 +1823,8 @@ figure.flow-figure figcaption {
 }
 
 blockquote.flow-block {
-  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.6em;
+  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.8em;
   padding: 0;
-  padding-inline-start: 0.9em;
-  border-inline-start: 0.6pt solid #8a837a;
   font-size: ${(fontSizePt * 0.93).toFixed(2)}pt;
   line-height: ${(leading * 0.96).toFixed(3)};
 }

@@ -569,6 +569,12 @@ function isOrderedListLine(line) {
   return /^([ \t]{0,3})(\d{1,9})[.)]\s+(.*)$/.exec(line);
 }
 
+/** How far in each line of a poem stands, in ems: half for every space, and all of them closer when the farthest would leave the page. */
+export function verseEms(indents = []) {
+  const most = Math.max(0, ...indents), each = most > 24 ? 12 / most : 0.5;
+  return indents.map((n) => Math.round(n * each * 100) / 100);
+}
+
 function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
 }
@@ -745,14 +751,15 @@ function parseBlocksFromLines(lines, options) {
 
     // Pandoc line-block / verse (`| line`)
     if (isVerseLine(line)) {
-      const verseLines = [];
+      const verseLines = [], indents = []; // the spaces before a line are its place in the poem
       while (i < lines.length) {
         const vm = isVerseLine(lines[i]);
         if (!vm) break;
+        indents.push(/^ */.exec(vm[1] || '')[0].length);
         verseLines.push(parseInlines((vm[1] || '').trimEnd(), options));
         i++;
       }
-      blocks.push({ type: 'verse', lines: verseLines });
+      blocks.push({ type: 'verse', lines: verseLines, indents });
       continue;
     }
 

@@ -150,7 +150,7 @@ async function word(archiveDir, msId, options, night) {
   let count = 0;
   const run = (r, pageNo) => {
     const p = kid(r, 'w:rPr'), css = runCss({ ...(val(p, 'w:rStyle') ? style(val(p, 'w:rStyle')).r : {}), ...runOf(p) }); let out = '';
-    for (const k of r.kids) { if (k.name === 'w:t') out += esc(k.kids.join('')); else if (k.name === 'w:drawing') out += drawing(k); else if (k.name === 'w:tab') out += '<span class="tab"></span>'; else if (k.name === 'w:br' && k.at['w:type'] !== 'page') out += '<br>'; else if (k.name === 'w:footnoteReference') out += `<span data-fn-id="${k.at['w:id']}">${++count}</span>`; else if (k.name === 'w:footnoteRef') out += '<span class="no"></span>'; }
+    for (const k of r.kids) { if (k.name === 'w:t') out += esc(k.kids.join('')).replace(/ {2,}/g, (x) => '\u00A0'.repeat(x.length)); else if (k.name === 'w:drawing') out += drawing(k); else if (k.name === 'w:tab') out += '<span class="tab"></span>'; else if (k.name === 'w:br' && k.at['w:type'] !== 'page') out += '<br>'; else if (k.name === 'w:footnoteReference') out += `<span data-fn-id="${k.at['w:id']}">${++count}</span>`; else if (k.name === 'w:footnoteRef') out += '<span class="no"></span>'; }
     return out && css && !pageNo ? `<span class="${look(css)}">${out}</span>` : out;
   };
   const inside = (p) => p.kids.map((k) => k.name === 'w:r' ? run(k) : k.name === 'w:hyperlink' ? k.kids.filter((x) => x.name === 'w:r').map((x) => run(x)).join('') : '').join('');

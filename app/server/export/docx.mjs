@@ -269,7 +269,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
   const out = [];
   let afterBreakOrHeading = firstAfterHeading;
 
-  for (const block of blocks || []) {
+  for (const [at, block] of (blocks || []).entries()) {
     if (block.type === 'heading') {
       const level = Math.max(1, Math.min(4, block.level));
       const styleName = `Heading${level}`;
@@ -330,7 +330,8 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
 
     if (block.type === 'list') {
       const numId = block.ordered ? ctx.addOrderedList(block.start) : 1;
-      for (const itemBlocks of block.items || []) {
+      const all = block.items || [], airy = ctx.preset === 'essay', above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
+      for (const [ii, itemBlocks] of all.entries()) {
         for (let bi = 0; bi < itemBlocks.length; bi++) {
           const itemBlock = itemBlocks[bi];
           if (itemBlock.type === 'paragraph') {
@@ -339,6 +340,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
               pStyle: 'ListParagraph',
               way: itemBlock,
               ...(bi === 0 ? { numId, ilvl: 0 } : { ind: { left: 720 } }),
+              ...((b, a) => (b || a ? { spacing: { ...(b ? { before: 160 } : {}), ...(a ? { after: 160 } : {}) } } : {}))(above && ii === 0 && bi === 0, below && ii === all.length - 1 && bi === itemBlocks.length - 1),
             }));
           } else {
             out.push(...renderBlocks([itemBlock], ctx, chapterFootnotes, { sceneBreakGlyph, isQuote }));
@@ -495,7 +497,7 @@ function buildStylesXml({ preset, font, book }) {
       <w:outlineLvl w:val="1"/>
     </w:pPr>
     <w:rPr>
-      ${isMs ? '' : '<w:b/><w:bCs/>'}
+      ${isMs ? '' : '<w:i/><w:iCs/>'}
       <w:sz w:val="${h2Sz}"/>
       <w:szCs w:val="${h2Sz}"/>
     </w:rPr>
@@ -515,8 +517,7 @@ function buildStylesXml({ preset, font, book }) {
       <w:outlineLvl w:val="2"/>
     </w:pPr>
     <w:rPr>
-      <w:i/>
-      <w:iCs/>
+      ${isMs ? '<w:i/><w:iCs/>' : '<w:smallCaps/>'}
       <w:sz w:val="${h3Sz}"/>
       <w:szCs w:val="${h3Sz}"/>
     </w:rPr>
@@ -538,7 +539,6 @@ function buildStylesXml({ preset, font, book }) {
     <w:qFormat/>
     <w:pPr>
       <w:widowControl/>
-      ${isMs ? '' : '<w:pBdr><w:left w:val="single" w:sz="6" w:space="10" w:color="999999"/></w:pBdr>'}
       <w:spacing w:before="${isMs ? 240 : 180}" w:after="${isMs ? 240 : 180}" w:line="${quoteLine}" w:lineRule="auto"/>
       <w:ind w:left="720" w:right="${isMs ? 720 : 480}" w:firstLine="0"/>
     </w:pPr>
