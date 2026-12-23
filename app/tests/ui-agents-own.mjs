@@ -24,16 +24,16 @@ try {
     }
     return r.fulfill({ json: status() });
   });
-  const start = async (more = '') => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + more + '#settings/agents'); await page.waitForFunction(() => document.querySelector('.own-reads')?.textContent && document.querySelector('.own-agent [aria-checked=true]')); };
+  const start = async (more = '') => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + more + '#settings/agents'); await page.waitForFunction(() => document.querySelector('.own-reads span')?.textContent && document.querySelector('.own-agent [aria-checked=true]')); };
   const own = id => page.locator(`.own-agent[data-agent=${id}]`), radio = (id, name) => own(id).getByRole('radio', { name, exact: true });
   const at = (id, want) => waitForCondition(async () => await own(id).locator('[aria-checked=true]').textContent() === want && !await own(id).locator('.is-busy').count(), `${id} does not stand at ${want}`);
   const folders = id => own(id).locator('.own-under .see-name').allTextContents();
   const holding = () => { hold = {}; hold.wait = new Promise(done => { hold.go = () => { hold = null; done(); }; }); };
 
-  await check('it is off until you say so, it says what would be read, and only agents that are here have a row', async () => {
+  await check('it is off until you say so, it says what would be read, and only agents that are here can be chosen', async () => {
     fresh(); await start();
-    equal(await page.locator('.own-agent').evaluateAll(all => all.map(x => [x.dataset.agent, x.querySelector('[aria-checked=true]').textContent])), [['claude', 'Off'], ['codex', 'Off']], 'Rows');
-    equal(await page.locator('.own-reads').textContent(), 'When you ask them in their own windows, may they read your archive? 3 books, 2 notes (1 private folder kept back)', 'What would be read'); equal(asked, [], 'Asked for by itself');
+    equal(await page.locator('.set-agent').evaluateAll(all => all.map(x => [x.querySelector('.set-name').textContent, x.querySelector('.set-soft').textContent, x.querySelector('[aria-checked=true]')?.textContent ?? null])), [['Claude Code', '2.1.4', 'Off'], ['Codex', '2.1.4', 'Off'], ['Antigravity', 'Not installed', null]], 'Rows');
+    equal(await page.locator('.own-line').evaluate(x => [...x.children].map(y => y.textContent)), ['Your archive', 'May they read it in their own windows? 3 books, 2 notes (1 private folder kept back)'], 'What would be read'); equal(asked, [], 'Asked for by itself');
   });
 
   await check('in these projects asks for a folder first, and Escape asks for nothing', async () => {
@@ -99,11 +99,11 @@ try {
     await page.evaluate(() => { window.__none = false; }); await radio('claude', 'In these projects').click(); await at('claude', 'In these projects'); equal(await folders('claude'), ['Chosen'], 'Folders');
   });
 
-  await check('where nothing can be reached from outside, or no agent is here, there is no line', async () => {
+  await check('where nothing can be reached from outside, or no agent is here, nothing is asked', async () => {
     for (const how of ['portable', 'none']) {
       fresh(); if (how === 'portable') available = false; else installed = []; const got = how === 'portable' ? page.waitForResponse('**/api/mcp/external') : page.waitForResponse('**/api/agents');
       await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await got; await page.locator('.see-none').first().waitFor();
-      await page.locator('.own-line').waitFor({ state: 'hidden' }); await waitForCondition(async () => /2\.1\.4|Not installed/.test(await page.locator('.set-agent').first().textContent()), 'the agents are not there');
+      await page.locator('.own-line').waitFor({ state: 'hidden' }); equal(await page.locator('.set-agent').allTextContents(), how === 'portable' ? ['Claude Code2.1.4', 'Codex2.1.4', 'AntigravityNot installed'] : ['Claude CodeNot installed', 'CodexNot installed', 'AntigravityNot installed'], 'Agents');
     }
   });
 

@@ -12,27 +12,29 @@ const last = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const inside = path => { const at = path.replace(/[\\/]+$/, ''), cut = Math.max(at.lastIndexOf('/'), at.lastIndexOf('\\')); return at.slice(0, cut) || at.slice(0, cut + 1); }; // the folder it stands in
 const AS = /Win/.test(navigator.platform) ? 'C:\\Users\\you\\Documents\\Thesis' : '/Users/you/Documents/Thesis';
 
-/** ids: the agents that are installed. gone() is called when this app cannot be reached from outside: there is nothing to choose then. */
-export function ownWindows(host, ids, gone) {
-  const reads = h('p', { class: 'own-reads', role: 'status' }), rows = ids.map(row);
-  host.append(reads, ...rows.map(r => r.el));
+/** The question, above the agents, and how much they would read. */
+export const ownReads = host => host.append(h('p', { class: 'own-reads', role: 'status' }, 'May they read it in their own windows? ', h('span')));
+
+/** ask: the line with the question. rows: { id, at } of each agent that is installed; its choice is put on its own row.
+    Where this app cannot be reached from outside there is nothing to choose, and no question. */
+export function ownWindows(ask, rows) {
   api('GET', '/api/mcp/external').then(got => {
-    if (!got.available) { gone(); return; }
-    reads.replaceChildren('When you ask them in their own windows, may they read your archive? ', h('span', null, got.readable.summary));
-    rows.forEach(r => r.take(got));
-  }).catch(e => { reads.textContent = e.message; });
+    if (!got.available) { ask.hidden = true; return; }
+    ask.querySelector('.own-reads span').textContent = got.readable.summary;
+    for (const { id, at } of rows) if (got.agents.some(a => a.id === id)) row(id, at)(got);
+  }).catch(e => { ask.querySelector('.own-reads').textContent = e.message; });
 }
 
-function row(id) {
+function row(id, el) {
   const name = agentName(id), said = h('span', { class: 'see-under own-said', role: 'status' }), under = h('div', { class: 'own-under' });
   // The arrows only move from word to word here: connecting takes a while, so it waits until you press.
   const pick = choice(name + ' in its own window', WHERE, '', () => {});
   pick.addEventListener('click', e => { const b = e.target.closest('[role=radio]'); if (b) choose(b.dataset.id); });
-  const el = h('div', { class: 'own-agent', 'data-agent': id }, h('div', { class: 'see-row' }, h('span', { class: 'see-agent voice', 'data-agent': id }, name), said, pick), under);
+  el.classList.add('own-agent'); el.querySelector('.see-row').append(said, pick); el.lastChild.append(under);
   let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false; // now: what the server says of this agent; fresh: it was told just now
   const folders = () => (now.projects.length ? now.projects : had.get(id) || []);
 
-  function take(got) { now = got.agents.find(a => a.id === id); if (!now) { el.remove(); return; } going.get(id)?.done.then(settle); draw(); }
+  function take(got) { now = got.agents.find(a => a.id === id); going.get(id)?.done.then(settle); draw(); }
   function choose(to) {
     if (!now || going.has(id)) return;
     if (to === 'off') { if (now.connected || now.leftBehind) off(); else if (asking) { asking = false; draw(); } return; }
@@ -81,5 +83,5 @@ function row(id) {
     ].filter(Boolean));
     if (held) focus(); // what you had pressed may be gone
   }
-  return { el, take };
+  return take;
 }

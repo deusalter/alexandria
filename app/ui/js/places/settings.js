@@ -11,7 +11,7 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { ownWindows } from './agents-own.js';
+import { ownReads, ownWindows } from './agents-own.js';
 import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
@@ -72,21 +72,20 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
-  const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' });
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, said)));
-    return { id, said };
-  });
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
+  const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
+  const rows = AGENTS.map(id => {
+    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'see-row' }, said)));
+    list.append(at); return { id, said, at };
+  });
   wide('While you write', writing);
-  const own = wide('Outside Alexandria', () => {}); own.classList.add('own-line'); own.hidden = true;
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
     rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
-    if (here.length) { own.hidden = false; ownWindows(own.lastChild, here, () => { own.hidden = true; }); }
+    if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
 

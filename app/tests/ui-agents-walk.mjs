@@ -34,7 +34,7 @@ try {
   const stands = (id, want) => waitForCondition(async () => await own(id).locator('[aria-checked=true]').textContent() === want && !await own(id).locator('.is-busy').count(), `${id} does not stand at ${want}`, 30000);
 
   await check('one line says what an agent could read, and all three stand at Off', async () => {
-    equal(await page.locator('.own-reads').textContent(), 'When you ask them in their own windows, may they read your archive? 1 book, 1 note (1 private folder, 1 private book kept back)', 'What it could read');
+    equal(await page.locator('.own-reads').textContent(), 'May they read it in their own windows? 1 book, 1 note (1 private folder, 1 private book kept back)', 'What it could read');
     equal(await page.locator('.own-agent').evaluateAll(all => all.map(x => [x.dataset.agent, x.querySelector('[aria-checked=true]').textContent])), Object.keys(NAMES).map(id => [id, 'Off']), 'Rows');
     ok(!fs.existsSync(launchers), 'something was put on this computer before you chose');
   });
