@@ -12,4 +12,6 @@ Whenever you have jumped, the foot of the page offers the way back, and `Alt ←
 
 `Y` opens *Type*, which sets the page: how large the letters are, how far apart the lines, how wide the column. *Even* or *Ragged* is the right-hand edge. *Scroll* runs the book as a roll, *Turn* as leaves. *Numbers* counts the paragraphs, for when you have to tell somebody where a thing is said. Set it once and every book is set that way.
 
+*Listen*, at the foot, or `L`, reads the book to you from where you are, in a voice your computer has of its own. A thin line runs along under the words as they are said, and the page keeps up. `Alt R` in the Studio reads your own chapter to you in the same way.
+
 A PDF still has its printed page. `O` opens it beside the words, and the two follow each other.

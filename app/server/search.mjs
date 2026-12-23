@@ -1,8 +1,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { COMMON } from '../ui/js/match.js';
 import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1015,6 +1017,28 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   };
 }
 
+/** The chapters whose book's title or author has a typed word, while neither their own words nor a title of their
+    own has any that tells. A title page, called as the book is, has no title of its own. */
+function namedOnly(idx, parsed) {
+  const token = (p, words) => `"${words}"${p.prefix ? '*' : ''}`;
+  const all = [...parsed.phrases.map((p) => ({ said: token(p, p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
+  // "of" or "the" in a chapter says nothing about it, unless nothing else was typed.
+  const telling = all.some((w) => !w.common) ? all.filter((w) => !w.common) : all;
+  try {
+    // CROSS JOIN: the text index first, or every chapter of the library is asked about one by one.
+    const named = idx.db.prepare(`SELECT d.doc_id, d.title, d.subtitle, d.author FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
+      WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${all.map((w) => w.said).join(' OR ')})`);
+    if (!named.length) return new Set();
+    const said = new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{content} : (${telling.map((w) => w.said).join(' OR ')})`).map((r) => r.rowid));
+    // Its own name counts where it has a word that the book's title and author do not.
+    const has = (text, one) => findMatchRangesInText(text, one).length > 0;
+    const itsOwn = (r) => telling.some((w) => has(r.subtitle || '', w.one) && !has(`${String(r.title).split(' · ')[0]} ${r.author || ''}`, w.one));
+    return new Set(named.filter((r) => !said.has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * Full-text search over books, notes, manuscripts, memories, linked notes, agent memory, and agent replies.
  */
@@ -1187,6 +1211,9 @@ export async function searchArchive(archiveDir, opts = {}) {
       }
     }
 
+    // A chapter that has what you typed only in its book's title or author is not a passage that says it.
+    const onlyNamed = workId || CJK_RE.test(parsed.raw) ? new Set() : namedOnly(idx, parsed); // within one book, its name hides nothing
+
     const counts = emptyCounts();
     let total = 0;
     const candidates = [];
@@ -1218,6 +1245,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       }
 
       if (scopeWorkIdx !== -1 && wi !== scopeWorkIdx) continue;
+      if (onlyNamed.has(docId)) continue;
       if (authorAllowed && authorAllowed[ai] === 0) continue;
 
       const pub = CODE_TO_PUBLIC_KIND[kc] || 'passage';
@@ -1420,7 +1448,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       }
     }
     for (const r of entries) {
-      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content || '') : [r.content || ''];
+      // Agents ask here: a note to yourself in a draft is not among what they find.
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(closed(struck(r.content || '', NOTES))) : [r.content || ''];
       const from = pieces.length;
       for (const p of paragraphs) add(r, r.entity_id, p);
       if (pieces.length === from) add(r, r.entity_id, r.title);
