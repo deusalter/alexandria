@@ -7,7 +7,7 @@ const LETTER = /[\p{L}\p{N}]/u, OPENS = /[\s([{<\u2010-\u2015\-/*_“‘«„¿�
 // From one year or page to another. Not a date (2026-12-23, 1999-05), a part (F-16, 3-ply), a long number or that of a telephone (555-1234).
 const SPAN = /(?<![\p{L}\p{N}.,/\-])(\d{1,4})-(\d{1,4})(?![\p{L}\p{N}/\-]|[.,]\d)(?=(\s*B\.?\s?C)?)/gu;
 function goesOn(a, b, before) {
-  const more = b.length - a.length, to = more < 0 ? a.slice(0, more) + b : b;   // 1854-55 goes to 1855
+  const more = b.length - a.length, to = more < 0 ? a.slice(0, -b.length) + b : b;   // 1854-5 goes to 1855
   if (more > 1 || (more === 1 && a.length === 3 && !(a > '8' && b < '2'))) return false;
   return +to > +a || (!more && (a.length > 2 || !!before));                    // 429-347, before Christ
 }
