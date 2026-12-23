@@ -183,7 +183,9 @@ try {
       const named = () => [...box.querySelectorAll('.eg-name')].filter(x => x.offsetHeight > 10 && x.getBoundingClientRect().bottom <= 701).map(x => x.textContent).join();
       await until(() => named().split(',').length === 2); out.names = named();
       out.marks = [0, 2, 3].map(i => box.querySelectorAll('.eg-row')[i].querySelector('u, s')?.tagName).join();
-      list.focus(); key('ArrowDown'); await until(() => asked.length); for (let i = 0; i < 19; i++) key('ArrowDown', true); await until(() => asked.length > 1);
+      list.focus(); key('ArrowDown'); await until(() => asked.length);
+      await new Promise(r => setTimeout(r, 150)); // longer than the edge rests: only a key that is held is not asked for at once now
+      for (let i = 0; i < 19; i++) key('ArrowDown', true); await until(() => asked.length > 1);
       out.asked = [asked[0], asked.at(-1), asked.length];
       const b = document.createElement('input'); b.style.height = '120px'; e.beneath(b);
       const top = x => x.getBoundingClientRect(), fits = () => top(b).top >= top(box.querySelector('[aria-selected=true]')).bottom - 1 && top(box.querySelectorAll('.eg-row')[21]).top >= top(b).bottom - 1;
