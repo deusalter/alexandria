@@ -140,9 +140,11 @@ export async function note(P, at) {
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
+  const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
+    heading.textContent = title.value.trim() || 'Untitled';
   };
   const body = sheet({
     text: n.content,
@@ -256,6 +258,7 @@ export async function note(P, at) {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
         title.value = '';
+        fit();
         return post('');
       });
     } catch (e) {
@@ -336,6 +339,7 @@ export async function note(P, at) {
       body.start();
     } else if (e.key === 'Escape') {
       title.value = P.path ? stem(P.path) : '';
+      fit();
       title.blur();
     }
   });
@@ -346,6 +350,7 @@ export async function note(P, at) {
     h(
       'header',
       { class: 'ns-head' },
+      heading,
       title,
       h(
         'button',

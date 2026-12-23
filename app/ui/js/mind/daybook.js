@@ -211,6 +211,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
@@ -457,7 +458,17 @@ function foreEdge(P, scroll, at) {
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
         months = new Set(at.map(x => x.date.slice(0, 7))).size,
         named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
-        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        jump = (cls, say, row) =>
+          h('button', {
+            type: 'button',
+            class: cls,
+            onclick: e => {
+              scroll.scrollTop = row.offsetTop - 60;
+              if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
+              const to = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              to.focus({ preventScroll: true });
+            },
+          }, say),
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';
