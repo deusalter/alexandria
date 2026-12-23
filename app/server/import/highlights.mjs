@@ -1302,8 +1302,8 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
 
   // Pick rarest/longest anchor word from the quote for fast per-block prefiltering
   const anchorWord = qUniqueWords.reduce((best, w) => (w.length > best.length ? w : best), '');
-  const firstLineRaw = String(quote).split(/\r?\n/).find((l) => l.trim()) || quote;
-  const firstLineFold = buildFoldedIndex(firstLineRaw.normalize('NFC')).norm;
+  const quoteLines = String(quote).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const firstLineFold = quoteLines.length > 1 ? buildFoldedIndex(quoteLines[0].normalize('NFC')).norm : '';
 
   let bestFuzzy = null;
   const fuzzyChapters = [];
@@ -1312,11 +1312,11 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
     if (isUnspacedOrHangul) {
       const exactInCh = qFold.norm.length >= 2 && ch.foldedAll.includes(qFold.norm);
       if (!exactInCh) {
-        const probeLen = Math.min(4, firstLineFold.length || qFold.norm.length);
-        const probe = (firstLineFold || qFold.norm).slice(0, Math.min(2, probeLen));
-        const hasProbe = Boolean(probe && ch.foldedAll.includes(probe));
+        // Because ch.foldedAll joins blocks with ' ' (matching qFold.norm), any exact single-block or
+        // multi-block CJK/Korean quote is already a substring of ch.foldedAll. Only allow word-coverage
+        // fallback for mixed Latin+CJK quotes where punctuation may differ.
         const hasLatinMatch = isMixedWithLatin && chapterWordCoverage(ch.wordSet, qUniqueWords) >= 0.8;
-        if (!hasProbe && !hasLatinMatch) continue;
+        if (!hasLatinMatch) continue;
       }
     } else if (qUniqueWords.length > 0) {
       let allPresent = true;
@@ -1361,17 +1361,25 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
 
     // Pass 3: multi-paragraph highlight spanning consecutive blocks inside this candidate chapter
     if (qToks.length >= 5 || (isUnspacedOrHangul && qFold.norm.length >= 4)) {
-      const firstProbe = isUnspacedOrHangul
-        ? (firstLineFold || qFold.norm).slice(0, Math.min(2, (firstLineFold || qFold.norm).length))
-        : qToks[0]?.word;
+      const firstProbe = isUnspacedOrHangul ? '' : qToks[0]?.word;
       for (let bi = 0; bi < ch.blocks.length - 1; bi++) {
         const b0 = ch.blocks[bi];
-        if (!b0.rawText || (firstProbe && !b0.folded.includes(firstProbe))) continue;
+        if (!b0.rawText) continue;
+        if (isUnspacedOrHangul) {
+          // Fast zero-allocation filter on already-folded blocks before joining/re-folding raw text:
+          // for multi-line quotes, block 0 must end with the whole first line; otherwise check folded concat.
+          if (firstLineFold && !b0.folded.endsWith(firstLineFold)) continue;
+        } else if (firstProbe && !b0.folded.includes(firstProbe)) {
+          continue;
+        }
         const pieces = [b0.rawText];
+        let foldedConcat = b0.folded;
         for (let k = 1; k < 4 && bi + k < ch.blocks.length; k++) {
           const nextB = ch.blocks[bi + k];
           if (!nextB.rawText) break;
           pieces.push(nextB.rawText);
+          foldedConcat += ' ' + nextB.folded;
+          if (isUnspacedOrHangul && !isMixedWithLatin && !foldedConcat.includes(qFold.norm)) continue;
           const joined = pieces.join('\n');
           const hit = findQuoteInBlock(joined, quote, { allowFuzzy: false, qFold, qToks });
           if (hit && hit.score >= 0.95 && hit.start < b0.rawText.length) {
@@ -1425,16 +1433,39 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
   return bestFuzzy;
 }
 
-const ROMAN_VOL = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10', xi: '11', xii: '12' };
+const WORD_VOL = {
+  one: '1', two: '2', three: '3', four: '4', five: '5', six: '6',
+  seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12',
+  first: '1', second: '2', third: '3', fourth: '4', fifth: '5', sixth: '6',
+};
+
+function romanToNumber(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (!/^[ivxlc]+$/.test(s)) return null;
+  const vals = { i: 1, v: 5, x: 10, l: 50, c: 100 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = vals[s[i]], next = vals[s[i + 1]] || 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total > 0 && total <= 100 ? String(total) : null;
+}
 
 function extractVolumeMarkers(title) {
-  const s = foldPunct(title || '');
+  // Ignore parenthetical edition/series tags (e.g. "(Saga Book 1)") so differing series labels don't block matching
+  const s = foldPunct(title || '').replace(/\([^)]*\)/g, ' ');
   const out = [];
-  const re = /\b(?:vol(?:ume)?|book|part|tome|series|no\.?|#)\.?\s*(\d+|x?(?:ix|iv|v?i{1,3})|x)\b/gi;
+  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)\.?\s+(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
   let m;
   while ((m = re.exec(s))) {
-    const raw = m[1].toLowerCase();
-    out.push(ROMAN_VOL[raw] || raw);
+    const raw = (m[1] || m[2] || '').toLowerCase();
+    if (!raw) continue;
+    if (/^\d+$/.test(raw)) out.push(String(Number(raw)));
+    else if (WORD_VOL[raw]) out.push(WORD_VOL[raw]);
+    else {
+      const r = romanToNumber(raw);
+      if (r) out.push(r);
+    }
   }
   return out;
 }
@@ -1447,15 +1478,16 @@ function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
   const hSub = normalizeBookTitleForMatch(stripSubtitle(highlightTitle));
   const wSub = normalizeBookTitleForMatch(stripSubtitle(workMeta.title || workMeta.short || ''));
 
-  // Never treat distinct numbered volumes ("Chronicle: Volume 2" vs "Chronicle: Volume 3") as the same book,
-  // while still allowing subtitle edition numbers like "Catch-22: 50th Anniversary Edition".
+  // Never treat distinct numbered volumes ("Chronicle: Volume 2" vs "Chronicle: Volume 3", "Volume V" vs "Volume VI",
+  // "Volume Two" vs "Volume Three", "#2" vs "#3") as the same book, while allowing edition subtitles & parenthetical years.
   const hVols = extractVolumeMarkers(highlightTitle);
   const wVols = extractVolumeMarkers(workMeta.title || workMeta.short || '');
   if (hVols.length > 0 && wVols.length > 0 && hVols.join(',') !== wVols.join(',')) {
     return -1;
   }
-  const hNums = (hSub || hFull).match(/\d+/g) || [];
-  const wNums = (wSub || wFull).match(/\d+/g) || [];
+  const stripParenYears = (t) => String(t || '').replace(/\(\s*\d{4}\s*\)/g, ' ');
+  const hNums = (normalizeBookTitleForMatch(stripSubtitle(stripParenYears(highlightTitle))) || hFull).match(/\d+/g) || [];
+  const wNums = (normalizeBookTitleForMatch(stripSubtitle(stripParenYears(workMeta.title || workMeta.short || ''))) || wFull).match(/\d+/g) || [];
   if (hNums.length > 0 && wNums.length > 0 && hNums.join(',') !== wNums.join(',')) {
     return -1;
   }

@@ -1138,6 +1138,76 @@ async function main() {
       assert.equal(catchNotes.length, 3, `Expected both shorter and longer Catch-22 highlights plus mixed CJK, got ${catchNotes.length}`);
       const vol3Notes = await readNotesForWork(dir, vol3.work.id);
       assert.equal(vol3Notes.length, 0, 'Volume 2 highlight must never cross-match into Volume 3');
+
+      // 7. Roman (V vs VI), English word (Two vs Three), and # (#2 vs #3) volume markers stay isolated; Vol. 13 matches Vol. XIII
+      const volDir = await makeTempDir('alex-hl-vols-');
+      cleanupDirs.push(volDir);
+      const viWork = await importBuffer(
+        volDir,
+        Buffer.from(makeBookMarkdown({ title: 'Annals: Volume VI', author: 'C. Scribe', chapters: [{ heading: '1', body: 'The southern beacon burned through the entire equinox storm without failing once.' }] }), 'utf8'),
+        'annals-vi.md'
+      );
+      const threeWork = await importBuffer(
+        volDir,
+        Buffer.from(makeBookMarkdown({ title: 'Annals: Volume Three', author: 'C. Scribe', chapters: [{ heading: '1', body: 'The eastern jetty held firm against the spring tide and the high gale.' }] }), 'utf8'),
+        'annals-three.md'
+      );
+      const hash3Work = await importBuffer(
+        volDir,
+        Buffer.from(makeBookMarkdown({ title: 'Serial: #3', author: 'C. Scribe', chapters: [{ heading: '1', body: 'Every compass needle turned westward as the iron freighter passed the narrow channel.' }] }), 'utf8'),
+        'serial-3.md'
+      );
+      const xiiiWork = await importBuffer(
+        volDir,
+        Buffer.from(makeBookMarkdown({ title: 'Register: Vol. XIII', author: 'C. Scribe', chapters: [{ heading: '1', body: 'Thirteen lanterns lit the harbor wall during the winter solstice watch.' }] }), 'utf8'),
+        'reg-13.md'
+      );
+      const volClip = [
+        'Annals: Volume V (C. Scribe)',
+        '- Your Highlight on Location 1-10 | Added on Monday, June 3, 2024 9:00:00 AM',
+        '',
+        'The southern beacon burned through the entire equinox storm without failing once.',
+        '==========',
+        'Annals: Volume Two (C. Scribe)',
+        '- Your Highlight on Location 1-10 | Added on Monday, June 3, 2024 9:01:00 AM',
+        '',
+        'The eastern jetty held firm against the spring tide and the high gale.',
+        '==========',
+        'Serial: #2 (C. Scribe)',
+        '- Your Highlight on Location 1-10 | Added on Monday, June 3, 2024 9:02:00 AM',
+        '',
+        'Every compass needle turned westward as the iron freighter passed the narrow channel.',
+        '==========',
+        'Register: Vol. 13 (C. Scribe)',
+        '- Your Highlight on Location 1-10 | Added on Monday, June 3, 2024 9:03:00 AM',
+        '',
+        'Thirteen lanterns lit the harbor wall during the winter solstice watch.',
+        '==========',
+      ].join('\r\n');
+      const volRes = await importHighlightsBuffer(volDir, Buffer.from(volClip, 'utf8'), 'My Clippings.txt');
+      assert.equal(volRes.placed, 1, `Expected only Vol. 13 -> Vol. XIII to place, got ${JSON.stringify(volRes)}`);
+      assert.equal(volRes.waiting, 3);
+      assert.equal((await readNotesForWork(volDir, viWork.work.id)).length, 0);
+      assert.equal((await readNotesForWork(volDir, threeWork.work.id)).length, 0);
+      assert.equal((await readNotesForWork(volDir, hash3Work.work.id)).length, 0);
+      assert.equal((await readNotesForWork(volDir, xiiiWork.work.id)).length, 1);
+
+      // 8. Large Chinese book (200k chars, common 2-char pair in 30% of paragraphs) must stay fast (< 1.5s) and responsive
+      const zhPerfDir = await makeTempDir('alex-hl-zh-perf-');
+      cleanupDirs.push(zhPerfDir);
+      const pool = '天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏闰余成岁律吕调阳云腾致雨露结为霜';
+      let seed = 7;
+      const rnd = () => (seed = (seed * 48271) % 2147483647) % pool.length;
+      const gen = (n) => Array.from({ length: n }, () => pool[rnd()]).join('');
+      const paras = Array.from({ length: 2000 }, (_, i) => (i % 10 < 3 ? '他的' : '') + gen(100) + '。');
+      await importBuffer(zhPerfDir, Buffer.from(`---\ntitle: 长书\nauthor: A\n---\n\n# 一\n\n${paras.join('\n\n')}`, 'utf8'), 'long-zh.md');
+      const zhClip = Array.from({ length: 20 }, () => `长书 (A)\r\n- Your Highlight on Location 1-2 | Added on Monday, June 3, 2024 9:00:00 AM\r\n\r\n他的${gen(38)}。\r\n==========\r\n`).join('');
+      const t0 = performance.now();
+      const zhPerfRes = await importHighlightsBuffer(zhPerfDir, Buffer.from(zhClip, 'utf8'), 'My Clippings.txt');
+      const zhMs = Math.round(performance.now() - t0);
+      console.log(`  perf: 20 absent Chinese highlights against 200k-char book in ${zhMs}ms`);
+      assert.equal(zhPerfRes.waiting, 20);
+      assert.ok(zhMs < 1500, `Expected fast Chinese absent-highlight check (<1500ms), took ${zhMs}ms`);
     });
   } finally {
     for (const d of cleanupDirs) {
