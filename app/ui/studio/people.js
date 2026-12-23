@@ -10,13 +10,13 @@ const bare = (s) => s.replace(/^The (?=\p{Lu})/u, ''), clean = (t) => t.replace(
 
 // o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), go(pos, how), nameOf(section), num(n), say(text, act), onClose(from) }
 export function makePeople(o) {
-  const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0; const before = [];
+  const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0, told = false; const before = [];
   const rule = shape('svg', { class: 'pl-rule', 'aria-hidden': 'true' }), list = h('div', { class: 'pl-list', role: 'listbox', tabindex: '0', 'aria-label': 'People, places and threads' }), tie = shape('svg', { class: 'pl-tie', 'aria-hidden': 'true' }), more = h('div', { class: 'pl-more', hidden: true });
   const el = h('section', { class: 'people-page even', 'aria-label': 'People', hidden: true }, rule, list, tie, more); o.page.append(el);
 
   // ---- what there is ----
   async function load() {
-    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (!drawn) draw(); return true; };
+    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say('people.json could not be read.'); } if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
   // What you say is shown at once as far as it can be, and counted properly after.
@@ -134,7 +134,7 @@ export function makePeople(o) {
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); if (x < r.x[0] - 4) near = 0; if (!r.stops.includes(near)) r.stops = [...r.stops, near].sort((a, b) => a - b); point(null); openOne(r.l.name, r.stops.indexOf(near)); list.focus({ preventScroll: true });
   });
   function resize() { if (open) draw(); }
-  function show(by) { from = by || null; open = true; el.hidden = false; o.page.classList.add('names'); on = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; open = true; told = false; el.hidden = false; o.page.classList.add('names'); on = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
   return { el, show, close, resize, get open() { return open; }, destroy() { asked++; clearTimeout(typing); el.remove(); } };
 }
