@@ -173,7 +173,19 @@ function entire(el, left = Infinity) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
 }
-export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }
+export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); if (el.matches('p') && is.includes('first')) lead(el); }
+// Old books print the first words of a chapter in capitals (CERTAINLY that man was): after its first letter they stand in small ones,
+// as the line does. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
+const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
+export function led(text) {
+  const run = LED.exec(text)?.[0].replace(/(?:,? \p{Lu})+$/u, ''), from = run?.search(/\p{L}/u); if (!run || run.length > 60 || !/^\p{Lu}(?:\p{Lu}|[ ’']\p{Lu}{2})/u.test(run.slice(from)) || capitals(text)) return null;
+  return /^[IVXLCDM]+$/.test(run.slice(from)) && /^[.)]/.test(text.slice(run.length)) ? null : [from + 1, run.length];
+}
+function lead(el) {
+  const [from, to] = led(el._text || '') || []; if (!to || el.querySelector('.says')) return;
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
+  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: 'led' }); own.replaceWith(s); s.append(own); }
+}
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
