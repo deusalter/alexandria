@@ -70,7 +70,7 @@ export async function takeIn(file) {
   try {
     made = JSON.parse(await file.text());
   } catch {}
-  if (!made || !PAINTED[made.graph]) throw new Error('That file is not a picture of a graph.');
+  if (!made || !Object.hasOwn(PAINTED, made.graph)) throw new Error('That file is not a picture of a graph.');
   const [picture] = await pictures(made.graph, made, [{ width: 1600 }]);
   return keep(made, made.agent, '', picture);
 }
@@ -79,7 +79,7 @@ export async function takeIn(file) {
 /** { id, graph, title, agent, made } of the one your graph wears, or null. */
 export const worn = () => {
   const w = store.get('graph.worn', null);
-  return w && PAINTED[w.graph] ? w : null;
+  return w && Object.hasOwn(PAINTED, w.graph) ? w : null;
 };
 export function wear(c) {
   store.set('graph.worn', c ? { id: c.id, graph: c.graph, title: c.title, agent: c.agent, made: c.made } : null);

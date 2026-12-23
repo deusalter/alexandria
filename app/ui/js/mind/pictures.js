@@ -25,7 +25,7 @@ async function paint(what, then = () => {}) {
   if (!c && !making?.failed) return; // you stopped it
   last = c ? c.id : BLANK;
   if (c && what.wish === wish.trim()) wish = ''; // it has been granted
-  if (place) return c && then(c, await place.show(c, `${c.title} is done.`));
+  if (place) return c ? then(c, await place.show(c, `${c.title} is done.`)) : place.failed(making.failed);
   const words = c ? `${agentName(c.agent)} has painted “${c.title}” of your graph.` : making.failed;
   toast(words, 9000, { label: 'See it', run: () => (go('#graph/pictures'), c && then(c)) });
 }
@@ -121,8 +121,21 @@ export function picturesPlace(main, graph) {
     },
     { passive: false },
   );
+  /** What is written under the pictures stands whole in the window: they are as large as the longest of it leaves them. */
+  function room() {
+    let more = 0;
+    strip.style.removeProperty('--foot');
+    for (let i = 0; i < 4; i++) {
+      const ends = Math.max(...[...sheets.values()].map(s => s.foot.getBoundingClientRect().bottom));
+      const over = Math.ceil(ends - strip.getBoundingClientRect().bottom);
+      if (!(over > 0)) return;
+      strip.style.setProperty('--foot', `calc(176 * var(--u) + ${(more += over)}px)`); // a smaller picture may need a line more
+    }
+  }
   addEventListener('resize', stay);
+  document.fonts.ready.then(() => gone || stay());
   function stay() {
+    room();
     if (at) bring(at, { slow: false });
   }
 
@@ -355,6 +368,7 @@ export function picturesPlace(main, graph) {
     els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
     for (const [id, s] of sheets) s.foot.inert = id !== at;
     blank.draw();
+    room();
   }
   const off = onChange(what => {
     if (what === 'making') blank.draw();
@@ -382,6 +396,10 @@ export function picturesPlace(main, graph) {
       bring(c.id, { slow: !words });
       if (words) said.textContent = words;
       return sheets.get(c.id)?.img;
+    },
+    /** Said where you were waiting for it; anywhere else you are told. */
+    failed(words) {
+      if (at !== BLANK) toast(words, 9000, { label: 'See it', run: () => bring(BLANK) });
     },
   });
   onKey(['ArrowRight', 'PageDown'], () => step(1));
