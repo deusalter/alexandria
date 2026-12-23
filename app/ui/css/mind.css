@@ -317,6 +317,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg-say u { color: var(--ground-ink); text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg > a:hover :is(.mg-title, .mg-by) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+/* What only names this note is not a link yet: the line is under what you press, and goes to the words after. */
+.mg-named u { text-decoration: none; }
+.mg-link { text-decoration-line: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg-named > a { display: block; }
 .mg-named > a:hover .mg-by { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
