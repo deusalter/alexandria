@@ -8,6 +8,7 @@ import { chapterIds, coverFile, hashOf, isChapter, isSource, readChapter, source
 import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
+const MOST_MORE = 100;
 const holdsSomething = (buf) => buf.subarray(0, 16).some((b) => b !== 0);
 
 /**
@@ -79,16 +80,17 @@ export async function findInBackups(base, books, { backups, until = Infinity }) 
 }
 
 /**
- * The newest backup that holds each of these files whole, as `sound(path, bytes)` says. By path: { backup, at }. `left`
- * has those that there was no time to look for.
+ * The newest backup that holds each of these files whole, as `sound(path, bytes)` says. By path: { backup, at }. When the
+ * time is up some more are finished, and `left` has the rest.
  */
 export async function findFilesInBackups(rels, { backups, sound, until = Infinity }) {
   const { openBackup } = await import('../export/backup.mjs');
   const found = new Map();
   const open = new Set(rels);
+  const left = new Set();
   for (const { file, at } of backups) {
+    if (Date.now() > until) for (const rel of [...open].slice(MOST_MORE)) { left.add(rel); open.delete(rel); }
     if (!open.size) break;
-    if (Date.now() > until) return { found, left: open };
     let backup = null;
     try {
       backup = await openBackup(file, (rel) => open.has(rel));
@@ -102,7 +104,7 @@ export async function findFilesInBackups(rels, { backups, sound, until = Infinit
       await backup?.close().catch(() => {});
     }
   }
-  return { found, left: new Set() };
+  return { found, left };
 }
 
 /** One file as a backup has it, or null when the backup is no longer there. */

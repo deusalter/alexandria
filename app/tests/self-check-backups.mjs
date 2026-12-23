@@ -139,7 +139,7 @@ check('when no backup has all of it, the one that lacks least gives what it has,
   const done = await resolveCheck(dir, { id: item.id });
   assert.equal(done.done, 'Part of it is back; the rest is still listed.');
   item = await one(dir);
-  assert.equal(item.problem, 'The file it came from is gone.');
+  assert.equal(item.problem, 'The file it came from is gone. No copy was found.');
   const { 'source.epub': _, ...rest } = files;
   assert.deepEqual(await all(path.join(dir, book)), rest);
   await close(dir);
@@ -157,7 +157,7 @@ check('a source that was damaged before the backup was made comes along, and is 
   const done = await resolveCheck(dir, { id: (await one(dir)).id });
   assert.equal(done.done, 'Part of it is back; the rest is still listed.');
   assert.deepEqual(await fs.readFile(file), bytes);
-  assert.equal((await one(dir)).problem, 'The file it came from is damaged.');
+  assert.equal((await one(dir)).problem, 'The file it came from is damaged. No copy was found.');
   await close(dir);
 });
 

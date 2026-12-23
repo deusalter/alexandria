@@ -460,9 +460,10 @@ export async function resolveCheck(archiveDir, body) {
     }
     if (books.length) await clearStaging(a.dir);
     // A backup or a file that no longer gives what it gave is looked at anew, and passed over.
-    for (const item of books) if (!done.some((d) => d.item === item)) item.untried = true;
+    const failed = items.filter((i) => (i.fix.kind === 'book' || i.fix.backup) && !done.some((d) => d.item === i));
+    for (const item of failed) item.untried = true;
     if (!done.length) {
-      if (books.length) await keepState(a, state);
+      if (failed.length) await keepState(a, state);
       if (failure) throw plainly(failure);
       throw await changedSince(a, state);
     }
@@ -470,7 +471,7 @@ export async function resolveCheck(archiveDir, body) {
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     await keepState(a, state);
     await tell(a, done);
-    if (done.some((d) => d.left) || books.some((i) => i.untried)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
+    if (done.some((d) => d.left) || failed.length) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
     return { items: state.items.map(shown), done: said(done, items.length), undo: token };
   });
 }
