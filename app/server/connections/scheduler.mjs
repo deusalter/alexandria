@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { todayIso } from '../fs-atomic.mjs';
 import { getPowerStatus } from './power.mjs';
+import { CALLS } from './reads.mjs';
 import { getDiscoverySettings } from './store.mjs';
 import { lookForOne } from './finding.mjs';
 import { NOT_ASKED } from './index.mjs';
@@ -126,7 +127,7 @@ export function createDiscoveryScheduler({
       const result = await lookForOne(resolvedDir, {
         unasked: true,
         agent: gate.settings.agent,
-        maxAttempts: Math.min(3, remainingCalls),
+        maxAttempts: Math.min(CALLS.unasked, remainingCalls),
         signal: ac.signal,
         runner: runnerOverride || runner,
         date: gate.date,

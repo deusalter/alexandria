@@ -83,7 +83,7 @@ try {
 
   await check('Discoveries: what goes out is said, nothing is on before you choose it, and choosing it is a yes to that', async () => {
     const now = () => getDiscoverySettings(dir), line = page.locator('.set-line').filter({ has: page.locator('.see-finding') }), on = () => line.locator('[aria-checked=true]').allInnerTexts();
-    await start(); await line.waitFor(); ok(/Claude Code is sent up to eight passages you wrote or marked at a time, .* never private ones\./.test(await line.innerText()), 'it does not say what goes out');
+    await start(); await line.waitFor(); ok(/Claude Code may read up to \d+ things you wrote or marked, and up to \d+ short passages from your books and notes, each time it looks\. Never private ones\./.test(await line.innerText()), 'it does not say what goes out');
     equal(await on(), ['Off'], 'At first'); await line.getByRole('radio', { name: 'Off' }).focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); equal((await now()).mode, 'off', 'An arrow answered');
     await page.keyboard.press('Enter'); await waitForCondition(async () => { const s = await now(); return s.mode === 'ask' && !s.asks; }, 'the yes is not kept');
     const file = path.join(dir, 'discoveries', 'settings.json'); fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), mode: 'daily', yes: { agent: 'claude', passages: 2 } }));

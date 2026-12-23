@@ -55,6 +55,7 @@ import {
   whileWritingTrouble,
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
+import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -293,7 +294,7 @@ export const routes = [
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const between = body.between ?? null;
       const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim() : null;
-      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 4;
+      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : CALLS.asked;
 
       let normalizedBetween = null;
       let normalizedAbout = about;
@@ -362,7 +363,7 @@ export const routes = [
           between: normalizedBetween,
           about: normalizedAbout,
           agent: chosenAgent,
-          maxAttempts: Math.floor(maxAttempts),
+          maxAttempts: Math.min(CALLS.asked, Math.floor(maxAttempts)), // no more than you said yes to
           signal: ac.signal,
           runner: testRunner,
           onLooking: (payload) => {

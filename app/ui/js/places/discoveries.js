@@ -4,7 +4,7 @@
      #discovery/new|kept|contested|dismissed    all of a kind, as an index
      #discovery/look       choose where to look */
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { asks, yes } from '../discoveries-yes.js';
+import { question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
@@ -825,7 +825,7 @@ function question(page) {
       h(
         'div',
         { class: 'thought' },
-        h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, asks(s)),
+        h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, mayRead(s)),
         h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, b('Yes', () => answer(true), 'main big'), b('No', () => answer(false), 'big')),
       ),
       blank('r'),

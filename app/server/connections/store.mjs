@@ -18,6 +18,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { A_LOOK } from './reads.mjs';
 import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId } from './judge.mjs';
 
 export const VALID_MODES = ['off', 'ask', 'daily'];
@@ -38,9 +39,6 @@ export const DEFAULT_DISCOVERY_SETTINGS = Object.freeze({
 });
 
 export const WHILE_WRITING = 'while-writing';
-// The most passages of the person's own that one call for a discovery carries. The question on the page says
-// this number, and a yes is kept with it: raise it, and everybody is asked again.
-export const OWN_PASSAGES_A_CALL = 8;
 const MAX_WHILE_WRITING_CEILING = 500;
 
 const MODE_SET = new Set(VALID_MODES);
@@ -101,8 +99,8 @@ function normalizeSettings(raw) {
   return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting, yes: yesTo(s.yes, agent) };
 }
 
-/** The yes to looking for discoveries: given to one agent, for so many passages a call. For another agent, or for more, there is none. */
-const yesTo = (yes, chosen) => (yes?.agent === chosen && Number.isInteger(yes.passages) && yes.passages >= OWN_PASSAGES_A_CALL ? { agent: chosen, passages: yes.passages } : null);
+/** The yes to looking for discoveries: given to one agent, for so much in one look (reads.mjs). For another agent, or for more, there is none. */
+const yesTo = (yes, chosen) => (yes?.agent === chosen && yes.own >= A_LOOK.own && yes.others >= A_LOOK.others ? { agent: chosen, own: yes.own, others: yes.others } : null);
 
 const yesOrNo = (ww, chosen) => (ww.allowed === true && ww.agent === chosen ? { allowed: true, agent: chosen } : { allowed: ww.allowed === false ? false : null });
 
@@ -113,7 +111,7 @@ function withUsage(settings, usage) {
   return {
     ...rest,
     asks: !yes,
-    passages: OWN_PASSAGES_A_CALL,
+    reads: A_LOOK,
     whileWriting: {
       ...whileWriting,
       usedToday: usage.whileWritingToday,
@@ -690,13 +688,13 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       next.agent = norm;
     }
     if ('yes' in patch) {
-      const { agent, passages } = patch.yes || {};
-      if (!normalizeAgentId(agent) || !Number.isInteger(passages) || passages < 1) {
-        throw httpError(400, 'yes must name the agent and how many passages a call it is for.');
+      const { agent, own, others } = patch.yes || {};
+      if (!normalizeAgentId(agent) || ![own, others].every((n) => Number.isInteger(n) && n > 0)) {
+        throw httpError(400, 'yes must name the agent and how much it may read in one look.');
       }
       if (normalizeAgentId(agent) !== next.agent) throw httpError(409, 'Another agent has been chosen since you were asked.');
-      if (passages < OWN_PASSAGES_A_CALL) throw httpError(409, 'More is sent now than you were asked about.');
-      next.yes = { agent: next.agent, passages: OWN_PASSAGES_A_CALL };
+      if (own < A_LOOK.own || others < A_LOOK.others) throw httpError(409, 'More is sent now than you were asked about.');
+      next.yes = { agent: next.agent, ...A_LOOK };
     }
     if ('respectBattery' in patch) {
       if (typeof patch.respectBattery !== 'boolean') {

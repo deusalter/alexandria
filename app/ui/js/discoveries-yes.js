@@ -1,9 +1,9 @@
-/* Before an agent looks for discoveries it is sent passages of yours. What you are asked before the first time:
-   the page and Settings say the same, with the number the server really keeps to. */
+/* Before an agent looks for discoveries: what you are asked, and what Settings says of it, with the numbers the
+   server keeps to in one look. */
 import { agentName } from './archive.js';
 
-const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-
-export const asks = s => `To find something, ${agentName(s.agent)} is sent up to ${NUMBER[s.passages] || s.passages} passages you wrote or marked at a time, then up to 40 short ones from your books and notes, never private ones.`;
-/** The yes to exactly that: this agent, this many. */
-export const yes = s => ({ agent: s.agent, passages: s.passages });
+const what = s => `read up to ${s.reads.own} things you wrote or marked, and up to ${s.reads.others} short passages from your books and notes, each time it looks`;
+export const question = s => `May ${agentName(s.agent)} ${what(s)}? Never private ones.`;
+export const statement = s => `${agentName(s.agent)} may ${what(s)}. Never private ones.`;
+/** The yes to exactly that: this agent, this much. */
+export const yes = s => ({ agent: s.agent, own: s.reads.own, others: s.reads.others });

@@ -3,6 +3,7 @@
 // where it begins, what goes out, what it costs, and what is never offered. Then "Look now" and the
 // unasked look (finding.mjs), which begin that way too.
 
+import { A_LOOK, CALLS } from '../server/connections/reads.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -70,7 +71,7 @@ async function anArchive(fill) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-look-'));
   dirs.push(dir);
   await ensureArchiveLayout(dir);
-  await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', passages: 8 } });
+  await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', ...A_LOOK } });
   await fill(dir);
   const archive = await loadArchive(dir);
   return { dir, archive, look: async (start, agent, extra = {}) => lookFromStart(dir, archive, start, { runner: agent.runner, ...extra }), used: async () => (await getDiscoverySettings(dir)).usedToday };
@@ -329,15 +330,27 @@ try {
       for (const way of [{}, { unasked: true }, { about: 'w-river' }, { between: ['w-river', 'w-roads'] }]) { const res = await one(dir, a, { ...way, ...more }); assert.deepEqual([res.status, res.asks, res.attempts], ['none', true, 0], JSON.stringify(way)); }
       assert.deepEqual([a.prompts.length, await used(), (await listOutbound(dir, { limit: 9 })).length], [0, 0, 0]);
     };
-    for (const yes of [null, { agent: 'claude', passages: 2 }, { agent: 'codex', passages: 8 }, { agent: 'claude' }, true]) { await keep(yes); assert.equal((await getDiscoverySettings(dir)).asks, true); await quiet(); }
+    for (const yes of [null, { agent: 'claude', passages: 8 }, { agent: 'claude', ...A_LOOK, own: A_LOOK.own - 1 }, { agent: 'claude', ...A_LOOK, others: A_LOOK.others - 1 }, { agent: 'codex', ...A_LOOK }, { agent: 'claude' }, true]) { await keep(yes); assert.equal((await getDiscoverySettings(dir)).asks, true); await quiet(); }
     // An older yes, a changed agent or a smaller number is refused with a sentence, and keeps nothing.
-    for (const [yes, statusCode] of [[{ agent: 'claude', passages: 2 }, 409], [{ agent: 'codex', passages: 8 }, 409], [{ agent: 'claude' }, 400], [true, 400], [null, 400]]) await assert.rejects(updateDiscoverySettings(dir, { yes }), { statusCode });
+    for (const [yes, statusCode] of [[{ agent: 'claude', ...A_LOOK, own: 2 }, 409], [{ agent: 'claude', ...A_LOOK, others: 2 }, 409], [{ agent: 'codex', ...A_LOOK }, 409], [{ agent: 'claude' }, 400], [true, 400], [null, 400]]) await assert.rejects(updateDiscoverySettings(dir, { yes }), { statusCode });
     assert.equal((await getDiscoverySettings(dir)).asks, true);
-    const { asks, passages, mode } = await updateDiscoverySettings(dir, { yes: { agent: 'claude', passages: 8 } });
-    assert.deepEqual([asks, passages, mode], [false, 8, 'daily']);
+    const { asks, reads, mode } = await updateDiscoverySettings(dir, { yes: { agent: 'claude', ...A_LOOK } });
+    assert.deepEqual([asks, reads, mode], [false, A_LOOK, 'daily']);
     await quiet({ agent: 'codex' }); // yours was to Claude Code, whoever asks for another
     await updateDiscoverySettings(dir, { mode: 'off' }); await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 9 });
     assert.equal((await one(dir, a)).status, 'found', 'It is still yes after Off and on again');
+  });
+
+  await check('one look never reads more than the question says', async () => {
+    const { dir } = await anArchive(async (d) => {
+      await books(d); for (let i = 0; i < A_LOOK.own + 9; i++) await note(d, `list-${i}.md`, `Rope, timber, nails and paint number ${i} from the shop by the bridge before noon, then the bank, then home.`);
+    });
+    for (const more of [{ unasked: true, maxAttempts: CALLS.unasked }, {}]) {
+      const seen = new Set(); let calls = 0;
+      await one(dir, { runner: async (c) => { calls++; const n = severalIn(c.prompt); for (const m of c.prompt.matchAll(/paint number (\d+)/g)) seen.add(m[1]); return JSON.stringify({ passages: Array.from({ length: n }, (_, i) => ({ n: i + 1, idea: false })) }); } }, more);
+      assert.ok(calls <= CALLS[more.unasked ? 'unasked' : 'asked'] && seen.size > 0 && seen.size <= A_LOOK.own, `${calls} calls, ${seen.size} things`);
+      if (more.unasked) assert.equal(seen.size, A_LOOK.own, 'As much as it says, when none holds an idea');
+    }
   });
 
   await check('a yes that ends between the two calls stops the second', async () => {

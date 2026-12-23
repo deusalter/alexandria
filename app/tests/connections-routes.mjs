@@ -3,6 +3,7 @@
 // for Alexandria connections. Uses injected test hooks (zero live CLI calls in npm test) and an
 // ephemeral free port (port: 0) with a temporary archive.
 
+import { A_LOOK } from '../server/connections/reads.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -164,7 +165,7 @@ async function run() {
       now += 120_000;
       assert.match((await sched.tick()).skippedReason, /not said yes/i);
       assert.equal(runnerCalls, 0);
-      await updateDiscoverySettings(tmpArch, { yes: { agent: 'claude', passages: 8 } });
+      await updateDiscoverySettings(tmpArch, { yes: { agent: 'claude', ...A_LOOK } });
 
       // Active / typing (0s elapsed < 60s) -> paused!
       sched.recordActivity(now);
@@ -335,7 +336,7 @@ async function run() {
 
       // Turned on without a yes: nothing is sent, and the answer says that you are to be asked
       const onOnly = await apiFetch(`${base}/api/discoveries/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'ask' }) });
-      assert.deepEqual((({ asks, passages }) => ({ asks, passages }))(await onOnly.json()), { asks: true, passages: 8 });
+      assert.deepEqual((({ asks, reads }) => ({ asks, reads }))(await onOnly.json()), { asks: true, reads: A_LOOK });
       const askLook = await apiFetch(`${base}/api/discoveries/look`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ between: ['w-urns', 'w-walden'], agent: 'claude' }) });
       const asked = parseSseEvents(await askLook.text());
       assert.deepEqual(asked.map((e) => [e.event, e.data.asks]), [['none', true]]);
@@ -345,7 +346,7 @@ async function run() {
       const askSet = await apiFetch(`${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'ask', ceiling: 10, yes: { agent: 'claude', passages: 8 } }),
+        body: JSON.stringify({ mode: 'ask', ceiling: 10, yes: { agent: 'claude', ...A_LOOK } }),
       });
       assert.equal(askSet.status, 200);
       assert.equal((await askSet.json()).mode, 'ask');
@@ -540,7 +541,7 @@ async function run() {
         const noReply = JSON.stringify({ connect: false, reason: 'No.' });
 
         // 4a. Battery unplug mid-tick stops after call 1 (never runs calls 2 and 3)
-        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60, yes: { agent: 'claude', passages: 8 } }, { date: '2026-12-28' });
+        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60, yes: { agent: 'claude', ...A_LOOK } }, { date: '2026-12-28' });
         let battery = false;
         let battCalls = 0;
         let fakeNow = 1_700_000_000_000;
@@ -635,7 +636,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', passages: 8 } }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', ...A_LOOK } }),
         });
 
         const lookPromise = authedFetch(regSrv, `${base}/api/discoveries/look`, {
@@ -695,7 +696,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', passages: 8 } }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', ...A_LOOK } }),
         });
         acceptNext = true;
         const bgRes = await lookForDiscovery(regDir, {

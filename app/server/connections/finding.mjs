@@ -11,11 +11,8 @@ import { NOT_ASKED, isBroadContainerRef, lookForDiscovery, withLook } from './in
 import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
 import { buildLearningProfile } from './learning.mjs';
 import { SIGNAL, chooseStarts, findStart, lookFromStart, readIdeas, startKey } from './look.mjs';
-import { OWN_PASSAGES_A_CALL, getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
-
-// Most of what anybody writes down holds no idea to look for, so your agent reads several passages with one
-// call. Eight take it half a minute; when you are waiting it is four.
-const AT_ONCE = { asked: 4, unasked: OWN_PASSAGES_A_CALL };
+import { AT_ONCE, CALLS } from './reads.mjs';
+import { getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
 
 const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
 
@@ -40,7 +37,7 @@ const sideOf = (p) => ({
 
 /** The same options and answers as `lookForDiscovery`; `unasked` when nobody pressed anything. */
 export async function lookForOne(archiveDir, options = {}) {
-  const { between = null, about = null, maxAttempts = 4, unasked = false, onLooking = null, signal = null, runner = null, date = todayIso() } = options;
+  const { between = null, about = null, maxAttempts = CALLS.asked, unasked = false, onLooking = null, signal = null, runner = null, date = todayIso() } = options;
   const settings = await getDiscoverySettings(archiveDir, { date });
   const agent = normalizeAgentId(options.agent || settings.agent || 'claude');
   // Nothing goes to an agent you haven't said yes to, asked or unasked, alone or in pairs. Read again before every call.
@@ -62,7 +59,7 @@ export async function lookForOne(archiveDir, options = {}) {
   if (typeof runner !== 'function') assertIsolatedJudgeAgent(agent);
 
   const archive = options.archive || await loadArchive(archiveDir);
-  const most = Math.max(1, Number(maxAttempts) || 4);
+  const most = Math.max(1, Number(maxAttempts) || CALLS.asked);
   const root = path.resolve(archiveDir);
   let attempts = 0;
   let began = 0;
