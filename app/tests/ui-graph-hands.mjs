@@ -49,7 +49,10 @@ async function open(name, app = true) {
   await rests(page);
   return page;
 }
-const rests = page => page.waitForFunction(() => window.rests(), null, { polling: 40 });
+const rests = (page, what = 'it') =>
+  page
+    .waitForFunction(() => window.rests(), null, { polling: 40, timeout: process.env.CI ? 40000 : 30000 })
+    .catch(() => must(false, `${what} never rests`));
 const moves = async page => {
   const before = await page.evaluate(() => window.drawn);
   await page.waitForFunction(n => window.drawn > n + 3, before);
@@ -65,7 +68,7 @@ async function taken(name) {
       await rests(page);
       const was = await view();
       await what();
-      await rests(page);
+      await rests(page, `after ${how} it`);
       must((await view()) === was, `${how} has it in the hand`);
     };
     await still('another button', async () => {
@@ -74,25 +77,23 @@ async function taken(name) {
       await page.mouse.up({ button: 'right' });
     });
     await page.mouse.move(320, 210);
-    await page.mouse.down();
-    await still('a button that is up', () =>
-      page.evaluate(() => {
+    await still('a button that is up', async () => {
+      await page.mouse.down();
+      await page.evaluate(() => {
         for (let i = 1; i < 6; i++)
-          document
-            .getElementById('gl')
-            .dispatchEvent(
-              new PointerEvent('pointermove', {
-                pointerId: 1,
-                bubbles: true,
-                buttons: 0,
-                clientX: 320 + i * 8,
-                clientY: 210 + i * 5,
-                movementX: 8,
-                movementY: 5,
-              }),
-            );
-      }),
-    );
+          document.getElementById('gl').dispatchEvent(
+            new PointerEvent('pointermove', {
+              pointerId: 1,
+              bubbles: true,
+              buttons: 0,
+              clientX: 320 + i * 8,
+              clientY: 210 + i * 5,
+              movementX: 8,
+              movementY: 5,
+            }),
+          );
+      });
+    });
     await page.mouse.up();
     // Pressed on something, and the window lost before it was let go: it was not chosen.
     const heard = async lost => {
