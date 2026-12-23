@@ -160,6 +160,7 @@ try {
   });
 
   await runner.check('an empty chapter has your chapter templates in its card, and Ctrl+Z takes the one chosen back', async () => {
+    const inCard = page.locator('.pp-card').getByRole('button', { name: 'Scene' }); // the page has them too
     const ms = path.join(srv.archiveDir, 'manuscripts', 'ms-road'), chapter = n => read(ms, list(ms).find(f => f.startsWith(n)));
     fs.mkdirSync(ms, { recursive: true });
     fs.writeFileSync(path.join(ms, '01-gate.md'), 'Nobody spoke.');
@@ -171,14 +172,14 @@ try {
     await page.waitForSelector('.writing-page .cm-content');
     await page.keyboard.press('Alt+c');
     await page.waitForSelector('.desk-panel .pp-row.here');
-    must(!(await name('Scene').isVisible()), 'the names lie in a chapter with words');
+    must(!(await inCard.isVisible()), 'the names lie in a chapter with words');
     await page.locator('.desk-panel .pp-row.chapter', { hasText: 'Toll' }).click();
-    await name('Scene').click();
+    await inCard.click();
     await until(() => chapter('02').replaceAll('\r', '').startsWith('Where: Toll'), 'the chapter was not filled: ' + list(ms));
-    must(!(await name('Scene').isVisible()), 'the names stayed over a filled chapter');
+    must(!(await inCard.isVisible()), 'the names stayed over a filled chapter');
     must(chapter('01') === 'Nobody spoke.', 'another chapter was changed');
     await page.keyboard.press('Control+z'); // the list has the keys
-    await name('Scene').waitFor();
+    await inCard.waitFor();
     await until(() => chapter('02') === '', 'Ctrl+Z did not take it back');
     // the one that starts every chapter is written into a new one
     fs.writeFileSync(path.join(tpl, 'chapter', 'Scene.md'), '---\ndefault: true\n---\n\nWhere: {{chapter}}\n{{cursor}}\n');
@@ -199,6 +200,47 @@ try {
     await page.keyboard.press('Control+End');
     await page.keyboard.press('Control+Enter'); // a chapter begun where you write has it too
     await until(() => list(ms).some(f => f.startsWith('04') && chapter('04').startsWith('Where:')), 'Ctrl+Enter made an empty chapter: ' + list(ms));
+  });
+
+  await runner.check('the empty chapter you stand in has them under the caret; the arrows pass, Tab goes to them, and they are never text', async () => {
+    const ms = path.join(srv.archiveDir, 'manuscripts', 'ms-tide'), chapter = n => read(ms, list(ms).find(f => f.startsWith(n))).replaceAll('\r', '');
+    fs.mkdirSync(ms, { recursive: true });
+    for (const [file, words] of [['01-low.md', ''], ['02-ebb.md', 'The water went.'], ['03-neap.md', '']]) fs.writeFileSync(path.join(ms, file), words);
+    fs.writeFileSync(path.join(ms, 'manuscript.json'), JSON.stringify({ id: 'ms-tide', title: 'Tide', kind: 'novel', parts: [], chapters: ['Low', 'Ebb', 'Neap'].map((title, i) => ({ id: 'ms-tide/0' + (i + 1), n: i + 1, title, file: `0${i + 1}-${title.toLowerCase()}.md` })) }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/ms-tide/01`).then(() => page.reload());
+    const names = page.locator('.writing-page .cm-content .tp-names'), stands = () => page.evaluate(() => { const n = getSelection().anchorNode; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line')?.textContent ?? null; });
+    const writing = () => page.evaluate(() => document.activeElement.classList.contains('cm-content'));
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    must((await names.count()) === 1, 'more than the chapter the caret stands in has them: ' + await names.count());
+    must((await writing()) && (await stands()) === '', 'the caret is not on the empty line');
+    const y = async l => (await l.boundingBox()).y, next = page.locator('.writing-page .ed-opening', { hasText: 'Ebb' });
+    must((await y(names)) < (await y(next)), 'the names do not lie before the next chapter');
+    await page.keyboard.press('ArrowDown');
+    must((await writing()) && (await stands()) === 'Ebb', 'Down did not go on to the next chapter: ' + await stands() + ' | ' + await focused());
+    await names.waitFor({ state: 'hidden' });
+    await page.keyboard.press('ArrowUp');
+    must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await page.keyboard.press('Tab');
+    must((await focused()) === 'Scene', 'Tab did not go to the names: ' + await focused());
+    await page.keyboard.press('Escape');
+    must((await writing()) && (await stands()) === '', 'Esc did not come back to the caret: ' + await focused());
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await until(() => chapter('01').startsWith('Where: Low\n'), 'the chapter was not filled: ' + JSON.stringify(chapter('01')));
+    must((await writing()) && (await names.count()) === 0, 'the names stayed, or the keys did not go back to the page');
+    must(chapter('02') === 'The water went.' && chapter('03') === '', 'another chapter was changed');
+    await page.keyboard.press('Control+z');
+    await until(() => chapter('01') === '', 'one Ctrl+Z did not take it back: ' + JSON.stringify(chapter('01')));
+    await names.getByRole('button', { name: 'Scene' }).click(); // by the mouse
+    await until(() => chapter('01').startsWith('Where: Low\n'), 'a click did not fill it');
+    await page.keyboard.type('XX');
+    await until(() => chapter('01').startsWith('Where: Low\nXX'), 'the cursor is not where the template left it: ' + JSON.stringify(chapter('01')));
+    await page.keyboard.press('Control+End'); // the last chapter, also empty
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await page.keyboard.type('o');
+    await names.waitFor({ state: 'hidden' });
+    await until(() => chapter('03') === 'o', 'the names became text: ' + JSON.stringify(chapter('03')));
   });
 
   await runner.check('an empty note on a book shows the book templates only once you are in it', async () => {
