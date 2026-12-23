@@ -1279,6 +1279,10 @@ export function parseAuthorField(author) {
   return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
 }
 
+/** An essay is set as one text with its notes numbered through; one as long as a book, or with parts, as a book. */
+export const ESSAY_WORDS = 20000;
+export const isShortEssay = (ms) => ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0;
+
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
  */
