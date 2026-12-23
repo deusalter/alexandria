@@ -73,7 +73,7 @@ const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
 function named(name, most) { const all = [...name]; return `“${all.length > most ? all.slice(0, most - 13).join('').trimEnd() + '…' + all.slice(-12).join('').trimStart() : name}”`; }
 export const cannotBeFound = list => {
   const n = list.reduce((sum, x) => sum + x.count, 0);
-  const where = list.length > 2 ? count(list.length, 'folder') : list.map(x => named(x.name, list.length > 1 ? 24 : 40)).join(' and ');
+  const where = list.length > 2 ? count(list.length, 'folder') : list.map(x => named(x.name, list.length > 1 ? 24 : 34)).join(' and ');
   return `${where} cannot be found. ${count(n, list.every(x => x.books) ? 'book' : 'file')} ${n > 1 ? 'wait' : 'waits'} for ${list.length > 1 ? 'them' : 'it'}.`;
 };
 /** Said when nothing goes on until a disk is there again. */
