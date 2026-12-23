@@ -89,7 +89,7 @@ function hear(item) {
         for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
-        if (item.highlights.waiting > 0 || item.highlights.named > 0) emit('highlights:wait');
+        if (item.highlights.waiting > 0 || item.highlights.named > 0 || item.highlights.noted > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
       }
