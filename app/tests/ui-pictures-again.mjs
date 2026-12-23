@@ -53,9 +53,15 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`).then(() => page.reload());
     await page.waitForSelector('.pictures[data-ready]');
   };
-  const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
+  /** Waits for something, and says what the pictures say if it does not come. */
+  const until = (what, is, arg) =>
+    page.waitForFunction(is, arg).catch(async () => {
+      const [n, words] = await page.evaluate(() => [window.asked.length, document.querySelector('.pictures')?.innerText]);
+      must(false, `${what} does not come, after ${n} questions: ${words}`);
+    });
+  const asked = n => until(`question ${n}`, n => window.asked.length === n, n);
   const says = (kind, data) => page.evaluate(([k, d]) => window.says(k, d), [kind, data]);
-  const middle = title => page.waitForFunction(t => document.querySelector('.sh[data-here] .sh-title')?.textContent === t, title);
+  const middle = title => until(title, t => document.querySelector('.sh[data-here] .sh-title')?.textContent === t, title);
   /** How red the middle of the window is, against its green. */
   const red = async () => {
     const shot = (await page.screenshot({ clip: { x: 250, y: 120, width: 400, height: 300 } })).toString('base64');
@@ -123,7 +129,9 @@ try {
     await paints(LONG, async () => {
       await library();
       await back();
-      await page.evaluate(() => window.alexandria.direct([{ verb: 'theme.switch', params: { theme: 'tacet' } }]));
+      await page.evaluate(() =>
+        window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: 'tacet' }, reason: 'You asked for it.' }]),
+      );
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
       await page.waitForSelector('.pictures[data-ready] .sh-blank[data-making]');
     });
