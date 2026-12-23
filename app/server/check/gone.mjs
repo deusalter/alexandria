@@ -42,30 +42,32 @@ async function filesUnder(base, rel, out = []) {
   return out;
 }
 
-// A name in the trash says when it was put there: 20261222T190510123Z-, 2026-12-22T19-05-10-123Z-, or the milliseconds.
-const WHEN_RE = /(\d{4})-?(\d\d)-?(\d\d)T(\d\d)-?(\d\d)-?(\d\d)-?(\d{3})Z-(?:[0-9a-f]{6}-)?|(?<!\d)(\d{13})-[0-9a-f]{4,8}(?:-|(?=\/|$))/i;
+// A name in the trash says when it was put there: 20261222T190510123Z-, 2026-12-22T19-05-10-123Z- (a folder of a restore
+// without the thousandths), or the milliseconds.
+const WHEN_RE = /(\d{4})-?(\d\d)-?(\d\d)T(\d\d)-?(\d\d)-?(\d\d)(?:-?(\d{3}))?Z?-(?:[0-9a-f]{6}-)?|(?<!\d)(\d{13})-[0-9a-f]{4,8}(?:-|(?=\/|$))/i;
 function putThere(rel) {
   const book = /^trash\/books\/[^/]*-(\d{13})-[0-9a-f]{4}(?=\/|$)/.exec(rel); // its number may be thirteen long too
   if (book) return Number(book[1]);
   const m = WHEN_RE.exec(rel);
   if (!m) return NaN;
-  return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7]}Z`);
+  return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7] || 999}Z`);
 }
 
 /**
  * Whether the trash says that this file was put there: under its own name, after `after`, when it was last seen in its
  * place. A copy is also made there before a file is written over, and an earlier one of the same name may lie there.
  */
-async function trashKnows(base, trash) {
+async function trashKnows(base, trash, inCloud) {
   const { trashStampFor } = await import('../history/engine.mjs');
   const notes = (await fs.readFile(at(base, 'trash/notes/manifest.jsonl'), 'utf8').catch(() => '')).split('\n')
-    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => typeof e?.originalPath === 'string');
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => typeof e?.originalPath === 'string')
+    .map((e) => ({ path: keyOf(e.originalPath), at: Math.max(Date.parse(e.trashedAt), ...(inCloud ? trash.filter(([t]) => t.startsWith(`trash/notes/${e.id}/`)).map(([, when]) => when) : [])) }));
   const kept = trash.filter(([t]) => t.startsWith('trash/') && !t.startsWith('trash/notes/')).map(([t, when]) => [t.split('/').slice(1), when]);
   return (rel, after) => {
     const parts = rel.split('/');
     if (rel.startsWith('memory/notes/')) {
       const own = keyOf(parts.slice(2).join('/'));
-      if (notes.some((e) => (own === keyOf(e.originalPath) || own.startsWith(keyOf(e.originalPath) + '/')) && !(Date.parse(e.trashedAt) < after))) return true;
+      if (notes.some((e) => (own === e.path || own.startsWith(e.path + '/')) && !(e.at < after))) return true;
     }
     for (const [t, when] of trash) {
       if (when < after || !t.startsWith('.trash/')) continue;
@@ -74,13 +76,21 @@ async function trashKnows(base, trash) {
     // A file by itself, or one in a folder that was put there: then the folder is one of its own.
     return kept.some(([[area, ...names], when]) => {
       if (area !== parts[0] || when < after) return false;
-      if (area === 'books') return names[0].startsWith(parts[1].slice(0, 160) + '-');
+      if (area === 'books') return names[0].startsWith(parts[1].slice(0, 160) + '-') && /^\d{10}/.test(names[0].slice(parts[1].slice(0, 160).length + 1));
       const last = names.pop().replace(WHEN_RE, '');
       const own = [last, last.replace(/-\d+(?=\.[^.]+$)/, '')].map(keyOf); // a second one of a name has a number
       return own.includes(keyOf(area === 'templates' ? parts.slice(1).join('__') : parts.at(-1)))
         && names.filter((n) => WHEN_RE.test(n)).every((n) => parts.some((p) => keyOf(p) === keyOf(n.replace(WHEN_RE, ''))));
     });
   };
+}
+
+/** Everything in the two trashes, each with when it was put there. From another computer it may have come only later. */
+async function readTrash(base, inCloud) {
+  return Promise.all([...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')].map(async (t) => {
+    const stat = inCloud ? await statOrNull(at(base, t)).catch(() => null) : null;
+    return [t, Math.max(putThere(t), stat?.ctimeMs || 0, stat?.birthtimeMs || 0)];
+  }));
 }
 
 const linesOf = (text) => [...new Set(text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^#{1,6}\s/.test(l)))];
@@ -121,9 +131,9 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
   if (inCloud) own = await (await import('../history/engine.mjs')).getMachineHistoryTag(base).catch(() => null);
 
   const { readHistoryObject } = await import('../history/engine.mjs');
-  const trash = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')].map((t) => [t, putThere(t)]);
+  const trash = await readTrash(base, inCloud);
   const trashed = new Map(trash);
-  const inTrash = await trashKnows(base, trash);
+  const inTrash = await trashKnows(base, trash, inCloud);
   const heldOn = new Map(days.map((d) => [d.at, new Set(d.files.map((f) => keyOf(String(f?.path))))]));
   const isNew = (rel, was) => !heldOn.get(was.at)?.has(keyOf(rel));
 
@@ -154,6 +164,23 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
     }
     return pages.get(rel);
   };
+  const wordsOf = async (was) => (await readHistoryObject(base, was.obj, was.sha).catch(() => null))?.toString('utf8') || '';
+  // Lines that are not a page's own: they stand in a template, on another page, or on several of the pages now missing.
+  const commons = new Map();
+  const commonLines = async (top, was) => {
+    const key = `${top} ${was.at}`;
+    if (commons.has(key)) return commons.get(key);
+    const common = new Set();
+    const lost = new Set();
+    for (const f of files.keys()) {
+      if (PAGE_RE.test(f) && (f.startsWith('templates/') || (f.startsWith(`${top}/`) && !isNew(f, was)))) for (const l of linesOf(await pageOf(f))) common.add(l);
+    }
+    for (const [rel, other] of missing) {
+      if (PAGE_RE.test(rel) && other.size <= MOST_BYTES) for (const l of linesOf(await wordsOf(other))) (lost.has(l) ? common : lost).add(l);
+    }
+    commons.set(key, common);
+    return common;
+  };
   const renamed = async (rel, was) => {
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
@@ -161,25 +188,22 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
     const n = top === 'manuscripts' && /^\d+/.exec(path.posix.basename(rel))?.[0];
     if (n && beside.some((f) => Number(/^\d+/.exec(path.posix.basename(f))?.[0]) === Number(n))) return true;
     if (!beside.length) return false;
-    const words = (await readHistoryObject(base, was.obj, was.sha).catch(() => null))?.toString('utf8');
+    const words = await wordsOf(was);
     if (!words) return false;
-    // The same page has its own id, or half of the lines it had: its own ones, not those of a template or a list
-    // that stand on other pages too.
-    let own = linesOf(words);
+    // The same page has its own id, or every line this one had, or half of those that were its own and something new.
+    // One with only some of the lines and nothing else is a new page from the same template, or part of one lost.
+    const had = linesOf(words);
     const like = [];
     for (const f of beside) {
       const now = await pageOf(f);
       if (idOf(words) && idOf(words) === idOf(now)) return true;
       const lines = new Set(linesOf(now));
-      if (own.some((l) => lines.has(l))) like.push(lines);
+      if (had.length && had.every((l) => lines.has(l))) return true;
+      if (had.some((l) => lines.has(l)) && [...lines].some((l) => !had.includes(l))) like.push(lines);
     }
     if (!like.length) return false;
-    const old = [...files.keys()].filter((f) => f.startsWith(`${top}/`) && PAGE_RE.test(f) && !isNew(f, was));
-    for (const f of old) {
-      if (!own.length) break;
-      const theirs = new Set(linesOf(await pageOf(f)));
-      own = own.filter((l) => !theirs.has(l));
-    }
+    const common = await commonLines(top, was);
+    const own = had.filter((l) => !common.has(l));
     return like.some((lines) => half(own, lines));
   };
 
