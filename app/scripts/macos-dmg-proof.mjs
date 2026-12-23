@@ -99,7 +99,11 @@ async function proveSignatureAndGatekeeper(tmp) {
       spawn('open', [app], { stdio: 'ignore', detached: true }).unref();
       await new Promise((r) => setTimeout(r, 10000));
       run('screencapture', ['-x', path.join(outDir, '00-gatekeeper-first-open.png')]);
-      run('osascript', ['-e', 'tell application "System Events" to get {name, value of every static text of every window, name of every button of every window} of process "CoreServicesUIAgent"'], 20000);
+      const warning = run('osascript', ['-e', 'tell application "System Events" to get {name, value of every static text of every window, name of every button of every window} of process "CoreServicesUIAgent"'], 20000);
+      // Reading the dialog needs a permission the machine may not give; when it does, hold it to this.
+      assert.ok(!/damaged/i.test(warning.out), `${dmgName}: macOS calls the app damaged`);
+      // Dismissed, so that it is not standing in front of the screenshots that follow.
+      run('osascript', ['-e', 'tell application "System Events" to click button "Done" of window 1 of process "CoreServicesUIAgent"'], 20000);
       const started = run('pgrep', ['-f', binary]).status === 0;
       note(started ? 'With quarantine on: the app STARTED.' : 'With quarantine on: the app did NOT start.');
       spawnSync('pkill', ['-f', binary]);
@@ -167,6 +171,9 @@ try {
   assert.ok(docExts.includes('epub'), `Info.plist missing .epub document type: ${JSON.stringify(docExts)}`);
   assert.ok(docExts.includes('pdf'), `Info.plist missing .pdf document type: ${JSON.stringify(docExts)}`);
   assert.ok(fs.existsSync(path.join(installedApp, 'Contents', 'Resources', 'book.icns')), 'book.icns missing in bundle Resources');
+  for (const name of ['THIRD-PARTY-LICENSES.txt', 'LICENSES.chromium.html', 'LICENSE.electron.txt']) {
+    assert.ok(fs.existsSync(path.join(installedApp, 'Contents', 'Resources', name)), `${name} missing in bundle Resources`);
+  }
 
   // 2. Prepare a temporary archive with a book and a manuscript so Library, Reader, Studio, and Settings have real content.
   await ensureArchiveLayout(archiveDir);

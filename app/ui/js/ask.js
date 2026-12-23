@@ -391,24 +391,26 @@ export function glossOf(s) {
 function openThread(s, el) {
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
-  const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
-  const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
+  const a = s.anchor || {}, listed = A.get(s.id), known = item && item.anchor && item.anchor.closest('[data-block]');
   // Closed a moment ago, it is what you saw: the archive may not have been read again since.
-  const had = s.turns && !s.turns.some(t => t.status === 'streaming') ? s : saved;
+  const saved = (s.turns?.length && !s.turns.some(t => t.status === 'streaming') && s) || listed || s;
+  const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(had).map(t => ({ ...t })), crux: had.crux || null });
+    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);
-  if (had === s || !saved.turns) whole(o);
+  if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
 async function whole(o) {
+  const seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, t.directives || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
-    if (o.run || o.id !== c.id) return;
+    if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
+    if (seen(c) === had) return; // it stands as you left it, and its buttons are about these very turns
     o.turns = c.turns; o.crux = c.crux;
     if (open === o) draw(o);
   } catch (e) { console.error(e); } // what the list had of it is there
