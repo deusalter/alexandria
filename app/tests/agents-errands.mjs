@@ -523,7 +523,7 @@ try {
       const e = await a.until(await a.send({ anchor }), 'done');
       assert.deepEqual(e.about, { ref: 't-island-1:1', textId: 't-island-1', workId: 'w-island', title: 'Night 1', quote: 'nobody was told' });
       assert.equal(seen.length, 4);
-      assert.ok(seen.every((s) => s.prompt.includes('The question: Who put the lamp out?\nIt is asked about these words: "nobody was told"\n')), 'In every call');
+      assert.ok(seen.every((s) => /The question: Who put the lamp out\?\nIt is asked about the words that stand first in the material\.\n[^]*\n<passages-(\w+)>\n== The words it is asked about ==\n"nobody was told"\n[^]*\n<\/passages-\1>\n/.test(s.prompt)), 'In every call, with what is only to be read');
       const sent = (await fs.readFile(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
       assert.ok(sent.length === 4 && sent.every((s) => JSON.stringify(s).includes('t-island-1:1')), 'What was sent says so');
 
@@ -537,6 +537,8 @@ try {
       assert.equal(halted.calls.made, 2, 'A call that was not made is counted');
       const plan = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'], anchor });
       assert.match(plan.blockedReason, /never to be sent/);
+      const among = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'], anchor: { refs: ['w-harbour', 'w-island'], quote: anchor.quote } });
+      assert.match(among.blockedReason, /never to be sent/, 'One private place among several');
       assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works: ['w-harbour'], anchor })).status, 403);
       assert.equal((await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'] })).blockedReason, null, 'Without them it may go');
     } finally {

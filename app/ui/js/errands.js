@@ -146,7 +146,7 @@ export async function sendOff({ agent, works, ceiling, question, anchor }) {
 }
 
 /** Beside a question: what an agent sent off with it would read, what that means, and Send off.
-    book: the one the question is about; anchor: the words you chose in it, or null. agent(), question(): as they are when it goes. gone(): it is on its way. */
+    book: the one the question is about; anchor: the words you chose in it, or null. agent(), question(): as they are when it goes; no agent, and it cannot. gone(): it is on its way. */
 export function slip({ book, anchor, agent, question, cancel, gone }) {
   const mine = A.get(book),
     sets = shelves();
@@ -160,8 +160,8 @@ export function slip({ book, anchor, agent, question, cancel, gone }) {
       at,
       [
         ...[{ name: nameOf(mine), works: [book] }, ...sets.map(x => ({ name: x.name, works: x.ids }))].map(x => ({ label: x.name, on: x.name === reads.name, act: put(x) })),
-        { label: 'Some books…', act: elsewhere },
-      ],
+        agent() && { label: 'Some books…', act: elsewhere }, // while nobody can go there is nothing to take there
+      ].filter(Boolean),
       { label: 'What to read' },
     );
   }, 'sl-what', { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });

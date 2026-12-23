@@ -160,7 +160,7 @@ async function aboutOf(archiveDir, raw) {
   if (!words) return null;
   const quote = words.length > MAX_ABOUT_CHARS ? words.slice(0, words.lastIndexOf(' ', MAX_ABOUT_CHARS) + 1 || MAX_ABOUT_CHARS).trimEnd() + ' …' : words;
   const text = anchor.textId ? await getTextById(archiveDir, anchor.textId).catch(() => null) : null;
-  const about = { ref: anchor.ref || anchor.textId || null, ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote };
+  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote };
   await mayGo(archiveDir, about);
   return about;
 }
@@ -170,7 +170,9 @@ async function mayGo(archiveDir, about) {
   const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
   if (!allowed) throw httpError(403, blockedReason || 'The words you chose are marked never to be sent to agents.');
 }
-const askedAbout = (rec) => (rec.about ? [`It is asked about these words: "${rec.about.quote}"`] : []);
+// They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.
+const askedAbout = (rec) => (rec.about ? ['It is asked about the words that stand first in the material.'] : []);
+const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==\n"${rec.about.quote}"\n\n${body}` : body);
 
 const isPrivateWork = (hidden, id) => hidden(id, { workId: id, kind: 'work' });
 
@@ -317,7 +319,7 @@ function readingPrompt(rec, work, passages) {
     '- Say only what the passage says. Nothing from your own knowledge of the book.',
     `- ${DATA_RULE(nonce)}`,
     '',
-    fence(nonce, `${[work.title, work.author].filter(Boolean).join(', ').slice(0, 300)}\n${body}`),
+    fence(nonce, withAbout(rec, `${[work.title, work.author].filter(Boolean).join(', ').slice(0, 300)}\n${body}`)),
     '',
     'Reply with JSON only: {"findings":[{"text":"...","evidence":[{"ref":"...","quote":"..."}]}]}',
   ].join('\n');
@@ -350,7 +352,7 @@ function answerPrompt(rec, findings, decided = []) {
     '- Speak of the books and of what they say, never of findings, notes or yourself.',
     `- ${DATA_RULE(nonce)}`,
     '',
-    fence(nonce, body),
+    fence(nonce, withAbout(rec, body)),
     '',
     'Reply with JSON only: {"answered":"yes","claims":[{"text":"...","findings":["f1"]}]}',
   ].join('\n');
