@@ -229,6 +229,25 @@ try {
     ok(await page.locator('.du-earlier', { hasText: 'And who saw it?' }).isVisible(), 'And the later one');
   });
 
+  await check('an older answer from the server that comes late does not stand over the newer', async () => {
+    // The answer to going on comes back after everything that followed from it: the older never stands over the newer.
+    await page.route('**/api/two/*/go-on', async r => {
+      const res = await r.fetch();
+      await page.waitForResponse(async x => x.request().method() === 'GET' && x.url().endsWith('/api/two/' + id) && !(await x.json()).conversation.running);
+      await r.fulfill({ response: res });
+    });
+    const before = calls;
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('And the wind?');
+    const late = page.waitForResponse('**/api/two/*/go-on');
+    await page.keyboard.press('Enter');
+    await late;
+    await page.locator('.du-q', { hasText: 'And the wind?' }).waitFor();
+    await settled();
+    equal([calls - before, await page.locator('.du-who .ans-pulse').count()], [4, 0], 'Nobody is still answering');
+    await page.unroute('**/api/two/*/go-on');
+  });
+
   await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();

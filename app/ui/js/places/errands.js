@@ -11,6 +11,7 @@ import { closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
+import { newest } from '../newest.js';
 import { count, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { store } from '../store.js';
@@ -123,6 +124,7 @@ function one(page, id, chosenId) {
     more = /^f/.test(chosenId || ''),
     follows = !chosenId, // while it reads, the page shows what came last until you choose
     book = null; // the leaf on the right
+  const ask = newest('errand');
   const canvas = threads(),
     left = h('div', { class: 'eo-said', onscroll: () => tie() }),
     right = h('div', { class: 'eo-book' }),
@@ -133,8 +135,8 @@ function one(page, id, chosenId) {
     spread = h('section', { class: 'eo' }, left, right, canvas, spoken);
 
   const fetchIt = () =>
-    api('GET', '/api/errands/' + encodeURIComponent(id)).then(
-      r => page.isConnected && take(r.errand),
+    ask('GET', '/api/errands/' + encodeURIComponent(id)).then(
+      r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
         if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
@@ -191,7 +193,7 @@ function one(page, id, chosenId) {
   const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r.errand), takenAgain()), sorry);
+    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -246,7 +248,7 @@ function one(page, id, chosenId) {
         ? h(
             'div',
             { class: 'eo-on' },
-            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => api('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r.errand), loadErrands()), sorry), 'main'),
+            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => ask('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r), loadErrands()), sorry), 'main'),
             h('span', null, `${count(calls, 'more call')} to ${agentName(e.agent)}`),
           )
         : null,
@@ -265,7 +267,7 @@ function one(page, id, chosenId) {
     left.replaceChildren(
       ...[
         h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
-        h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => api('POST', `/api/errands/${id}/stop`).then(r => (take(r.errand), loadErrands()), sorry)) : null),
+        h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => ask('POST', `/api/errands/${id}/stop`).then(r => (take(r), loadErrands()), sorry)) : null),
         edges(e, { lit }),
         verdict() ? h('p', { class: 'eo-nothing voice', 'data-agent': e.agent }, verdict().text) : null,
         e.state === 'done' && !e.answer?.claims.length ? h('p', { class: 'eo-nothing' }, e.unread.length ? 'What it read does not answer this.' : e.books.length > 1 ? 'These books do not answer this.' : 'This book does not answer this.') : null,

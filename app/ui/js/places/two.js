@@ -3,13 +3,14 @@
    One always stands on the left, the other on the right, and the book lies open between them. A point is a claim on its
    author's side and the other's word on it facing it. Where they disagree comes first. In the page a point is written
    in the order it is heard: the claim, who made it, its passage, what the other says. */
-import { A, agentName, api } from '../archive.js';
+import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { closed, spine } from '../mind/pile.js';
+import { newest } from '../newest.js';
 import { toast } from '../pieces.js';
 import { hrefFor, replace } from '../router.js';
 
@@ -69,6 +70,7 @@ function one(page, id, chosenId, note) {
     whole = false,
     wholeQuestion = false, // a long one is held to three lines, so that the answers have room
     book = null;
+  const ask = newest('conversation');
   const canvas = threads(),
     rows = h('div', { class: 'du-rows', onscroll: () => tie() }),
     middle = h('div', { class: 'du-book' }),
@@ -80,8 +82,8 @@ function one(page, id, chosenId, note) {
     spread = h('section', { class: 'duo-spread' }, head, rows, middle, canvas, spoken);
 
   const fetchIt = () =>
-    api('GET', '/api/two/' + encodeURIComponent(id)).then(
-      r => page.isConnected && take(r.conversation),
+    ask('GET', '/api/two/' + encodeURIComponent(id)).then(
+      r => page.isConnected && take(r),
       err => {
         if (!page.isConnected || c) return;
         const gone = err.status === 404;
@@ -145,7 +147,7 @@ function one(page, id, chosenId, note) {
     head.querySelector('h1').focus({ preventScroll: true });
   }
 
-  const decide = (p, said, state) => (follows = false, api('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r.conversation), takenAgain()), sorry));
+  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), takenAgain()), sorry));
   const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -154,11 +156,11 @@ function one(page, id, chosenId, note) {
   onKey(['k', 'K'], () => decideOn('taken'));
   onKey(['x', 'X'], () => decideOn('left'));
 
-  const goOn = body => api('POST', `/api/two/${id}/go-on`, body).then(r => {
+  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => {
     if (!page.isConnected) return; // you have gone elsewhere: the address is that page's
     askedId = null; chosen = null; follows = true; wholeQuestion = false;
     replace('#two/' + id);
-    take(r.conversation);
+    take(r);
   });
   const again = () => goOn({}).catch(sorry);
 
@@ -285,7 +287,7 @@ function one(page, id, chosenId, note) {
       points.length > 1 && !whole
         ? h('div', { class: 'fd-step' }, b('←', () => step(-1), '', { 'aria-label': 'Previous point' }), h('span', null, `${points.indexOf(chosen) + 1} of ${points.length}`), b('→', () => step(1), '', { 'aria-label': 'Next point' }))
         : h('span'),
-      c.running ? b('Stop', () => api('POST', `/api/two/${id}/stop`, {}).then(r => take(r.conversation), sorry), 'eo-away') : b('Reply to both', () => writing(true), 'eo-away'),
+      c.running ? b('Stop', () => ask('POST', `/api/two/${id}/stop`, {}).then(r => take(r), sorry), 'eo-away') : b('Reply to both', () => writing(true), 'eo-away'),
     );
     if (held) ([...foot.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent) === held) || foot.querySelector('.eo-away')).focus({ preventScroll: true });
   }
