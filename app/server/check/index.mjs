@@ -124,7 +124,7 @@ export async function getCheck(archiveDir) {
 }
 
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
-function shown({ stamp, dir, parts, meta, untried, whole, hash, ids, ...item }) {
+function shown({ stamp, dir, parts, meta, untried, stays, whole, hash, ids, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
   if (own) return { ...item, fix: { kind: 'book', label: item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
@@ -356,6 +356,12 @@ function said(done, asked) {
 }
 
 /** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
+/** The line goes, so what it said of a book is said once more: it is so in the Reader too. */
+function leftSo(items) {
+  if (items.length === 1) return `Left as it is.${items[0].stays ? ` ${items[0].stays}` : ''}`;
+  return `Left as they are.${items.some((i) => i.stays) ? ` What is missing from them stays missing${items.some((i) => i.stays?.endsWith(' in the Reader.')) ? ' in the Reader' : ''}.` : ''}`;
+}
+
 export async function resolveCheck(archiveDir, body) {
   const a = of(archiveDir);
   const ids = Array.isArray(body?.ids) ? body.ids : typeof body?.id === 'string' ? [body.id] : [];
@@ -400,7 +406,7 @@ export async function resolveCheck(archiveDir, body) {
       state.items = state.items.filter((i) => !items.includes(i));
       await writeState(a.dir, state);
       a.undo.set(token, items.map((item) => ({ item, leftSo: true })));
-      return { items: state.items.map(shown), done: items.length === 1 ? 'Left as it is.' : 'Left as they are.', undo: token };
+      return { items: state.items.map(shown), done: leftSo(items), undo: token };
     }
     const done = [];
     let failure = null;

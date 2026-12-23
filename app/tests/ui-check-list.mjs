@@ -121,11 +121,25 @@ try {
     await open('settings/archive'); await list.getByText(`books/${work.id}/text/002.json`).waitFor();
     const line = list.locator('.set-line', { hasText: 'Tides' });
     ok(/The chapter “.+” is gone\./.test(await line.textContent()), 'not said which');
+    await line.getByRole('button', { name: 'Leave it' }).press('Enter');
+    await page.waitForFunction(() => /^Left as it is\. The chapter “.+” stays gone in the Reader\./.test(document.querySelector('#toast')?.textContent));
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    await page.keyboard.press('Enter');
     await line.getByRole('button', { name: 'Bring it back' }).press('Enter');
     await waitForCondition(() => there(chapter), 'not brought back');
     ok(await fs.readFile(chapter, 'utf8') === was, 'not as it was');
     await line.waitFor({ state: 'detached' });
     await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(JSON.parse(was).id)}`, { headers: { 'X-Alexandria-Token': srv.token } })).text()).includes('The water came back.'), 'the reader does not have it');
+  });
+  await runner.check('a long title takes two lines, and is whole in its tooltip', async () => {
+    const title = 'The Strange and Surprising History of the Tides, Their Causes, Their Seasons and Their Many Admirers on Every Shore of the Known World';
+    const { work } = await importBuffer(dir, Buffer.from(`# ${title}\n\n## Ebb\n\nThe water left.\n\n## Flood\n\nThe water came back.\n`), 'long.md');
+    await check(); await fs.rm(path.join(dir, 'books', work.id, 'text/002.json')); await check();
+    await open('settings/archive');
+    const name = page.locator('.set-wrong .set-name', { hasText: 'Surprising' }); await name.waitFor();
+    ok(await name.getAttribute('title') === title, 'not whole in its tooltip');
+    const lines = await name.locator('.set-two').evaluate((el) => { const tall = el.clientHeight; el.textContent = 'x'; return Math.round(tall / el.clientHeight); });
+    ok(lines === 2, `${lines} lines`);
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
