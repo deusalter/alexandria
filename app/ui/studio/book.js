@@ -34,9 +34,9 @@ export function bind(data) {
 }
 
 // ---- where that is on the page ----
-/** R: the length of a leaf, x and y: the foot of the spine. A leaf leaves the spine upright and falls to its side. */
-export function leafAt({ x, y, R, k = 1 }, a, r = 1) {
-  const up = (90 + (a - 90) * .34) * Math.PI / 180, end = a * Math.PI / 180, from = [x + (90 - a) * .1 * k, y], q = [x + R * r * .62 * Math.cos(up), y - R * r * .62 * Math.sin(up)], to = [x + R * r * Math.cos(end), y - R * r * Math.sin(end)];
+/** R: the length of a leaf, x and y: the foot of the spine. A leaf leaves the spine upright and falls to its side; bend 1 is a straight one. */
+export function leafAt({ x, y, R, k = 1, bend = .34 }, a, r = 1) {
+  const up = (90 + (a - 90) * bend) * Math.PI / 180, end = a * Math.PI / 180, from = [x + (90 - a) * .1 * k, y], q = [x + R * r * .62 * Math.cos(up), y - R * r * .62 * Math.sin(up)], to = [x + R * r * Math.cos(end), y - R * r * Math.sin(end)];
   const at = (t) => { const s = 1 - t; return [s * s * from[0] + 2 * s * t * q[0] + t * t * to[0], s * s * from[1] + 2 * s * t * q[1] + t * t * to[1]]; };
   return { from, q, to, at };
 }
