@@ -54,13 +54,14 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, inC
     const then = await readHistoryObject(base, was.obj, was.sha).catch(() => null);
     if (!then || (page ? !hasWords(then) : nothing(then))) continue;
     const { knows: inTrash } = await past.trash();
-    if (inTrash(rel, was)) continue; // written over by you, with a copy kept
+    const since = Date.parse(was.at) || 0;
+    if (inTrash(rel, since)) continue; // written over by you, with a copy kept
     const found = (code, more = {}) => { spoiled[rel] = { code, sha: was.sha, size: was.size, obj: was.obj, at: was.at, stamp, ...more }; };
 
     const work = MARKS.exec(rel)?.[1];
     if (work) {
       const here = new Set(marksIn(now).map((m) => m.id));
-      const missing = marksIn(then).map((m) => m.id).filter((id) => !here.has(id) && !inTrash(`notes/${slugify(work, 'work').slice(0, 40)}__${slugify(id, 'note').slice(0, 32)}.jsonl`, was));
+      const missing = marksIn(then).map((m) => m.id).filter((id) => !here.has(id) && !inTrash(`notes/${slugify(work, 'work').slice(0, 40)}__${slugify(id, 'note').slice(0, 32)}.jsonl`, since));
       const elsewhere = missing.length ? await allMarks() : null;
       const ids = missing.filter((id) => !elsewhere.has(id));
       if (ids.length) found('marks', { ids });

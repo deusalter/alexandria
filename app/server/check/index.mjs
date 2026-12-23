@@ -124,7 +124,7 @@ export async function getCheck(archiveDir) {
 }
 
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
-function shown({ stamp, dir, parts, meta, untried, stays, whole, hash, ids, ...item }) {
+function shown({ stamp, dir, parts, meta, untried, stays, source, whole, hash, ids, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
   if (own) return { ...item, fix: { kind: 'book', label: item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
@@ -350,9 +350,12 @@ function said(done, asked) {
     return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
   const left = asked - done.length;
+  const partly = done.filter((d) => d.left).length;
+  const whole = done.length - partly;
   const books = done.every((d) => d.parts);
   const how = books ? 'mended' : done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
-  return `${done.length.toLocaleString('en')} ${books ? 'book' : 'file'}${done.length === 1 ? ' is' : 's are'} ${how}.${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
+  const told = [whole && `${whole.toLocaleString('en')} ${books ? 'book' : 'file'}${whole === 1 ? ' is' : 's are'} ${how}.`, partly && `Part of ${partly.toLocaleString('en')} ${whole ? 'more' : books ? 'books' : 'files'} is ${how}; the rest is still listed.`].filter(Boolean).join(' ');
+  return `${told}${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
 }
 
 /** The line goes, so what it said of a book is said once more: it is so in the Reader too. */
@@ -391,6 +394,8 @@ export async function resolveCheck(archiveDir, body) {
       if (rules.length) await (await import('../history/restore-privacy.mjs')).forgetRestoreRules(a.dir, rules);
       if (stuck.length) a.undo.set(body.undo, stuck);
       else a.undo.delete(body.undo);
+      // Undo put these into the trash, not you: they are still gone.
+      for (const was of done) if (was.known) state.gone = { ...state.gone, [was.item.file]: { ...was.known, after: Date.now() + 1 } };
       state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
       await writeState(a.dir, state);
       await tell(a, done);
@@ -417,7 +422,7 @@ export async function resolveCheck(archiveDir, body) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
         const did = await act(a, item, made[books.indexOf(item)]);
-        if (did) done.push(madePrivate.has(item.file) ? { ...did, madePrivate: true } : did);
+        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[item.file] } : {}) });
       } catch (err) {
         failure = err;
       }
