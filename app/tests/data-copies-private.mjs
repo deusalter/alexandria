@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { isExcluded } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents } from '../server/notes/privacy.mjs';
 
@@ -156,6 +157,30 @@ try {
     await again();
     assert.equal((await entries()).Pears, 'h-2025-04-20');
     await is('Pears', true);
+  });
+
+  await check('an agent that searches and reads through MCP is told nothing of it, also right after its id changed', async () => {
+    const day = (title) => `---\ndate: 2025-04-08\ntitle: ${title}\n---\n\nThe quincunx of ${title}.\n`;
+    for (const n of ['Fern', 'Gorse']) await put(yours(n), day(n));
+    const ids = await until(['Fern', 'Gorse']);
+    assert.deepEqual([ids.Fern, ids.Gorse], ['h-2025-04-08', 'h-2025-04-08-gorse']);
+    await shut(ids.Gorse);
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const told = async (name, args) => JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result);
+    try {
+      const before = await told('search_archive', { query: 'quincunx' });
+      assert.ok(before.includes('of Fern') && !before.includes('of Gorse'), before);
+      await fs.unlink(at(yours('Fern')));
+      const end = Date.now() + 6000;
+      while ((await entries()).Gorse !== 'h-2025-04-08' && Date.now() < end) {
+        await again();
+      }
+      assert.equal((await entries()).Gorse, 'h-2025-04-08');
+      assert.ok(!(await told('search_archive', { query: 'quincunx' })).includes('of Gorse'), 'It finds it');
+      assert.ok(!(await told('read_passage', { ref: 'h-2025-04-08' })).includes('of Gorse'), 'It reads it');
+    } finally {
+      mcp.close?.();
+    }
   });
 
   await check('what you opened to agents does not open the entry that comes by its id', async () => {
