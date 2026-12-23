@@ -1,6 +1,7 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { faces } from './faces.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -10,12 +11,14 @@ export const themeOrder = [];
 export function registerTheme(manifest) { themes[manifest.id] = manifest; themeOrder.push(manifest.id); }
 export const currentTheme = () => themes[state.theme];
 
-// Light is remembered per theme. A theme that has never been chosen opens in its first condition,
+// The light you chose is one for all themes. Until you choose one, each theme opens in its first condition,
 // so a night-first theme (conditions: ['night', 'day']) opens at night.
 export function lightFor(id) {
-  const t = themes[id], l = followsComputer() ? (dark.matches ? 'night' : 'day') : store.get('light.' + id, null);
+  const t = themes[id], l = followsComputer() ? (dark.matches ? 'night' : 'day') : yourLight();
   return t.conditions.includes(l) ? l : t.conditions[0];
 }
+/** Before there was one for all, each theme kept its own ('light.<theme>'): until you choose again it is that of the theme you wear. */
+const yourLight = () => store.get('light', null) ?? store.get('light.' + store.get('theme', themeOrder[0]), null);
 // Or every theme takes the light the computer is set to, and changes with it.
 const dark = matchMedia('(prefers-color-scheme: dark)');
 export const followsComputer = () => store.get('light.computer', false) === true;
@@ -32,6 +35,7 @@ export function wear(id, light) {
   const t = themes[id], html = document.documentElement;
   state.theme = id; html.dataset.theme = id;
   state.light = light; html.dataset.light = light;
+  faces();
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
@@ -43,14 +47,18 @@ function leaveAddress(...names) {
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
-  if (!transient) { store.set('theme', id); leaveAddress('theme', 'light'); }
+  if (!transient) {
+    const light = yourLight();
+    if (light && light !== store.get('light', null)) store.set('light', light);
+    store.set('theme', id); leaveAddress('theme', 'light');
+  }
   wear(id, lightFor(id));
   emit('theme', { id, light: state.light, chosen });
   return true;
 }
 export function setLight(light, { transient = false } = {}) {
   if (!currentTheme().conditions.includes(light)) return false;
-  if (!transient) { store.set('light.' + state.theme, light); leaveAddress('light'); }
+  if (!transient) { store.set('light', light); leaveAddress('light'); }
   wear(state.theme, light);
   emit('theme', { id: state.theme, light, chosen: false });
   return true;

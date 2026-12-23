@@ -116,7 +116,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
@@ -219,6 +220,19 @@ try {
         await page.evaluate(() => getComputedStyle(document.querySelector('.read-thread')).visibility === 'hidden'),
         'two lines, one over the other',
       );
+      // A short message and the list of changes end above it, and the message leaves the foot of the book free.
+      const over = await page.evaluate(async () => {
+        (await import('/ui/js/pieces.js')).toast('Copied.', 60000);
+        const list = document.getElementById('hand'), was = list.hidden, high = () => document.getElementById('toast').offsetHeight, one = high();
+        (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+        const long = high() - one;
+        list.hidden = false;
+        const [path, toast, hand, foot] = [document.querySelector('.path'), document.getElementById('toast'), list, document.querySelector('.read-foot button')].map(e => e.getBoundingClientRect());
+        list.hidden = was; document.getElementById('toast').hidden = true;
+        return [toast.bottom - path.top, hand.bottom - path.top, toast.bottom - foot.top, long];
+      });
+      must(over[0] < 0 && over[1] <= 1 && over[2] <= 0, `the message and the list lie over the path or the foot: ${over}`);
+      must(over[3] === 0, `a long message breaks although there is room: ${over}`);
       await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
       await page.waitForFunction(() => {
         const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -232,6 +246,18 @@ try {
       await page.evaluate(hash => (location.hash = hash), '#reader/' + book('The Salt Road').texts[1].id);
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
+      await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
       await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
@@ -366,12 +392,20 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
-      // From elsewhere, too.
+      // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
-      await direct('desk.set', { chapter: two, beside: [road.id] });
+      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
+      must(own.status === 'applied', own.why);
       await is('#studio/' + two);
-      await page.waitForSelector('.dk-pile .leaf');
+      await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
+      const [other, same] = await page.evaluate(() =>
+        [...document.querySelectorAll('.dk-pile .leaf')].map(l => {
+          const { top, bottom } = l.getBoundingClientRect();
+          return { top, bottom, near: l.classList.contains('near'), seen: l.checkVisibility({ opacityProperty: true }) };
+        }),
+      );
+      must(same.near && same.seen && other.seen && same.top >= other.bottom, JSON.stringify([other, same]));
       must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
       await page.evaluate(() => window.alexandria.stepBack());
       await is(start);
@@ -537,8 +571,9 @@ try {
     await page.route('**/api/summon', async r => {
       const q = r.request().postDataJSON();
       sent.push(q);
+      const may = !/Change/.test(q.prompt);
       const make = [
-        {
+        !may ? { verb: 'text.edit', target: {}, params: {}, reason: 'You asked for another word.' } : {
           verb: 'passages.gather',
           target: {},
           params: { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] },
@@ -550,7 +585,7 @@ try {
         {
           id: 'turn-2',
           by: 'claude',
-          text: 'Aldridge does, and the sea ignores him. They are side by side.',
+          text: may ? 'Aldridge does, and the sea ignores him. They are side by side.' : 'Debt could be loan.',
           status: 'done',
           directives: make,
         },
@@ -585,9 +620,31 @@ try {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     await page.keyboard.press('@');
+    // What a screen reader is given: the answer, the page it opened and what was arranged there, together and once.
+    const hear = () =>
+      page.evaluate(() => {
+        const say = document.getElementById('say');
+        window.said = [];
+        window.hearing?.disconnect();
+        window.hearing = new MutationObserver(() => say.textContent && window.said.push(say.textContent));
+        window.hearing.observe(say, { childList: true, characterData: true, subtree: true });
+      });
+    const heard = async (...parts) => {
+      await page.waitForFunction(part => window.said.some(s => s.includes(part)), parts[1]);
+      await page.waitForTimeout(150); // anything said after it would cut it off
+      const said = await page.evaluate(() => window.said);
+      must(
+        parts.every(part => said.at(-1).split(part).length === 2) && said.filter(s => s.includes(parts[0])).length === 1,
+        `what is said: ${JSON.stringify(said)}`,
+      );
+    };
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); // the page turns while it is said
+    await hear();
     await page.fill('.dl-line', 'Who else counts?');
     await page.press('.dl-line', 'Enter');
     await is('#gathered');
+    await heard('Claude Code: Aldridge does, and the sea ignores him. They are side by side.', 'Claude Code arranged the page: ');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     must(
       sent[0].allowRearrange === true && sent[0].state.supportedVerbs.includes('passages.gather'),
       'the agent was not told what it may do',
@@ -597,6 +654,81 @@ try {
     await page.locator('.margin.left .gloss button').click();
     await page.locator('.dl-lay button').click();
     await is('#gathered');
+    // The same when what came with it is refused, which the dialogue shows as well.
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('@');
+    await hear();
+    await page.fill('.dl-line', 'Change a word?');
+    await page.press('.dl-line', 'Enter');
+    await page.waitForSelector('.dl-notice:not([hidden])');
+    await heard('Claude Code: Debt could be loan.', 'Refused: ', await page.textContent('.dl-notice'));
+  });
+
+  await runner.check('a long message is as wide as its words, and leaves the foot of a place free', async () => {
+    for (const [place, foot] of [['graph', '.gfoot'], ['human-memory', '.nc-foot']]) {
+      await at(place);
+      await page.waitForSelector(foot);
+      for (const width of [1280, 700]) {
+        await page.setViewportSize({ width, height: 800 });
+        const [free, spare] = await page.evaluate(async foot => {
+          (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const box = document.getElementById('toast'), words = document.createRange(), pad = getComputedStyle(box);
+          words.selectNodeContents(box);
+          const [t, w, f] = [box, words, document.querySelector(foot)].map(x => x.getBoundingClientRect());
+          return [
+            t.bottom <= f.top || t.left >= f.right || t.right <= f.left,
+            t.width - w.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+          ];
+        }, foot);
+        must(free, `${place} at ${width}: the message lies over the foot`);
+        must(spare < 4, `${place} at ${width}: ${spare} px of nothing beside the words`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await is('#gathered');
+    // The page is allowed to move, and never gets round to it: as when the window is closed first.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => { const never = new Promise(() => {}); document.startViewTransition = () => ({ ready: never, finished: never, updateCallbackDone: never, skipTransition() {} }); });
+    const saved = page.waitForResponse(r => r.url().includes('/api/state') && /stepped-back/.test(r.request().postData() || ''));
+    await page.click('#stamp .st-back');
+    await saved;
+    must(await page.isVisible('#stamp'), 'the page turned after all, so this shows nothing');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // Opened again with no address: you are where you were before the passages took you away.
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant`);
+    await page.waitForFunction(() => window.alexandria?.log.length);
+    await is(start);
+    must(await page.evaluate(() => window.alexandria.log.at(-1).status === 'stepped-back'), 'the change is there again');
+    must(await page.isHidden('#stamp'), 'the stamp is there again');
+  });
+
+  await runner.check('two Step backs pressed before the page has turned still end where you began', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await is('#gathered');
+    await direct('library.group', { title: 'By weather', groups: [{ name: 'Snow', ids: [book('A Winter Ledger').id] }, { name: 'Sea', ids: [book('Letters to a Tide').id] }] });
+    await is('#library');
+    // A slow page: each turn waits its while, one after the other.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => {
+      let turns = Promise.resolve();
+      document.startViewTransition = draw => { const done = turns = turns.then(() => new Promise(r => setTimeout(r, 300))).then(draw); return { ready: done, finished: done, updateCallbackDone: done, skipTransition() {} }; };
+    });
+    await page.click('#stamp .st-back');
+    await page.click('#stamp .st-back');
+    await page.waitForFunction(() => document.querySelector('#stamp').hidden);
+    await is(start);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

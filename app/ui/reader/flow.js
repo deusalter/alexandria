@@ -1,12 +1,14 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, setBlock, setOpening, setNote, markOpening, opening } from './set.js';
+import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { hyphenatorFor } from './hyphenate.js';
-import { fold, layoutMargins } from './margin.js';
-import { offsetAt, rangeOf, blockAt } from './offsets.js';
+import { differing } from '../js/script.js';
+import { fold, layoutMargins, move } from './margin.js';
+import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
+const plain = (t) => t;                            // our words are broken by the rules of the page's language: another's are left whole
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // o: { chapters:[{id,title,label,chars}], load(id) -> {blocks, footnotes, marks, lang}, items(P, chapter), furniture(P), onPlace(place), asset }
@@ -54,31 +56,53 @@ export function makeFlow(scroller, o) {
 
   // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.
-  const HAIRS = [0, .01, -.01, .02, -.02, .03, .04, -.03];
+  // The first of them is next to nothing, and not nothing: the browser makes a large first letter a pixel or two wider the first
+  // time it sets it than ever after, so the copy and the paragraph are both set a second time.
+  const HAIRS = [.0001, .01, -.01, .02, -.02, .03, .04, -.03];
   function fill(P) {
-    const el = P.col.querySelector('p.first'); if (!el) return; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
-    const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; let best = 0, least = Infinity;
+    const own = P.col.querySelector('p.first'); if (!own) return; own.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
+    // Tried on a copy beside the chapter: in the chapter itself every try would set all of its pages again.
+    const el = own.cloneNode(true), head = own.previousElementSibling?.matches('.text-head') && h('div', { class: 'text-head' }), aside = h('article', { class: 'column', 'aria-hidden': 'true', style: 'position:absolute;visibility:hidden;columns:auto;width:auto;height:auto' }, head || '', el);
+    el.removeAttribute('data-block'); el.style.boxSizing = 'border-box'; el.style.width = own.getClientRects()[0].width + 'px'; P.body.append(aside);
+    const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; el.getClientRects(); let best = HAIRS[0], least = Infinity;
     for (const by of HAIRS) {
       el.style.setProperty('--open-by', by + 'em'); const b = el.getClientRects()[0], y = b.top + geo.line / 2;   // the first of several, when it runs over two pages
       let end = b.left;
       for (const r of all.getClientRects()) { if (r.top > y) break; if (Math.abs((r.top + r.bottom) / 2 - y) < geo.line * .6) end = Math.max(end, r.right); }
       const left = b.width - (end - b.left); if (left < least) { least = left; best = by; } if (left < geo.read * .8) break;
     }
-    el.style.textAlign = ''; if (best) el.style.setProperty('--open-by', best + 'em'); else el.style.removeProperty('--open-by');
+    aside.remove(); own.style.setProperty('--open-by', best + 'em');
   }
 
   const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+  function syncColophon(P) {
+    const existing = P.col.querySelector(':scope > .book-colophon');
+    const text = P.id === order.at(-1) ? o.colophon?.(P) : '';
+    if (!text) { existing?.remove(); return; }
+    if (existing) {
+      if (existing.textContent !== text) existing.textContent = text;
+      if (P.col.lastElementChild !== existing) P.col.append(existing);
+    } else {
+      P.col.append(h('footer', { class: 'book-colophon', 'data-x': '' }, text));
+    }
+  }
+
   // ---- a chapter as a page ----
   function makePage(chapter, soften) {
-    const page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, lang: chapter.lang || 'en', dir: chapter.dir });
+    const own = { lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' }, page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), right = h('div', { class: 'margin right' }), col = h('article', { class: 'column', tabindex: '-1' });
     const tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
     page.append(furniture, body);
-    const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
+    const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title;
+    const head = setOpening({ label: chapter.label ?? inf.label, title, way: differing([title], own)[0] }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    P.land = (block) => {
+      const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
+      at.tabIndex = -1; at.focus({ preventScroll: true });
+    };
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
@@ -88,37 +112,137 @@ export function makeFlow(scroller, o) {
     const first = chapter.blocks[0];
     const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-    const els = [];
+    const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (i === 0 && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-      const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
+      const el = setBlock(b, { soften: ways[i].lang ? plain : soften, way: ways[i], marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
     markOpening(els); col.append(...els);
+    syncColophon(P);
     fillNotes(P); above.observe(page); return P;
   }
+
+  function sameBlock(old, b, leaves) {
+    if (!old || old.b.kind !== b.kind || old.b.type !== b.type || old.b.page !== b.page) return false;
+    if (textOf(old.b) !== textOf(b)) return false;
+    if (Boolean(old.b.ocr?.uncertain) !== Boolean(b.ocr?.uncertain)) return false;
+    const os = old.b.ocr?.uncertainSpans || null, ns = b.ocr?.uncertainSpans || null;
+    if ((os?.length || 0) !== (ns?.length || 0)) return false;
+    if (os && ns && JSON.stringify(os) !== JSON.stringify(ns)) return false;
+    if ((old.leaves?.length || 0) !== leaves.length) return false;
+    for (let i = 0; i < leaves.length; i++) if (old.leaves[i].at !== leaves[i].at || old.leaves[i].page !== leaves[i].page) return false;
+    return true;
+  }
+
+  // Updates an open chapter's blocks in place (e.g. while OCR streams new pages) without disturbing blocks already read
+  // or jumping the reader's position.
+  function updateChapter(P, nextChapter, { fromScan = false } = {}) {
+    if (!P || dead) return;
+    const apply = () => {
+      P.chapter = nextChapter;
+      const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
+      const titleNorm = normHead(P.title);
+      const first = nextChapter.blocks[0];
+      const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+      let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+      const wanted = [], ways = differing(nextChapter.blocks.map(wordsOf), P.own);
+      const wantedIds = new Set();
+      for (let i = 0; i < nextChapter.blocks.length; i++) {
+        const b = nextChapter.blocks[i], bn = b.n ?? i + 1;
+        if (i === 0 && skipFirstHead) continue;
+        const leaves = b.kind === 'pdf-page' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+        wanted.push({ b, bn, leaves, way: ways[i] });
+        wantedIds.add(b.id);
+      }
+      for (const [id, old] of P.blocks) {
+        if (!wantedIds.has(id)) {
+          old.el.remove();
+          P.blocks.delete(id);
+        }
+      }
+      const head = P.col.querySelector(':scope > .text-head');
+      let anchor = head;
+      const nextMap = new Map();
+      const els = [];
+      for (const { b, bn, leaves, way } of wanted) {
+        const old = P.blocks.get(b.id);
+        let el;
+        if (old && sameBlock(old, b, leaves)) {
+          el = old.el; turnBlock(el, b, way);   // later paragraphs can tell more of its language; what stands beside it stays
+          old.b = b;
+          if (old.n !== bn) {
+            old.n = bn;
+            const pn = el.querySelector(':scope > .pn');
+            if (pn) pn.textContent = String(bn);
+          }
+        } else {
+          el = setBlock(b, { soften: way.lang ? plain : P.soften, way, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves });
+          if (old) old.el.replaceWith(el);
+        }
+        if (anchor && el.previousElementSibling !== anchor) {
+          // Leave any inline .under margin notes attached right after anchor untouched
+          let afterNode = anchor;
+          while (afterNode.nextElementSibling?.classList.contains('under')) afterNode = afterNode.nextElementSibling;
+          if (afterNode.nextElementSibling !== el) afterNode.after(el);
+        } else if (!anchor && P.col.firstElementChild !== el) {
+          P.col.prepend(el);
+        }
+        anchor = el;
+        nextMap.set(b.id, { el, b, n: bn, leaves, way });
+        els.push(el);
+      }
+      P.blocks = nextMap; tie(P);
+      if (fromScan || !P.col.querySelector('.first')) markOpening(els);
+      syncColophon(P);
+      // Recompute chapter lengths so progress stays accurate
+      const inf = info.get(P.id);
+      if (inf) {
+        const chars = nextChapter.blocks.reduce((n, b) => n + (b.kind === 'pdf-page' ? 0 : textOf(b).length), 0) || 1;
+        inf.chars = chars;
+        before.length = 0; total = 0;
+        for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
+      }
+      if (type.turned && P === active) P.sheets = count(P);
+      settle(P);
+    };
+    if (fromScan) {
+      apply();
+      if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; know(); }
+    } else {
+      stay(apply);
+    }
+  }
   function fillNotes(P) {
+    const refs = new Map(); for (const a of P.col.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);   // found once: a long chapter has hundreds
     for (const f of P.chapter.footnotes || []) {
-      const ref = P.col.querySelector(`.fnref[data-note="${CSS.escape(f.id)}"]`), el = setNote(f, { soften: P.soften });
+      const ref = refs.get(String(f.id)), el = setNote(f, { soften: P.soften, page: P.own });
       P.notes.set(f.id, el); if (!ref) { P.col.append(h('div', { class: 'under' }, el)); continue; }
       add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
     }
     o.items?.(P);
   }
   function add(P, side, it) {
-    P[side].append(it.el); P.items[side].push(it);
-    const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); };
+    P[side].append(it.el); P.items[side].push(it); return foldable(P, it);
+  }
+  function foldable(P, it) {
+    const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); if (e.key) o.said?.(it.el.innerText); };
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
   }
-  function drop(P, el) { for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); el.remove(); }
+  function drop(P, el) { for (const s of ['left', 'right']) P.items[s] = P.items[s].filter((i) => i.el !== el); P.recount ||= el.classList.contains('under'); el.remove(); }
+  // The same thing says something else now: it stays where it stood.
+  function swap(P, it, el) { const under = it.el.classList.contains('under'); P.recount ||= under; el.classList.toggle('under', under); it.el.replaceWith(el); it.el = el; foldable(P, it); }
+
+  // What stood beside a block that was set again stands beside the new one.
+  function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (!(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
 
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
-    const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
+    const el = setBlock(x.b, { soften: x.way?.lang ? plain : P.soften, way: x.way, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
-    x.el.replaceWith(el); x.el = el;
+    const had = x.el === document.activeElement; x.el.replaceWith(el); x.el = el; if (had) P.land(id);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }
 
@@ -143,13 +267,14 @@ export function makeFlow(scroller, o) {
   }
   // No room beside the text, or notes wanted under it: each thing stands after the paragraph it belongs to.
   function under(P) {
-    let moved = false;
+    let moved = P.recount; P.recount = false;
     for (const side of ['left', 'right']) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
+        if (it.beside) continue;   // stands beside the text or not at all
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
-        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; last.after(it.el); moved = true; } }
-        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); P[side].append(it.el); moved = true; }
+        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
+        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
     if (moved && type.turned && P === active) P.sheets = count(P);
@@ -198,7 +323,7 @@ export function makeFlow(scroller, o) {
   function stay(change) {
     const p = active && place(), P = active; if (!p) { change(); return; }
     const words = () => { const el = P.blocks.get(p.block)?.el; return el && (el._text && rangeOf(el, p.at, p.at + 1) || el); };
-    const box = () => { const x = words(); return x && (x.getClientRects()[0] || x.getBoundingClientRect()); };
+    const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : 0; };
     const on = () => { const b = box(), c = P.col.getBoundingClientRect(); return b ? Math.floor(((rtl(P) ? c.right - b.right : b.left - c.left) + Math.abs(P.col.scrollLeft) + 2) / stride()) : 0; };
     if (type.turned) { const was = on(); change(); const d = on() - was; if (d) { sheet = clamp(sheet + d, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); } return; }
@@ -239,10 +364,10 @@ export function makeFlow(scroller, o) {
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
     const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
-    for (const { el } of active.blocks.values()) {
-      const rects = [...el.getClientRects()]; const hit = rects.find((q) => type.turned ? q.right > r.left + 1 && q.left < r.right && q.bottom > r.top : q.bottom > y);
-      if (hit) { block = el; break; }
-    }
+    const all = [...active.blocks.values()], under = (q) => type.turned ? q.right > r.left + 1 && q.left < r.right && q.bottom > r.top : q.bottom > y;
+    let i = type.turned ? 0 : Math.max(0, Math.min(active.near || 0, all.length - 1));   // while you scroll it is close to where it was, however long the chapter
+    for (let b; i > 0 && (!(b = [...all[i - 1].el.getClientRects()]).length || b.some(under)); i--);
+    for (; i < all.length; i++) if ([...all[i].el.getClientRects()].some(under)) { block = all[i].el; active.near = i; break; }
     if (block) { const p = document.caretPositionFromPoint?.(x, Math.max(y, 0) + geo.line * .6); if (p && block.contains(p.offsetNode) && blockAt(p.offsetNode) === block) at = offsetAt(block, p.offsetNode, p.offset); }
     return { ...told, block: block?.dataset.block || null, at };
   }
@@ -253,12 +378,12 @@ export function makeFlow(scroller, o) {
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active) return; const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); return; } know(); o.onPlace?.(known); }); };
 
   function reveal(P, range, { top = .28 } = {}) {
-    arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
+    arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { const c = P.col.getBoundingClientRect(); const from = rtl(P) ? c.right - first.right - P.col.scrollLeft : first.left - c.left + P.col.scrollLeft; sheet = clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
     if (P === active) know(); tell();
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28 } = {}) {
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
@@ -267,11 +392,8 @@ export function makeFlow(scroller, o) {
     if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
-    hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at });
-    if (switched && momentum) {
-      carrying = true;
-      carryTimer = setTimeout(() => { carrying = false; wheeling = false; clearTimeout(wheelTimer); }, 800);
-    }
+    hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
+    if (momentum && !type.turned) carry();   // also when the chapter was on the page already
     tell(); return P;
   }
 
@@ -300,16 +422,16 @@ export function makeFlow(scroller, o) {
 
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
-    arrive(); const at = given || (active && place()), off = into; geo = geometry();
+    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(); if (!at) return;
     const P = active; active = null;
     if (!type.turned && !P.page.isConnected) scroller.append(P.page);
     setActive(P, true); for (const [, Q] of pages) if (Q.page) settle(Q);
-    const x = at.block && P.blocks.get(at.block); if (x) reveal(P, x.el._text ? rangeOf(x.el, at.at, at.at + 1) || x.el : x.el, { top: .02 });
+    const x = at.block && P.blocks.get(at.block); if (x) reveal(P, x.el._text ? rangeOf(x.el, at.at, at.at + 1) || x.el : x.el, { top: at.top ?? .02 });   // a passage you came to stays as far down the page as it was
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tell(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); tell(); }
-    hold({ textId: P.id, block: at.block, at: at.at });
+    hold({ textId: P.id, block: at.block, at: at.at, top: at.top });
   }
   // The place is read before the setting changes: a turned page is measured differently from a scrolled one.
   function setType(next, given) { arrive(); const p = given || (active && place()); type = { ...type, ...next }; reflow(p); }
@@ -318,10 +440,16 @@ export function makeFlow(scroller, o) {
   const cut = () => { const y = scroller.scrollTop; scroller.classList.toggle('cut', !type.turned && y > 2 && ![...pages.values()].some((P) => P.page?.isConnected && Math.abs(P.page.offsetTop - y) < 40)); };
   // Wheel momentum started on a chapter you are leaving must not drag the chapter you jumped to off its passage. The browser
   // may say the jump's own scroll has ended before the last of it arrives, so only time or your own hand ends the holding.
-  let wheeling = false, wheelTimer = 0, carrying = false, carryTimer = 0;
-  const endCarry = () => { carrying = false; clearTimeout(carryTimer); };
+  // The time is counted in frames: while the computer is busy setting the page, what the wheel left has not arrived either.
+  let wheeling = false, wheelTimer = 0, carrying = false, carryFrame = 0;
+  const endCarry = () => { carrying = false; cancelAnimationFrame(carryFrame); };
+  function carry() {
+    let left = 800, last = performance.now(); carrying = true;
+    const on = (t) => { left -= clamp(t - last, 0, 50); last = t; if (left > 0) carryFrame = requestAnimationFrame(on); else { endCarry(); wheeling = false; clearTimeout(wheelTimer); } };
+    cancelAnimationFrame(carryFrame); carryFrame = requestAnimationFrame(on);
+  }
   const onWheel = () => { if (carrying) endCarry(); wheeling = true; clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 3000); };
-  const onScrollEnd = () => { wheeling = false; clearTimeout(wheelTimer); };
+  const onScrollEnd = () => { clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 250); };   // not at once: it may be the end of another scroll than the wheel's
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
   for (const ev of ['pointerdown', 'touchstart']) scroller.addEventListener(ev, endCarry, { passive: true });
@@ -355,6 +483,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, edge, place, rejoin, settle, stay, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, rejoin, settle, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

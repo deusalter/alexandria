@@ -29,6 +29,8 @@ const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' &&
 // The app's letter commands are held with Alt. On a Mac, Option is how letters are typed (ç ł ś, @ on a German keyboard),
 // so there they are held with ⌃⌘. What is held, how it is written and what a screen reader hears are all decided here.
 const macs = ['D', 'F', 'Q']; // ⌃⌘ with these is the Mac's own: look up a word, full screen, lock the screen
+/** What the Keys page says of them while you type. A Mac's signs, such as / and @, have no ⌃⌘ form. */
+export const whileTyping = () => (mac ? ['⌃⌘', `While\u00a0typing, except ${macs.join('\u00a0')}`] : ['Alt + key', 'While you type']);
 /** The letter or figure of an "Alt" command, or ''. Never with Ctrl or AltGr down: that is somebody typing ł or @. */
 export function altKey(e) {
   if (e.getModifierState?.('AltGraph') || !(mac ? e.ctrlKey && e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey)) return '';
@@ -55,6 +57,7 @@ const LETTERED = /(?<!Ctrl )\bAlt (?=(Shift )?[A-Z0-9]\b|\+ key)/g; // 'Alt T' a
 /** The same, as it is written on this computer's keyboard. */
 export const keyLabel = key => (mac ? String(key).replace(LETTERED, '⌃⌘ ').replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);
 /** The same, as aria-keyshortcuts says it. */
-export const ariaKeys = key => String(key).replace(LETTERED, mac ? 'Control+Meta+' : 'Alt+').replace(/\bCtrl /g, mac ? 'Meta+' : 'Control+').replace(/\bAlt /g, 'Alt+').replace(/\bShift /g, 'Shift+').replace('←', 'ArrowLeft').replace('→', 'ArrowRight');
-/** For a button that has a key: what it shows when pointed at, and what a screen reader is told. */
-export const keyed = (key, name) => ({ title: name ? `${name} (${keyLabel(key)})` : keyLabel(key), 'aria-keyshortcuts': ariaKeys(key) });
+export const ariaKeys = key => String(key).replace(LETTERED, mac ? 'Control+Meta+' : 'Alt+').replace(/\bCtrl /g, mac ? 'Meta+' : 'Control+').replace(/\bAlt /g, 'Alt+').replace(/\bShift /g, 'Shift+').replace(/[←→↑↓]|\bEsc\b/g, k => SAID[k]);
+const SAID = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', Esc: 'Escape' };
+/** For a button that has a key: what it shows when pointed at. A screen reader has the name from the button: it is told the key, once. */
+export const keyed = (key, name) => ({ title: name ? `${name} (${keyLabel(key)})` : keyLabel(key), 'aria-description': '', 'aria-keyshortcuts': ariaKeys(key) });

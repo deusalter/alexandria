@@ -1,6 +1,7 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
 import { AGENTS, agentName } from '../archive.js';
+import { keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { announce } from '../pieces.js';
@@ -21,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
+/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -34,10 +35,18 @@ export function dialogue(act) {
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true });
-  const form = h('form', { class: 'dl-form' }, line, send);
+  /** Two of them at once: both names are pressed, and what it costs stands beside them. Choosing a third lets go of the first. */
+  const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
+  const pick = id => {
+    if (!now.two) return { agent: id };
+    return now.two.includes(id) ? {} : { two: [now.two[1], id] };
+  };
+  const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() }, 'Errand');
+  const form = h('form', { class: 'dl-form' }, line, send),
+    beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
     'button',
-    { type: 'button', class: 'dl-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => act.close() },
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => act.close() },
     '×',
   );
   const el = h(
@@ -48,6 +57,7 @@ export function dialogue(act) {
     said,
     form,
     who,
+    beside,
     foot,
     notice,
   );
@@ -62,6 +72,7 @@ export function dialogue(act) {
     if (e) e.preventDefault();
     const words = line.value.trim();
     if (!words) line.focus();
+    else if (now.slip) now.slip.off();
     else if (!running() && act.send(words)) {
       line.value = '';
       grow();
@@ -76,19 +87,28 @@ export function dialogue(act) {
   el.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) submit(e);
+    if (e.target === el && e.key === ' ') e.preventDefault(); // typed on while there is no line: it would turn the page under you
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (running()) act.stop();
+      if (now.slip) act.errand(false);
+      else if (running()) act.stop();
       else act.close();
     }
     e.stopPropagation(); // the keys of the page are not for somebody writing
   });
 
+  // Where there is no line to write on, while an answer comes or with no agent here, the keys are the dialogue's all the
+  // same: left where they were, they would go into the manuscript.
+  const hold = () => el.focus({ preventScroll: true });
+
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function rows() {
     const writing = !!line.value.trim() || !now.turns.length;
     who.hidden = running() || who.childElementCount < 2 || !writing;
-    foot.hidden = !foot.childElementCount || (!who.hidden && !!now.turns.length);
+    sendOff.hidden = !act.errand || !!now.two || !!now.slip || !!now.turns.length || !line.value.trim() || line.disabled;
+    send.hidden = !!now.slip;
+    if (now.slip) now.slip.ready();
+    foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
   }
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
   function answer(t) {
@@ -141,7 +161,8 @@ export function dialogue(act) {
     const all = exchanges(now.turns),
       last = all.at(-1),
       busy = running(),
-      have = now.agents || [];
+      have = now.agents || [],
+      writing = document.activeElement === line;
     title.hidden = !now.title;
     title.textContent = now.title || '';
     said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
@@ -156,25 +177,51 @@ export function dialogue(act) {
             type: 'button',
             class: 'mk-name',
             'data-agent': id,
-            'aria-pressed': String(id === now.agent),
+            'aria-pressed': String(pressed(id)),
             onmousedown: e => e.preventDefault(), // the question keeps the focus
             onclick: () => {
-              draw({ agent: id });
+              draw(pick(id));
+              if (now.slip) now.slip.look();
               line.focus();
             },
           },
           agentName(id),
         ),
       ),
+      ...(act.two && !now.turns.length && choice.length > 1
+        ? [
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'dl-two',
+                'aria-pressed': String(!!now.two),
+                onmousedown: e => e.preventDefault(),
+                onclick: () => {
+                  if (now.slip) act.errand(false); // an errand goes with one
+                  draw({ two: now.two ? null : [now.agent, choice.find(id => id !== now.agent)] });
+                  line.focus();
+                },
+              },
+              choice.length > 2 ? 'Two' : 'Both',
+            ),
+            now.two ? h('span', { class: 'du-calls', role: 'status' }, '4 calls') : null,
+          ].filter(Boolean)
+        : []),
     );
     form.hidden = busy;
+    beside.hidden = !now.slip;
+    const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
+    if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
     line.disabled = !!now.agents && !have.length;
     send.disabled = line.disabled;
+    if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     foot.replaceChildren(
+      sendOff,
       ...(busy
         ? [button('Stop', act.stop)]
         : [
@@ -185,6 +232,7 @@ export function dialogue(act) {
     );
     rows();
     if (now.notice && notice.textContent !== now.notice) announce(now.notice);
+    if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
     if (act.grown) act.grown();
@@ -202,6 +250,10 @@ export function dialogue(act) {
     get agent() {
       return now.agent;
     },
+    /** The two that were chosen, or null. */
+    get two() {
+      return now.two || null;
+    },
     get words() {
       return line.value;
     },
@@ -212,15 +264,14 @@ export function dialogue(act) {
     /** An answer as it is read out: its words without their signs. */
     aloud: t => (bodies.get(t)?.innerText || '').replace(/\s+/g, ' ').trim(),
     /** While an answer comes there is no line to write on, but Esc still stops it. */
-    wait() {
-      el.focus({ preventScroll: true });
-    },
+    wait: hold,
     focus(words) {
       if (words != null) line.value = words;
       grow();
       rows();
       line.focus({ preventScroll: true });
       line.setSelectionRange(line.value.length, line.value.length);
+      if (document.activeElement !== line) hold();
     },
   };
 }

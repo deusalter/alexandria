@@ -3,19 +3,26 @@ import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
 import { indexAt, places, section } from './text.js';
+import { opened } from './caret.js';
 import { LEAD, lines, pieces } from './setting.js';
+import { shift } from './shift.js';
 
+// How much of a line's beginning is a sign a key may take away. A number is words ("1986. That was the year."), and so is a plus.
+const signOf = (x) => { const m = LEAD[x.kind]?.exec(x.line.text); return !m || m[2] || m[1] === '+' ? 0 : m[0].length; };
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
 // The line the caret is in, the one that shows before it, and whether footnotes are hidden between the two.
 function around(st, pos) {
   const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true;
-  return { here, before: all[i] || null, notes, lead: LEAD[here.kind]?.exec(here.line.text)?.[0].length || 0 };
+  return { here, before: all[i] || null, notes, lead: signOf(here) };
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
 export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from);
-  if (here.e) { const s = section(st, indexAt(st, r.from)); const l = st.field(places)[s.i + 1]; dispatch(st.update(caret(s.kind === 'chapter' ? s.body : l ? l.pos + l.len : s.head))); return true; }
+  if (here.e) {
+    const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
+    dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
+  }
   if (r.empty && here.kind === 'q' && !here.line.text.slice(lead).trim()) { dispatch(st.update({ changes: { from: here.line.from, to: here.line.to }, userEvent: 'delete', scrollIntoView: true })); return true; }
   let from = r.from, to = r.to; const ch = (p) => st.doc.sliceString(p, p + 1);
   while (from > here.line.from + lead && ch(from - 1) === ' ') from--; while (ch(to) === ' ') to++;
@@ -25,9 +32,15 @@ function softBreak({ state: st, dispatch }) {
   const { here } = around(st, st.selection.main.from); if (here.e) return enter({ state: st, dispatch });
   dispatch(st.update(st.replaceSelection('\n' + (here.kind === 'q' ? '> ' : '')), { userEvent: 'input', scrollIntoView: true })); return true;
 }
+// A footnote's number, or the mark of a note to self, is chosen first and goes with the second press, with its words.
+function sign({ state: st, dispatch }, side) {
+  const { empty, head } = st.selection.main, l = st.doc.lineAt(head); if (!empty) return false;
+  const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
+  dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
+}
 // Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote.
 function back({ state: st, dispatch }) {
-  const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
+  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (!before || here.e || before.e) return true;
@@ -35,11 +48,11 @@ function back({ state: st, dispatch }) {
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
 }
 function ahead({ state: st, dispatch }) {
-  const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
+  if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
   let n = l.number + 1, notes = false, next = null;
   for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def'; }
   if (!next || next.e || notes || around(st, r.head).here.e) return true;
-  const lead = LEAD[next.kind]?.exec(next.line.text)?.[0].length || 0;
+  const lead = signOf(next);
   dispatch(st.update({ changes: { from: r.head, to: next.kind === 'break' ? next.line.to : next.line.from + lead }, userEvent: 'delete.forward', scrollIntoView: true })); return true;
 }
 // Everything means this chapter first, and the whole manuscript when pressed again.
@@ -75,5 +88,6 @@ const curly = EditorView.inputHandler.of((view, from, to, text) => {
 
 export const keys = [curly, Prec.high(keymap.of([
   { key: 'Enter', run: enter }, { key: 'Shift-Enter', run: softBreak }, { key: 'Mod-a', run: all }, { key: 'Mod-i', run: emphasise(1), preventDefault: true }, { key: 'Mod-b', run: emphasise(2), preventDefault: true },
+  { key: 'Alt-ArrowUp', run: shift(-1) }, { key: 'Alt-ArrowDown', run: shift(1) },
   ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: back })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: ahead })),
 ])), keymap.of([...historyKeymap, ...standardKeymap])];

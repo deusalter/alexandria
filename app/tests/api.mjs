@@ -242,6 +242,16 @@ async function run() {
       }
     });
 
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');
@@ -428,6 +438,17 @@ async function run() {
       assert.ok(ids.includes(annotation2.id), 'Surviving annotation missing from JSONL');
     });
 
+    await check('a new mark never takes the number of a torn line', async () => {
+      const jsonlPath = path.join(tmpArchive, 'notes', `${importedWorkId}.jsonl`);
+      const before = await fs.readFile(jsonlPath, 'utf8');
+      const torn = '{"id":"a-941","note":"half of a ';
+      await fs.writeFile(jsonlPath, `${before.trimEnd()}\n${torn}\n`);
+      const made = await apiJson(srv, 'POST', '/api/annotations', { textId: importedTextId, block: 1, start: 0, end: blockQuote.length, quote: blockQuote, kind: 'mark', note: 'After the torn line.' });
+      assert.match(made.json?.annotation?.id, /^a-942-[0-9a-f]{8}$/);
+      assert.ok((await fs.readFile(jsonlPath, 'utf8')).includes(torn), 'the torn line is still there');
+      await fs.writeFile(jsonlPath, before);
+    });
+
     // 9. POST /api/manuscripts
     await check('POST /api/manuscripts creates manuscript', async () => {
       const { status, json, text } = await apiJson(srv, 'POST', '/api/manuscripts', {
@@ -472,6 +493,7 @@ async function run() {
         date: '2026-12-20',
         title: 'Winter Tide',
         body: memoryBody,
+        links: ['t-one: "two", three', 'w-three'],
       });
       assert.ok(status === 200 || status === 201, `Expected 200/201, got ${status}: ${text}`);
       assert.ok(json?.entry?.id?.startsWith('h-2026-12-20'), 'Unexpected memory entry id');
@@ -483,6 +505,7 @@ async function run() {
       assert.ok(await fileExists(memPath), 'Memory .md file missing on disk');
       const diskText = await fs.readFile(memPath, 'utf8');
       assert.ok(diskText.includes(memoryBody), 'Memory body not stored verbatim on disk');
+      assert.ok(diskText.includes('\nlinks:\n  - "t-one: \\"two\\", three"\n  - "w-three"\n'), 'What it links to is not in its file');
     });
 
     // 12. PUT /api/state and GET /api/state

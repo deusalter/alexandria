@@ -678,11 +678,12 @@ ${BILLION_LAUGHS_DOCTYPE}
       const addresses = ['/pictures/a.png', '../../../a.png', '%2e%2e/%2e%2e/a.png', 'file:///c/a.png', 'C:/a.png'];
       const ch1Xml = `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter One</title></head>
-<body><h1>Chapter One</h1><p>Before the pictures.</p>${addresses.map((src, i) => `<p><img src="${src}" alt="p${i}"/></p>`).join('')}<p>After the pictures.</p></body></html>`;
+<body><h1>Chapter One</h1><p>Before the pictures.</p>${addresses.map((src, i) => `<p><img src="${src}" alt="p${i}"/></p>`).join('')}<figure><img src="../../../b.png" alt="b"/><figcaption>Fig. 1. The pier at low water.</figcaption></figure><p>After the pictures.</p></body></html>`;
       const res = await importEpubBuffer(archiveDir, buildEpub({ title: 'Pictures Elsewhere', ch1Xml }), 'pictures.epub');
       const text = await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8');
       assert.ok(text.includes('Before the pictures.') && text.includes('After the pictures.'), 'the words are there');
       assert.ok(!text.includes('assets/'), 'no picture was taken from outside the book');
+      assert.ok(text.includes('Fig. 1. The pier at low water.'), 'the caption of a left-out picture is still there');
     });
 
     // 7. POST /api/import { path } & importEpubFile path hardening

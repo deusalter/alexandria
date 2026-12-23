@@ -10,6 +10,7 @@ import {
   atomicWriteFile,
   atomicWriteJson,
 } from './common.mjs';
+import { enterArchiveRequest, keepArchiveRequest } from '../archive-gate.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { findDuplicateWork, buildDuplicateWorkIndex } from './works.mjs';
@@ -25,8 +26,10 @@ import {
   urlDisplayName,
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
+import { isSavedPageAssetsDir } from './folder.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
+const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
 const SKIP_FILES = new Set(['thumbs.db', '.ds_store', 'desktop.ini']);
 const QUEUE_REL = path.join('.alexandria', 'import-queue.json');
@@ -116,7 +119,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   const discovered = [];
   const visitedDirs = new Set();
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -135,6 +138,8 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
+    const resolved = [];
+    const siblingHtmlStems = new Set();
     for (const entry of entries) {
       const name = entry.name;
       if (!name || name.startsWith('.')) continue;
@@ -156,9 +161,20 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
         }
       }
 
+      if (isFile) {
+        const ext = path.extname(lower);
+        if (HTML_SAVED_PAGE_EXTS.has(ext)) {
+          siblingHtmlStems.add(lower.slice(0, -ext.length));
+        }
+      }
+      resolved.push({ name, lower, fullPath, relPath, isDir, isFile });
+    }
+
+    for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
       if (!isFile) continue;
@@ -166,6 +182,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
 
       const ext = path.extname(lower);
       if (!SUPPORTED_EXT_SET.has(ext)) continue;
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
@@ -194,6 +211,7 @@ export class ImportQueue extends EventEmitter {
     this.persistTimer = null;
     this.persistDirtyCount = 0;
     this.pendingUnlinks = [];
+    this.preservedStaging = new Set();
     this.dupIndex = null;
     this.seq = 0;
   }
@@ -222,7 +240,52 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _loadFromDisk() {
-    const raw = await readJsonIfExists(this.queueFile, null).catch(() => null);
+    let raw = null;
+    let queueFileTrusted = false;
+    let queueFileCorrupt = false;
+    try {
+      const txt = await fs.readFile(this.queueFile, 'utf8');
+      const parsed = JSON.parse(txt);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+        raw = parsed;
+        queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    }
+    if (queueFileCorrupt) {
+      // Preserve a copy of the unreadable queue file in .trash/ and remember every existing
+      // staged file so a later enqueue + restart never sweeps uploads from the damaged queue.
+      try {
+        const trashDir = safeResolve(this.archiveDir, '.trash');
+        await ensureDir(trashDir);
+        const backupPath = path.join(trashDir, `import-queue.corrupt-${Date.now()}.json`);
+        await fs.copyFile(this.queueFile, backupPath);
+      } catch {
+        // best-effort backup
+      }
+      try {
+        const stagedEntries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+        for (const e of stagedEntries) {
+          if (e.isFile()) this.preservedStaging.add(e.name.toLowerCase());
+        }
+      } catch {
+        // staging dir may not exist
+      }
+    }
+    if (raw && Array.isArray(raw.preservedStaging)) {
+      for (const name of raw.preservedStaging) {
+        if (typeof name === 'string' && name.trim()) {
+          this.preservedStaging.add(name.trim().toLowerCase());
+        }
+      }
+    }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
     const validStates = new Set(['waiting', 'reading', 'done', 'same', 'failed', 'cancelled']);
     let dirty = false;
@@ -263,10 +326,43 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
     }
 
+    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly,
+    // and mark `loaded = true` strictly AFTER sweeping so no concurrent enqueueBuffer can race with the sweep.
+    if (queueFileTrusted) {
+      await this._sweepOrphanedStaging().catch(() => {});
+    }
     this.loaded = true;
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
+    }
+  }
+
+  async _sweepOrphanedStaging() {
+    let entries;
+    try {
+      entries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const referenced = new Set();
+    for (const r of this.records) {
+      if (r.stagedPath) referenced.add(path.resolve(r.stagedPath).toLowerCase());
+    }
+    const now = Date.now();
+    for (const e of entries) {
+      const full = path.resolve(this.stagingDir, e.name);
+      if (e.isFile()) {
+        if (this.preservedStaging.has(e.name.toLowerCase())) continue;
+        if (!referenced.has(full.toLowerCase())) {
+          await safeUnlink(full);
+        }
+      } else if (e.isDirectory() && e.name.startsWith('build-')) {
+        const st = await fs.stat(full).catch(() => null);
+        if (st && now - st.mtimeMs > 60_000) {
+          await fs.rm(full, { recursive: true, force: true }).catch(() => {});
+        }
+      }
     }
   }
 
@@ -275,7 +371,7 @@ export class ImportQueue extends EventEmitter {
     return `imp-${Date.now()}-${this.seq}-${crypto.randomBytes(2).toString('hex')}`;
   }
 
-  _persist() {
+  _persist({ allowWhenClosed = false } = {}) {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
@@ -284,6 +380,7 @@ export class ImportQueue extends EventEmitter {
     const toUnlink = this.pendingUnlinks.length > 0 ? this.pendingUnlinks.splice(0) : [];
     const snapshot = {
       version: 1,
+      ...(this.preservedStaging.size > 0 ? { preservedStaging: [...this.preservedStaging] } : {}),
       items: this.records.map((r) => ({
         ...r,
         stagedPath: this._toStoredPath(r.stagedPath),
@@ -292,7 +389,7 @@ export class ImportQueue extends EventEmitter {
       })),
     };
     const write = async () => {
-      if (this.closed) return;
+      if (this.closed && !allowWhenClosed) return;
       await ensureDir(path.dirname(this.queueFile));
       await atomicWriteJson(this.queueFile, snapshot);
       // Unlink staged files strictly AFTER the updated queue state is safely on disk
@@ -324,7 +421,7 @@ export class ImportQueue extends EventEmitter {
     return Promise.resolve();
   }
 
-  async _booksDirSignature() {
+  async _booksDirNames() {
     const booksDir = safeResolve(this.archiveDir, 'books');
     try {
       const entries = await fs.readdir(booksDir, { withFileTypes: true });
@@ -333,19 +430,30 @@ export class ImportQueue extends EventEmitter {
         if (e.isDirectory() && !e.name.startsWith('.')) names.push(e.name);
       }
       names.sort();
-      return names.join('\n');
+      return names;
     } catch {
-      return '';
+      return [];
     }
   }
 
   async _ensureDupIndex() {
-    const dirSig = await this._booksDirSignature();
+    const names = await this._booksDirNames();
+    const dirSig = names.join('\n');
     if (!this.dupIndex || this.dupIndex.dirSig !== dirSig) {
       this.dupIndex = await buildDuplicateWorkIndex(this.archiveDir);
+      this.dupIndex.dirSet = new Set(names);
       this.dupIndex.dirSig = dirSig;
     }
     return this.dupIndex;
+  }
+
+  _recordWorkInDupIndex(work, { isNewDir }) {
+    if (!work || !work.id || !this.dupIndex) return;
+    this.dupIndex.add(work, { isNewDir });
+    if (this.dupIndex.dirSet) {
+      this.dupIndex.dirSet.add(work.id);
+      this.dupIndex.dirSig = [...this.dupIndex.dirSet].sort().join('\n');
+    }
   }
 
   async _findDuplicateFast(query) {
@@ -559,6 +667,12 @@ export class ImportQueue extends EventEmitter {
     this._emitItem(rec);
     this._kickWorker();
     return toPublicItem(rec);
+  }
+
+  /** The Calibre books that wait here or are being read, by their keys. */
+  async comingFromCalibre() {
+    await this.ensureLoaded();
+    return new Set(this.records.filter((r) => (r.state === 'waiting' || r.state === 'reading') && r.calibreMeta?.calibreKey).map((r) => r.calibreMeta.calibreKey));
   }
 
   async enqueueCalibreEntries(entries) {
@@ -780,7 +894,11 @@ export class ImportQueue extends EventEmitter {
   _kickWorker() {
     if (this.processing || this.closed) return;
     this.processing = true;
-    setImmediate(() => {
+    // Held while books come in, so the archive is not restored under them. Taken at once when the request that
+    // queued the book is still open, so a restore asked for during an upload does not slip in between.
+    const kept = keepArchiveRequest(this.archiveDir);
+    setImmediate(async () => {
+      const leave = kept || await enterArchiveRequest(this.archiveDir);
       this._drain().finally(async () => {
         this.dupIndex = null;
         if (!this.closed && this.persistDirtyCount > 0) {
@@ -790,6 +908,7 @@ export class ImportQueue extends EventEmitter {
         if (!this.closed && this.records.some((r) => r.state === 'waiting')) {
           this._kickWorker();
         }
+        leave();
       });
     });
   }
@@ -837,10 +956,7 @@ export class ImportQueue extends EventEmitter {
           });
           if (updated) finalWork = updated;
         }
-        if (this.dupIndex) {
-          this.dupIndex.add(finalWork, { isNewDir: false });
-          this.dupIndex.dirSig = await this._booksDirSignature();
-        }
+        this._recordWorkInDupIndex(finalWork, { isNewDir: false });
         await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
@@ -897,10 +1013,8 @@ export class ImportQueue extends EventEmitter {
           return;
         }
 
-        if (webRes && webRes.work && webRes.work.id && this.dupIndex) {
-          const isNewDir = rec.mode !== 'replace';
-          this.dupIndex.add(webRes.work, { isNewDir });
-          this.dupIndex.dirSig = await this._booksDirSignature();
+        if (webRes && webRes.work && webRes.work.id) {
+          this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
         await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
         const oldStaged = rec.stagedPath;
@@ -997,11 +1111,9 @@ export class ImportQueue extends EventEmitter {
         if (updated) finalWork = updated;
       }
 
-      // Update in-memory duplicate index incrementally so subsequent batch items stay O(1)
-      if (finalWork && finalWork.id && this.dupIndex) {
-        const isNewDir = rec.mode !== 'replace';
-        this.dupIndex.add(finalWork, { isNewDir });
-        this.dupIndex.dirSig = await this._booksDirSignature();
+      // Update in-memory duplicate index incrementally without masking concurrent imports from other routes
+      if (finalWork && finalWork.id) {
+        this._recordWorkInDupIndex(finalWork, { isNewDir: rec.mode !== 'replace' });
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
@@ -1076,6 +1188,10 @@ export class ImportQueue extends EventEmitter {
   }
 
   close() {
+    if (!this.closed && this.persistDirtyCount > 0) {
+      // Flush any debounced state changes from already-completed items before closing
+      this._persist({ allowWhenClosed: true }).catch(() => {});
+    }
     this.closed = true;
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
@@ -1086,6 +1202,8 @@ export class ImportQueue extends EventEmitter {
       this.activeAbort.abort();
     }
     this.removeAllListeners();
+    const pending = [this.activeDonePromise, this.saveChain].filter(Boolean);
+    return pending.length > 0 ? Promise.allSettled(pending).then(() => {}) : Promise.resolve();
   }
 }
 
@@ -1101,11 +1219,38 @@ export function getImportQueue(archiveDir) {
   return q;
 }
 
+/**
+ * Resume persisted waiting/interrupted items in `.alexandria/import-queue.json` on server boot
+ * without instantiating a queue when no pending work exists on disk.
+ */
+export async function resumeImportQueueIfPending(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const queueFile = path.join(key, QUEUE_REL);
+  if (!(await fileExists(queueFile))) return false;
+  let needsLoad = false;
+  try {
+    const parsed = JSON.parse(await fs.readFile(queueFile, 'utf8'));
+    const items = parsed && Array.isArray(parsed.items) ? parsed.items : null;
+    if (!items) {
+      needsLoad = true;
+    } else {
+      needsLoad = items.some((r) => r && (r.state === 'waiting' || r.state === 'reading'));
+    }
+  } catch {
+    needsLoad = true;
+  }
+  if (!needsLoad) return false;
+  const q = getImportQueue(key);
+  await q.ensureLoaded();
+  return true;
+}
+
 export function closeImportQueue(archiveDir) {
   const key = path.resolve(archiveDir);
   const q = activeQueues.get(key);
   if (q) {
-    q.close();
     activeQueues.delete(key);
+    return q.close();
   }
+  return Promise.resolve();
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
+import { wrote, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
@@ -255,6 +256,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
+    wrote(filePath);
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -291,6 +293,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       try { await ops.close(handleToClose); } catch {}
     }
     if (tmpCreated && tmpPath) {
+      wroteNot(filePath);
       try { await ops.unlink(tmpPath); } catch {}
     }
     throw translateWriteError(err);
@@ -342,6 +345,8 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
 
+  wrote(srcPath, dstPath);
+  let moved = false;
   try {
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -350,6 +355,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
           await beforeRename({ attempt, srcPath, dstPath });
         }
         await ops.rename(srcPath, dstPath);
+        moved = true;
         lastErr = null;
         break;
       } catch (err) {
@@ -377,6 +383,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       await ops.syncDir(srcDir);
     }
   } catch (err) {
+    if (!moved) wroteNot(srcPath, dstPath);
     throw translateWriteError(err);
   }
 }
@@ -396,11 +403,19 @@ function truncateUtf8(str, maxBytes) {
   return out;
 }
 
+/** Whether the name of a copy in the trash, which writes `/` as `__`, could mean another page as well as this one. */
+export function trashNameReadsTwoWays(rel) {
+  const parts = rel.split(/[\\/]+/);
+  // The trash of a draft is read by its names.
+  return parts[0] !== 'manuscripts' && parts.some((p) => /__|^_|_$/.test(p));
+}
+
 function buildTrashFileName(rel) {
   const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
   const unique = crypto.randomBytes(4).toString('hex');
   const flatRel = rel.replace(/[\\/]+/g, '__');
-  if (Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
+  // `F__a.md` would read as `F/a.md`, and pass for a copy of that page.
+  if (!trashNameReadsTwoWays(rel) && Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
     return `${timestamp}-${unique}-${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
@@ -517,6 +532,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
 
   try {
     await ops.mkdir(trashDir, { recursive: true });
+    wrote(resolvedTarget);
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -524,6 +540,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
         lastErr = null;
         break;
       } catch (err) {
+        wroteNot(resolvedTarget);
         if (err && err.code === 'ENOENT') {
           return null;
         }
@@ -570,8 +587,8 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
-export function todayIso() {
-  const d = new Date();
+/** The day it is here, or was at `d`. */
+export function todayIso(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
