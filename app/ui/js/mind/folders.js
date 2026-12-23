@@ -5,11 +5,13 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
-import { toast } from '../pieces.js';
-import { openMenu } from '../menu.js';
+import { announce, toast } from '../pieces.js';
+import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
+import { daysHref } from '../edge.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -114,6 +116,19 @@ function settle(list, rows) {
   }
   clear(at, null);
 }
+/* What you were in, the last first: notes by their paths, and the addresses of the last book and the last chapter
+   of yours. A note's path is asked for again before it is shown. */
+export function wasIn(what, before) {
+  const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
+  let notes = 0; // the two addresses stay, however many notes follow them
+  if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
+}
+export async function lastNotes() {
+  const paths = store.get('lately', []).filter(x => x[0] !== '#');
+  if (!paths.length) return [];
+  return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
+}
+
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
@@ -172,7 +187,11 @@ export function column(P) {
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
-      () => mine === turn && !list.querySelector('a') && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
+      () => {
+        if (mine !== turn || list.querySelector('a')) return;
+        list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
+        announce('Reading your notes');
+      },
       600,
     );
     try {
@@ -191,10 +210,11 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
+        moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
         up.length
           ? h(
               'div',
@@ -214,7 +234,7 @@ export function column(P) {
                 : h(
                     'button',
                     { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
-                    '▾',
+                    arrow(),
                   ),
             )
           : null,
@@ -387,7 +407,7 @@ async function folderMenu(P, button) {
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
-  (P.col.querySelector('.nc-here') || P.col.querySelector('.nc-day')).after(box);
+  (P.col.querySelector('.nc-here') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
   // Taking the box away takes the focus from it, so leaving is the one way out.
@@ -404,6 +424,13 @@ function nameIt(P, was, done) {
   box.addEventListener('blur', () => box.remove());
 }
 
+/** What you typed, as it can name a file. */
+export const fileName = s =>
+  s
+    .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {
@@ -448,11 +475,14 @@ export async function throwAway(path, then) {
   }
 }
 
+/* A sentence that has ended, with the quotation marks that close it in any language: “…” „…“ »…« « … » 「…」 */
+const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』】》]|\s[»›])*$/;
 /** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
-  const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).trimEnd();
-  return !whole || /[.!?…]$/.test(whole) ? whole : whole + '…';
+  const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
+  if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
+  return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>
@@ -573,6 +603,7 @@ export async function trash(P) {
           { class: 'tr-row' },
           h('span', null, t.name),
           h('i', null, t.from),
+          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
               await api('POST', t.back, { id: t.id });
