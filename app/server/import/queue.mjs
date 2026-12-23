@@ -1095,7 +1095,7 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
-          ...(res.named ? { named: res.named, fromWaiting: res.fromWaiting } : {}),
+          ...(res.names ? { names: res.names, named: res.named, fromWaiting: res.fromWaiting } : {}),
           works: res.works || [],
         };
       } else {

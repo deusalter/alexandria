@@ -8,6 +8,7 @@ import {
   safeResolve,
   ensureDir,
   atomicWriteFile,
+  atomicWriteJson,
   readJsonIfExists,
   slugify,
   todayIso,
@@ -25,6 +26,7 @@ import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
+const APPLE_NAMES_REL = path.join('highlights', 'apple-books.json');
 const TRASH_HIGHLIGHTS_REL = path.join('trash', 'highlights');
 const MAX_HIGHLIGHT_FILE_BYTES = 128 * 1024 * 1024; // 128 MB cap (covers large KoboReader.sqlite)
 
@@ -1823,9 +1825,16 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
   throw httpError(400, 'There are no highlights in this file that can be read.');
 }
 
-/** Apple Books keeps the names of its books in a file of their own: those that wait get them, and are looked for again. */
+/** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
+const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+
+/**
+ * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;
+ * for marks that come later the names are kept.
+ */
 async function nameWaitingBooks(archiveDir, titles) {
   const named = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    if (titles.size) await atomicWriteJson(safeResolve(archiveDir, APPLE_NAMES_REL), { ...(await appleNames(archiveDir)), ...Object.fromEntries(titles) });
     const waitingPath = safeResolve(archiveDir, WAITING_REL);
     const rows = await readJsonlFile(waitingPath);
     let count = 0;
@@ -1865,7 +1874,11 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
   if (titles) {
     options.onCommit?.();
     const { named, placed, works: found } = await nameWaitingBooks(archiveDir, titles);
-    return { ok: true, kind: 'highlights', format, source, total: 0, placed, waiting: 0, duplicates: 0, named, fromWaiting: placed, works: found };
+    return { ok: true, kind: 'highlights', format, source, total: 0, placed, waiting: 0, duplicates: 0, names: titles.size, named, fromWaiting: placed, works: found };
+  }
+  if (parsedItems.some((item) => item.bookRef && !item.bookTitle)) {
+    const names = await appleNames(archiveDir);
+    for (const item of parsedItems) if (!item.bookTitle && names[item.bookRef]) Object.assign(item, { bookTitle: names[item.bookRef].title, bookAuthor: names[item.bookRef].author });
   }
 
   // Phase 1 (read-only, OUTSIDE the write lock, yielding between highlights so the app stays responsive):
