@@ -713,6 +713,12 @@ await check('Regression pass 4: footnote block interrupters, code blocks after l
 </style>`;
   const rBack = await renderManuscriptCitations('One [@m, 5]. Two [@w]. Three [@m, 7].', { sources, styleXml: oscolaBackRef });
   assert.equal(rBack.notes[2].text, 'Melville (n 1) 7.');
+  // Your own footnotes are counted as they are printed, and a work first cited in one of them is found there
+  const own = async (md, more = {}) => (await renderManuscriptCitations(md, { sources, styleXml: oscolaBackRef, ...more })).citations.map((c) => c.text);
+  assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Again.[^b] Three [@m, 7].\n\n[^a]: Mine.\n[^b]: Mine too.\n'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
+  assert.deepEqual((await own('Zero [@w]. One.[^a] Two [@m, 7].\n\n[^a]: See [@m, 5].\n')).slice(1, 2), ['Melville (n 2) 7.']);
+  // Numbers begin again in each chapter: there it is cited in full, and then by the number it has in that chapter
+  assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Two [@w]. Three [@m, 7].\n\n[^a]: Mine.\n', { priorClusters: [{ items: [{ key: 'w' }] }, { items: [{ key: 'm', locator: '1' }] }] }).then((t) => [t[0], t[2]]), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
 
   // 6. Tab-indented ``` after paragraph is prose; unclosed fence inside list ends when list ends
   assert.equal((await renderManuscriptCitations('A paragraph\n\t```\nstill prose.\n\nLater [@e].\n', { sources })).citations.length, 1);
@@ -1131,6 +1137,22 @@ await check('title case leaves vs., etc. and et al. small, and knows letters who
   assert.equal(set('Walks A\u0300 Paris', 'sentence'), 'Walks a\u0300 paris');
   assert.equal(set('Letters etc. The later years', 'title'), 'Letters etc. The Later Years');
   assert.equal(set('Letters etc. The later years', 'sentence'), 'Letters etc. The later years');
+});
+
+await check('two works of one author never shorten to the same title', async () => {
+  const by = [{ family: 'Vance', given: 'Eleanor' }], styleXml = await fs.readFile(new URL('../server/scholar/styles/chicago-note-bibliography.csl', import.meta.url), 'utf8');
+  const notes = (titles, more = {}) => {
+    const sources = titles.map((title, i) => ({ id: 's' + i, type: 'book', title, author: by, ...(more[i] || {}) }));
+    const engine = createCslProcessor({ styleXml, styleId: 'chicago-note-bibliography', sources, citedIds: sources.map((s) => s.id) });
+    for (const s of sources) engine.formatCitationCluster([{ key: s.id }]);
+    engine.formatCitationCluster([{ key: 'nobody' }, { key: 's0' }]);
+    return sources.map((s) => engine.formatCitationCluster([{ key: s.id }]).text.replace(/^Vance, /, '').replace(/\.$/, ''));
+  };
+  const LONG = 'The Collected Letters and Papers of the Northern Harbour Masters', OTHER = 'The Collected Letters and Diaries of the Southern Harbour Masters';
+  assert.deepEqual(notes([LONG, OTHER]), ['The Collected Letters and Papers', 'The Collected Letters and Diaries']);
+  assert.deepEqual(notes([LONG]), ['The Collected Letters'], 'alone it stays short');
+  assert.deepEqual(notes(['Tides: The Early Years', 'Tides: The Later Years']), ['Tides: The Early Years', 'Tides: The Later Years']);
+  assert.deepEqual(notes([LONG, OTHER], { 0: { 'title-short': 'The Collected Letters' } }), ['The Collected Letters', 'The Collected Letters and Diaries'], 'a short title of yours stays');
 });
 
 await check('a short title that begins with the author does not name the author twice', () => {

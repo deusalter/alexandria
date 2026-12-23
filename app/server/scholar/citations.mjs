@@ -515,6 +515,15 @@ export function orderClustersInReadingOrder(markdown, clusters) {
     return { cluster, fnDef, inFootnote: Boolean(fnDef), readingPos: refPos, subOrder };
   });
   ordered.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
+  // The number each note has in the chapter where citations print as notes: your own footnotes count with them.
+  const places = [...new Set(defRanges.map((d) => d.label))]
+    .filter((label) => firstRefOffset.has(label))
+    .map((label) => ({ pos: firstRefOffset.get(label), label }));
+  for (const entry of ordered) if (!entry.inFootnote) places.push({ pos: entry.readingPos, entry });
+  places.sort((a, b) => a.pos - b.pos);
+  const ofLabel = new Map();
+  places.forEach(({ label, entry }, i) => { if (entry) entry.noteInChapter = i + 1; else ofLabel.set(label, i + 1); });
+  for (const entry of ordered) if (entry.inFootnote) entry.noteInChapter = ofLabel.get(entry.fnDef.label) ?? null;
   return { existingLabels, defRanges, firstRefOffset, ordered };
 }
 
@@ -780,11 +789,8 @@ export function renderManuscriptCitationsSync(
   });
 
   // Replay prior chapter citation history so subsequent / ibid / first-reference-note-number state carries across chapters
-  let priorNoteNum = 1;
-  for (const pc of priorClusters) {
-    const nNum = pc.inFootnote ? null : priorNoteNum++;
-    processor.recordClusterHistory(pc.items || [], { noteNumber: nNum });
-  }
+  for (const pc of priorClusters) processor.recordClusterHistory(pc.items || []);
+  processor.startChapter();
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
@@ -796,7 +802,7 @@ export function renderManuscriptCitationsSync(
   const generatedNoteDefs = [];
   let noteCounter = startNote;
 
-  for (const { cluster, fnDef } of clustersWithReadingOrder) {
+  for (const { cluster, fnDef, noteInChapter } of clustersWithReadingOrder) {
     const itemsWithStatus = cluster.items.map((it) => {
       const src = sourceMap.get(it.key);
       const missing = !src;
@@ -805,10 +811,9 @@ export function renderManuscriptCitationsSync(
     });
 
     const inUserFootnote = Boolean(fnDef);
-    const assignedNoteNumber = isNoteStyle && !inUserFootnote ? noteCounter : null;
     const formatted = processor.formatCitationCluster(itemsWithStatus, {
       inText: cluster.inText,
-      noteNumber: assignedNoteNumber,
+      noteNumber: noteInChapter,
     });
 
     if (isNoteStyle) {
