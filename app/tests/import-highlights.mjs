@@ -991,6 +991,154 @@ async function main() {
       assert.equal(direct.duplicates, 0, 'Distinct evening highlight must not be counted as duplicate');
       assert.equal(direct.waiting, 3);
     });
+
+    await test('known gaps: multi-paragraph dedup, Volume 2 vs Volume 3 isolation, edition subtitles, NFD Japanese, mixed English+CJK, and multi-paragraph CJK/Korean', async () => {
+      const dir = await makeTempDir('alex-hl-gaps-');
+      cleanupDirs.push(dir);
+
+      const catch22 = await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: 'Catch-22',
+            author: 'Joseph Heller',
+            chapters: [
+              {
+                heading: 'Chapter 1',
+                body: [
+                  'It was love at first sight for the young bombardier.',
+                  '',
+                  'The first time Yossarian saw the chaplain he fell madly in love with him.',
+                  '',
+                  'In his ledger the clerk wrote the symbol 山 beside the harbor note — quietly.',
+                ].join('\n'),
+              },
+            ],
+          }),
+          'utf8'
+        ),
+        'catch22.md'
+      );
+      const vol3 = await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: 'Chronicle: Volume 3',
+            author: 'M. Historian',
+            chapters: [
+              {
+                heading: 'Chapter 1',
+                body: 'The winter fleet anchored beyond the northern shoals before the frost arrived.',
+              },
+            ],
+          }),
+          'utf8'
+        ),
+        'chronicle-v3.md'
+      );
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '日本の記録',
+            author: '著者',
+            chapters: [
+              { heading: '一', body: '風が静かに吹いていた。'.normalize('NFD') },
+            ],
+          }),
+          'utf8'
+        ),
+        'jp-nfd.md'
+      );
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '春记',
+            author: '林作者',
+            chapters: [
+              { heading: '一', body: '昨夜春来\n\n花开满园照亮长街。' },
+            ],
+          }),
+          'utf8'
+        ),
+        'zh-multi.md'
+      );
+      await importBuffer(
+        dir,
+        Buffer.from(
+          makeBookMarkdown({
+            title: '봄의 기록',
+            author: '박작가',
+            chapters: [
+              { heading: '첫장', body: '아침에\n\n갈매기가 바다 위를 날아갔다.' },
+            ],
+          }),
+          'utf8'
+        ),
+        'ko-multi.md'
+      );
+
+      // 1a. Shorter highlight arrives first
+      const shortClip = [
+        'Catch-22: 50th Anniversary Edition (Joseph Heller)',
+        '- Your Highlight on Location 10-20 | Added on Monday, June 3, 2024 9:00:00 AM',
+        '',
+        'It was love at first sight for the young bombardier.',
+        '==========',
+      ].join('\r\n');
+      const r0 = await importHighlightsBuffer(dir, Buffer.from(shortClip, 'utf8'), 'My Clippings.txt');
+      assert.equal(r0.placed, 1, `Expected Catch-22 edition subtitle highlight to place, got ${JSON.stringify(r0)}`);
+
+      // 1b. Longer 2-paragraph highlight sharing paragraph 1 arrives later, alongside the other 5 edge cases
+      const clip = [
+        'Catch-22: 50th Anniversary Edition (Joseph Heller)',
+        '- Your Highlight on Location 10-40 | Added on Thursday, June 6, 2024 4:30:00 PM',
+        '',
+        'It was love at first sight for the young bombardier.\nThe first time Yossarian saw the chaplain he fell madly in love with him.',
+        '==========',
+        // 2. English highlight containing a single CJK character + punctuation difference
+        'Catch-22 (Joseph Heller)',
+        '- Your Highlight on Location 50-60 | Added on Monday, June 3, 2024 9:02:00 AM',
+        '',
+        'In his ledger the clerk wrote the symbol 山 beside the harbor note, quietly',
+        '==========',
+        // 3. Chronicle: Volume 2 must NEVER land in Chronicle: Volume 3 even with identical words!
+        'Chronicle: Volume 2 (M. Historian)',
+        '- Your Highlight on Location 70-80 | Added on Monday, June 3, 2024 9:03:00 AM',
+        '',
+        'The winter fleet anchored beyond the northern shoals before the frost arrived.',
+        '==========',
+        // 4. Decomposed (NFD) Japanese highlight on NFD/NFC book
+        '日本の記録 (著者)',
+        '- 位置No. 1-5のハイライト | 作成日: 2024年6月3日 9:04:00',
+        '',
+        '風が静かに吹いていた。'.normalize('NFD'),
+        '==========',
+        // 5. Chinese multi-paragraph highlight whose part in paragraph 1 is only 2 chars ("春来")
+        '春记 (林作者)',
+        '- 您在位置 #1-10的标注 | 添加于 2024年6月3日星期一 上午9:05:00',
+        '',
+        '春来\n花开满园照亮长街。',
+        '==========',
+        // 6. Korean multi-paragraph highlight
+        '봄의 기록 (박작가)',
+        '- Your Highlight on Location 1-10 | Added on Monday, June 3, 2024 9:06:00 AM',
+        '',
+        '아침에\n갈매기가 바다 위를 날아갔다.',
+        '==========',
+      ].join('\r\n');
+
+      const res = await importHighlightsBuffer(dir, Buffer.from(clip, 'utf8'), 'My Clippings.txt');
+      assert.equal(res.placed, 5, `Expected 5 placed (longer Catch-22 para + mixed CJK + NFD JP + multi ZH + multi KO), got ${JSON.stringify(res)}`);
+      assert.equal(res.waiting, 1, `Expected only Chronicle Volume 2 to wait, got ${JSON.stringify(res)}`);
+      assert.equal(res.duplicates, 0);
+
+      const catchNotes = await readNotesForWork(dir, catch22.work.id);
+      assert.equal(catchNotes.length, 3, `Expected both shorter and longer Catch-22 highlights plus mixed CJK, got ${catchNotes.length}`);
+      const vol3Notes = await readNotesForWork(dir, vol3.work.id);
+      assert.equal(vol3Notes.length, 0, 'Volume 2 highlight must never cross-match into Volume 3');
+    });
   } finally {
     for (const d of cleanupDirs) {
       closeImportQueue(d);
