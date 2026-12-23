@@ -91,6 +91,10 @@ class Picture extends WidgetType {
   ignoreEvent() { return false; }
 }
 const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' });
+// A note's number stays with its word, or a line could end between them: that word and the signs after it are held together with the number, up to and
+// with a widget that stands behind `to`. Of a script without spaces it is one character.
+const ITS_WORD = /(?:[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]|[^\s\u2010-\u2015\-\/\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]{1,24})\p{P}{0,4}$/u, HELD = Object.assign(Decoration.mark({ class: 'ed-held' }), { endSide: 2e8 });
+export const heldTogether = (before, from, to) => HELD.range(from - (ITS_WORD.exec(before)?.[0].length || 0), to);
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
@@ -116,6 +120,7 @@ export function setting(o = {}) {
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
       for (const p of pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off)) {
+        if (['note', 'ref'].includes(p.kind) || (p.kind === 'cite' && !touch(p.from, p.to))) deco.push(heldTogether(line.text.slice(0, p.from - line.from), p.from, p.to));
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }

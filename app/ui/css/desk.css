@@ -6,7 +6,7 @@
 .writing-page .cm-line { padding: 0 6px; text-wrap: wrap; }
 .writing-page .ed-p.ind { text-indent: 1.5em; }
 .writing-page .ed-hidden { height: 0; line-height: 0; font-size: 0; overflow: hidden; }
-.writing-page .ed-em { font-style: italic; } .writing-page .ed-strong { font-weight: 700; } .writing-page .ed-em .ed-em { font-style: normal; }
+.writing-page .ed-held { white-space: pre; } .writing-page .ed-held:has(> .ed-cite.as-note)::before { content: '\2060'; } /* no line ends before it */ .writing-page .ed-held :is(.cite-name, .ed-cite:not(.as-note)) { white-space: break-spaces; } .writing-page .ed-em { font-style: italic; } .writing-page .ed-strong { font-weight: 700; } .writing-page .ed-em .ed-em { font-style: normal; }
 .writing-page .ed-sign { color: var(--ink-soft); opacity: .6; font-style: normal; font-weight: 400; }
 .writing-page .ed-h { font-family: var(--f-display); font-size: 1.2em; line-height: calc(var(--line) * 1); padding-top: var(--line); }
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
