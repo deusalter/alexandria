@@ -162,6 +162,23 @@ try {
     await p.close();
   });
 
+  await runner.check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
+    const wear = async (id) => { await page.locator(`.look[data-id=${id}]`).click(); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, id); return (await worn(page)).light; };
+    await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
+    for (const id of themes) ok(await wear(id) === 'night', `${id} opened by day`);
+    await page.locator('.choice [data-id=day]').click(); ok(await wear('lucubration') === 'day', 'a theme that begins at night took the day away'); ok(await wear('glossa') === 'day', 'and after it');
+    await page.locator('.choice [data-id=night]').click(); await open(page, '#library'); await pressShortcut(page, 't'); await page.waitForFunction(() => document.documentElement.dataset.theme !== 'glossa');
+    ok((await worn(page)).light === 'night', 'T brought the day back'); await waitForCondition(async () => (await saved()).theme === await page.evaluate(() => document.documentElement.dataset.theme), 'not saved');
+    await open(page, '#library'); ok((await worn(page)).light === 'night', 'forgotten after a reload');
+  });
+
+  await runner.check('an archive that kept a light for each theme goes on in the light of the one you wear', async () => {
+    const put = (key, value) => fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(value === undefined ? { key } : { key, value }) });
+    await page.goto('about:blank'); for (const [k, v] of [['light', undefined], ['light.computer', false], ['theme', 'mordant'], ['light.mordant', 'night'], ['light.glossa', 'day']]) await put(k, v);
+    ok(!('light' in await saved()), 'the server still has the new one'); await open(page, '#settings/look'); ok((await worn(page)).light === 'night', 'not as it was left');
+    await page.locator('.look[data-id=glossa]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'glossa'); ok((await worn(page)).light === 'night', 'glossa took its old light');
+  });
+
   await runner.check('Alexandria reopens where you were reading, not in Settings', async () => {
     await open(page, '#human-memory'); await waitForCondition(async () => (await saved()).lastPlace === '#human-memory', 'the place was not saved');
     await open(page, '#settings'); await open(page, ''); ok((await page.evaluate(() => location.hash)).startsWith('#human-memory'), 'opened elsewhere');
