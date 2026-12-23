@@ -2,6 +2,7 @@
    each agent knocked out of its own bitten ground. */
 html[data-theme=mordant] {
   --ground: #F3EDDD; --ground-2: #EEE5CE; --leaf: #F3EDDD; --ink: #24201C; --ink-soft: #6e5e4c; --rule: #d8ccb2; --accent: #A93E19;
+  --chosen: 10%;
   --ground-ink: #24201C; --ground-soft: #6e5e4c;
   --ink-you: #3B2416; --p-you: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
@@ -18,6 +19,7 @@ html[data-theme=mordant] {
   --dur: 420ms; --ease: cubic-bezier(.3, .6, .1, 1);
 }
 html[data-theme=mordant][data-light=night] {
+  --chosen-ink: #9A2406; --chosen: 30%; /* an ember: seen at once, and hardly lighter than the paper */
   --ground: #100C0A; --ground-2: #1C1512; --leaf: #1C1512; --ink: #D8C8AC; --ink-soft: #9a8a74; --rule: #3a2e26; --accent: #E9A36B;
   --ground-ink: #D8C8AC; --ground-soft: #9a8a74;
   --ink-you: #E9A36B; --p-you: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
@@ -69,6 +71,11 @@ html[data-theme=mordant][data-light=night] .tether.you { stroke: var(--p-you); }
 /* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
 html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
 html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
+/* words you choose there: by day the ground is bitten deeper, by night it is lighter; what you wrote yourself stands on paper */
+html[data-theme=mordant] .mk-agent { --chosen-ink: #000; --chosen: 35%; }
+html[data-theme=mordant][data-light=night] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 18%; }
+html[data-theme=mordant] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: initial; --chosen: 10%; }
+html[data-theme=mordant][data-light=night] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: #9A2406; --chosen: 30%; }
 /* beside a page the ground is bitten less deep, so that the page is still what is seen first */
 html[data-theme=mordant][data-light=day] .margin > .gloss { --ag: color-mix(in srgb, var(--g-claude) 85%, #fff); }
 html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=codex] { --ag: color-mix(in srgb, var(--g-codex) 85%, #fff); }
@@ -240,10 +247,11 @@ html[data-theme=mordant][data-light=night] { --act: #E9A36B; --on-act: #1C1512; 
 /* What is painted is laid on paper by multiplying (by day) or by light (at night), so the paper is on the same sheet. */
 html[data-theme=mordant] .page.library { background: var(--ground) var(--paper, none); }
 html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E"); }
-.m-washes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .5s ease-out; }
+.m-washes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .5s ease-out; }
 .m-washes.is-wet { opacity: 1; }
+.m-washes canvas { position: absolute; width: calc(126 * var(--u)); height: calc(400 * var(--u)); mix-blend-mode: multiply; } html[data-light=night] .m-washes canvas { mix-blend-mode: lighten; }
+.m-washes .left { right: calc(100% - var(--edge) - 36 * var(--u)); clip-path: inset(0 calc(36 * var(--u)) 0 0); } .m-washes .right { left: calc(100% - var(--edge) - 36 * var(--u)); clip-path: inset(0 0 0 calc(36 * var(--u))); }
 @media (prefers-reduced-motion: reduce) { .m-washes { transition: none; } }
-html[data-theme=mordant][data-surface=morning] #ornament { transform: scaleX(1.036); } /* the words there are large, and run to the edge */
 html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
 .page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
@@ -264,3 +272,6 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
+
+/* People: the lines are the vines here */
+html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
