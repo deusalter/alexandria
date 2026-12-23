@@ -6,12 +6,18 @@ const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.chec
 
 /** A visit without a browser: a book of 100,000 characters, and what is kept of it. */
 const at = (book, read = true) => ({ textId: 'c' + Math.floor(book * 10), book, read });
-function visiting(memory, passage = true, textId = 'c5') { const store = { get: (k, d) => (k in memory ? memory[k] : d) }, v = makeVisit({ store, work: 'w', place: 'place.w', last: 'last.w', all: () => 1e5, upTo: (id) => Number(id.slice(1)) / 10 }); return { v, back: v.comes(passage, textId) }; }
+function visiting(memory, passage = true, textId = 'c5', all = 1e5) { const store = { get: (k, d) => (k in memory ? memory[k] : d) }, v = makeVisit({ store, work: 'w', place: 'place.w', last: 'last.w', all: () => all, upTo: (id) => Number(id.slice(1)) / 10 }); return { v, back: v.comes(passage, textId) }; }
 await check('your place stays until you have read a few pages on, back or up to it', () => {
   const kept = { textId: 'c2', block: 'c2:4', book: .21 }; let { v } = visiting({ 'place.w': kept });
-  ok(v.holds(at(.5, false)), 'before you are there'); equal(v.arrived(at(.5, false)), kept, 'where it leads back to'); ok(v.holds(at(.5)) && v.holds(at(.535)) && v.holds(at(.47)), 'a look around'); ok(v.holds(at(.9, false)), 'put there, not read'); equal([v.holds(at(.545)), v.on], [false, false], 'read on');
+  ok(v.holds(at(.5, false)), 'before you are there'); equal(v.arrived(at(.5, false)), kept, 'where it leads back to'); ok(v.holds(at(.5)) && v.holds(at(.535)) && v.holds(at(.47)), 'a look around'); equal([v.holds(at(.545)), v.on], [false, false], 'read on');
   ({ v } = visiting({ 'place.w': kept })); v.arrived(at(.5)); equal(v.holds(at(.455)), false, 'read back');
-  ({ v } = visiting({ 'place.w': kept })); v.arrived(at(.19)); equal([v.holds(at(.2)), v.holds(at(.212))], [true, false], 'up to your place');
+  ({ v } = visiting({ 'place.w': kept })); v.arrived(at(.19)); equal([v.holds(at(.2)), v.met, v.holds(at(.212)), v.met], [true, false, false, true], 'up to your place');
+});
+await check('put somewhere else, or over many pages at once, you are still looking: what you read on is counted from there', () => {
+  const kept = { textId: 'c4', block: 'c4:4', book: .42 }, { v } = visiting({ 'place.w': kept }, true, 'c9'); v.arrived(at(.9)); ok(v.holds(at(.09, false)) && v.holds(at(.1)), 'back at a passage before it, and a little further');
+  ok(v.holds(at(.3)) && v.holds(at(.33)), 'a leap to the end of a chapter'); equal([v.holds(at(.345)), v.met], [false, false], 'and read on from there');
+  v.comes(true, null, .09); ok(v.holds(at(.42)), 'before you are there'); v.arrived(at(.1)); equal([v.began, v.holds(at(.12)), v.holds(at(.135))], [.09, true, false], 'a passage you come back to is counted from where you came in');
+  const short = visiting({}, true, 'c5', 2000).v; short.arrived(at(.5)); equal([short.holds(at(.7)), short.holds(at(.76))], [true, false], 'a book of two pages');
 });
 await check('a passage beside your place is no visit; in a book you have not begun there is no way back, and it is one all the same', () => {
   for (const [near, on] of [[.215, false], [.2, false], [.24, false], [.26, true], [.19, true]]) { const { v } = visiting({ 'place.w': { textId: 'c2', book: .21 } }, true, 'c2'); v.arrived(at(near)); equal(v.on, on, String(near)); }
@@ -20,7 +26,7 @@ await check('a passage beside your place is no visit; in a book you have not beg
 });
 await check('you come back to a visit by its chapter, not by the book or another chapter; a chapter that did not come changes nothing', () => {
   const memory = { 'place.w': { textId: 'c2', book: .21 }, visiting: { work: 'w', textId: 'c5', block: 'c5:3', began: .5 } };
-  const same = visiting(memory, false, 'c5'); equal([same.back, same.v.on, same.v.began], [memory.visiting, true, .5], 'its chapter'); equal(same.v.holds(at(.545)), false, 'counted from where you came in');
+  const same = visiting(memory, false, 'c5'); equal([same.back, same.v.on], [memory.visiting, true], 'its chapter'); same.v.arrived(at(.51)); equal([same.v.began, same.v.holds(at(.545))], [.5, false], 'counted from where you came in');
   for (const id of [null, 'c6']) equal([visiting(memory, false, id).back, visiting(memory, false, id).v.on], [null, false], String(id)); equal(visiting({ ...memory, visiting: { ...memory.visiting, work: 'w2' } }, false, 'c5').v.on, false, 'another book');
   same.v.comes(false, 'c9'); same.v.failed(); equal(same.v.on, false, 'as it was');
 });
@@ -45,6 +51,16 @@ await check('you go to your notes and come back by the bar, or close the window:
 await check('once you have read on for a few pages this is your place; so it is when you go on from it yourself', async () => {
   const { p } = await begun(); await come(p); for (let i = 0; i < 14 && (await kept(p)).place !== C + '100' && (await kept(p)).visit; i++) await roll(p, 700); const now = await kept(p); equal([now.visit, now.place === now.last && now.last === now.all, now.place !== C + '42'], [null, true, true], JSON.stringify(now)); await p.close();
   const q = (await begun()).p; await come(q); await q.keyboard.press('c'); await q.click('.pp-row.chapter >> text=The Dart'); await active(q, C + '62'); await q.waitForFunction((id) => AX.store.get('last.reader') === id, C + '62'); equal(await kept(q), { place: C + '62', last: C + '62', all: C + '62', visit: null }, 'a chapter you chose'); await q.close();
+});
+await check('from one passage to a second and back to the first, step by step: your place is still yours, and the last step leads to it', async () => {
+  const { p, spot } = await begun(); await come(p); await go(p, `#reader/${C}20?at=${C}20:5`); await active(p, C + '20'); const first = { ...HERE, visit: C + '100' };
+  equal([await p.textContent('.way-back'), await kept(p)], ['Back to Chapter 100', { ...HERE, visit: C + '20' }], 'the second'); await p.click('.way-back'); await active(p, C + '100'); await p.waitForFunction(() => /42/.test(document.querySelector('.way-back')?.textContent)); equal(await kept(p), first, 'the first');
+  await roll(p, 300); equal(await kept(p), first, 'and a little further'); await p.click('.way-back'); await active(p, C + '42'); await p.waitForFunction(() => !document.querySelector('.way-back')); equal([await kept(p), await p.evaluate(() => AX.state.page.flow.place().block)], [HERE, spot], 'your place'); await p.close();
+});
+await check('another book in between, and back in the history: it is still a passage you came for', async () => {
+  const { p } = await begun(); await come(p); await roll(p, 300); await p.waitForFunction((h) => location.hash === h, '#reader/' + C + '100'); await go(p, '#library'); await p.waitForSelector('.page.library'); await go(p, '#reader/t-phaedrus-1'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => !AX.store.get('visiting', null) && AX.store.get('last.reader') === 't-phaedrus-1');
+  await p.evaluate(() => history.go(-2)); await active(p, C + '100'); await p.waitForSelector('.way-back'); await roll(p, 200); equal([await p.textContent('.way-back'), await kept(p)], ['Back to Chapter 42', { ...AWAY, all: 't-phaedrus-1' }], 'as it was');
+  await go(p, '#reader/' + BOOK); await active(p, C + '42'); await p.waitForFunction(() => !document.querySelector('.way-back')); equal(await kept(p), HERE, 'the book itself, asked for from here'); await p.close();
 });
 await check('a book you have not begun stays so when you look something up in it', async () => {
   const p = await t.page('#library', { ready: '.page.library' }); await go(p, '#reader/t-phaedrus-1?at=t-phaedrus-1:40'); await active(p, 't-phaedrus-1'); await p.waitForFunction(() => AX.store.get('visiting', null)); equal(await p.evaluate(() => [AX.store.get('place.w-phaedrus', null), AX.store.get('last.w-phaedrus', null)]), [null, null], 'nothing kept');
