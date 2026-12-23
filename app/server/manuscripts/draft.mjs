@@ -1,3 +1,4 @@
+import { formerFiles } from './former-files.mjs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
@@ -51,6 +52,10 @@ import {
   recordSaveTime,
   SITTING_GAP_MS,
 } from './versions.mjs';
+import {
+  isObsidianImportRunning,
+  recoverPendingChapterRenames,
+} from '../notes/obsidian.mjs';
 
 const ALLOWED_PATCH_KEYS = new Set([
   'title',
@@ -464,11 +469,24 @@ async function buildDraftResponse(archiveDir, msId) {
   return { manuscript, texts, nextN, undo };
 }
 
+async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
+  if (isObsidianImportRunning(archiveDir)) return;
+  const msDir = manuscriptDir(archiveDir, msId);
+  const planPath = safeResolve(msDir, '.reorg-plan.json');
+  const exists = await fs.stat(planPath).catch(() => null);
+  if (!exists) return;
+  await withManuscriptLock(archiveDir, msId, async () => {
+    if (isObsidianImportRunning(archiveDir)) return;
+    await recoverPendingChapterRenames(msDir, manuscriptMetaPath(archiveDir, msId), { msId });
+  });
+}
+
 /**
  * GET /api/manuscripts/:id/draft
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
+  await recoverManuscriptReorgIfIdle(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 
@@ -493,6 +511,12 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
   return withManuscriptLock(archiveDir, msId, async () => {
     const msDir = manuscriptDir(archiveDir, msId);
     const metaPath = manuscriptMetaPath(archiveDir, msId);
+    if (!isObsidianImportRunning(archiveDir)) {
+      const planExists = await fs.stat(safeResolve(msDir, '.reorg-plan.json')).catch(() => null);
+      if (planExists) {
+        await recoverPendingChapterRenames(msDir, metaPath, { msId });
+      }
+    }
     const meta = await readJsonIfExists(metaPath, null);
     if (!meta || typeof meta !== 'object') {
       throw httpError(404, 'Manuscript not found.');
@@ -856,6 +880,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         n,
         title,
         file: targetFile,
+        ...formerFiles(existing, targetFile),
         part: partValue,
         words: chWords,
         rev: chRev,
@@ -1180,6 +1205,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         n: targetN,
         title: typeof vEntry.title === 'string' ? vEntry.title : '',
         file: targetFile,
+        ...formerFiles(existing, targetFile),
         part: restoredPart,
         words,
         rev,
@@ -1282,6 +1308,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
           n,
           title: typeof vEntry.title === 'string' ? vEntry.title : '',
           file: targetFile,
+          ...formerFiles(existing, targetFile),
           part: vEntry.part !== undefined ? vEntry.part : null,
           words,
           rev,

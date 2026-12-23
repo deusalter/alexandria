@@ -249,6 +249,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.chapterUsedFootnotes?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         xml += ctx.refer(node.label, fnBlocks);
       } else {
@@ -1191,7 +1192,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = isPartHeading(rawPartTitle)
+      const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       bodyParas.push(renderParagraph(renderTextRun(smartTypography ? smartenText(partLabel) : partLabel), {

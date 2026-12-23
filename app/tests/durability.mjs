@@ -867,14 +867,14 @@ async function runSuite() {
         kind: 'mark',
         note: 'Added locally',
       });
-      assert.equal(created.annotation.id, 'a-006', 'Should pick next id past externally synced a-005');
+      assert.match(created.annotation.id, /^a-006-[0-9a-f]{8}$/, 'Should count on past externally synced a-005');
       const lines = (await fs.readFile(notesPath, 'utf8'))
         .split('\n')
         .filter((l) => l.trim())
         .map((l) => JSON.parse(l));
       assert.equal(lines.length, 2);
       assert.ok(lines.some((n) => n.id === 'a-005' && n.note === 'Synced from iCloud'));
-      assert.ok(lines.some((n) => n.id === 'a-006' && n.note === 'Added locally'));
+      assert.ok(lines.some((n) => n.id === created.annotation.id && n.note === 'Added locally'));
 
       // 7d. External edit to state.json -> putState preserves external key
       const statePath = path.join(archive, 'state.json');

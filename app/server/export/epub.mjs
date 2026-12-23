@@ -641,6 +641,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.usedFootnoteLabels?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const again = ctx.numberOf.get(node.label), num = again || ctx.addFootnote(fnBlocks);
         ctx.numberOf.set(node.label, num);
