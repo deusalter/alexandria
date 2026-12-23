@@ -7,6 +7,7 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { stateForAgents } from '../graph-private.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -1391,6 +1392,7 @@ export async function runConversationTurn(
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
   let safeState = state;
+  let keptOfPage = [];
   if (state && typeof state === 'object') {
     const exclusionsForState = await getExclusions(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
@@ -1411,7 +1413,7 @@ export async function runConversationTurn(
         if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
         else delete nextState.lastOpen;
       }
-      safeState = nextState;
+      ({ state: safeState, excluded: keptOfPage } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
 
@@ -1619,7 +1621,7 @@ export async function runConversationTurn(
       threadId: thread.id,
       place: resolvedPlace,
       items: ledgerItems,
-      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
+      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded, ...keptOfPage],
       promptChars: effectivePrompt.length,
     });
 
