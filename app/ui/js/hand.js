@@ -505,7 +505,8 @@ hand.direct = function (list, { stay = false } = {}) {
   if (to && !stay) laid.from = state.route.hash;
   if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && !stay && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
-  apply(derive(), { noRender: !!(to || from) });
+  const nothing = results.every(r => r.status === 'refused'); // then nothing has changed, and the place you are in is not drawn again: you may be writing in it
+  apply(derive(), { noRender: !!(to || from) || nothing });
   saveState();
   if (to && !stay) go(to);
   else if (from) backTo(from);

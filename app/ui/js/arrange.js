@@ -336,8 +336,9 @@ function composeAnew(agent, request, lost) {
       coming = null;
       Promise.resolve(here() ? travel(lay) : lay()).then(did => {
         if (did.some(r => r.status === 'applied')) return;
-        if (said && !all.length) toast(`${name}: “${said}”`, 9000); // an answer in words; what it says of a change that was not made is not repeated
-        else none(all.length ? ' changed nothing.' : undefined);
+        const refused = all.length || data?.refused?.length;
+        if (said && !refused) toast(`${name}: “${said}”`, 9000); // an answer in words; what it says of a change that was not made is not repeated
+        else none(refused ? ' changed nothing.' : undefined);
       });
       return true;
     },
