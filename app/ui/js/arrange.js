@@ -94,6 +94,10 @@ const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research
 const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|(?:put|move|set|bring|take)\b.*\b(?:first|last|top|bottom|foot|head|left|right|under|below|above|over|next\s+to|up|down|off|away|aside|lead|before|after|beside|back))\b/i;
 const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
+// A target for a manuscript: "ninety thousand words by March", "500 words a day".
+const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
+const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
+
 /** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
   const line = withoutHandle(request);
@@ -102,6 +106,7 @@ export function shouldArrange(request, place) {
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
   if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line) && !QUESTION_RE.test(line))) return true;
+  if (place === 'studio' && AIM_RE.test(line) && !ASKS_RE.test(line)) return true;
   return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
 }
 
