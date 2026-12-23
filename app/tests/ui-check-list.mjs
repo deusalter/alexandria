@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { packStaticVectorTable } from '../server/vectors.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-check-list-'));
@@ -11,6 +12,10 @@ const DAY = new Date(Date.now() - 25 * 60 * 60 * 1000);
 const put = async (rel, body) => { const file = path.join(dir, rel); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, body); await fs.utimes(file, DAY, DAY); return file; };
 const lost = await put('memory/notes/.Harbour.md.99999999.deadbeef0001.tmp', 'Only this is left.');
 for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, `{"id":"s-${i}"}`);
+// The word vectors stand in the archive, whole, so that the list is the same on a computer that has none.
+const vectors = path.join(dir, '.alexandria/models/potion-base-8M.alxvec');
+const whole = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'sea'], vectorsF32: new Float32Array(24).fill(1), rows: 6, dim: 4 });
+await fs.mkdir(path.dirname(vectors), { recursive: true }); await fs.writeFile(vectors, whole);
 const back = path.join(dir, 'memory/notes/Harbour.md');
 const there = (file) => fs.access(file).then(() => true, () => false);
 
@@ -90,6 +95,30 @@ try {
     await check();
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok((await page.locator('.set-wrong .set-name').allTextContents()).includes('Your notes, 4 Mar 2026'), 'the day is not written so');
+  });
+  await runner.check('a file missing from the app is one line, fetched only when you press it', async () => {
+    await fs.writeFile(vectors, 'half a file');
+    let asked = 0, answer; const held = new Promise((r) => { answer = r; });
+    await page.route('**/api/app/vectors', async (route) => {
+      asked += 1;
+      if (asked === 1) return route.fulfill({ status: 502, json: { error: 'The file could not be fetched.' } });
+      await held; await fs.writeFile(vectors, whole);
+      const list = await (await fetch(`${srv.baseUrl}/api/archive/check`, { headers: { 'X-Alexandria-Token': srv.token } })).json();
+      return route.fulfill({ json: { ...list, done: 'Search by meaning is on.' } });
+    });
+    await open('settings/archive');
+    const first = page.locator('.set-wrong .set-line').first();
+    await first.filter({ hasText: 'Search by meaning' }).waitFor();
+    ok(asked === 0, 'fetched unasked');
+    await first.getByRole('button', { name: 'Get it' }).press('Enter');
+    await page.waitForSelector('#toast:not([hidden]) >> text=It could not be fetched');
+    ok(await page.evaluate(() => document.activeElement?.textContent) === 'Get it', 'the keyboard is lost');
+    await page.keyboard.press('Enter');
+    await first.getByRole('button', { name: 'Getting it…' }).waitFor();
+    ok(await first.getByRole('button').isDisabled(), 'can be pressed twice');
+    answer();
+    await page.waitForSelector('#toast:not([hidden]) >> text=Search by meaning is on.');
+    ok(!(await page.locator('.set-wrong').textContent()).includes('Search by meaning'), 'still listed');
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
