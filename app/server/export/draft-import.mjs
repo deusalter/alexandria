@@ -2371,21 +2371,53 @@ function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
   });
 }
 
-function findPartLinesInMarkdown(headings, partLevel = 1) {
+const STANDALONE_H2_MATTER_RE = /^(?:prologue|epilogue|preface|foreword|introduction|afterword|interlude|coda|bibliography|references|works\s+cited|appendix(?:\s+\S+)?|notes|endnotes|acknowledgments?|colophon|index)$/i;
+
+function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
-  const partLines = new Set();
+  const candidates = [];
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
     if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
+    const children = [];
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
-      if (headings[j].level === chapterLevel) {
-        partLines.add(h.lineIndex);
-        break;
-      }
+      if (headings[j].level === chapterLevel) children.push(headings[j]);
     }
+    if (children.length > 0) candidates.push({ heading: h, children });
   }
-  return partLines;
+  if (candidates.length === 0) return new Set();
+
+  if (partLevel === 2) {
+    const candidateLines = new Set(candidates.map((c) => c.heading.lineIndex));
+    // If sibling `##` headings are ordinary chapters (not parts or front/back matter),
+    // then `##` is the chapter level and `###` headings underneath are subheadings, not chapters.
+    const hasOrdinaryChapterH2 = headings.some(
+      (h) =>
+        h.level === 2 &&
+        !candidateLines.has(h.lineIndex) &&
+        !STANDALONE_H2_MATTER_RE.test(extractHeadingFootnoteRefs(h.title).title.trim())
+    );
+    if (hasOrdinaryChapterH2) return new Set();
+
+    // If a `##` candidate has body prose before its first `###` child and its `###` children
+    // are ordinary subheadings (not explicit chapters), keep it as a chapter rather than a part.
+    const partLines = new Set();
+    for (const { heading, children } of candidates) {
+      const hasBodyBeforeChild =
+        Array.isArray(lines) &&
+        lines.slice(heading.lineIndex + 1, children[0].lineIndex).some((l) => l.trim() !== '');
+      const hasExplicitChapterChild = children.some((c) => {
+        const clean = extractHeadingFootnoteRefs(c.title).title.trim();
+        return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
+      });
+      if (hasBodyBeforeChild && !hasExplicitChapterChild) continue;
+      partLines.add(heading.lineIndex);
+    }
+    return partLines;
+  }
+
+  return new Set(candidates.map((c) => c.heading.lineIndex));
 }
 
 function isLeadingTitleMetaOnly(lines, { byline, subtitle }) {
@@ -2441,9 +2473,9 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   }
 
   const partH1Lines =
-    splitMode === 'auto' || splitMode === 'h2' ? findPartLinesInMarkdown(headings, 1) : new Set();
+    splitMode === 'auto' || splitMode === 'h2' ? findPartLinesInMarkdown(headings, 1, lines) : new Set();
   const partH2Lines =
-    splitMode === 'auto' && partH1Lines.size === 0 ? findPartLinesInMarkdown(headings, 2) : new Set();
+    splitMode === 'auto' && partH1Lines.size === 0 ? findPartLinesInMarkdown(headings, 2, lines) : new Set();
 
   let splitLevel = null;
   let bookTitleHeadingIdx = -1;
@@ -3466,6 +3498,169 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   };
 }
 
+function stripLeadingMatchingH1(text, title) {
+  const normalized = normalizeNewlines(text);
+  const firstLine = normalized.split('\n')[0] || '';
+  const m = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
+  if (m && title && m[1].trim().toLowerCase() === String(title).trim().toLowerCase()) {
+    return normalized.slice(firstLine.length).replace(/^\n+/, '');
+  }
+  return normalized;
+}
+
+function parseMarkdownZip(zip, filename, options = {}) {
+  const warnings = [];
+  const mdEntries = [];
+  for (const entry of zip.entries) {
+    if (entry.isDirectory) continue;
+    const norm = normalizeZipEntryPath(entry.entryName);
+    if (norm.startsWith('__MACOSX/') || path.posix.basename(norm).startsWith('._')) continue;
+    if (/\.(?:md|markdown)$/i.test(norm)) {
+      mdEntries.push({ norm, base: path.posix.basename(norm) });
+    }
+  }
+  if (mdEntries.length === 0) return null;
+
+  // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
+  const readmeEntry = mdEntries
+    .filter((e) => e.base.toLowerCase() === 'readme.md')
+    .sort((a, b) => a.norm.split('/').length - b.norm.split('/').length)[0] || null;
+
+  let rootPrefix = '';
+  let readmeFm = {};
+  let readmeTitle = '';
+  let readmeSubtitle = '';
+  let readmeByline = '';
+  const readmeChapterOrder = [];
+
+  if (readmeEntry) {
+    rootPrefix = path.posix.dirname(readmeEntry.norm);
+    if (rootPrefix === '.') rootPrefix = '';
+    const readmeText = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(readmeEntry.norm)), warnings));
+    const parsedReadme = extractYamlFrontMatter(readmeText);
+    readmeFm = parsedReadme.fm || {};
+    const bodyLines = parsedReadme.body.split('\n');
+    let inContents = false;
+    for (const line of bodyLines) {
+      const trimmed = line.trim();
+      if (!readmeTitle && /^#\s+(.+)$/.test(trimmed)) {
+        readmeTitle = trimmed.replace(/^#\s+/, '').replace(/\s*#+\s*$/, '').trim();
+        continue;
+      }
+      if (!readmeSubtitle && /^\*([^*]+)\*$/.test(trimmed)) {
+        readmeSubtitle = trimmed.slice(1, -1).trim();
+        continue;
+      }
+      if (!readmeByline && /^By\s+(.+)$/i.test(trimmed)) {
+        readmeByline = trimmed.replace(/^By\s+/i, '').trim();
+        continue;
+      }
+      if (/^##\s+Contents\b/i.test(trimmed)) {
+        inContents = true;
+        continue;
+      }
+      if (inContents && /^##\s+/.test(trimmed)) {
+        inContents = false;
+        continue;
+      }
+      if (inContents) {
+        const m = /^\d+\.\s+\[([^\]]+)\]\(([^)]+)\)/.exec(trimmed);
+        if (m) {
+          const linkTarget = m[2].trim().replace(/^\.\//, '');
+          const resolved = rootPrefix ? path.posix.normalize(`${rootPrefix}/${linkTarget}`) : path.posix.normalize(linkTarget);
+          if (zip.getEntry(resolved)) {
+            readmeChapterOrder.push({ path: resolved, title: m[1].trim() });
+          }
+        }
+      }
+    }
+  }
+
+  // Single-file Markdown zip (e.g. single Markdown export bundled with pictures)
+  const nonReadmeMds = mdEntries.filter((e) => e.norm !== readmeEntry?.norm);
+  if (readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
+    const raw = decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings);
+    return parseMarkdownDraft(raw, nonReadmeMds[0].base || filename, options, warnings);
+  }
+
+  let chapterSpecs = readmeChapterOrder;
+  if (chapterSpecs.length === 0) {
+    const filtered = nonReadmeMds.filter((e) => e.base.toLowerCase() !== 'bibliography.md');
+    const chosen = filtered.length > 0 ? filtered : nonReadmeMds;
+    chosen.sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+    chapterSpecs = chosen.map((e) => ({ path: e.norm, title: '' }));
+  }
+
+  const rawChapters = [];
+  const seenParts = new Set();
+
+  for (let i = 0; i < chapterSpecs.length; i++) {
+    const spec = chapterSpecs[i];
+    const entry = zip.getEntry(spec.path);
+    if (!entry) continue;
+    const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(entry), warnings));
+    const { fm, body } = extractYamlFrontMatter(raw);
+
+    let chTitle = (typeof fm.title === 'string' && fm.title.trim()) || spec.title || '';
+    let chBody = body;
+    if (!chTitle) {
+      const firstLine = body.trimStart().split('\n')[0] || '';
+      const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
+      if (h1) chTitle = h1[1].trim();
+    }
+    if (chTitle) {
+      chBody = stripLeadingMatchingH1(chBody.trimStart(), chTitle);
+    }
+    const parsedPart = Number(fm.part);
+    const part = Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
+    seenParts.add(part);
+
+    rawChapters.push({
+      title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
+      part,
+      text: chBody,
+    });
+  }
+
+  if (rawChapters.length === 0) {
+    throw httpError(400, 'Zip archive contains no Markdown chapters.');
+  }
+
+  const title =
+    (typeof options.title === 'string' && options.title.trim()) ||
+    readmeFm.title ||
+    readmeTitle ||
+    titleFromFilename(filename);
+  const subtitle =
+    (typeof options.subtitle === 'string' && options.subtitle.trim()) ||
+    readmeFm.subtitle ||
+    readmeSubtitle ||
+    '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    readmeFm.byline ||
+    readmeFm.author ||
+    readmeByline ||
+    '';
+  const kind = normalizeKind(options.kind || readmeFm.kind);
+
+  const parts = seenParts.size > 1 || [...seenParts].some((n) => n > 1)
+    ? [...seenParts].sort((a, b) => a - b).map((n) => ({ n, title: `Part ${n}` }))
+    : [];
+
+  return {
+    title,
+    subtitle,
+    byline,
+    author: byline,
+    kind,
+    parts,
+    chapters: finalizeChapters(rawChapters, title),
+    warnings,
+  };
+}
+
 async function parseScrivenerZipBuffer(buffer, filename, options = {}) {
   const zip = openSafeZip(buffer);
 
@@ -3481,7 +3676,9 @@ async function parseScrivenerZipBuffer(buffer, filename, options = {}) {
   }
 
   if (!scrivxEntry) {
-    throw httpError(400, 'Zip archive does not contain a Scrivener (.scrivx) project.');
+    const mdZip = parseMarkdownZip(zip, filename, options);
+    if (mdZip) return mdZip;
+    throw httpError(400, 'Zip archive does not contain a Scrivener (.scrivx) project or Markdown chapters.');
   }
 
   const scrivxXml = zip.readEntryText(scrivxEntry);
@@ -3690,6 +3887,22 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
         : String(parsed.byline || parsed.author || '').trim();
   const kind = normalizeKind(options.kind || parsed.kind);
 
+  const rawParts = parsed.parts;
+  if (rawParts !== undefined && rawParts !== null && !Array.isArray(rawParts)) {
+    throw httpError(400, 'Draft parts must be an array.');
+  }
+  const parts = Array.isArray(rawParts)
+    ? rawParts.map((p, idx) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw httpError(400, `Part ${idx + 1} must be an object.`);
+        }
+        return {
+          n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
+          title: String(p.title || `Part ${idx + 1}`),
+        };
+      })
+    : [];
+
   const { msId, msDir } = await allocateManuscriptDir(archiveDir, title);
   const today = todayIso();
   const chapterMetaList = [];
@@ -3730,12 +3943,6 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
   }
 
   const totalWords = chapterMetaList.reduce((sum, c) => sum + c.words, 0);
-  const parts = Array.isArray(parsed.parts)
-    ? parsed.parts.map((p, idx) => ({
-        n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
-        title: String(p.title || `Part ${idx + 1}`),
-      }))
-    : [];
 
   const manuscript = {
     id: msId,
@@ -3781,6 +3988,21 @@ export async function commitDraftSplit(archiveDir, split) {
     };
   });
 
+  if (split.parts !== undefined && split.parts !== null && !Array.isArray(split.parts)) {
+    throw httpError(400, 'Draft parts must be an array.');
+  }
+  const normalizedParts = Array.isArray(split.parts)
+    ? split.parts.map((p, idx) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw httpError(400, `Part ${idx + 1} must be an object.`);
+        }
+        return {
+          n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
+          title: typeof p.title === 'string' && p.title.trim() ? p.title.trim() : `Part ${idx + 1}`,
+        };
+      })
+    : [];
+
   return writeImportedManuscript(
     archiveDir,
     {
@@ -3792,7 +4014,7 @@ export async function commitDraftSplit(archiveDir, split) {
           ? split.author.trim()
           : '',
       kind: normalizeKind(split.kind),
-      parts: Array.isArray(split.parts) ? split.parts : [],
+      parts: normalizedParts,
       chapters: normalizedChapters,
     },
     { premise: split.premise }
