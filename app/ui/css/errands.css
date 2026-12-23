@@ -94,7 +94,7 @@ time.ea-do { color: var(--ground-soft); }
 @media (max-width: 859px) {
   .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; }
   .eo > .threads { display: none; }
-  .join.choosing.en { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: var(--s-5); align-content: stretch; }
-  .en > .pick { justify-self: stretch; }
-  .en-ask { padding-bottom: var(--s-5); }
+  /* The books above, the question under them. The books give way first, down to a few of them; then the question scrolls. */
+  .join.choosing.en { grid-template: minmax(calc(120 * var(--u)), 1fr) minmax(0, max-content) / minmax(0, 1fr); gap: var(--s-5); align-content: stretch; }
+  .choosing.en > .pick { grid-row: 1; justify-self: stretch; }
 }

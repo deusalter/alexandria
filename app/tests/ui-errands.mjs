@@ -220,6 +220,16 @@ try {
         await page.locator('.et-most').waitFor();
         for (const sel of ['.en-q', '.terms', '.en-acts .main']) equal(await outOfSight(sel), null, `${sel} with ${n} letters at ${height}`);
       }
+      // Where one stands under the other: the books above, and never at the cost of the question.
+      for (const [width, height] of [[859, 650], [800, 600], [600, 480]]) for (const words of ['Who put the lamp out?', 'Who put the lamp out? '.repeat(90)]) {
+        await page.setViewportSize({ width, height });
+        await page.locator('.en-q').fill(words);
+        await page.locator('.et-most').waitFor();
+        for (const sel of ['.en-q', '.terms', '.en-acts .main']) equal(await outOfSight(sel), null, `${sel} with ${words.length} letters at ${width} by ${height}`);
+        const [pile, line] = await page.evaluate(() => ['.pick', '.en-q'].map(x => { const r = document.querySelector(x).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }));
+        ok(line.height >= 40 && pile.height >= 100 && pile.bottom <= line.top, `At ${width} by ${height}, ${words.length} letters: the books ${JSON.stringify(pile)}, the question ${JSON.stringify(line)}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 600 });
       const q = page.locator('.en-q');
       await q.evaluate(x => { x.scrollTop = 0; });
       await q.hover();
