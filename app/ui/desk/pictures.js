@@ -62,6 +62,11 @@ async function ready(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+// Where you let go. The editor remembers how high its lines are, and may not have seen yet that they moved: the line that is under the pointer decides.
+function under(view, x, y) {
+  const el = document.elementFromPoint(x, y)?.closest('.cm-line'), line = el && view.contentDOM.contains(el) && view.state.doc.lineAt(view.posAtDOM(el)), pos = view.posAtCoords({ x, y }, false); return !line || (pos >= line.from && pos <= line.to) ? pos : line.to;
+}
+
 // room: { id, root, view(), say(text, act) }
 export function makePictures(room) {
   const sizes = new Map(), coming = new Set(); let dead = false;
@@ -96,7 +101,7 @@ export function makePictures(room) {
     Prec.high(EditorView.domEventHandlers({
       paste(e) { const files = [...e.clipboardData.files].filter(isPicture); if (!files.length || e.clipboardData.getData('text/plain')) return false; e.preventDefault(); bring(files); return true; },
       dragover(e) { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; },
-      drop(e, view) { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }, false); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; },
+      drop(e, view) { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = under(view, e.clientX, e.clientY); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; },
     }))];
   return { extensions, learn, draw, bring, choose: () => field.click(), destroy() { dead = true; field.remove(); } };
 }
