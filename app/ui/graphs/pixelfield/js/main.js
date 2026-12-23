@@ -471,7 +471,7 @@ function sizeOf(i, sem, focusOn) {
   if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
   let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
-  if (focused) s = Math.max(s, 3);
+  if (focused) s = Math.max(s, made && f > 0.99 ? 11 : 3);   // in a composition what you have chosen shows by its filling whose it is
   return Math.min(s, 13);
 }
 function viewFor(P) {
@@ -505,7 +505,7 @@ function syncFocus() {
     focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet && litSet.size) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }

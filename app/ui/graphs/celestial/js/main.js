@@ -2492,14 +2492,15 @@ function drawOverlay() {
 
   // ---- Priority 4: star names (brightest/real first, 6 candidate positions, unified occ + star disc avoidance)
   const fN = focusNode(), labelWeight = smooth(1.1, 2.0, zl), eligible = Math.min(n, Math.floor(40 * Math.pow(4, Math.max(0, zl - 1.2))));
-  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
+  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontCaps = `${fsName}px "IM Fell English SC"`, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
   const max = Math.round(32 + 64 * smooth(1.5, 4.5, zl) + 38 * smooth(5, 6.5, zl)), next = new Map();
   let nLab = 0;
   const lim = hostFree && (st.sel >= 0 || st.link >= 0) ? [Math.max(6, hostFree.x + 6), Math.max(6, hostFree.y + 6), Math.min(W - 6, hostFree.x + hostFree.w - 6), Math.min(H - 6, hostFree.y + hostFree.h - 6)] : [6, 6, W - 6, H - 6];
   const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };
+  // Whose it is can be read without colour: a book's name is upright, yours is written, an agent's is in small capitals.
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = !g.nodes[i].ref || provIdx[i] === 1 ? fontIt : provIdx[i] ? fontCaps : fontName, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
     const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
     const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
     const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;

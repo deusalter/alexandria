@@ -284,6 +284,7 @@ void main(){
     MADE_THING
     if (uFocusOn > 0.5 && f > 0.97) madeSize = max(madeSize, 1.0);   // what you have chosen is no smaller than it was
     S = clamp(2 * int(floor((float(S) * madeSize - 1.0) * 0.5 + 0.5)) + 1, 1, 17);
+    if (uFocusOn > 0.5 && f > 0.99) S = max(S, 11);   // and large enough to show by its filling whose it is
   }
 #endif
   vS = S; vT = ivec4(int(A.x + 0.5), int(A.y + 0.5), int(A.w + 0.5), uFocusOn > 0.5 && f < 0.3 ? 1 : 0);
