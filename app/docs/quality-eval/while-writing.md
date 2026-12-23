@@ -68,3 +68,17 @@ The prompts, the search and `MIN_FIT` are as they were at the freeze. One thing 
 | dev-notes-40 | 19 of 20 | 19 | 0 | 0 of 20 |
 
 dev-96 was 29 before. The 7 it missed were asked about twice more, and 3 and 4 of them were found: one run differs from the next by a few, and the misses are choices the agent was less than 85 sure of.
+
+## With Antigravity, for comparison only
+
+The opened second set once more, on 22 December 2026, with Antigravity's own chosen model, Gemini Neon (Gemini 4 Neon). Prompts, search and `MIN_FIT` as at the freeze; nothing was changed because of these runs. Claude Code is asked in the app, not Antigravity.
+
+| Run | Found | The very passage | Wrong | False alarms | Median | Longest |
+|---|---|---|---|---|---|---|
+| as the app calls it, but three minutes a question | 13 of 16 | 10 | 1 | 0 of 24 | 57 s | 151 s |
+| the same command with `--effort low` | 13 of 16 | 10 | 0 | 0 of 24 | 34 s | 52 s |
+
+- It finds about as well as Sonnet, a little less than Opus, and stays silent as they do.
+- It is too slow for this as it is called now. The app gives a question one minute. 10 of 61 took longer, in 7 paragraphs, and 1 of the 13 finds would have been lost. A paragraph with a passage took 79 seconds, at low effort 41, where Opus had half of all its answers within 11.
+- The times are from a computer busy with other work, four paragraphs at once, so they are too long rather than too short.
+- One run each. The longest question had 12,520 characters, far below the 32,767 at which Windows ends a command line.
