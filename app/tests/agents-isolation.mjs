@@ -10,6 +10,7 @@ import {
   buildAgentInvocation,
   sanitizeChildEnv,
   streamAgentReply,
+  setAntigravityHome,
   listAgents,
   classifyCliError,
   setAgentIsolationOverride,
@@ -257,6 +258,39 @@ if (agent === 'claude') {
         assert.equal((await say('loading\n')).antigravity, null, 'gone when it no longer warns');
       } finally {
         console.warn = warn;
+      }
+    });
+
+    await check('Antigravity is given a home folder of its own that goes with its answer; signed in only at home, it is called there and says that it keeps a copy', async () => {
+      const script = path.join(fakeCliDir, 'homes.mjs'), seen = path.join(fakeCliDir, 'homes.txt');
+      const bin = { executable: process.execPath, prefixArgs: [script] };
+      const ask = () => streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin });
+      const keeps = async () => (await listAgents()).map((a) => a.keepsCopy);
+      const homes = async () => (await fs.readFile(seen, 'utf8')).trim().split('\n');
+      const write = (athome) => fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+        fs.appendFileSync(${JSON.stringify(seen)}, os.homedir() + '\\n');
+        if (${athome} && path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+        fs.writeFileSync(path.join(process.cwd(), 'kept.txt'), 'x');
+        if (!${athome}) fs.writeFileSync(path.join(os.homedir(), 'kept.txt'), 'the question');
+        console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+      try {
+        setAntigravityHome(true);
+        await write(false);
+        assert.equal(await ask(), 'Yes.');
+        const [own] = await homes();
+        assert.match(path.basename(own), /^alex-home-/);
+        assert.equal(await exists(own), false, 'what it kept is gone');
+        assert.deepEqual(await keeps(), [false, false, false]);
+
+        await fs.rm(seen);
+        await write(true);
+        assert.equal(await ask(), 'Yes.', 'its sign-in is at home');
+        assert.deepEqual((await homes()).map((h) => h === os.homedir()), [false, true]);
+        assert.deepEqual(await keeps(), [false, false, true]);
+        await ask();
+        assert.equal((await homes()).length, 3, 'it is not tried again at every call');
+      } finally {
+        setAntigravityHome();
       }
     });
 

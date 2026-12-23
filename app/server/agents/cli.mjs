@@ -394,6 +394,7 @@ export async function listAgents(archiveDir = null) {
       installed,
       version,
       warning: warned.get(id) || null,
+      keepsCopy: id === 'antigravity' && !homeOfItsOwn,
       isolated: iso.isolated,
       canReadLocalFiles: iso.canReadLocalFiles,
       isolationNote: iso.isolationNote,
@@ -512,6 +513,25 @@ export function sanitizeChildEnv(baseEnv = process.env, archiveDir = null) {
     out[k] = strVal;
   }
   return out;
+}
+
+/* Antigravity keeps every question whole under the home folder, and has no flag against it as the others do. So it is given
+   an empty home folder that is thrown away with its answer. Where its sign-in does not come along (tried on Windows only),
+   it is called as it is, and Settings says that it keeps a copy. */
+let homeOfItsOwn = process.platform === 'win32';
+export function setAntigravityHome(own = process.platform === 'win32') { homeOfItsOwn = own; } // for the tests
+const withHome = (env, home) => ({
+  ...Object.fromEntries(Object.entries(env).filter(([k]) => !/^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH)$/i.test(k))),
+  HOME: home, USERPROFILE: home, ...(process.platform === 'win32' ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+});
+/** The model the person chose in it, which stands in the home folder it does not see. */
+async function modelOfAntigravity() {
+  try {
+    const { model } = JSON.parse(await fs.readFile(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json'), 'utf8'));
+    return typeof model === 'string' && /^\w[\w .()-]{0,79}$/.test(model) ? model : null;
+  } catch {
+    return null;
+  }
 }
 
 export const CODEX_DISABLED_FEATURES = [
@@ -841,6 +861,7 @@ export async function streamAgentReply({
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
   let mcpSession = null;
+  let home = null;
 
   try {
     const picture = image ? { path: path.join(emptyWorkDir, 'graph.jpg'), data: image } : null;
@@ -884,7 +905,7 @@ export async function streamAgentReply({
       childEnv.ELECTRON_RUN_AS_NODE = '1';
     }
 
-    return await new Promise((resolve, reject) => {
+    const call = (env, args = invocation.args) => new Promise((resolve, reject) => {
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
         err.errorCode = 'stopped';
@@ -896,9 +917,9 @@ export async function streamAgentReply({
 
       let child;
       try {
-        child = spawn(invocation.executable, invocation.args, {
+        child = spawn(invocation.executable, args, {
           cwd: emptyWorkDir,
-          env: childEnv,
+          env,
           shell: false,
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -1039,8 +1060,19 @@ export async function streamAgentReply({
         finishResolve(fullText);
       });
     });
+    if (agent !== 'antigravity' || !homeOfItsOwn) return await call(childEnv);
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-home-'));
+    const chosen = await modelOfAntigravity();
+    try {
+      return await call(withHome(childEnv, home), chosen ? [...invocation.args.slice(0, -1), '--model', chosen, invocation.args.at(-1)] : invocation.args);
+    } catch (err) {
+      if (err?.errorCode !== 'signed_out') throw err;
+      const out = await call(childEnv);
+      homeOfItsOwn = false; // signed in after all, but only in the home folder
+      return out;
+    }
   } finally {
     if (mcpSession) await mcpSession.cleanup().catch(() => {});
-    await fs.rm(emptyWorkDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
+    for (const dir of [emptyWorkDir, home]) if (dir) await fs.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
   }
 }
