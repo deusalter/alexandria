@@ -3,7 +3,7 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
-import { listTrashedChapterRevs } from './trash.mjs';
+import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
@@ -37,6 +37,31 @@ export function assertPlainObject(value, label = 'Request body') {
 export function assertValidUnicode(str, label = 'Text') {
   if (typeof str === 'string' && !str.isWellFormed()) {
     throw httpError(400, `${label} contains invalid Unicode (lone surrogate).`);
+  }
+}
+
+/** The highest chapter number that a `manuscript.json` knows to have been given out. */
+export function lastNumberIn(meta) {
+  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 ? meta.nextN - 1 : 0;
+  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
+    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > last) last = Number(ch.n);
+  }
+  return last;
+}
+
+/**
+ * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ */
+export function asPutBack(relPath, older, now) {
+  if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
+  try {
+    const meta = JSON.parse(older.toString('utf8'));
+    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
+    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+  } catch {
+    return older;
   }
 }
 
@@ -404,7 +429,7 @@ export async function discoverUnlistedChapters(
     usedNums.add(c.n);
     nOf.set(c.fileName, c.n);
   }
-  let nextFree = Math.max(nextNHint, 1, ...[...usedNums].map((n) => n + 1));
+  let nextFree = Math.max(nextNHint, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
   const discovered = [];
 
   for (const { fileName, title: named } of candidates) {
