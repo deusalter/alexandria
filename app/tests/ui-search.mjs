@@ -47,6 +47,14 @@ try {
     await type('barograph'); await page.waitForSelector('.fi-note mark'); ok(await page.locator('.fi-note .md-call-body mark').isVisible(), 'the word is folded away'); ok(!await page.locator('.fi-note').getByText('Nothing to tell.').isVisible(), 'the other stays folded'); await page.waitForSelector('.fi-note .md-math math');
     await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
+  await runner.check('a drawing in a note can be read on the ground it stands on, in the theme you are in; only what was found is unfolded', async () => {
+    await post('/api/notes/file', { path: 'Coast/Gate.md', content: 'The sluicegate, drawn:\n\n```mermaid\nflowchart LR\n  A[Sluicegate] --> B[Basin]\n```\n\n> [!question]- Answer\n> It is ==the tide== of course.\n\n> [!note]- Weight\n> Here $gravitas = 9$ stands.\n' });
+    const colours = () => page.evaluate(() => { const r = document.querySelector('.fi-note svg .node rect'); return r && [getComputedStyle(r).fill, getComputedStyle(document.querySelector('#finder')).backgroundColor]; }), same = (why) => waitForCondition(async () => { const c = await colours(); return c && c[0] === c[1]; }, why, 15000);
+    await type('sluicegate'); await same('a box stands on another ground than the note'); ok(await page.locator('.fi-note .md-call.is-folded').count() === 2, 'what was not found was unfolded');
+    await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); const theme = await page.evaluate(() => { const d = document.documentElement.dataset, was = d.theme; d.theme = 'zwischenraum'; return was; });
+    await page.keyboard.press('Control+k'); await same('it is still drawn for the theme before'); await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+    await type('gravitas'); await page.waitForSelector('.fi-note .md-call:not(.is-folded) .md-math math'); ok(await page.locator('.fi-note .md-call.is-folded').count() === 1, 'the other stays folded'); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
+  });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
@@ -100,6 +108,11 @@ try {
     await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
     for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
     ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
+  });
+  await runner.check('the one you had moved to stays the one, and the list stands still, when something else in the archive changes', async () => {
+    await type('lantern quay'); for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowDown'); const where = () => page.evaluate(() => { const on = document.querySelector('.fi-hit[aria-selected=true]'), l = document.querySelector('.fi-list'); return [on?.textContent, l.scrollTop, l.querySelectorAll('.fi-hit').length > 45]; }), was = await where(); ok(was[1] > 0 && was[2], 'it is at the top: ' + was);
+    const seen = await page.evaluate(async () => { const all = [], l = document.querySelector('.fi-list'), o = new MutationObserver(() => all.push([document.querySelector('.fi-hit[aria-selected=true]')?.textContent, l.scrollTop])); o.observe(l, { childList: true }); (await import('/ui/js/bus.js')).emit('archive:changed'); await new Promise((r) => setTimeout(r, 30)); while (l.getAttribute('aria-busy') !== 'false') await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 30)); o.disconnect(); return all; });
+    ok(JSON.stringify(await where()) === JSON.stringify(was), JSON.stringify([was, await where()])); ok(seen.length && seen.every(([on, top]) => on === was[0] && top === was[1]), 'it moved on the way: ' + JSON.stringify(seen)); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
   await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
     const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
