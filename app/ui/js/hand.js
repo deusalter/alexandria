@@ -189,7 +189,7 @@ function check(d) {
       for (const k of Object.keys(p)) {
         if (!BOUNDS[k]) return refuse(d, `“${k}” is not a token an agent may tune. Tunable: size, leading, measure, warmth, contrast.`);
         const [lo, hi] = BOUNDS[k];
-        if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the contract’s limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
+        if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
       }
       if (p.contrast != null || p.warmth != null) {
         const ratio = previewRatio(p);
@@ -403,8 +403,8 @@ function sentence(d) {
       }[r] || `asked to change “${r}”`);
     }
     case 'library.order': {
-      const ord = { acquired: 'when acquired', author: 'author', title: 'title', year: 'year', marked: 'most marked' }[p.by] || p.by;
-      return `${a} stood the Library by ${ord}`;
+      const ord = { acquired: 'as the books came', marked: 'with the most marked first' }[p.by] || 'by ' + p.by;
+      return `${a} stood the Library ${ord}`;
     }
     case 'library.pull': {
       if (p.clear) return `${a} cleared the pulled set in the Library`;
@@ -809,7 +809,7 @@ function draw() {
       if (e.status === 'refused' && !(e.graphRefused || []).length) no.push('Refused: ' + e.why);
       return h('li', { class: 'he st-' + e.status, 'data-agent': a },
         h('p', { class: 'hs' }, h('b', { class: 'mk-name', 'data-agent': a }, name), said.startsWith(name) ? said.slice(name.length) : ' ' + said),
-        h('time', { class: 'hn' }, e.at),
+        h('time', { class: 'he-at' }, e.at),
         e.d.reason ? h('p', { class: 'hr', dir: 'auto' }, '“' + e.d.reason + '”') : null,
         no.map(w => h('p', { class: 'hw' }, w)),
         ['applied', 'refused'].includes(e.status) ? null : h('p', { class: 'ho' }, e.statusNote || STATUS[e.status] || e.status));
