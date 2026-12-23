@@ -43,6 +43,8 @@ import {
   saveTemplate,
   trashTemplate,
   renderSavedTemplate,
+  listTrashedTemplates,
+  restoreTemplate,
 } from '../notes/templates.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -528,6 +530,21 @@ export const routes = [
       if (!id) throw httpError(400, 'Query parameter "id" is required.');
       const result = await trashTemplate(archiveDir, id);
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/templates/trash',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await listTrashedTemplates(archiveDir));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/templates/restore',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { template: await restoreTemplate(archiveDir, body?.id) });
     },
   },
   {
