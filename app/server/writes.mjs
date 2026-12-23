@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { formerFiles } from './manuscripts/former-files.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
@@ -672,7 +673,10 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     let restoredObj = parsed;
     let restoredRaw = entry.raw;
     if (existing) {
-      const freshId = await nextAnnotationId(archiveDir);
+      // It is named after the id it had, so that it stays private when it was.
+      let freshId;
+      do freshId = `${id}-${crypto.randomBytes(3).toString('hex')}`;
+      while (await findAnnotationFile(archiveDir, freshId));
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
@@ -902,6 +906,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
+      ...formerFiles(existing, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1449,7 +1450,9 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
           const r = row.get(id);
           if (!r || !mayRead(r)) rows.set(id, null);
           else {
-            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(r.content || '') };
+            // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
+            const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
+            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(text) };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }
@@ -1483,7 +1486,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       }
     }
     for (const r of entries) {
-      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content || '') : [r.content || ''];
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content) : [r.content];
       const from = pieces.length;
       for (const p of paragraphs) add(r, r.entity_id, p);
       if (pieces.length === from) add(r, r.entity_id, r.title);

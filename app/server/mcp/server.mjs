@@ -31,6 +31,7 @@ import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { closedNames, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
@@ -51,6 +52,10 @@ function blockPlainText(block) {
   }
   return '';
 }
+
+/** A chapter of a draft as an agent is sent it: your notes to yourself stay with you. */
+const draftForAgents = (text) => closed(struck(text, NOTES));
+const chapterText = (ch) => ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
 
 function escapeMaterialTag(str) {
   return String(str || '')
@@ -711,7 +716,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
-        const body = ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
+        const body = draftForAgents(chapterText(ch));
         await recordOutbound(resolvedArchiveDir, {
           agent: canonicalAgent,
           purpose: 'mcp:read_passage',
@@ -877,6 +882,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     // Verify target exists and quote (if given) is an exact substring of non-excluded text.
     let targetText = null;
+    let sentText = null; // where an agent is sent less than stands there
     let resolvedWorkId = null;
     let resolvedTextId = null;
 
@@ -897,7 +903,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           if (msEx) {
             return toolResult('Cannot propose a note on an item marked private.', { isError: true });
           }
-          targetText = ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
+          targetText = chapterText(ch);
+          sentText = draftForAgents(targetText);
           resolvedTextId = ch.id;
           break;
         }
@@ -947,8 +954,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
     }
     const quote = typeof args?.quote === 'string' ? args.quote.trim() : '';
-    // First as the agent was sent it: a guess at a name that was hidden from it is no quotation, right or wrong.
-    const asSent = quote && withoutNames(await closedNames(resolvedArchiveDir), targetText);
+    // First as the agent was sent it: a guess at what was hidden from it is no quotation, right or wrong.
+    const asSent = quote && withoutNames(await closedNames(resolvedArchiveDir), sentText ?? targetText);
     const quoted = !quote ? '' : realQuote(asSent, quote) === null ? null : realQuote(targetText, quote);
     if (quoted === null) {
       return toolResult(`Quote is not an exact substring of "${target}".`, { isError: true });

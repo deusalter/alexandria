@@ -60,7 +60,7 @@ async function archive() {
   try { fs.symlinkSync(path.join(dir, NOTES, 'Shut'), path.join(dir, NOTES, 'Open', 'Door'), 'junction'); } catch { /* not allowed here */ }
 
   const { manuscript: draft } = await createManuscript(dir, { title: 'Open Draft', kind: 'essay' });
-  await saveManuscriptChapter(dir, draft.id, 1, { title: 'Begin', text: `A lantern paragraph of mine, after [[${word('note name')}|a page]] and [[${word('sealed name')}]].` });
+  await saveManuscriptChapter(dir, draft.id, 1, { title: 'Begin', text: `A lantern paragraph of mine, after [[${word('note name')}|a page]] and [[${word('sealed name')}]].\n\nThe lamp burns <!-- not yet: ${word('note to self')} --> all night.\n\n<!-- lantern\n\n${word('long note to self')}\n\nlantern -->\n\nIt went out. <!-- ${word('note to self never closed')}` });
   const { manuscript: kept } = await createManuscript(dir, { title: `Kept ${word('draft title')}`, kind: 'essay', premise: `About ${word('premise')}` });
   await saveManuscriptChapter(dir, kept.id, 1, { title: `Hidden ${word('draft chapter')}`, text: `The lantern ${word('draft')}.` });
 
@@ -130,6 +130,15 @@ try {
     if (!right.refused || !none.refused) throw new Error(`${target}: ${right.text}`);
     if (right.text !== wrong.text) throw new Error(`${target}: a right guess says "${right.text}", a wrong one "${wrong.text}"`);
   }));
+
+  await check('a note to yourself in a draft is not there for an agent: neither read, nor found, nor guessed at', async () => {
+    const target = `${ids.draft}/01`, { text } = await ask('read_passage', { ref: target });
+    for (const want of ['The lamp burns', 'all night', 'It went out']) if (!text.includes(want)) throw new Error(`"${want}" is not sent: ${text}`);
+    if (text.includes('<!--') || text.includes('not yet')) throw new Error(text);
+    const wrong = await ask('propose_note', { target, note: 'x', quote: 'nothing of the kind' });
+    await everyOf([word('note to self'), `not yet: ${word('note to self')}`, word('long note to self'), word('note to self never closed')], async (quote) => { const got = await ask('propose_note', { target, note: 'x', quote }); if (got.text !== wrong.text) throw new Error(`${quote}: ${got.text}`); });
+    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.refused) throw new Error(real.text);
+  });
 
   await check('its own memory brings back nothing it could not read, and never what another agent keeps', async () => {
     await ask('list_own_memory', {}); await ask('list_own_memory', { includeWithdrawn: true });
