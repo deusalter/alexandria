@@ -59,7 +59,8 @@ try {
 
   await check('a copy of a private note stands there as private, and is opened by itself', async () => {
     const copy = "Bench (Work PC's conflicted copy 2024-05-01)", at = name => path.join(dir, 'memory', 'notes', 'Workshop', name);
-    fs.writeFileSync(at(copy + '.md'), 'Words.\n'); await setExclusion(dir, 'note:Workshop/Bench.md'); fs.unlinkSync(at('Bench.md'));
+    // Never both at once: a copy with the same words as the note beside it is put away.
+    await setExclusion(dir, 'note:Workshop/Bench.md'); fs.unlinkSync(at('Bench.md')); fs.writeFileSync(at(copy + '.md'), 'Words.\n');
     const its = page.locator('.see-row:not(.see-open)').filter({ hasText: 'conflicted copy' }), say = async want => waitForCondition(async () => await its.locator('[aria-checked=true]').textContent() === want, 'it does not say ' + want);
     await start(); await its.waitFor(); await say('Private'); equal(await isNoteAllowedForAgents(dir, `Workshop/${copy}.md`), false, 'Before');
     await its.getByRole('radio', { name: 'Agents may read' }).click(); await reads(`Workshop/${copy}.md`, true); await say('Agents may read');
