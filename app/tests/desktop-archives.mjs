@@ -231,6 +231,7 @@ try {
     const first = await bookDirs();
     assert.equal(first.length, 3);
     assert.equal((await inspectArchiveFolder(archiveDir)).canOfferStarterBooks, true);
+    assert.equal((await inspectArchiveFolder(archiveDir)).startersCutShort, true, 'some are there already');
 
     // A quit leaves our own copy behind, and may strike after a book is in but before that is noted.
     const epubs = (await fsp.readdir(starterDir)).filter((n) => n.endsWith('.epub')).sort();

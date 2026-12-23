@@ -104,6 +104,7 @@ async function startServer(archiveDir) {
     baseUrl,
     token,
     reqJson,
+    server: srv.server,
     close: () => srv.close(),
   };
 }
@@ -353,6 +354,18 @@ await check('Agent proposal preview, privacy exclusions, verbatim verification, 
       });
       assert.equal(exclRun.json.excluded, 1);
       assert.equal(runnerCalledForExcluded, false, 'Excluded book is never sent to agent');
+
+      // Whoever asks and goes away at once has asked no agent
+      let askedForNobody = 0;
+      setTableProposalRunner(async () => { askedForNobody += 1; return '{"found":false}'; });
+      srv.server.once('request', (req) => req.once('end', () => req.socket.destroy()));
+      await assert.rejects(fetch(`${srv.baseUrl}/api/scholar/projects/${proj.id}/table/propose`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ agent: 'claude', confirm: true, cells: [{ rowKey: 'w-phaedrus', questionId: q2.id }] }),
+      }));
+      await srv.server._waitForMutations();
+      assert.equal(askedForNobody, 0, 'nobody waits for this answer');
 
       // Stopping mid-run via POST .../stop preserves cell 1 saved before stop and skips remaining cells
       let calls = 0;
@@ -698,6 +711,29 @@ await check('Regression: real streamAgentReply path (useMcp=false), chapter & bl
       assert.equal(autoLoc.json.entry.textId, 't-charts-1');
       assert.equal(autoLoc.json.entry.blockId, 't-charts-1:0');
       assert.equal(autoLoc.json.entry.page, 'p. 42');
+
+      // A quotation is looked for in the chapter you name, and in the footnotes when the text does not have it
+      const tides = path.join(archiveDir, 'books', 'w-tides');
+      const chapter = (n, footnote) => ({
+        id: `t-tides-${n}`, workId: 'w-tides', n, title: `Part ${n}`,
+        blocks: [{ id: `t-tides-${n}:0`, n: 0, type: 'para', page: n * 10, text: 'The harbour master wrote down the hour of every tide.' }],
+        footnotes: [{ id: `t-tides-${n}:fn1`, mark: '1', paragraphs: ['See the almanac.', footnote] }],
+      });
+      await fs.mkdir(path.join(tides, 'text'), { recursive: true });
+      await fs.writeFile(path.join(tides, 'meta.json'), JSON.stringify({ id: 'w-tides', title: 'Tide Tables', author: 'Eleanor Vance' }));
+      await fs.writeFile(path.join(tides, 'text', '001.json'), JSON.stringify(chapter(1, 'His clock ran four minutes slow.')));
+      await fs.writeFile(path.join(tides, 'text', '002.json'), JSON.stringify(chapter(2, 'The hour of every tide is lost for that year.')));
+      const cell = async (more) => {
+        const { status, json } = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, { rowKey: 'w-tides', questionId: q1.id, ...more });
+        return status === 201 ? [json.entry.textId, json.entry.blockId, json.entry.page || ''] : status;
+      };
+      const twice = 'the hour of every tide';
+      assert.deepEqual(await cell({ quote: twice }), ['t-tides-1', 't-tides-1:0', 'p. 10'], 'the first place, in the text');
+      assert.deepEqual(await cell({ quote: twice, textId: 't-tides-2' }), ['t-tides-2', 't-tides-2:0', 'p. 20'], 'in the chapter you name');
+      assert.deepEqual(await cell({ quote: twice, blockId: 't-tides-2:0' }), ['t-tides-2', 't-tides-2:0', 'p. 20'], 'in the paragraph you name');
+      assert.deepEqual(await cell({ quote: 'His clock ran four minutes slow.' }), ['t-tides-1', 't-tides-1:fn1', ''], 'in a footnote');
+      assert.equal(await cell({ quote: 'His clock ran four minutes slow.', textId: 't-tides-2' }), 400, 'not in that chapter');
+      assert.equal(await cell({ quote: twice, blockId: 't-tides-3:0' }), 404, 'no such paragraph');
 
       // (d) Kept agent-proposed entry preserves agent provenance & attributes agent's short note in Word and CSV exports
       const keptNote = (await listResearchNotes(archiveDir, proj.id)).find((n) => n.proposedBy === 'claude');

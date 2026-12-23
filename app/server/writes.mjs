@@ -18,10 +18,13 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { idBeside, noteIds } from './note-ids.mjs';
+import { formerFiles } from './manuscripts/former-files.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
-import { takenEntryIds } from './memory/privacy.mjs';
+import { getExclusions, takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -86,13 +89,12 @@ function annotationConflictError(currentObj, currentRev, message = 'This note ch
   return err;
 }
 
-async function trashAnnotationLine(archiveDir, workId, id, rawLine) {
+async function trashAnnotationLine(archiveDir, workId, id, rawLine, { removed = false } = {}) {
   const trashDir = safeResolve(archiveDir, '.trash');
   const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
   const unique = crypto.randomBytes(4).toString('hex');
-  const safeWork = slugify(workId, 'work').slice(0, 40);
-  const safeId = slugify(id, 'note').slice(0, 32);
-  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-notes__${safeWork}__${safeId}.jsonl`);
+  const { start, end } = removedMarkName(workId, id);
+  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-${start}${removed ? end : end.replace('__removed', '')}`);
   await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
   return trashPath;
 }
@@ -293,8 +295,7 @@ const restoredTrash = new Map();
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
-  let maxNum = 0;
-  const seen = new Set();
+  const used = [];
 
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
@@ -307,27 +308,12 @@ async function nextAnnotationId(archiveDir) {
       throw err;
     }
     for (const { raw: line, obj } of readJsonlLines(raw)) {
-      // A line that is torn keeps its number: a mark made now must not pass for the one that line was.
-      const ids = obj ? [obj.id] : [...line.matchAll(/"id"\s*:\s*"(a-\d+)"/gi)].map((found) => found[1]);
-      for (const id of ids) {
-        if (typeof id !== 'string') continue;
-        seen.add(id);
-        const m = /^a-(\d+)$/i.exec(id);
-        if (m) {
-          const num = Number(m[1]);
-          if (Number.isFinite(num) && num > maxNum) maxNum = num;
-        }
-      }
+      // A line that is torn keeps its number as well.
+      if (obj) used.push(obj.id);
+      else used.push(...[...line.matchAll(/"id"\s*:\s*"(a-[a-z0-9-]+)"/gi)].map((found) => found[1]));
     }
   }
-
-  let next = maxNum + 1;
-  let candidate = `a-${String(next).padStart(3, '0')}`;
-  while (seen.has(candidate)) {
-    next += 1;
-    candidate = `a-${String(next).padStart(3, '0')}`;
-  }
-  return candidate;
+  return noteIds(used)();
 }
 
 async function findAnnotationFile(archiveDir, id) {
@@ -430,7 +416,7 @@ export async function createAnnotation(archiveDir, body) {
       note: body.note != null ? String(body.note) : '',
       motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
       links: Array.isArray(body.links) ? body.links.map(String) : [],
-      // The id is given again after a note is removed, and may change in a sync. This never does.
+      // The id may change in a sync. This never does.
       uids: [crypto.randomUUID()],
     };
 
@@ -567,22 +553,15 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
 
     const removedRaw = items[index].raw;
     items.splice(index, 1);
-    // The next note may be given this id.
-    const here = `${path.resolve(archiveDir)}\n`;
-    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
-    let trashPath = null;
-    if (items.length === 0) {
-      trashPath = await moveToTrash(archiveDir, filePath);
-    } else {
-      trashPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
-      const output = items.map((x) => x.raw).join('\n') + '\n';
-      try {
-        await atomicWriteFile(filePath, output, 'utf8');
-      } catch (writeErr) {
-        await safeUnlink(trashPath);
-        throw writeErr;
-      }
+    const linePath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw, { removed: true });
+    let trashPath = linePath;
+    try {
+      if (items.length === 0) trashPath = (await moveToTrash(archiveDir, filePath)) || linePath;
+      else await atomicWriteFile(filePath, items.map((x) => x.raw).join('\n') + '\n', 'utf8');
+    } catch (writeErr) {
+      await safeUnlink(linePath);
+      throw writeErr;
     }
 
     return {
@@ -671,13 +650,24 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
 
     let restoredObj = parsed;
     let restoredRaw = entry.raw;
-    if (existing) {
-      const freshId = await nextAnnotationId(archiveDir);
+    const its = idBeside(id, entry.raw);
+    // Its old id may have been opened to agents for another note since, which is gone now.
+    const marked = !existing && (await getExclusions(archiveDir).catch(() => ({ items: [] }))).items.some((x) => x.ref === its);
+    if (existing || marked) {
+      // It is named after the id it had, so that it stays private when it was.
+      let freshId = its;
+      while (await findAnnotationFile(archiveDir, freshId)) freshId = `${its}-${crypto.randomBytes(3).toString('hex')}`;
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
     lines.push(restoredRaw);
-    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    const said = await bringingBack(archiveDir, restoredObj); // or a sync would take the line for one still removed
+    try {
+      await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    } catch (writeErr) {
+      await safeUnlink(said);
+      throw writeErr;
+    }
     rememberRestore(restoredObj.id);
 
     return {
@@ -902,6 +892,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
+      ...formerFiles(existing, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,
@@ -1163,6 +1154,8 @@ export async function createMemoryEntry(archiveDir, body) {
     typeof body.kind === 'string' && body.kind.trim()
       ? body.kind.trim()
       : 'journal';
+  const links = Array.isArray(body.links) ? body.links.map(String) : [];
+  const motifs = Array.isArray(body.motifs) ? body.motifs.map(String) : [];
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
@@ -1200,6 +1193,8 @@ export async function createMemoryEntry(archiveDir, body) {
       `date: ${date}`,
       `title: ${yamlScalar(title)}`,
       `kind: ${yamlScalar(kind)}`,
+      ...(links.length ? ['links:', ...links.map((x) => `  - ${JSON.stringify(x)}`)] : []),
+      ...(motifs.length ? ['motifs:', ...motifs.map((x) => `  - ${JSON.stringify(x)}`)] : []),
       '---',
       '',
       '',
@@ -1219,8 +1214,8 @@ export async function createMemoryEntry(archiveDir, body) {
       text: paragraphs,
       source: filename,
       voice: 'human',
-      links: Array.isArray(body.links) ? body.links.map(String) : [],
-      motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
+      links,
+      motifs,
       words,
     };
 

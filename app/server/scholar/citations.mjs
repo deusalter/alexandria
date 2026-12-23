@@ -502,7 +502,8 @@ function findContainingFootnoteDef(offset, defRanges) {
 /**
  * Order citation clusters in reading order: citations inside a user Markdown footnote (`[^label]: ...`,
  * including 1–3 space indented definitions and lazy wrapped continuation lines) are evaluated at the
- * position where `[^label]` is first referenced in the body text.
+ * position where `[^label]` is first referenced in the body text. A footnote nobody refers to is printed nowhere: what
+ * it cites comes last and is `unread`, so that no other note says "Ibid." of it.
  */
 export function orderClustersInReadingOrder(markdown, clusters) {
   const text = String(markdown ?? '');
@@ -510,12 +511,22 @@ export function orderClustersInReadingOrder(markdown, clusters) {
   const { existingLabels, defRanges, firstRefOffset } = scanUserFootnotes(text);
   const ordered = list.map((cluster) => {
     const fnDef = findContainingFootnoteDef(cluster.start, defRanges);
-    const refPos = fnDef && firstRefOffset.has(fnDef.label) ? firstRefOffset.get(fnDef.label) : cluster.start;
+    const unread = Boolean(fnDef) && !firstRefOffset.has(fnDef.label);
+    const refPos = !fnDef ? cluster.start : unread ? Infinity : firstRefOffset.get(fnDef.label);
     const subOrder = fnDef ? (cluster.start - fnDef.start) : 0;
-    return { cluster, fnDef, inFootnote: Boolean(fnDef), readingPos: refPos, subOrder };
+    return { cluster, fnDef, inFootnote: Boolean(fnDef), unread, readingPos: refPos, subOrder };
   });
-  ordered.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
-  return { existingLabels, defRanges, firstRefOffset, ordered };
+  ordered.sort((a, b) => a.unread - b.unread || (a.unread ? 0 : a.readingPos - b.readingPos) || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
+  // The number each note has in the chapter where citations print as notes: your own footnotes count with them.
+  const places = [...firstRefOffset]
+    .filter(([, pos]) => !findContainingFootnoteDef(pos, defRanges))
+    .map(([label, pos]) => ({ pos, label }));
+  for (const entry of ordered) if (!entry.inFootnote) places.push({ pos: entry.readingPos, entry });
+  places.sort((a, b) => a.pos - b.pos);
+  const ofLabel = new Map();
+  places.forEach(({ label, entry }, i) => { if (entry) entry.noteInChapter = i + 1; else ofLabel.set(label, i + 1); });
+  for (const entry of ordered) if (entry.inFootnote) entry.noteInChapter = ofLabel.get(entry.fnDef.label) ?? null;
+  return { existingLabels, defRanges, firstRefOffset, ordered, noteCount: places.length };
 }
 
 /**
@@ -711,6 +722,7 @@ export function renderManuscriptCitationsSync(
     localeXml = null,
     firstNote = 1,
     priorClusters = [],
+    notesBefore = null, // how many notes come before this text where they are numbered through; else each chapter begins again
     allManuscriptCitedIds = null,
     bibCacheScope = null,
   } = {}
@@ -780,11 +792,8 @@ export function renderManuscriptCitationsSync(
   });
 
   // Replay prior chapter citation history so subsequent / ibid / first-reference-note-number state carries across chapters
-  let priorNoteNum = 1;
-  for (const pc of priorClusters) {
-    const nNum = pc.inFootnote ? null : priorNoteNum++;
-    processor.recordClusterHistory(pc.items || [], { noteNumber: nNum });
-  }
+  for (const pc of priorClusters) processor.recordClusterHistory(pc.items || [], { noteNumber: notesBefore == null ? null : pc.noteNumber });
+  if (notesBefore == null) processor.startChapter();
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
@@ -796,7 +805,7 @@ export function renderManuscriptCitationsSync(
   const generatedNoteDefs = [];
   let noteCounter = startNote;
 
-  for (const { cluster, fnDef } of clustersWithReadingOrder) {
+  for (const { cluster, fnDef, unread, noteInChapter } of clustersWithReadingOrder) {
     const itemsWithStatus = cluster.items.map((it) => {
       const src = sourceMap.get(it.key);
       const missing = !src;
@@ -805,10 +814,10 @@ export function renderManuscriptCitationsSync(
     });
 
     const inUserFootnote = Boolean(fnDef);
-    const assignedNoteNumber = isNoteStyle && !inUserFootnote ? noteCounter : null;
     const formatted = processor.formatCitationCluster(itemsWithStatus, {
       inText: cluster.inText,
-      noteNumber: assignedNoteNumber,
+      noteNumber: noteInChapter == null ? null : noteInChapter + (notesBefore || 0),
+      unread,
     });
 
     if (isNoteStyle) {
@@ -1183,7 +1192,8 @@ export async function collectPriorChapterState(archiveDir, manuscriptId, chapter
     for (const k of parsed.citedKeys) allManuscriptCitedIds.add(k);
 
     if (targetIdx !== -1 && idx < targetIdx) {
-      for (const { cluster, inFootnote } of parsed.ordered) {
+      for (const { cluster, inFootnote, unread } of parsed.ordered) {
+        if (unread) continue;
         priorClusters.push({ ...cluster, inFootnote });
         if (!inFootnote) noteOffset += 1;
       }

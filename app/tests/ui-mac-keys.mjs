@@ -47,6 +47,7 @@ for (const run of [
     await press(CTRL | META, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
     // ⌃⌘D, ⌃⌘F and ⌃⌘Q are the Mac's own.
     equal(await p.evaluate(async () => { const { altKey } = await import('./js/commands.js'); return ['d', 'f', 'q', 'g'].map((key) => altKey({ key, code: 'Key' + key.toUpperCase(), ctrlKey: true, metaKey: true })); }), ['', '', '', 'g'], 'left to the Mac');
+    equal(await p.evaluate(() => [...document.querySelectorAll('.read-foot [aria-keyshortcuts]')].filter((b) => /^Control\+Meta\+[DFQ]$/.test(b.getAttribute('aria-keyshortcuts'))).map((b) => b.textContent)), [], 'and no button here waits for one of them');
     await p.close();
   }),
   () => check('on a Mac what Option types lands in the draft and starts nothing', async () => {
@@ -55,6 +56,12 @@ for (const run of [
     for (const [sign, code] of [['ç', 'KeyC'], ['ś', 'KeyS'], ['ł', 'KeyL'], ['@', 'KeyL'], ['†', 'KeyT']]) await press(ALT, sign, code, sign);
     await within(() => chapter().includes('came down çśł@†very slowly'), 'typed: ' + chapter());
     equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'still writing');
+    // Somewhere to go back to: the Library, then your draft again.
+    await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.evaluate((ms) => AX.go('#studio/' + ms + '/01'), t.MS);
+    await p.waitForFunction(() => AX.state.route.surface === 'studio' && AX.state.page?.view?.dom.isConnected);
+    await caret('Nobody', 0); await press(META, 'f', 'KeyF'); await p.waitForFunction(() => document.activeElement?.matches('input.pp-find')); // a plain field
+    await p.keyboard.press('Alt+ArrowLeft'); await new Promise((r) => setTimeout(r, 500));
+    equal(await p.evaluate(() => AX.state.route.surface), 'studio', 'Option with an arrow moves in the words and goes nowhere');
     await p.close();
   }),
   () => check('on a PC the commands are Alt, and what AltGr types lands in the draft', async () => {
