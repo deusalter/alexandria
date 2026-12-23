@@ -250,13 +250,17 @@ try {
 
   await runner.check('a chart over several years says which year, and one that names its own dates keeps them', async () => {
     const chart = (...lines) => ['```mermaid', 'gantt', '  dateFormat YYYY-MM-DD', ...lines.map(l => '  ' + l), '```', ''].join('\n');
-    fs.writeFileSync(path.join(root, 'Years.md'), [chart('Survey :a1, 2026-03-10, 700d'), chart('Count :a1, 2026-12-10, 40d'), chart('axisFormat %Y-%m-%d', 'Count :a1, 2026-12-10, 40d')].join('\n'));
+    fs.writeFileSync(path.join(root, 'Years.md'), [chart('Survey :a1, 2026-03-10, 700d'), chart('Count :a1, 2026-12-10, 40d'), chart('axisFormat %Y-%m-%d', 'Count :a1, 2026-12-10, 40d'), chart('Plan :a1, 2026-12-07, 210d'), chart('Count :a1, 2026-12-01, 2027-01-01'), chart('Short :a1, 2026-12-28, 8d')].join('\n'));
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Years.md`);
-    await page.waitForFunction(() => document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg').length === 3);
-    const [long, winter, own] = await page.locator('.mermaid-gantt').evaluateAll(all => all.map(svg => [...svg.querySelectorAll('g.tick text')].map(t => t.textContent)));
-    const say = JSON.stringify([long, winter, own]);
-    must(long.length > 2 && long.every(t => /^[A-Z][a-z]{2} 202[678]$/.test(t)) && long.some(t => t.endsWith('2027')), 'years: ' + say);
-    must(winter.length > 1 && winter.every(t => /^\d{1,2} (Dec 2026|Jan 2027)$/.test(t)) && winter.at(-1).endsWith('2027'), 'days in two years: ' + say);
+    await page.waitForFunction(() => document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg').length === 6);
+    const [long, winter, own, plan, one, short] = await page.locator('.mermaid-gantt').evaluateAll(all => all.map(svg => [...svg.querySelectorAll('g.tick text')].map(t => t.textContent)));
+    const say = JSON.stringify([long, winter, own, plan, one, short]);
+    const years = list => list.filter(l => /\b20\d\d$/.test(l)).map(l => l.slice(-4)).join();
+    must(long.length > 2 && years(long) === '2026,2027' && long.every(l => /^[A-Z][a-z]{2}( 20\d\d)?$/.test(l)), 'months in several years: ' + say);
+    must(years(winter) === '2026,2027' && winter.every(l => /^\d{1,2} (Dec|Jan)( 20\d\d)?$/.test(l)), 'days in two years: ' + say);
+    must(plan.length > 2 && years(plan) === '2027' && plan[0].endsWith('2027'), 'it begins in another year than its first date: ' + say);
+    must(one.length > 1 && years(one) === '', 'one that ends with the year is within it: ' + say);
+    must(short.length >= 3 && years(short) === '2026,2027', 'a few days over New Year: ' + say);
     must(own.length && own.every(t => /^202[67]-\d\d-\d\d$/.test(t)), 'its own: ' + say);
   });
 

@@ -598,30 +598,38 @@ function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
     r.setAttribute('ry', '0');
   }
 
-  // Gantt: dates as `5 Jan`, with the year when there are several (`Jan 2027` where each is the first of a month), keep tick labels >= 70px apart, active bar outlined in accent on leaf.
+  // Gantt: dates as `5 Jan`. In a chart that goes over several years the first one says its year, and each one that comes
+  // in another year than the one before it: `27 Dec 2026`, `3 Jan 2027`, `10 Jan`. Active bar outlined in accent on leaf.
   if (svg.classList.contains('mermaid-gantt')) {
-    const ticks = [...svg.querySelectorAll('g.tick')];
-    const dates = ticks.map(tick => /^(\d{4})-\d{2}-(\d{2})$/.exec((tick.querySelector('text')?.textContent || '').trim())).filter(Boolean);
-    const multiYear = new Set(dates.map(m => m[1])).size > 1;
-    const months = dates.every(m => m[2] === '01');
-    const minGap = multiYear ? (months ? 86 : 104) : 70;
-    let lastTickX = -Infinity;
-    for (const tick of ticks) {
-      const txt = tick.querySelector('text');
-      if (!txt) continue;
-      const iso = !ownDates && /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
-      if (iso) {
-        const mIdx = Number(iso[2]) - 1;
-        const day = Number(iso[3]);
-        if (mIdx >= 0 && mIdx < 12) {
-          txt.textContent = (multiYear && months ? '' : day + ' ') + SHORT_MONTHS[mIdx] + (multiYear ? ' ' + iso[1] : '');
-        }
+    const over = el => Number(/translate\(\s*(-?[\d.]+)/.exec(el?.getAttribute('transform') || '')?.[1] ?? NaN);
+    const ticks = [...svg.querySelectorAll('g.tick')].map(el => {
+      const text = el.querySelector('text');
+      const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((text?.textContent || '').trim());
+      const moved = over(el) + (over(el.closest('g.grid')) || 0);
+      const x = Number.isFinite(moved) ? moved : Number(text?.getAttribute('x') || el.querySelector('line')?.getAttribute('x1') || NaN);
+      return { text, x, iso: ownDates ? null : iso, at: iso ? Date.UTC(iso[1], iso[2] - 1, iso[3]) : NaN };
+    });
+    const dated = ticks.filter(tick => tick.iso);
+    // The years of the chart are those of its bars, which may begin before the first date and end after the last.
+    const a = dated[0];
+    const b = dated.find(tick => tick.at > a.at && tick.x > a.x);
+    const bars = [...svg.querySelectorAll('rect.task')].map(r => [Number(r.getAttribute('x')), Number(r.getAttribute('width'))]);
+    const yearAt = (x, less) => new Date(a.at + ((x - a.x) * (b.at - a.at)) / (b.x - a.x) - less).getUTCFullYear();
+    const ends = b && bars.length ? [yearAt(Math.min(...bars.map(([x]) => x)), -36e5), yearAt(Math.max(...bars.map(([x, wide]) => x + wide)), 36e5 * 12)] : [];
+    const multiYear = new Set(ends.length ? ends : dated.map(tick => tick.iso[1])).size > 1;
+    const months = multiYear && dated.every(tick => tick.iso[3] === '01');
+    let last = null;
+    for (const { text, x, iso } of ticks) {
+      if (!text) continue;
+      if (last && x < last.x) last = null; // the same dates again, above the chart
+      const year = multiYear && iso && iso[1] !== last?.year;
+      const half = year ? (months ? 43 : 52) : 35;
+      if (last && x - last.x < half + last.half) {
+        text.remove();
+        continue;
       }
-      const x = Number(txt.getAttribute('x') || tick.querySelector('line')?.getAttribute('x1') || NaN);
-      if (Number.isFinite(x)) {
-        if (x - lastTickX < minGap) txt.remove();
-        else lastTickX = x;
-      }
+      if (iso) text.textContent = (months ? '' : Number(iso[3]) + ' ') + SHORT_MONTHS[iso[2] - 1] + (year ? ' ' + iso[1] : '');
+      if (Number.isFinite(x)) last = { x, half, year: iso?.[1] };
     }
     // Today's line goes over the bars, not into the title and the dates.
     const now = svg.querySelector('line.today');
