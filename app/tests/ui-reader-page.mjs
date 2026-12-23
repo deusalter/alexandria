@@ -311,7 +311,7 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   });
   await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
   await p.unroute('**/api/state');
-  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back'); await kept(p, '"bookmarks.w-moby-dick":[{');
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await kept(p, '"bookmarks.w-moby-dick":[]'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back'); await kept(p, '"bookmarks.w-moby-dick":[{');
 });
 await check('two windows on one book: each changes only its own bookmarks', async () => {
   const a = await t.page(M + '50'), b = await t.page(M + '60');
