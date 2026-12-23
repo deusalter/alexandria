@@ -10,6 +10,7 @@ import {
 } from './sources.mjs';
 import {
   createResearchNote,
+  isReworded,
   getProject,
   getResearchNote,
   listResearchNotes,
@@ -375,6 +376,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       body: note.body || '',
       status: note.status || 'verified',
       proposedBy: note.proposedBy || null,
+      ...(isReworded(note) ? { reworded: true } : {}),
       claimId,
       relation: primaryLink.relation || 'context',
       quote: primaryLink.quote || '',
@@ -1572,7 +1574,7 @@ function provenanceTag(entry) {
 function entryNoteLabel(entry) {
   if (!entry?.title || entry.title.trim() === String(entry.quote || '').trim()) return '';
   const noteText = entry.title.trim();
-  if (!entry.proposedBy) return noteText;
+  if (!entry.proposedBy || entry.reworded) return noteText;
   const who = AGENT_DISPLAY_NAME[entry.proposedBy] || entry.proposedBy;
   return `${who}: ${noteText}`;
 }
