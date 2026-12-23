@@ -367,6 +367,28 @@ function matchFenceClose(rawLine, fenceChar, fenceLen) {
 }
 
 /**
+ * A fence opened in a quote or a list item ends with it, so a closing line further down is not its own. True when
+ * the fence on `lines[at]` is closed before its quote or list item is left.
+ */
+function closesWhereItOpened(lines, at, fenceChar, fenceLen) {
+  const open = /^((?:[ \t]*>[ \t]?)*)([ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)/.exec(lines[at]);
+  const depth = open[1].split('>').length - 1;
+  const indent = open[2].length >= 2 ? open[2].length : 0;
+  if (!depth && !indent) return true;
+  for (let i = at + 1; i < lines.length; i++) {
+    let s = lines[i];
+    for (let d = 0; d < depth; d++) {
+      const m = /^[ \t]*>[ \t]?/.exec(s);
+      if (!m) return false;
+      s = s.slice(m[0].length);
+    }
+    if (s.trim() && /^[ \t]*/.exec(s)[0].length < indent) return false;
+    if (matchFenceClose(s, fenceChar, fenceLen)) return true;
+  }
+  return false;
+}
+
+/**
  * Strip HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comments from one line in strict O(N),
  * tracking multi-line comment state so links or text after a closed comment on the same line
  * are preserved while links inside comments are ignored.
@@ -1064,10 +1086,12 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
       }
     } else {
       const fOpen = matchFenceOpen(rawLine);
-      if (fOpen && hasClosingFenceAfter(i, fOpen.char, fOpen.len)) {
+      if (fOpen && hasClosingFenceAfter(i, fOpen.char, fOpen.len) && closesWhereItOpened(lines, i, fOpen.char, fOpen.len)) {
         inFence = true;
         fenceChar = fOpen.char;
         fenceLen = fOpen.len;
+        // A comment written beside the fence's language is still a comment.
+        outLine = rawLine.replace(/<!--.*?-->|%%.*?%%/g, ' ');
       } else {
         outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
       }
