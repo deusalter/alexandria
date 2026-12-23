@@ -56,7 +56,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
-    P.body.style.minHeight = need > col.height ? need + 'px' : '';
+    P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
   } else P.body.style.minHeight = '';
   P._drawn = () => drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));
   if (tethers) P._drawn();
