@@ -2509,6 +2509,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       onBeforeWrite: options.onBeforeWrite,
       onCommit: options.onCommit,
       signal: options.signal,
+      builtOnly: options.builtOnly,
     });
   } finally {
     if (loadingTask) {

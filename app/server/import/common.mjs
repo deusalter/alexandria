@@ -1317,9 +1317,9 @@ export async function writeImportedWork(archiveDir, {
   onBeforeWrite = null,
   onCommit = null,
   signal = null,
-  builtOnly = false, // read the source and hand back its chapters; nothing is written
+  builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  if (builtOnly) return { workMeta, builtTexts };
+  if (builtOnly) return { workMeta, builtTexts, cover, assets };
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };

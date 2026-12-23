@@ -1,0 +1,116 @@
+// A book read again from the file it came from, which is kept beside it: its chapters, its pictures and its cover. It is
+// taken only when it is the same book as the one that stands there, so that your marks are where they were.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
+import { chapterIds, chapterPlaces, coverFile, isChapter, readChapter, tocOf } from './books.mjs';
+import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
+
+const MOST_BYTES = 1024 * 1024 * 1024;
+const SAMPLE = 8;
+// A saved web page is not among them: its pictures would have to be fetched again.
+const FORMATS = new Set(['epub', 'pdf', 'docx', 'md', 'html', 'txt']);
+
+const words = (data) => JSON.stringify(data.blocks.map((b) => [b.id, b.text]));
+
+/**
+ * What the book's own file gives for it: a map from the paths in the archive to their bytes. Null when there is no such
+ * file, it is not the one the book was made from, or it no longer gives the same book.
+ */
+export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } = {}) {
+  const folder = path.join(base, ...dir.split('/'));
+  const meta = JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'));
+  const format = String(meta.sourceFormat || '').toLowerCase();
+  const ids = chapterIds(meta);
+  if (!FORMATS.has(format) || !ids.length) return null;
+  // The words of a scanned book were read from its pages by a machine; its file has only the pages.
+  if (meta.machineReading || meta.ocrProgress || await statOrNull(path.join(folder, 'ocr-state.json'))) return null;
+  const names = await fs.readdir(folder);
+  const kept = names.filter((n) => /^source\.[a-z0-9]+$/i.test(n));
+  if (kept.length !== 1) return null;
+  const stat = await statOrNull(path.join(folder, kept[0]));
+  if (!stat?.isFile() || !stat.size || stat.size > MOST_BYTES || isOnlineOnly(stat, inCloud)) return null;
+  const buffer = await fs.readFile(path.join(folder, kept[0]));
+  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+  if (typeof meta.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase() !== hash) return null;
+  // Pictures that lay beside such a file when it was brought in are not in it, and every paragraph after one would move.
+  if ((format === 'md' || format === 'html') && /<img\b|!\[|<image\b/i.test(buffer.toString('utf8'))) return null;
+
+  const { importBuffer } = await import('../import/index.mjs');
+  const ext = path.extname(kept[0]).toLowerCase();
+  const name = String(meta.sourceFilename || '').toLowerCase().endsWith(ext) ? meta.sourceFilename : kept[0];
+  const built = await importBuffer(base, buffer, name, { builtOnly: true, workIdOverride: typeof meta.id === 'string' && meta.id ? meta.id : path.basename(folder) });
+  const made = new Map((built?.builtTexts || []).map((t) => [t.data.id, t.data]));
+  if (made.size !== ids.length || !ids.every((id) => made.has(id))) return null;
+
+  // The chapters that still stand there say whether it is read as it was then.
+  const here = new Map();
+  let same = 0;
+  let others = 0;
+  for (const file of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
+    if (!isChapter(`${dir}/text/${file}`)) continue;
+    const at = path.join(folder, 'text', file);
+    const its = await statOrNull(at);
+    if (!its || isOnlineOnly(its, inCloud)) continue;
+    const chapter = readChapter(await fs.readFile(at).catch(() => Buffer.alloc(0)));
+    if (!chapter || !made.has(chapter.id)) continue;
+    here.set(file, chapter.id);
+    if (same + others >= SAMPLE) continue;
+    if (words(chapter.data) === words(made.get(chapter.id))) same++;
+    else others++;
+  }
+  if (others > same) return null;
+
+  const toc = tocOf(meta);
+  const place = chapterPlaces(ids, here);
+  const out = new Map();
+  for (const [id, data] of made) {
+    const letters = toc.get(id)?.chars || [];
+    if (letters.length && !letters.includes(data.chars)) continue; // not the chapter you had
+    out.set(`${dir}/text/${place.get(id)}`, Buffer.from(JSON.stringify(data, null, 2) + '\n'));
+  }
+  for (const a of built.assets || []) out.set(`${dir}/assets/${a.filename}`, Buffer.from(a.buffer));
+  const { cover } = built;
+  if (cover?.buffer && !meta.coverCustom && coverFile(meta) === `cover${cover.ext.startsWith('.') ? '' : '.'}${cover.ext}` &&
+    (!meta.cover.width || (meta.cover.width === cover.width && meta.cover.height === cover.height))) out.set(`${dir}/${coverFile(meta)}`, Buffer.from(cover.buffer));
+  return out;
+}
+
+const stagingDir = (base) => safeResolve(base, '.alexandria', 'check-staging');
+/** What a stopped mending left there. It is only ever a copy of what a book's own file gives. */
+export const clearStaging = (base) => fs.rm(stagingDir(base), { recursive: true, force: true }).catch(() => {});
+
+/**
+ * Which of these parts the book's own file can bring back; with `write`, they are written ready to be put in place, and
+ * a chapter brings the pictures it shows that are no longer there.
+ */
+export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
+  const base = path.resolve(archiveDir);
+  const own = await fromOwnFile(base, dir);
+  const out = [];
+  const stage = path.join(stagingDir(base), crypto.randomBytes(6).toString('hex'));
+  const wanted = new Set(rels);
+  for (const rel of write && own ? rels : []) {
+    for (const name of (isChapter(rel) && own.has(rel) && readChapter(own.get(rel))?.pictures) || []) {
+      const picture = `${dir}/assets/${name}`;
+      if (!(await statOrNull(path.join(base, ...picture.split('/'))))) wanted.add(picture);
+    }
+  }
+  for (const rel of wanted) {
+    const bytes = own?.get(rel);
+    if (!bytes) continue;
+    const file = path.join(stage, String(out.length));
+    if (write) await atomicWriteFile(file, bytes);
+    out.push({ rel, ...(write ? { file, put: crypto.createHash('sha256').update(bytes).digest('hex') } : {}) });
+  }
+  return out;
+}
+
+/** The same for several books, one after the other. A book that fails gives nothing. */
+export async function rebuildBooks(archiveDir, books) {
+  const out = [];
+  for (const { dir, rels } of books) out.push(await rebuildParts(archiveDir, { dir, rels, write: true }).catch(() => []));
+  return out;
+}

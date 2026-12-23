@@ -55,9 +55,9 @@ export function checkList(host) {
   // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
     it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
-    said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
+    said || it.code === 'book' ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
-  const all = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
+  const all = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
     : null);
 
@@ -70,7 +70,7 @@ export function checkList(host) {
       if (group.length <= MANY) return [...head, ...group.map(it => row(it, !head.length))];
       const shown = open.has(code);
       const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), null, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} ${code === 'book' ? 'books' : 'files'}`), null, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 
