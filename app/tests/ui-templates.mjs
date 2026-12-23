@@ -230,6 +230,23 @@ try {
     await page.keyboard.press('ArrowUp');
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
     await names.getByRole('button', { name: 'Scene' }).waitFor();
+    // A click in the chapter below moves nothing, while the button is down or after: the room stays.
+    const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb), box = await ebb.boundingBox();
+    await page.mouse.move(box.x + 30, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 32, box.y + box.height / 2 + 1);
+    const held = await y(ebb);
+    await page.mouse.up();
+    must(held === was && (await y(ebb)) === was, 'the page moved under the pointer: ' + [was, held, await y(ebb)]);
+    must((await page.evaluate(() => getSelection().toString())) === '', 'a click selected words: ' + await page.evaluate(() => getSelection().toString()));
+    await names.waitFor({ state: 'hidden' });
+    await page.locator('.writing-page .cm-line.ed-blank').first().click(); // and back
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
+    const word = await ebb.evaluate(line => { const r = document.createRange(), t = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode(), at = t.data.indexOf('water'); r.setStart(t, at); r.setEnd(t, at + 5); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+    await page.mouse.dblclick(word.x, word.y);
+    must((await page.evaluate(() => getSelection().toString())) === 'water', 'a double click took other words: ' + await page.evaluate(() => getSelection().toString()));
+    await page.locator('.writing-page .cm-line.ed-blank').first().click();
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
     await page.keyboard.type('The ebb.'); // words typed here are this chapter's, though another follows
     await until(() => chapter('01') === 'The ebb.' && chapter('02') === 'The water went.', 'the typing went astray: ' + JSON.stringify([chapter('01'), chapter('02')]));
     await names.waitFor({ state: 'hidden' });
@@ -252,6 +269,8 @@ try {
     await until(() => chapter('01').startsWith('Where: Low\n'), 'a click did not fill it');
     await page.keyboard.type('XX');
     await until(() => chapter('01').startsWith('Where: Low\nXX'), 'the cursor is not where the template left it: ' + JSON.stringify(chapter('01')));
+    await page.keyboard.press('Control+z'); // what you typed, not the template with it
+    await until(() => chapter('01').startsWith('Where: Low\n') && !chapter('01').includes('X'), 'one Ctrl+Z took the template with your words: ' + JSON.stringify(chapter('01')));
     await page.keyboard.press('Control+End'); // the last chapter, also empty
     await names.getByRole('button', { name: 'Scene' }).waitFor();
     await page.keyboard.type('o');

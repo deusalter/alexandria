@@ -8,7 +8,7 @@
 .writing-page .ed-hidden { height: 0; line-height: 0; font-size: 0; overflow: hidden; }
 .writing-page .ed-em { font-style: italic; } .writing-page .ed-strong { font-weight: 700; } .writing-page .ed-em .ed-em { font-style: normal; }
 .writing-page .ed-sign { color: var(--ink-soft); opacity: .6; font-style: normal; font-weight: 400; }
-.writing-page .ed-under { padding-inline: 6px; } .writing-page .ed-under > .tp-names { margin: 0; padding-top: var(--line); }
+.writing-page .ed-under { padding-inline: 6px; } .writing-page .ed-under > .tp-names { margin: 0; padding-top: var(--line); } .writing-page .ed-under.kept { visibility: hidden; }
 .writing-page .ed-h { font-family: var(--f-display); font-size: 1.2em; line-height: calc(var(--line) * 1); padding-top: var(--line); }
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
