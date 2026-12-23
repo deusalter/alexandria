@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -343,7 +343,7 @@ try {
     for (const [words, name, made] of [['[quick](./Quick new.md)', 'quick', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other/Far new.md']]) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Sub`);
       await page.waitForSelector('.fp');
-      await page.keyboard.press('n');
+      await pressShortcut(page, 'n');
       await page.waitForSelector('.ns-title:focus');
       await page.keyboard.press('Enter');
       await page.waitForSelector('.md-edit:focus');
