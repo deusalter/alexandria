@@ -4,6 +4,11 @@ import { h } from '../dom.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
 
+const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
+const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textContent;
+/** Which callouts stand open in what is taken off the page. A field remembers those of the block it stands for. */
+const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.classList.contains('is-folded') }));
+
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
 export function sheet({ text, ctx, onChange, complete }) {
@@ -63,6 +68,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
     const had = new Map();
     for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
+    const fresh = [];
     const want = [];
     blocks.forEach((b, i) => {
       if (open && b.end > open.start && b.start < open.end) return; // under your hands
@@ -73,6 +79,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
+        fresh.push(d);
       }
       d.dataset.i = i;
       want.push(d);
@@ -81,7 +88,14 @@ export function sheet({ text, ctx, onChange, complete }) {
     direct(want);
     want.push(end);
     const stays = new Set(want);
-    for (const d of [...el.children]) if (!stays.has(d)) d.remove();
+    const gone = [...el.children].filter(d => !stays.has(d));
+    // A callout you opened stays open when its block is drawn again, and one you shut stays shut.
+    const folds = gone.flatMap(foldsOf);
+    for (const c of folds.length ? fresh.flatMap(calls) : []) {
+      const k = folds.findIndex(f => f.name === nameOf(c));
+      if (k >= 0 && folds.splice(k, 1)[0].shut !== c.classList.contains('is-folded')) c.querySelector('.md-call-toggle').click();
+    }
+    for (const d of gone) d.remove();
     want.forEach((d, i) => {
       // The block under your hands is never moved itself, since that would take the caret out of it.
       if (d === open?.box) while (el.children[i] !== d) el.append(el.children[i]);
@@ -164,12 +178,13 @@ export function sheet({ text, ctx, onChange, complete }) {
     });
     box.value = src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value };
+    box.folds = foldsOf(at);
     editedAt = b.start;
     remember();
     if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
     const runs = () => {
-      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
+      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split('\n').map(x => directionOf(x)).filter(Boolean);
       box.runs = ways[0]; // so that it keeps it when the page is drawn around it
       box.dir = ways[0] || over(box);
       speak(box, !CODE.has(b.kind) && languageOf(box.value));
