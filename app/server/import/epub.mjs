@@ -715,47 +715,66 @@ function cleanHeadingTitle(raw) {
 const CONTENTS_RE = /^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/i;
 const isContentsHeading = (it) => it.kind === 'h' && CONTENTS_RE.test(cleanHeadingTitle(it.text));
 // Words to read, not a list that leads to them.
-const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker)$/.test(it.kind) && !it.isLinkOnly;
+const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker|list)$/.test(it.kind) && !it.isLinkOnly;
 const wordsIn = (items) => items.filter(readable).reduce((n, it) => n + countTextWords(it.text), 0);
-const SOME_WORDS = 20;
+const SOME_WORDS = 20, SUMMARY_WORDS = 150;
 const EDITIONS_RE = /^there are several editions of this ebook in the project gutenberg collection/i;
 
+// Where a list of what is in the book stands: under its name, or where one was left out that was marked as a list.
+const isContents = (it) => it.kind === 'list' || isContentsHeading(it);
+const QUIET = /^(?:break|image|fn-inline|chapter-marker)$/;
+/** Whether the heading at i leads back, to something that stood before it: "Preface", with the way back to the contents on it. */
+function leadsBack(items) {
+  const first = new Map(); items.forEach((it, i) => { for (const id of [...(it.ids || []), ...(it.had || [])]) if (!first.has(id)) first.set(id, i); });
+  return (i) => !!items[i].to && first.get(items[i].to) <= i;
+}
+/** Where the list ends that begins at `from`: there, when what follows is not one. It may be of headings, or in parts that have a name each, and it may say what is in a chapter, below its name or beside it. */
+function listEnd(items, from) {
+  if (items[from].kind === 'list') return from + 1;
+  const back = leadsBack(items), entry = (i) => !!items[i]?.isLinkOnly && !(items[i].kind === 'h' && back(i)), told = (i) => !!items[i]?.beginsWithLink, after = (i) => { do i++; while (i < items.length && QUIET.test(items[i].kind)); return i; };
+  let end = from, links = 0, last = '', entries = 0, summaries = 0, longest = 0;
+  for (let i = after(from); i < items.length; i = after(i)) {
+    const it = items[i], next = after(i), words = countTextWords(it.text || ''), goesOn = entry(next) && !back(next), was = last; last = '';
+    if (it.kind === 'list') links += 2;
+    else if (entry(i)) { links += it.links || 1; entries++; last = 'entry'; }
+    else if (told(i) && (was === 'told' || told(next) || goesOn)) { links++; last = 'told'; }
+    else if (it.kind === 'h') { if (!it.isLinkOnly && !isContentsHeading(it) && (entry(next) || (told(next) && told(after(next))))) continue; break; }
+    else if (was !== 'entry' || words > SUMMARY_WORDS) break;
+    else if (goesOn) { summaries++; longest = Math.max(longest, words); }
+    else if (summaries < 2 || summaries < entries - 1 || words > longest * 1.5 || (next < items.length && items[next].kind !== 'h')) break;   // the last chapter has its summary too, where every other has one
+    end = i + 1;
+  }
+  return links > 1 ? end : from;
+}
+const isList = (items, from) => listEnd(items, from) > from;
+
 // A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
-// are left out. What stands before their heading is kept when there is something to read, and what comes after them from
-// the heading that stands right above words to read, or from the first words after a plain list of links. These are pieces
-// of their own: a transcriber's note before the contents is no part of the preface after them.
+// are left out. What stands before them is kept when there is something to read, and so is what comes after them: the words
+// at once after the list, and what begins with the heading that stands right above words to read. These are pieces of their
+// own: a transcriber's note before the contents is no part of the preface after them.
 function besideContents(items) {
-  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [], next = items.findIndex((it, i) => i > Math.max(from, 0) && isContentsHeading(it) && isList(items, i));
-  const mine = next < 0 ? items : items.slice(0, next), rest = next < 0 ? [] : besideContents(items.slice(next));   // a list of the pictures after the preface
+  const from = items.findIndex(isContents), before = from > 0 ? items.slice(0, from) : [], end = from < 0 ? 0 : listEnd(items, from), next = items.findIndex((it, i) => i > Math.max(from, 0) && i >= end && isContents(it) && isList(items, i));
+  const mine = next < 0 ? items : items.slice(0, next), rest = next < 0 ? [] : besideContents(items.slice(next)), back = leadsBack(mine);   // a list of the pictures after the preface
   const listed = mine.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
   const said = new Set(); let at = -1;
   for (let i = from + 1; i < mine.length && at < 0; i++) {
     if (mine[i].kind !== 'h' || isContentsHeading(mine[i])) continue;
     const name = cleanHeadingTitle(mine[i].text).toLowerCase(), again = said.has(name); said.add(name);
-    if (listed && mine[i].isLinkOnly && !again) continue;   // the second of that name is the chapter, though it leads back to the list
-    const below = mine.slice(i + 1).filter((it) => !/^(?:break|fn-inline|image)$/.test(it.kind));
+    if (i < end || (listed && mine[i].isLinkOnly && !again && !back(i))) continue;   // the second of that name is the chapter, and so is one that leads back to the list
+    const below = mine.slice(i + 1).filter((it) => !/^(?:break|fn-inline|image|list)$/.test(it.kind));
     if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
   }
   // "CHAPTER I" over its name belongs to it.
-  while (at > 0 && mine[at - 1].kind === 'h' && !isContentsHeading(mine[at - 1]) && (mine[at - 1].level < mine[at].level || (parseExplicitChapterInfo(mine[at - 1].text) && !parseExplicitChapterInfo(mine[at - 1].text).rest))) at--;
-  if (at < 0 && from >= 0) { const end = listEnd(mine, from); if (end > from && wordsIn(mine.slice(end)) >= SOME_WORDS) at = end; }
-  return [...(wordsIn(before) >= SOME_WORDS ? [before] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
+  while (at > end && mine[at - 1].kind === 'h' && !isContentsHeading(mine[at - 1]) && (mine[at - 1].level < mine[at].level || (parseExplicitChapterInfo(mine[at - 1].text) && !parseExplicitChapterInfo(mine[at - 1].text).rest))) at--;
+  const nameless = from >= 0 && end > from ? mine.slice(end, at < 0 ? mine.length : at) : [], listGoesOn = nameless.some((it) => it.kind === 'h' && it.isLinkOnly);
+  return [...(wordsIn(before) >= SOME_WORDS ? [before] : []), ...(!listGoesOn && wordsIn(nameless) >= SOME_WORDS ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
-// Where a list of links under this heading ends: the heading itself when what follows is not one.
-function listEnd(items, from) {
-  let end = from, links = 0;
-  for (let i = from + 1; i < items.length; i++) { if (items[i].isLinkOnly && items[i].kind !== 'h') { links++; end = i + 1; } else if (!/^(?:break|image|fn-inline|chapter-marker)$/.test(items[i].kind)) break; }
-  return links > 1 ? end : from;
-}
-const isList = (items, from) => listEnd(items, from) > from;
 /** The contents of a book in the middle of its words are not words of it either: what stands before them and after them. */
 function withoutLists(items) {
-  const at = items.findIndex((it, i) => isContentsHeading(it) && (isList(items, i) || isBare(items, i))); if (at < 0) return [items];
-  const before = items.slice(0, at), [first, ...more] = withoutLists(items.slice(Math.max(listEnd(items, at), at + 1))), next = first.find((it) => it.kind !== 'break');
+  const at = items.findIndex((it, i) => isContentsHeading(it) && isList(items, i)); if (at < 0) return [items];
+  const before = items.slice(0, at), [first, ...more] = withoutLists(items.slice(listEnd(items, at))), next = first.find((it) => it.kind !== 'break');
   return !at || next?.kind !== 'h' ? [[...before, ...first], ...more] : [before, first, ...more];   // only a heading begins something new
 }
-// "Contents" with nothing under it: the list was marked as one, and is gone already.
-const isBare = (items, i) => /contents$/i.test(cleanHeadingTitle(items[i].text)) && (items.slice(i + 1).find((it) => it.kind !== 'break')?.kind || 'h') === 'h';
 
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
@@ -836,7 +855,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     (isBeforeBodymatter && hasBackSubheading) ||
     /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
-    /^\[?colophon\b/i.test(firstText) ||
+    (contentBlocks[0]?.kind !== 'image' && /^\[?colophon\b/i.test(firstText)) ||   // a publisher's sign may be named so, over a dedication
     EDITIONS_RE.test(firstText) ||
     /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
     /\b(?:bookcover|cover|spine)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
@@ -953,7 +972,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       continue;
     }
 
-    if (it.kind === 'fn-inline') {
+    if (it.kind === 'fn-inline' || it.kind === 'list') {
       current.items.push(it);
       continue;
     }
@@ -990,8 +1009,8 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   }
 
   const validSections = rawSections.flatMap((sec) => {
-    const nonMeta = (items) => items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
-    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
+    const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
     if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items }));
     // Its entry in the book's own contents goes with the words it leads to.
     const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : 0;
@@ -1401,6 +1420,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       defaultDir: spineDir === 'rtl' ? 'rtl' : '',
       defaultLang: rawLang,
       budget: extractionBudget,
+      lists: true,
     });
     for (const bt of docData.boilerplateTexts) {
       allBoilerplateTexts.push(bt);
@@ -1443,7 +1463,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
     // If this document is purely an endnotes file (has footnotes extracted and almost no body blocks),
     // track it separately so referenced notes go to their chapters instead of creating a duplicate chapter.
-    const nonFnBlocks = docData.items.filter((it) => it.kind !== 'h' && it.kind !== 'fn-inline' && it.kind !== 'chapter-marker' && it.kind !== 'break');
+    const nonFnBlocks = docData.items.filter((it) => it.kind !== 'h' && it.kind !== 'fn-inline' && it.kind !== 'chapter-marker' && it.kind !== 'break' && it.kind !== 'list');
     if (flags.isEndnotesDoc && docData.footnoteEntries.length > 0 && nonFnBlocks.length === 0) {
       endnotesOnlyDocs.add(pathLower);
       continue;

@@ -1256,7 +1256,7 @@ function extractTableBlock(tableNode, opts) {
 
   // Skip TOC / List-of-Illustrations link grids
   if (linkCount >= 5 && linkCount >= rowNodes.length) {
-    return { skip: true };
+    return { skip: true, links: linkCount };
   }
 
   const headers = [];
@@ -1454,6 +1454,19 @@ function isInternalLinkOnlyNode(node, longest = 140, share = 0.7) {
   return linkText.length >= full.length * share;
 }
 
+/** Whether this begins with a link into the book, and goes on: an entry of the contents that says what is in the chapter. */
+function beginsWithLink(node) {
+  const first = (n) => { for (const ch of n.children || []) { if (isElement(ch) ? tagName(ch) === 'a' && extractPlainTextSimple(ch).trim() : (ch.data || '').trim()) return ch; const inside = isElement(ch) && first(ch); if (inside) return inside; } return null; };
+  const a = first(node); return !!a && isElement(a) && !!getAttr(a, 'href') && !/^(?:https?:|mailto:)/i.test(getAttr(a, 'href').trim());
+}
+
+/** The anchor that the first link in here leads to. */
+function anchorLedTo(node) {
+  if (tagName(node) === 'a') return getAttr(node, 'href').split('#')[1] || '';
+  for (const ch of node.children || []) { const to = isElement(ch) && anchorLedTo(ch); if (to) return to; }
+  return '';
+}
+
 // ---------- Main HTML/XHTML Document Extractor ----------
 
 export function extractHtmlDocument(html, {
@@ -1463,6 +1476,7 @@ export function extractHtmlDocument(html, {
   defaultDir = '',
   defaultLang = '',
   budget = null,
+  lists = false, // whether to say where a list was left out that only leads into the book: { kind: 'list', had: its anchors }
 } = {}) {
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
   assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, sourcePath || 'HTML document');
@@ -1928,7 +1942,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : {}),
       }, node, curDir, curLang);
     }
 
@@ -2126,7 +2140,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    const isLinkOnly = isInternalLinkOnlyNode(node);
+    const leads = isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : lists && beginsWithLink(node) ? { beginsWithLink: true } : {};
 
     if (isVerse) {
       const lineObjs = rich.lines || rich.text.split('\n').map((t) => ({ text: t, indent: 0 }));
@@ -2140,7 +2154,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     } else {
@@ -2154,7 +2168,7 @@ export function extractHtmlDocument(html, {
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     }
@@ -2258,6 +2272,7 @@ export function extractHtmlDocument(html, {
       }
       if (isTocNavNode(ch)) {
         flushInline();
+        leftOut(ch);
         continue;
       }
       if (footnoteNodeSet.has(ch)) {
@@ -2299,6 +2314,12 @@ export function extractHtmlDocument(html, {
     flushInline();
   }
 
+  function leftOut(node) {
+    if (!lists) return;
+    const had = [...collectAnchorIds(node)], last = items.at(-1);
+    if (last?.kind === 'list') last.had.push(...had); else items.push({ kind: 'list', had });
+  }
+
   function walk(node, curDir, curLang) {
     if (!node || !isElement(node)) return;
     const tag = tagName(node);
@@ -2310,7 +2331,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    if (isTocNavNode(node)) return;
+    if (isTocNavNode(node)) { leftOut(node); return; }
 
     if (footnoteNodeSet.has(node)) {
       const entry =
@@ -2380,11 +2401,11 @@ export function extractHtmlDocument(html, {
         cssHints: mergedCss,
         sourcePath,
       });
-      if (tbl.skip) return;
+      if (tbl.skip) { if (tbl.links) leftOut(node); return; }
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
         const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
-        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true } : {}) }, node, nextDir, nextLang);
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children
