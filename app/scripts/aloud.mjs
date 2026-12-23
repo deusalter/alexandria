@@ -78,7 +78,7 @@ const real = (key) => key.split('+').map((k) => ({ Control: 'ctrl' })[k] || k.re
 
 // Presses, and waits until NVDA has said all it has to say.
 const said = [];
-async function settle(most = 5000) { let size = -1, still = 0; for (const end = Date.now() + most; Date.now() < end && still < 5; await rest(120)) { const n = log().length; still = n === size ? still + 1 : 0; size = n; } return heard(); }
+async function settle(most = 5000) { if (dry) return []; let size = -1, still = 0; for (const end = Date.now() + most; Date.now() < end && still < 5; await rest(120)) { const n = log().length; still = n === size ? still + 1 : 0; size = n; } return heard(); }
 async function press(combo, times = 1) { let lines = []; for (let i = 0; i < times; i++) { send(combo); lines = await settle(); said.push([combo, lines]); console.log(combo.padEnd(16), lines.join(' | ')); } return lines; }
 async function type(text) { for (const c of text) { send(c === ' ' ? 'space' : /[A-Z]/.test(c) ? 'shift+' + c.toLowerCase() : c); await rest(45); } await hear(`(${text})`); }
 async function hear(what, most) { const lines = await settle(most); said.push([what, lines]); console.log(what.padEnd(16), lines.join(' | ')); return lines; }
@@ -90,7 +90,7 @@ async function walk(name, keys, otherwise) { part(name); try { await keys(); } c
 let browser, srv, nvda, page, failed = null;
 try {
   srv = await startRealServer(); await bringBook(srv);
-  browser = dry ? await launchBrowser({ args: EAR }) : await chromium.launch({ channel: 'msedge', headless: false, args: ['--start-maximized', ...EAR] });
+  browser = dry ? await launchBrowser({ args: EAR }) : await chromium.launch({ channel: 'msedge', headless: false, args: ['--start-maximized', '--test-type', ...EAR] });
   const ctx = await browser.newContext(dry ? { viewport: { width: 1280, height: 800 } } : { viewport: null }); await authenticateContext(ctx, srv); page = await ctx.newPage(); const ear = await listen(page);
   await page.addInitScript(() => { window.reached = []; addEventListener('keydown', (e) => { if (e.isTrusted) window.reached.push(e.key); }, true); });
   await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library', { waitUntil: 'load' }); await page.waitForSelector('.page.library');
@@ -117,9 +117,11 @@ try {
       // The first Esc in a field is NVDA's own: it leaves the field, and the page hears nothing of it.
       if (!dry && key === 'Escape' && !await got('Escape')) { said.push([row.pressed + ' (to NVDA)', lines]); await go('escape'); lines = await settle(); }
     }
-    let gave = await ear.said({ quiet: dry ? 400 : 300 }); for (const end = Date.now() + 9000; heardAs(gave) !== row.told && row.told.startsWith(gave.length ? heardAs(gave) : '') && row.told !== '(nothing)' && !(first && !dry) && Date.now() < end;) gave = [...gave, ...await ear.said({ quiet: 400 })];
+    // A step may pass over something on its way with a screen reader; what counts is where it ends.
+    const told = row.told === '(nothing)' ? '' : row.told, passed = first && !dry, gave = await ear.said({ quiet: dry ? 400 : 300 }), gone = () => (gave.length ? heardAs(gave) : ''), good = () => passed || (told && !dry ? gone().endsWith(told) : gone() === told);
+    for (const end = Date.now() + 9000; told && !good() && Date.now() < end;) gave.push(...await ear.said({ quiet: 400 }));
     lines.push(...await settle(1200)); said.push([row.pressed, lines]); console.log(row.pressed.padEnd(16), lines.join(' | '));
-    if (heardAs(gave) !== row.told && !(first && !dry)) { astray.push(row.pressed); said.push(['(the page gave)', [heardAs(gave)]]); console.log('  the page gave', heardAs(gave), 'for', row.told); }
+    if (!good()) { astray.push(row.pressed); said.push(['(the page gave)', [heardAs(gave)]]); console.log('  the page gave', heardAs(gave), 'for', row.told); }
     first = false;
   }
   fs.writeFileSync(path.join(OUT, 'at-the-end.png'), await page.screenshot());
