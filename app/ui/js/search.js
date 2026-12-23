@@ -77,9 +77,10 @@ async function notes(words, signal) {
   all.more = total > all.length; return all;
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
-async function readNote(x) {
+async function readNote(x, was) {
   const by = terms, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
   if (by !== terms) return; // you ask for something else by now
+  x.src = src; if (was?.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
   const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
@@ -310,25 +311,30 @@ function asKept(a, read) {
   const words = from < 0 ? paras(a.quote).map(q => p(paint(text(q)))) : [p(text(here.slice(0, from)), paint(text(a.quote)), text(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(text(b.text)))];
   return [...paras(a.note).map(n => h('p', { class: 'fi-text mk-you fi-beside' }, text(n))), ...words];
 }
-/** The chosen one, in its place. */
-function show(x) {
-  see.replaceChildren(); see.scrollTop = 0;
-  if (!x || x.more || (!x.hash && !(x.text || []).length)) return;
+let standing = null; // { x, typed }: what is shown, and what was typed then
+/** The chosen one, in its place. When something in the archive changed, what stands there stays until it is read again, and you stay where you were in it. */
+function show(x, failed = false) {
+  const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block'].every(k => standing.x[k] === x[k]) ? standing.x : null, at = was ? see.scrollTop : 0;
+  if (!x || x.more || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
   // Where you were stands first before you type: its words are not asked for until you type or move among the rows.
-  if (!read && (x.chapter || begins) && (terms.length || moved || chosen)) bring(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
-  if (x.note && !x.drawn) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
+  let coming = null;
+  if (!read && (x.chapter || begins) && (terms.length || moved || chosen)) coming = () => bring(x);
+  else if (x.note && !x.drawn) coming = () => readNote(x, was);
+  if (coming && !failed) { const then = no => { if (searching() && rows[chosen] === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
+  standing = { x, typed }; see.replaceChildren();
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), h('h2', { class: 'fi-title' + (x.agent ? ' voice' : ''), 'data-agent': x.agent || null }, x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
-  if (x.kept) return see.append(header(), ...asKept(x.kept, read));
+  if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; return; }
   const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const first = begins && read && (read.find(b => b.text.length > 160) || read[0]); // its first long paragraph
   const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' }, first.text) : null].filter(Boolean));
+  see.scrollTop = at;
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
