@@ -12,13 +12,23 @@ await check('words are broken only where the language allows, and nothing is los
   const soft = hy.soften(s); return [soft.replaceAll(SHY, '') === s, soft.replaceAll(SHY, '-').split(' ')];
 }, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantuck-eter,', 'hy-phen-ation,', 'water.', '‘Nantuck-eter’', '’con-sid-er-a-tion’', 'The', 'considerable']]);
 
+await check('each language is broken by its own rules, and a German noun like any other word', async () => {
+  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), said = { 'de-DE': 'Die Straßenbahnhaltestelle und der Schmetterling. Und dann', fr: 'L’homme s’entretenait aujourd’hui d’appartements. Et puis', es: 'Extraordinariamente la caballería, corazones. Ya está', it: 'Dell’architettura straordinaria. Così sia', pt: 'Os corações desenvolviam conversações. Fim ali', nl: 'Een buitengewone onafhankelijkheid. Tot dan', da: 'En usædvanlig selvstændighed. Slut her', pl: 'Nadzwyczajne opowiadała historie. No tak', el: 'Στις ανθρώπινες πολιτείες. Τέλος εδώ', la: 'Quousque tandem abutere patientia. Finis hic' }, out = {};
+  for (const [lang, s] of Object.entries(said)) { const soft = (await hyphenatorFor(lang)).soften(s); out[lang] = soft.replaceAll(SHY, '') === s ? soft.replaceAll(SHY, '-') : 'lost: ' + soft; } return out;
+}, { 'de-DE': 'Die Stra-ßen-bahn-hal-te-stelle und der Schmet-ter-ling. Und dann', fr: 'L’homme s’en-tre-te-nait au-jour-d’hui d’ap-par-te-ments. Et puis', es: 'Extra-or-di-na-ria-mente la ca-ba-lle-ría, co-ra-zo-nes. Ya está', it: 'Dell’ar-chi-tet-tura straor-di-na-ria. Così sia', pt: 'Os co-ra-ções de-sen-vol-viam con-ver-sa-ções. Fim ali', nl: 'Een bui-ten-ge-wone on-af-han-ke-lijk-heid. Tot dan', da: 'En usæd-van-lig selv-stæn-dig-hed. Slut her', pl: 'Nadzwy-czajne opo-wia-dała hi-sto-rie. No tak', el: 'Στις αν-θρώ-πι-νες πο-λι-τείες. Τέλος εδώ', la: 'Quousque tan-dem abu-tere pa-tien-tia. Finis hic' });
+
+await check('words in small capitals are left whole', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
+  return [el.querySelector('.sc').textContent, el.textContent.replaceAll(SHY, '-')];
+}, ['President considered', 'An ex-tra-or-di-nary President considered the hy-phen-ation there.']);
+
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
 await check('every offset in every kind of block goes to the page and back', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js');
   const soften = (await hyphenatorFor('en')).soften, bad = [];
   const blocks = [
-    { id: 'a', kind: 'p', text: 'Considerable extraordinary consideration of the hyphenation.', em: [[3, 20]], strong: [[10, 30]], refs: [{ at: 26, id: 'f', mark: '*' }] },
+    { id: 'a', kind: 'p', text: 'Considerable extraordinary consideration of the hyphenation.', em: [[3, 20]], strong: [[10, 30]], sc: [[31, 44]], refs: [{ at: 26, id: 'f', mark: '*' }] },
     { id: 'b', kind: 'verse', lines: [{ text: 'Midway upon the journey of our life', indent: 0 }, { text: 'I found myself within a forest dark,', indent: 1 }] },
     { id: 'c', kind: 'speech', speaker: 'Socrates', text: 'Where do you come from, Phaedrus my friend?' },
     { id: 'd', kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', text: 'First paragraph here.\nSecond paragraph here.', signature: 'J.' },

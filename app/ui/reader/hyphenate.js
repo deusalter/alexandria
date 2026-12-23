@@ -2,7 +2,7 @@
 // and justified lines gape without it. The page is set with soft hyphens (U+00AD) at these places;
 // they are never part of the book's text: offsets.js skips them and copying removes them.
 export const SHY = '\u00AD';
-const LOAD = { en: () => import('../vendor/hyphen/en-us.js') };
+const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/en-us.js') }; for (const id of ['da', 'de', 'el', 'es', 'fr', 'it', 'la', 'nl', 'pl', 'pt']) LOAD[id] = () => import(`${OF}${id}.js`);
 const ready = new Map();
 
 const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
@@ -30,7 +30,7 @@ function breaksIn(word, [levels, trie, exceptions]) {
   return out;
 }
 
-export function makeHyphenator(patterns) {
+export function makeHyphenator(patterns, lang = 'en') {
   const seen = new Map();
   const breaks = (word) => {
     let b = seen.get(word);
@@ -38,10 +38,11 @@ export function makeHyphenator(patterns) {
     return b;
   };
   // A capitalised word is most often a name: it is left whole unless it is long, and then broken well inside it.
+  // In German every noun has a capital, and is broken like any other word.
   // A text that carries its own soft hyphens is left alone, or they could not be told apart from ours.
   // The last word is left whole too: half a word is a poor last line.
   const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
-    const name = w[0] !== w[0].toLowerCase(); if (w.length < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
+    const name = lang !== 'de' && w[0] !== w[0].toLowerCase(); if (w.length < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
     let b = breaks(w); if (name) b = b.filter((i) => i >= INSIDE && w.length - i >= INSIDE); if (!b.length) return w;
     let out = '', last = 0;
     for (const i of b) { out += w.slice(last, i) + SHY; last = i; }
@@ -55,6 +56,6 @@ const plain = { breaks: () => [], soften: (t) => t };
 export function hyphenatorFor(lang) {
   const key = String(lang || 'en').toLowerCase().split('-')[0];
   if (!LOAD[key]) return Promise.resolve(plain);
-  if (!ready.has(key)) ready.set(key, LOAD[key]().then((m) => makeHyphenator(m.default), () => plain));
+  if (!ready.has(key)) ready.set(key, LOAD[key]().then((m) => makeHyphenator(m.default, key), () => plain));
   return ready.get(key);
 }

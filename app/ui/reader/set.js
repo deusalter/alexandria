@@ -34,8 +34,10 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
-    let node = document.createTextNode(soft.slice(pos(s), pos(e)));
-    for (const x of spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+    const on = spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
+    // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
+    let node = document.createTextNode(on.some((x) => x.cls === 'sc') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    for (const x of on) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
