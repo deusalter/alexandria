@@ -510,6 +510,10 @@ async function run() {
     };
     const usedToday = async () => (await getDiscoverySettings(tmpArch)).whileWriting.usedToday;
 
+    await check('a note to yourself does not count as your paragraph, also when its end is not in it', () => {
+      for (const note of ['<!-- SELF-NOTE of mine -->', '<!-- SELF-NOTE of mine,\nnever closed']) assert.equal(parseDraftParagraph(`${IDEA} ${note}`).clean, parseDraftParagraph(IDEA).clean);
+    });
+
     await check('nothing goes out before a yes: it says when it would have asked, and only then', async () => {
       const a = agentThat();
       const res = await ask(a);
