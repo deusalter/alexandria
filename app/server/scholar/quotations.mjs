@@ -334,8 +334,8 @@ function extractLastQuotedSpan(segment) {
 }
 
 /**
- * Your own word on where a block quotation is from is no part of it: a last line "— Thoreau", or "(Walden, 3)" after the
- * words. What stands before it, as further readings of the quotation.
+ * Your own word on where a block quotation is from is no part of it: last lines like "— Thoreau" and "(Walden, 3)", or
+ * "(Walden, 3)" after the words. What stands before it, as further readings of the quotation.
  */
 function withoutCredit(bqLines) {
   const cite = /\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/;
@@ -344,12 +344,14 @@ function withoutCredit(bqLines) {
   const readings = [];
   const read = () => {
     const words = lines.join('\n').replace(cite, '').trim();
-    readings.push(words, words.replace(/\s*\([^()]*\)[.,;:]?$/, '').trim());
-    if (/[”»"][.,;:!?]?$/.test(words)) readings.push(extractLastQuotedSpan(words));
+    for (const some of [words, words.replace(/\s*\([^()]*\)[.,;:]?$/, '').trim()]) {
+      readings.push(some);
+      if (/[”»"][.,;:!?]?$/.test(some)) readings.push(extractLastQuotedSpan(some));
+    }
   };
   while (lines.length > 1 && !last()) lines.pop();
   read();
-  if (lines.length > 1 && /^(?:[—–]|--)\s*\S/.test(last())) {
+  while (lines.length > 1 && /^(?:(?:[—–]|--)\s*\S|\([^()]*\)[.,;:]?$)/.test(last())) {
     lines.pop();
     while (lines.length > 1 && !last()) lines.pop();
     read();

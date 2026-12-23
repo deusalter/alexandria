@@ -277,6 +277,7 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
       `${plain} (Phaedrus, 3)\n${m}`,
       `${plain} (Phaedrus, 3). ${m}`,
       `${plain}\n> (Phaedrus, 3)\n> — Plato\n${m}`,
+      `${plain}\n> — Plato\n>\n> (Phaedrus, 3)\n${m}`,
     ]) {
       const res = await verifyQuotations(archiveDir, { markdown: md });
       assert.deepEqual([res.ok, res.changed], [true, 0], `With its source: ${md}`);

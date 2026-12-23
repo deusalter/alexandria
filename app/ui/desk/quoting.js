@@ -29,14 +29,18 @@ export function fitted(yours, book) {
 }
 // The quotation mark that belongs to a closing one: what is quoted may have quotations of its own.
 function opening(text, close) { for (let i = close, deep = 0; i >= 0; i--) { if (text[i] === '”') deep++; else if (text[i] === '“' && !--deep) return i; } return text.lastIndexOf('“', close); }
+// Your word on where they are from, below them or behind them: “— Thoreau”, “(Walden, 3)”.
+const CREDIT = [/^(?:[—–]|--)\s*\S/, /^\([^()]*\)[.,;:]?$/], BEHIND = /(?<=\S)\s+\([^()]*\)[.,;:]?$/;
 // Where the quoted words before a mark stand: the lines of a block quotation, or what is between the last quotation marks.
 export function wordsBefore(state, m) {
   const line = state.doc.lineAt(m.from), before = state.sliceDoc(line.from, m.from);
   if (/^\s*>/.test(before) || !before.trim()) {
     let last = before.trim() ? line.number : line.number - 1, first = last; if (last < 1 || !/^\s*>/.test(state.doc.line(last).text)) return null; while (first > 1 && /^\s*>/.test(state.doc.line(first - 1).text) && !state.doc.line(first - 1).text.includes('ax-quote')) first--;
-    const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''), bare = () => text(last).replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim(), blank = () => { while (last > first && !bare()) last--; };
-    blank(); if (last > first && /^(?:[—–]|--)\s*\S/.test(bare())) { last--; blank(); } // “— Thoreau” below the words is yours
-    const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text); return { from: state.doc.line(first).from, to: end.from + cite.index, block: true };
+    const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''), bare = (n = last) => text(n).replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim(), blank = () => { while (last > first && !bare()) last--; };
+    // A last line of that kind is the book's own when the book ends with one and yours has no more of them.
+    const book = (m.book || '').trim().split(/\s*\n\s*/), theirs = book.at(-1), more = (kind) => { let k = 0; for (let n = first; n <= last; n++) if (kind.test(bare(n))) k++; return k > book.filter((l) => kind.test(l)).length; };
+    for (blank(); last > first; blank()) { const kind = CREDIT.find((k) => k.test(bare())); if (!kind || (kind.test(theirs) && !more(kind))) break; last--; }
+    const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text), said = end.text.slice(0, cite.index), behind = !/\)[.,;:!?”"]*$/.test(theirs) && BEHIND.exec(said.replace(/^\s*>\s?/, '')); return { from: state.doc.line(first).from, to: end.from + cite.index - (behind ? behind[0].length : 0), block: true };
   }
   const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? opening(before, close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
 }
@@ -72,7 +76,7 @@ export function makeQuoting(room) {
     const by = new Map(); for (const m of list) { const s = section(state, indexAt(state, m.from)); by.set(s.n, s); }
     for (const [n, s] of by) { const text = bodyOf(state, s); if (known.get(n)?.text === text) continue; try { known.set(n, { text, results: (await room.api('POST', '/api/scholar/quotations/verify', { markdown: text, includeRecords: false })).results }); } catch { return; } if (dead || now !== turn) return; }
     if (view.state.doc !== state.doc) return ask(200); const next = [];   // told in the order they stand in the chapter
-    for (const [n, s] of by) { const mine = list.filter((m) => m.from >= s.body && m.to <= s.end), said = known.get(n).results; if (mine.length === said.length) mine.forEach((m, i) => { const r = said[i]; next.push({ ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') ? 'changed' : 'same' }); }); }
+    for (const [n, s] of by) { const mine = list.filter((m) => m.from >= s.body && m.to <= s.end), said = known.get(n).results; if (mine.length === said.length) mine.forEach((m, i) => { const r = said[i], own = () => { const w = wordsBefore(state, { ...m, book: r.expected }); return !!w?.block && fair(state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), r.expected || ''); }; next.push({ ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') && !own() ? 'changed' : 'same' }); }); }
     next.sort((a, b) => a.from - b.from); if (next.length === list.length && next.some((m, k) => m.state !== list[k].state || m.book !== list[k].book)) { view.dispatch({ effects: told.of(next) }); look(); }
   }
 
