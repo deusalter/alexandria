@@ -25,7 +25,10 @@ const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
 /** Calls fn once, when you next do something or go somewhere. For what must wait until you are done with something:
     looking again every second whether you are would keep the computer busy while you do nothing. */
 export function whenYouDo(fn) {
+  let did = false; // going somewhere moves the focus too, and is told of after that
   const done = () => {
+    if (did) return;
+    did = true;
     off();
     for (const what of DOING) removeEventListener(what, done, true);
     fn();

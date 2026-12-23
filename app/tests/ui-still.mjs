@@ -10,15 +10,21 @@ import { makeArchive, openWatched } from './helpers/still.mjs';
 const runner = createRunner();
 let srv = null, browser = null, dir = null;
 
-/** Goes there and leaves it alone. */
+const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
+
+/** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
 async function still(app, name, hash) {
   await app.go(hash);
-  const left = await app.quiet(name);
-  const again = left.armed.filter((t) => t.what !== 'setTimeout').map((t) => `${t.what} ${t.ms} ms, ${t.at}`);
-  console.log(`  ${name}: still to come ${left.armed.map((t) => `${t.what} ${t.ms} ${t.at}`).join('; ') || 'nothing'}`);
-  assert.deepEqual(again, [], `${name} goes on: ${again.join('; ')}`);
-  const looks = left.armed.filter((t) => /js\/(live|check)\.js/.test(t.at)).map((t) => `in ${t.ms} ms, ${t.at}`);
-  assert.deepEqual(looks, [], `${name} looks again ${looks.join('; ')}`);
+  let left = (await app.quiet(name)).armed;
+  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > 3000) && !ONCE.test(name1(t))).map(name1);
+  assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
+  const soon = left.filter((t) => t.ms <= 3000);
+  if (soon.length) {
+    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
+    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
+    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
+  }
 }
 
 try {
@@ -68,13 +74,14 @@ try {
 
   await runner.check('what comes from elsewhere waits for you without looking again and again', async () => {
     const app = await openWatched(browser, srv, { address: '#human-memory' });
+    await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // one to ask, on any computer; nothing is asked
     await app.quiet('Notes');
-    await app.page.keyboard.press('@'); // Ask is open over your days
-    await app.page.waitForFunction(() => document.activeElement?.matches('textarea, input'));
+    await app.page.keyboard.press('@');
+    await app.page.locator('.dl-line').fill('What was the tide'); // Ask is open over your days
     await elsewhere(app, 'The harbour at low water');
     await app.quiet('Notes with Ask open, after something came');
     assert.equal(await app.page.evaluate(() => document.getElementById('main').innerText.toLowerCase().includes('the harbour at low water')), false, 'the page was drawn again under your hands');
-    await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
+    await app.page.keyboard.press('Escape');
     await shows(app, 'The harbour at low water');
     await app.quiet('Notes, after it was shown');
     await app.context.close();

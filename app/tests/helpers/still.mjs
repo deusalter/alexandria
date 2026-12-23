@@ -72,7 +72,14 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   await context.addInitScript(watchFrame);
   const page = await context.newPage(), sent = [], errors = [];
   let asked = performance.now();
-  page.on('request', (r) => { asked = performance.now(); sent.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+  const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
+  const done = (r) => { if (open.delete(r)) asked = performance.now(); };
+  page.on('request', (r) => {
+    const at = new URL(r.url()).pathname;
+    asked = performance.now(); sent.push(`${r.method()} ${at}`);
+    if (r.resourceType() !== 'eventsource' && at !== '/api/events') open.add(r);
+  });
+  page.on('requestfinished', done); page.on('requestfailed', done);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day${address}`, { waitUntil: 'load' });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,9 +89,9 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     const until = performance.now() + patient(within);
     for (;;) {
       const now = await page.evaluate(look), since = performance.now() - asked;
-      if (now.rested > REST && since > REST && !now.moving.length) return now;
+      if (now.rested > REST && since > REST && !open.size && !now.moving.length) return now;
       if (performance.now() > until) {
-        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`];
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
       await wait(150);
@@ -93,6 +100,6 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   return {
     page, context, sent, errors, quiet,
     look: () => page.evaluate(look),
-    go: (hash) => page.evaluate((h) => { location.hash = h; }, hash),
+    go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
 }
