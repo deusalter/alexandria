@@ -55,3 +55,30 @@ On the development set eight a call passes the first rule, with 1 wrong of 14 fi
 - With no wrong find for pairs, that share still let a single wrong find among fewer than 20 decide. On the development set 1 of 14 is 7 in 100, so eight a call would have failed by one find. One wrong find cannot be told from chance, and a rule that a single one decides says nothing about the method. So one more than pairs is allowed, and one in ten stays the limit in every case. With this change the development run passes the first rule; before it, it did not.
 
 The rule about contradictions was not changed.
+
+### What it gave
+
+Opened once, on the evening of 22 December 2026, with the code as frozen and the word vectors in place. 36 starts: 12 of the person's own, 12 marked in ten books, 12 written to have no good answer. No call failed in any of the five runs.
+
+| | calls | finds | good | good that contradict | fair | wrong |
+|---|---|---|---|---|---|---|
+| Claude Code, pairs | 69 | 7 | 3 | 2 | 3 | 1 |
+| Claude Code, bears, one passage a call | 64 | 21 | 19 | 4 | 2 | 0 |
+| **Claude Code, bears, eight passages a call** | **33** | **21** | **21** | **5** | 0 | 0 |
+| Codex, pairs | 60 | 18 | 5 | 3 | 13 | 0 |
+| Codex, bears, eight passages a call | 33 | 19 | 18 | 4 | 1 | 0 |
+| decoys | | 10 | 0 | 0 | 5 | 5 |
+
+1. **New or old: new.** Eight a call gives 21 good finds in 33 calls, pairs 3 in 69: 0.64 a call against 0.04, where twice as many was asked. None of its 21 finds is wrong. More than ten finds, so the number is large enough to decide.
+2. **Eight or fewer: eight.** 5 of its 21 good finds contradict, 4 of 19 with one a call: 0.24 against 0.21, where half was asked.
+3. Not needed. The other set was written and stays closed.
+
+What these numbers do not say:
+
+- **They say nothing about drafts.** Discoveries has begun with your drafts too since the freeze, and the measuring script makes none. An archive without drafts sends your agent the same questions as measured, letter for letter; `tests/connections-look.mjs` holds that.
+- One set, one invented person, the ten starter books, one run each. The set was written to hold ideas in two starts of three; everyday notes hold far fewer.
+- One start written to have no answer got one, with eight and with one a call, and both were rated good. The other eleven gave nothing in either run.
+- Codex decides nothing. Its first run was stopped from outside because the computer was short of memory, and the next one, just begun, with it. Neither had written a result. Both were run again from the start with the same command.
+- Six decoys used the same numbers for their notes as this set. For the rating the notes of the set got other numbers, in a copy; no word of a find changed.
+
+The set is `discoveries-sealed-36.json` with `discoveries-sealed-notes.json`, and every find with its two ratings is in `discoveries-sealed-36.result.json`. They have been opened, so they cannot decide anything again.
