@@ -254,7 +254,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
     const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
     await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
-    ok(mine >= 0 && mine < found.findIndex((r) => r.startsWith('In books | ')), found.join(' / '));
+    ok(mine >= 0, found.join(' / '));
+    ok(!found.some((r) => r.startsWith('In books | ')), 'the passage comes again under In books: ' + found.join(' / '));
+    await page.locator('#finder .fi-chips').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
+    await page.locator('#finder .fi-chips').getByText('Everything').click();
     await waitForCondition(async () => (await page.locator('.fi-see mark.hl').count()) === 1 && /tumblers of the lock were filed/.test(await seen()), 'it is not shown in its paragraph, painted');
     ok((await page.locator('.fi-see mark.hl').innerText()) === 'tumblers of the lock', 'other words are painted');
     ok(!(await under().then(async () => { await type('cordwainers'); return under(); })).some((r) => r.startsWith('Marked | ')), 'a book’s title brings its marks');
