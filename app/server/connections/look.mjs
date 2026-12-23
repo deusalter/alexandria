@@ -34,7 +34,7 @@ const AGAIN_AFTER_DAYS = 30; // by then the archive holds other things, and the 
 const KEPT_STARTS = 2_000;
 const AGENT_TIMEOUT_MS = 90_000;
 const TENSE = new Set(['tension', 'argument']);
-const UNREADABLE = 'The agent\'s answer could not be read.';
+const UNREADABLE = 'The agent’s answer could not be read.';
 
 const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 export const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
