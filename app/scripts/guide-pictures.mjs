@@ -16,11 +16,11 @@ const DRAFT = ['The lamp was lit at four that week, because the light went at fo
   'The other had no lines. He had meant to put down only the tides, but the tides would not stay in their column. They ran over into'].join('\n\n');
 const FOUND = [
   ['Emerson’s vision, seen from the mast-head', 'Emerson treats the loss of person, place and time in vision as contact with truth; Melville shows the same dissolving in a daydreaming lookout who mistakes the ocean for the universal soul and misses the whales.',
-    [WHALE + '35:12', 'at last he loses his identity; takes the mystic ocean at his feet for the visible image of that deep, blue, bottomless soul, pervading mankind and nature'], [EMERSON + '5:29', 'The soul raised over passion beholds identity and eternal causation, perceives the self-existence of Truth and Right']],
+    [WHALE + '35:12', 'at last he loses his identity; takes the mystic ocean at his feet for the visible image of that deep, blue, bottomless soul, pervading mankind and nature'], [EMERSON + '7:29', 'The soul raised over passion beholds identity and eternal causation, perceives the self-existence of Truth and Right']],
   ['Spring: fly off or stay rooted', 'The same spring signs push Whitman and Thoreau in opposite directions: Whitman’s soul wants to break loose and sail away, while Thoreau finds renewal in what stays rooted and grows back.',
-    ['t-leaves-of-grass-200:1', 'Come, let us lag here no longer, let us be up and away!'], [WALDEN + '18:13', 'So our human life but dies down to its root, and still puts forth its green blade to eternity.']],
+    ['t-leaves-of-grass-201:1', 'Come, let us lag here no longer, let us be up and away!'], [WALDEN + '18:13', 'So our human life but dies down to its root, and still puts forth its green blade to eternity.']],
   ['The harpoon line burns its thrower', 'Emerson says speech is a harpoon whose uncoiling line can maim the one who threw it. Melville shows that recoil literally, as the line sears Stubb’s own hands the instant the harpoon flies.',
-    [EMERSON + '4:31', 'it is a harpoon hurled at the whale, unwinding, as it flies, a coil of cord in the boat'], [WHALE + '61:14', 'it blisteringly passed through and through both of Stubb’s hands']],
+    [EMERSON + '6:31', 'it is a harpoon hurled at the whale, unwinding, as it flies, a coil of cord in the boat'], [WHALE + '61:14', 'it blisteringly passed through and through both of Stubb’s hands']],
 ];
 const NOTES = [[WHALE + '35:13', 'move your foot or hand an inch; slip your hold at all; and your identity comes back in horror.', 'The keeper falls asleep the same way, on his feet, with the glass in his hand.'],
   [WALDEN + '7:2', 'I had three chairs in my house; one for solitude, two for friendship, three for society.', 'The keeper has one chair. Count the chairs in every room of the book.']];
