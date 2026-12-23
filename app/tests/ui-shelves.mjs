@@ -22,8 +22,8 @@ const wrong = (page) => page.evaluate(() => {
   if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
   const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight');
-  // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit.
-  for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 3, S.top + 3], [B.bottom > S.bottom + 3 && B.top < S.bottom - 3, S.bottom - 3]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
+  // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit; the frame of the keyboard lies over the first pixels.
+  for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 5, S.top + 5], [B.bottom > S.bottom + 3 && B.top < S.bottom - 5, S.bottom - 5]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
   for (const b of books) {
     const said = [...b.querySelectorAll('span')].filter((s) => s.textContent.trim() && !s.querySelector('span') && s.offsetHeight), name = b.getAttribute('aria-label');
@@ -58,6 +58,16 @@ try {
       await page.locator('.shelf').focus(); await page.keyboard.press('Home'); const start = await id(); await page.keyboard.press('End'); ok(await id() !== start, 'End did nothing');
       let left = []; await waitForCondition(async () => !(left = await wrong(page)).length, 'after End', 3000).catch(() => { throw new Error('after End: ' + left.slice(0, 5).join('; ')); });
       if (n > 10) { const end = await id(); await page.keyboard.press('ArrowUp'); ok(await id() !== end, 'up did nothing'); await page.keyboard.press('ArrowDown'); await waitForCondition(async () => !(await wrong(page)).length, 'after up and down'); }
+      if (n > 80) {
+        // One notch of the wheel goes on by a whole row, and one back returns.
+        const top = () => page.locator('.shelf').evaluate((e) => e.scrollTop); let bad = [], was = 0;
+        await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top'); await page.mouse.move(width / 2, 420);
+        for (const by of [100, 100, -100]) {
+          let now = was, still = 0; await page.mouse.wheel(0, by);
+          await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });
+          was = now;
+        }
+      }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }

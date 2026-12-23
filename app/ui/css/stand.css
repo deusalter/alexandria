@@ -1,7 +1,9 @@
 /* Books standing on a shelf (js/stand.js). A theme colours them; this puts their words in place. */
 .page.library .shelf.stand { overflow: hidden auto; padding: 0 var(--edge); margin-top: 0; scrollbar-width: thin; }
 .stand[data-mode=row], .stand[data-mode=faces], .stand[data-scrolls=false] { overflow: hidden !important; }
-.stand[data-scrolls=true], .m-shelf[data-mode=case] { scroll-snap-type: y proximity; } .st-row, .m-row, :is(.st-stage, .m-stage) > :first-child { scroll-snap-align: start; } :is(.st-stage, .m-stage) > :first-child + * { scroll-snap-align: none; } /* it comes to rest on whole rows */
+.stand { clip-path: var(--pane, none); } .stand:focus-visible { clip-path: var(--pane-framed, none); } /* js/stand.js: a bent window, and the same with room for the frame of what has the keyboard */
+.st-frame { display: none; position: sticky; top: 0; float: left; width: 100%; margin-right: -100%; height: 100%; z-index: 99; pointer-events: none; } .stand:focus-visible > .st-frame { display: block; }
+.st-frame::before { content: ''; position: absolute; top: calc(3 * var(--u) - 2px); left: calc(3 * var(--u) - 2px - var(--edge)); right: calc(-1 * var(--edge)); height: calc(100% - 6 * var(--u) + 4px); box-sizing: border-box; border: solid var(--focus, var(--accent)); border-width: 2px 0 2px 2px; }
 .st-stage, .st-row { position: relative; } .st-behind { position: absolute; left: 0; top: 0; pointer-events: none; }
 .st-book { transform-origin: 50% 100%; position: absolute; left: 0; top: 0; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; }
 .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .stand.live .turned { animation: st-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }

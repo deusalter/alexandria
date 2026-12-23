@@ -61,6 +61,12 @@ try {
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
   });
+  await runner.check('every notch of the wheel goes on by a row, also one that comes while the shelf still glides', async () => {
+    const moving = await open(500, [1280, 800], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
+    for (let i = 0; i < 6; i++) { await moving.mouse.wheel(0, 100); await moving.waitForTimeout(150); }
+    let rows = 0; await waitForCondition(async () => { const [s, h] = await at(); return Math.abs((rows = s / h) - 6) < .02; }, 'six notches').catch(() => { throw new Error(`six notches went ${rows.toFixed(2)} rows`); }); await moving.close();
+  });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
     await waitForCondition(async () => !(await wrong(page)).length, 'Melville is not in sight'); ok(await page.locator('.lib-index .on').innerText() === 'M', 'M is not marked');

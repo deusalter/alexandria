@@ -122,6 +122,26 @@ export function standAt(p, i, s, first) {
   return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
 }
 
+/** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
+    snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
+    Returns what holds it still, for whoever moves the shelf otherwise. */
+export function restOnRows(el, plan) {
+  let was = el.scrollTop, down = true, wait = 0, frame = 0; el._rest?.abort(); el._rest = new AbortController();
+  const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); };
+  on('wheel', still); on('pointerdown', still);
+  on('scroll', () => { clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
+  on('scrollend', () => { clearTimeout(wait); wait = setTimeout(rest, 80); }); // a trackpad stops many times on its way
+  function rest() {
+    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight;
+    if (!p?.scrolls || !el.isConnected || s < 2 || s > end - 2) return; // the browser rounds: a pixel is no way
+    const at = (s - p.over) / p.rowH, near = Math.round(at); if (near > 0 && Math.abs(at - near) * p.rowH < 2) return;
+    const m = down ? Math.max(1, Math.ceil(at)) : Math.floor(at), to = Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
+    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; if (k < 1) frame = requestAnimationFrame(step); };
+    cancelAnimationFrame(frame); step();
+  }
+  return still;
+}
+
 /** The book straight above (by = -1) or below (by = 1) this one, or null. */
 export function beside(p, id, by) {
   const at = p.rows.findIndex((r) => r.books.some((b) => b.id === id)), to = p.rows[at + by];
@@ -158,12 +178,14 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const tight = !at.w;
   let whole = 0; // how many rows go into the window when not all do
   if (tight) {
-    // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the least between them.
+    // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the
+    // least between them. Cells a little smaller than the least are better than a window half empty.
     const c0 = Math.max(1, Math.floor((W + gx) / (least * u + gx))), cell = (c) => (W - gx * (c - 1)) / c; let found = Infinity;
     at = { c: c0, w: cell(c0) };
-    for (let c = c0; c >= c0 * .7; c--) {
+    for (let c = Math.ceil(c0 * 1.1); c >= c0 * .7; c--) {
+      if (cell(c) < least * .92 * u && c > c0) continue;
       const row = top + tall(cell(c) / u) * u, k = Math.floor(caseH / (row + Math.max(gy * .5, over))); if (!k) continue; // the gap under a row holds the room above the first
-      const cost = Math.abs(caseH / k - row - gy) / u + (c0 - c) * 5; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
+      const cost = Math.abs(caseH / k - row - gy) / u + Math.max(0, c0 - c) * 5 + Math.max(0, 1 - cell(c) / (least * u)) * 500; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
     }
   }
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
