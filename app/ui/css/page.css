@@ -35,21 +35,21 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
 .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
-.book .attribution { text-align: end; font-style: normal; color: var(--ink-soft); }
+.book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: 1.35em; }
-.book .dateline, .book .signature { text-align: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
+.book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
 .book :is(.sc, .speaker, .dateline, .signature):is(:lang(de), :lang(la)), .book p.first:is(:lang(de), :lang(la))::first-line { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
-.book .plate { text-indent: 0; margin: var(--line) 0; text-align: center; break-inside: avoid; }
+.book .plate { text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
 .book .plate img { max-width: 100%; max-height: 78vh; width: auto; height: auto; display: inline-block; vertical-align: top; }
 html[data-light=day] .book .plate img { mix-blend-mode: multiply; }
 html[data-light=night] .book .plate img { filter: brightness(.86); }
-.book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-wrap: balance; }
+.book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-align-last: center; text-wrap: balance; }
 .book .table { margin: var(--line) 0; text-indent: 0; overflow-x: auto; break-inside: avoid; }
 .book table { border-collapse: collapse; margin: 0 auto; font-size: var(--t-2); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; text-align: start; border-block: 1.5px solid var(--ink); }
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }

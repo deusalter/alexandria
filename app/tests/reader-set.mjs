@@ -41,14 +41,14 @@ await check('in small capitals every letter is one, in German and Latin too', as
 
 await check('a word whose accents are written apart is broken at the same places, never before an accent', async () => {
   const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), out = [];
-  for (const [lang, w] of [['nl', 'coördinatie'], ['pl', 'przedsiębiorstwo'], ['fr', 'évidemment']]) { const hy = await hyphenatorFor(lang), s = hy.soften(w.normalize('NFD') + ' en zo'), same = hy.soften(w + ' en zo'); if (s.normalize('NFC') !== same || !same.includes(SHY) || s.replaceAll(SHY, '') !== w.normalize('NFD') + ' en zo') out.push([lang, s, same]); }
+  for (const [lang, w] of [['nl', 'coördinatie'], ['pl', 'przedsiębiorstwo'], ['fr', 'évidemment'], ['es', 'Educación'], ['es', 'Constitución']]) { const hy = await hyphenatorFor(lang), s = hy.soften(w.normalize('NFD') + ' en zo'), same = hy.soften(w + ' en zo'); if (s.normalize('NFC') !== same || (w !== 'Educación' && !same.includes(SHY)) || s.replaceAll(SHY, '') !== w.normalize('NFD') + ' en zo') out.push([lang, s, same]); }
   return out;
 }, []);
 
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
 await check('every offset in every kind of block goes to the page and back', async () => {
-  const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js');
+  const { setBlock, opening } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js');
   const soften = (await hyphenatorFor('en')).soften, bad = [];
   const blocks = [
     { id: 'a', kind: 'p', text: 'Considerable extraordinary consideration of the hyphenation.', em: [[3, 20]], strong: [[10, 30]], sc: [[31, 44]], refs: [{ at: 26, id: 'f', mark: '*' }] },
@@ -58,9 +58,11 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'e', kind: 'p', text: 'A text with its own soft\u00ADhyphen\u00ADated words, counted.' },
     { id: 'g', kind: 'p', text: 'שלום considerable 😀 extraordinary' },
     { id: 'i', kind: 'letter', text: 'Its own soft\u00ADhyphen here\nconsiderable extraordinary' },
+    { id: 'j', kind: 'letter', dateline: 'Lon\u00ADdon, a Wednes\u00ADday', signature: 'Your friend,\nElea\u00ADnor', text: 'Lon\u00ADdon, a Wednes\u00ADday\nWords here.\nYour friend,\nElea\u00ADnor' },
+    { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.' },
   ];
   for (const b of blocks) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
-    const el = setBlock(b, { soften, marks, n: 7 }); document.body.append(el); const s = el._text;
+    const el = setBlock(b, { soften, marks, n: 7 }); if (b.first) opening(el, 'first'); document.body.append(el); if (['j', 'k'].includes(b.id) && !el.querySelector('span[hidden]')) bad.push([b.id, 'its hyphens can be seen in small capitals']); const s = el._text;
     for (let i = 0; i < s.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || (s[i] !== '\n' && r.toString().replaceAll(s.includes('\u00AD') ? '\u0000' : '\u00AD', '') !== s[i])) bad.push([b.id, i, r.toString()]); }
     el.remove();
   }
@@ -75,6 +77,13 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline' || table._text !== '') return [letter.outerHTML, table._text];
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
+
+await check('the date and the signature of a letter stand at its end, each once; a caption and a small picture in the middle', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); book.className = 'book'; book.style.width = '600px'; document.body.append(book);
+  const letter = setBlock({ kind: 'letter', dateline: 'Leith', signature: 'Your friend,\nEleanor', text: 'Leith\nWords.\nYour friend,\nEleanor' }), beside = setBlock({ kind: 'letter', dateline: 'Leith', signature: 'Your friend,\nEleanor', text: 'Words.' }), quote = setBlock({ kind: 'quote', text: 'Words.', attribution: 'Eleanor' }), plate = setBlock({ kind: 'image', caption: 'The harbour', width: 40, height: 40 }); book.append(letter, beside, quote, plate);
+  const at = (el) => { const r = document.createRange(); r.selectNodeContents(el); const a = r.getBoundingClientRect(), b = el.getBoundingClientRect(), left = a.left - b.left, right = b.right - a.right; return Math.abs(left - right) < 2 ? 'middle' : right < 2 ? 'end' : left < 2 ? 'start' : [left, right].join(' '); };
+  const said = [letter, beside].map((x) => [...x.children].map((l) => l.textContent + ' ' + at(l))), others = [quote.querySelector('footer'), plate.querySelector('figcaption'), plate].map(at); book.remove(); return [...said, others];
+}, [['Leith end', 'Words. start', 'Your friend, end', 'Eleanor end'], ['Leith end', 'Words. start', 'Your friend, end', 'Eleanor end'], ['end', 'middle', 'middle']]);
 
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {
   const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
