@@ -746,10 +746,10 @@ try {
     });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.locator('#stamp .st-keep').click();
-    await page.waitForSelector('#hand .views .view', { timeout: 5000 });
+    await page.waitForSelector('#hand .views button', { timeout: 5000 });
 
-    // Hold: as it was (U) via Space keeps holding and retains focus on the button until keyup.
-    const holdButton = page.locator('#hand .hand-ctl button', { hasText: 'Hold: as it was' });
+    // As it was, held with Space, keeps holding and retains focus on the button until keyup.
+    const holdButton = page.locator('#hand .hand-ctl button', { hasText: 'As it was' });
     await holdButton.focus();
     await page.keyboard.down('Space');
     await page.waitForTimeout(80);
@@ -758,7 +758,7 @@ try {
       theme: document.documentElement.dataset.theme,
       focusedText: document.activeElement?.textContent?.trim() || '',
     }));
-    if (!held.holding || held.theme !== 'mordant' || !held.focusedText.includes('Hold: as it was')) {
+    if (!held.holding || held.theme !== 'mordant' || held.focusedText !== 'As it was') {
       throw new Error(`Expected Space hold to stay active and focused on button, got ${JSON.stringify(held)}`);
     }
     await page.keyboard.up('Space');
@@ -790,8 +790,8 @@ try {
 
     // Reapply kept view: must still restore proof/night, not proof/day.
     await page.keyboard.press('h');
-    await page.waitForSelector('#hand .views .view', { timeout: 5000 });
-    await page.locator('#hand .views .view').first().click();
+    await page.waitForSelector('#hand .views button', { timeout: 5000 });
+    await page.locator('#hand .views button').first().click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.alexandria.revert());
@@ -844,6 +844,123 @@ try {
     }
     await page.emulateMedia({ colorScheme: 'light' });
     await page.click('.choice [data-id="day"]');
+  });
+
+  await runner.check('beside the agents\' hand a place has all its buttons in reach, and the hand shows plainly when there is nothing to step back', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand:not([hidden])', { timeout: 5000 });
+    const fresh = await page.evaluate(() => ({ said: document.querySelector('#hand .hand-none')?.textContent, buttons: document.querySelectorAll('#hand .hand-ctl button').length }));
+    if (fresh.said !== 'Nothing yet' || fresh.buttons) throw new Error('Nothing was arranged yet: ' + JSON.stringify(fresh));
+    await page.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'author' }, reason: 'By author.' }]); });
+    const look = () => page.$$eval('#hand .hand-ctl button', all => all.map(b => [b.disabled, Number(getComputedStyle(b).opacity)]));
+    await page.waitForSelector('#hand .hand-ctl button', { timeout: 5000 });
+    const alive = await look();
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForSelector('#hand .hand-ctl button:disabled', { timeout: 5000 });
+    const idle = await look();
+    if (alive.some(([off, opacity]) => off || opacity < 1) || idle.some(([off, opacity]) => !off || opacity > 0.6)) throw new Error('A button that does nothing looks like one that does: ' + JSON.stringify({ alive, idle }));
+
+    for (const [name, address, there] of [['Library', '#library', '.page.library .shelf'], ['Details', `#library/${imported.work.id}/details`, '.det-fields'], ['Notes', '#human-memory', '.page.nts .db-day.today'], ['Agents’ memory', '#agent-memory', '.page.memory, .mind'], ['Discoveries', '#discovery', '#main .page'], ['Sources', '#sources', '.page.sources'], ['Settings', '#settings', '.page.settings']]) {
+      await page.evaluate(to => { location.hash = to; }, address);
+      await page.waitForSelector(there, { timeout: 6000 });
+      const under = () => page.evaluate(() => {
+        const edge = document.getElementById('hand').getBoundingClientRect().left;
+        return [...document.querySelectorAll('#main :is(button, a, input, textarea, [role=radio], [role=option])')]
+          .filter(e => e.checkVisibility({ visibilityProperty: true }) && !e.closest('.sr-only') && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > edge + 1)
+          .map(e => (e.getAttribute('aria-label') || e.textContent || e.className).trim().slice(0, 30));
+      });
+      // The shelf measures itself again a moment after the hand has come.
+      for (let i = 0; i < 20 && (await under()).length; i++) await page.waitForTimeout(100);
+      const lost = await under();
+      if (await page.locator('#hand').isHidden()) throw new Error('The hand closed on the way to ' + name);
+      if (lost.length) throw new Error(`In ${name} this lies under the hand: ${lost.join(', ')}`);
+      if (name === 'Notes') { const wide = await page.locator('.nt-leaf').evaluate(e => e.getBoundingClientRect().width); if (wide < 440) throw new Error('The leaf you write on is only ' + Math.round(wide) + ' px wide');
+        await page.setViewportSize({ width: 1600, height: 900 }); const side = await page.locator('.nt-side').isVisible(); await page.setViewportSize({ width: 1280, height: 800 }); if (!side) throw new Error('In a window with room for them the days are gone'); }
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
+  });
+
+  await runner.check('the hand tells the latest first in the app\'s own words, and Step back can be pressed again and again', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.evaluate(() => {
+      window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'author' }, reason: 'By author.' }]);
+      window.alexandria.direct([{ agent: 'codex', verb: 'tokens.tune', params: { size: 20 }, reason: 'Larger letters.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 4 }, reason: 'Tiny letters.' }]);
+    });
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand:not([hidden]) .he', { timeout: 5000 });
+    const hand = () => page.evaluate(() => {
+      const el = document.getElementById('hand');
+      return {
+        words: [...el.querySelectorAll('button')].map(b => b.textContent),
+        others: [...el.querySelectorAll('button:not(.word), details, pre')].length,
+        names: [...el.querySelectorAll('.he .hs')].map(p => p.textContent.startsWith(p.querySelector('.mk-name').textContent + ' ') && p.querySelector('.mk-name').textContent),
+        states: [...el.querySelectorAll('.he')].map(e => e.className.replace(/.*st-/, '')),
+        reasons: [...el.querySelectorAll('.he .hr')].map(p => p.textContent),
+        at: el.contains(document.activeElement) ? document.activeElement.textContent : document.activeElement?.id || document.activeElement?.tagName,
+      };
+    });
+    const same = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}`); };
+    const first = await hand();
+    same([first.words, first.others], [['Close', 'Step back', 'Undo all', 'As it was'], 0], 'What can be pressed');
+    // What the checks before this one did may still stand under these three.
+    const three = list => list.slice(0, 3), backed = first.states.filter(x => x === 'stepped-back').length;
+    same([first.names, first.states, first.reasons].map(three), [['Claude Code', 'Codex', 'Claude Code'], ['refused', 'applied', 'applied'], ['“Tiny letters.”', '“Larger letters.”', '“By author.”']], 'What was done');
+
+    const back = page.locator('#hand .hand-ctl button', { hasText: 'Step back' });
+    await back.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(n => document.querySelectorAll('#hand .st-stepped-back').length === n, backed + 1, { timeout: 5000 });
+    same((await hand()).at, 'Step back', 'After the first step the focus is on');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(n => document.querySelectorAll('#hand .st-stepped-back').length === n, backed + 2, { timeout: 5000 });
+    same((await hand()).at, 'Close', 'With nothing left to step back the focus is on');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
+
+    // The same in the bar.
+    await page.evaluate(() => { for (const size of [20, 22]) window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size }, reason: 'Larger letters.' }]); });
+    await page.focus('#stamp .st-back');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--text-size') === '20px', null, { timeout: 5000 });
+    same(await page.evaluate(() => document.activeElement.className), 'st-back', 'In the bar, after the first step the focus is on');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#stamp[hidden]', { state: 'attached', timeout: 5000 });
+    same((await hand()).at, 'main', 'In the bar, with nothing left to step back, the focus is on');
+  });
+
+  await runner.check('the bar and the hand say only what is so: after Keep, with a long name, from an agent that has no hand here, and after U', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.evaluate(name => {
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 20 }, reason: 'Larger letters.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'view.keep', params: { name }, reason: 'For later.' }]);
+      window.alexandria.direct([{ agent: 'somebody', verb: 'tokens.tune', params: { size: 19 }, reason: 'Mine.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 21 }, reason: 'Larger still.' }]);
+    }, 'N'.repeat(90));
+    const shown = () => page.evaluate(() => [...document.getElementById('stamp').childNodes].map(n => n.nodeType === 3 ? 'words: ' + n.data : n.className).filter(x => x !== 'words: '));
+    const wrong = [], is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    is(await shown(), ['st-name', 'st-what', 'st-back', 'st-keep'], 'In the bar');
+    await page.focus('#stamp .st-back');
+    await page.keyboard.down('u');
+    await page.waitForSelector('body.holding', { timeout: 5000 });
+    await page.keyboard.up('u');
+    await page.waitForSelector('body:not(.holding)', { timeout: 5000 });
+    is(await page.evaluate(() => document.activeElement.className), 'st-back', 'After U the focus is on');
+    await page.locator('#stamp .st-keep').click();
+    await page.waitForSelector('#stamp .st-keep', { state: 'detached', timeout: 5000 });
+    is(await shown(), ['st-name', 'st-what', 'st-back'], 'In the bar, once it is kept');
+
+    await page.click('#stamp .st-name');
+    await page.waitForSelector('#hand:not([hidden]) .views .word', { timeout: 5000 });
+    const seen = await page.evaluate(() => { const el = document.getElementById('hand'), b = el.querySelector('.he.st-refused .mk-name'); return { wide: el.scrollWidth - el.clientWidth, name: b.textContent, agent: b.dataset.agent, said: b.closest('.hs').textContent.slice(0, 26) }; });
+    is(seen, { wide: 0, name: 'somebody', said: 'somebody retuned the page:' }, 'In the hand');
+    await page.keyboard.press('Escape');
+    if (wrong.length) throw new Error(wrong.join('; '));
   });
 
   // 9. Zero uncaught page errors
