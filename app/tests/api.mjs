@@ -434,7 +434,7 @@ async function run() {
       const torn = '{"id":"a-941","note":"half of a ';
       await fs.writeFile(jsonlPath, `${before.trimEnd()}\n${torn}\n`);
       const made = await apiJson(srv, 'POST', '/api/annotations', { textId: importedTextId, block: 1, start: 0, end: blockQuote.length, quote: blockQuote, kind: 'mark', note: 'After the torn line.' });
-      assert.equal(made.json?.annotation?.id, 'a-942');
+      assert.match(made.json?.annotation?.id, /^a-942-[0-9a-f]{8}$/);
       assert.ok((await fs.readFile(jsonlPath, 'utf8')).includes(torn), 'the torn line is still there');
       await fs.writeFile(jsonlPath, before);
     });

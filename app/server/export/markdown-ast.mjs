@@ -105,17 +105,21 @@ export function smartenText(input) {
 
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
-  rule(`(^|[\\s(\\[{\\u2018\\uE000])"(?=${S}[^\\s\\uE000])`, '$1\u201C');
-  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018'])`, '$1\u201C');
+  // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
+  // A single mark that itself opens may stand between the start and the double one.
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
+  // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
+  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
   rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
   // Apostrophe inside words (don't, l'homme, O'Connor)
   rule(`([\\p{L}\\p{M}\\p{N}]${S})'(?=${S}[\\p{L}\\p{N}])`, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
-  rule(`(^|[\\s(\\[{\\u2014\\u2013\\u201C\\uE000])'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
+  rule(`((?:^|[\\s(\\[{\\u2014\\u2013\\u201C])${S})'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  rule(`(^|[\\s(\\[{\\u201C\\uE000])'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000])`, '$1\u2018');
   rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
   return s.replace(/'/g, '\u2019');
@@ -163,12 +167,12 @@ function applySmartTypographyToInlines(nodes) {
   const collect = (list) => {
     for (const node of list || []) {
       if (node.type === 'text') leaves.push(node);
-      else if (node.type === 'code' || node.type === 'lineBreak') {
-        // Act as a word/boundary separator without mutating code text.
-        leaves.push(null);
-      } else if (node.children) {
-        collect(node.children);
-      }
+      else if (node.type === 'lineBreak') leaves.push(null);
+      else if (node.children) collect(node.children);
+      // Code, a picture, a note mark or a citation stands where a word would: a mark after it closes.
+      // The stand-in is only read; what it stands for is never changed. A note mark or picture that
+      // begins a paragraph stands for no word: what follows it opens.
+      else if (node.type === 'code' || leaves.at(-1)) leaves.push({ text: 'a' });
     }
   };
   collect(nodes);
@@ -565,8 +569,38 @@ function isOrderedListLine(line) {
   return /^([ \t]{0,3})(\d{1,9})[.)]\s+(.*)$/.exec(line);
 }
 
+/** How far in each line of a poem stands, in ems: half for every space, and all of them closer when the farthest would leave the page. */
+export function verseEms(indents = []) {
+  const most = Math.max(0, ...indents), each = most > 24 ? 12 / most : 0.5;
+  return indents.map((n) => Math.round(n * each * 100) / 100);
+}
+
 function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
+}
+
+/** The cells of a line of a table. `\|`, and a bar in code or in a link like [[this|one]], stay inside a cell. */
+function cellsOf(line, want) {
+  const kept = (x) => x.replace(/(?<!\\)\|/g, '\\|'), text = String(line).trim().replace(/^\|/, '').replace(/\[\[[^[\]]*\]\]/g, kept);
+  const parted = (t) => { const cells = t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')); if (cells.length > 1 && !cells[cells.length - 1]) cells.pop(); return cells; };
+  // A bar between two backticks is in code when the row has its number of cells that way, and not without.
+  const cells = parted(text); if (!want || cells.length === want) return cells;
+  const code = parted(text.replace(/(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)/g, kept)); return code.length === want ? code : cells;
+}
+/** The table that begins on line i: how many lines it has, where its columns stand, and the cells of each row; or null. */
+function tableAt(lines, i) {
+  const head = lines[i], under = lines[i + 1];
+  if (!head?.includes('|') || !under || !/^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(under) || !under.includes('|')) return null;
+  const marks = cellsOf(under), rows = [cellsOf(head, marks.length)];
+  if (rows[0].length !== marks.length) return null;
+  // A poem may have a line of dashes: a table of one column is closed on both sides.
+  if (marks.length === 1 && !/^\s*\|.*\|\s*$/.test(under)) return null;
+  let end = i + 2;
+  while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !isFenceLine(lines[end]) && !isBlockquoteLine(lines[end])) rows.push(cellsOf(lines[end++], marks.length));
+  // A row with more cells than the first keeps them all.
+  const wide = Math.max(...rows.map((r) => r.length));
+  const aligns = Array.from({ length: wide }, (_, c) => (/^:-+:$/.test(marks[c]) ? 'center' : /-:$/.test(marks[c] || '') ? 'right' : 'left'));
+  return { lines: end - i, aligns, rows: rows.map((r) => Array.from({ length: wide }, (_, c) => r[c] || '')) };
 }
 
 function isFootnoteDefLine(line) {
@@ -739,16 +773,26 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
+    // Table; its first row is the head, when there is anything in it
+    const table = tableAt(lines, i);
+    if (table) {
+      const [head, ...rows] = table.rows.map((r) => r.map((c) => ({ inlines: parseInlines(c, options) })));
+      blocks.push({ type: 'table', aligns: table.aligns, head: table.rows[0].some(Boolean) ? head : null, rows });
+      i += table.lines;
+      continue;
+    }
+
     // Pandoc line-block / verse (`| line`)
     if (isVerseLine(line)) {
-      const verseLines = [];
+      const verseLines = [], indents = []; // the spaces before a line are its place in the poem
       while (i < lines.length) {
         const vm = isVerseLine(lines[i]);
-        if (!vm) break;
+        if (!vm || (verseLines.length && tableAt(lines, i))) break;
+        indents.push(/^ */.exec(vm[1] || '')[0].length);
         verseLines.push(parseInlines((vm[1] || '').trimEnd(), options));
         i++;
       }
-      blocks.push({ type: 'verse', lines: verseLines });
+      blocks.push({ type: 'verse', lines: verseLines, indents });
       continue;
     }
 
@@ -825,7 +869,8 @@ function parseBlocksFromLines(lines, options) {
           isUnorderedListLine(cur) ||
           (omCur && parseInt(omCur[2], 10) === 1) ||
           pictureAt(cur) ||
-          isVerseLine(cur))
+          isVerseLine(cur) ||
+          tableAt(lines, i))
       ) {
         break;
       }
