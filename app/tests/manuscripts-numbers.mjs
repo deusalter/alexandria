@@ -184,6 +184,61 @@ try {
     assert.deepEqual(chapters.map((c) => c[1]).sort(), ['A walk.', 'Another walk.', 'First, and more.', 'Notes.']);
   });
 
+  await check('a new chapter that comes without words is empty: it gets none of a file that begins with a year or with noughts', async () => {
+    for (const trashed of [false, true]) {
+      const dir = path.join(root, String((made += 1)));
+      await ensureArchiveLayout(dir);
+      const { manuscript: { id } } = await createManuscript(dir, { title: 'Days' });
+      const at = path.join(dir, 'manuscripts', id);
+      const save = async (order, texts = {}) => saveDraft(dir, id, { base: Object.fromEntries(Object.entries((await getDraft(dir, id)).texts).map(([k, v]) => [k, v.rev])), order, texts });
+      await save([{ n: 1, title: 'One' }], { '01': 'First.\n' });
+      await fs.writeFile(path.join(at, '0003-feb.md'), 'Of February.\n');
+      if (trashed) await moveToTrash(dir, path.join(at, '0003-feb.md'));
+      else assert.equal((await getDraft(dir, id)).texts['02'].text, 'Of February.\n');
+      await save([{ n: 1, title: 'One' }, ...(trashed ? [] : [{ n: 2, title: 'Feb' }]), { n: 3, title: 'New' }]);
+      assert.equal((await getDraft(dir, id)).texts['03'].text, '', trashed ? 'in the trash' : 'in the folder');
+    }
+  });
+
+  await check('a chapter whose file has another name by now has yours, not the version of another computer or a file of that year', async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [{ n: 1, title: 'One' }], texts: { '01': 'Mine.\n' } });
+    await fs.rename(path.join(at, '01-one.md'), path.join(at, '01-one-and-only.md'));
+    const COPY = "01-one-and-only (Desk's conflicted copy 2025-03-01).md";
+    await fs.writeFile(path.join(at, COPY), 'Theirs.\n');
+    await fs.writeFile(path.join(at, '0001-early.md'), 'Early.\n');
+    const seen = async () => { const { manuscript: { chapters }, texts } = await getDraft(dir, id); return chapters.map((c) => texts[`0${c.n}`].text.trim()); };
+    assert.deepEqual(await seen(), ['Mine.', 'Early.']);
+    const found = (await loadArchive(dir)).manuscripts.find((m) => m.id === id).chapters.map((c) => c.text.join());
+    assert.deepEqual(found, ['Mine.', 'Early.'], 'and the search finds the same');
+    const { file: kept } = JSON.parse(await fs.readFile(file, 'utf8')).chapters[0];
+    assert.equal(kept, '01-one.md');
+    // When nothing else is left of it, the other version is better than an empty page.
+    await fs.unlink(path.join(at, '01-one-and-only.md'));
+    assert.deepEqual(await seen(), ['Theirs.', 'Early.']);
+  });
+
+  await check('a file whose name you wrote in other letters, small for capital, is one chapter where the system sees no difference', async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [{ n: 1, title: 'One' }], texts: { '01': 'First.\n' } });
+    const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...meta, nextN: 3, chapters: [...meta.chapters, { id: `${id}/02`, manuscriptId: id, n: 2, title: 'Prologue', file: 'Prologue.md' }] }));
+    await fs.writeFile(path.join(at, 'prologue.md'), 'Before it all.\n');
+    const theSame = await fs.readFile(path.join(at, 'Prologue.md')).then(() => true, () => false);
+    const { manuscript: { chapters }, texts } = await getDraft(dir, id);
+    const found = (await loadArchive(dir)).manuscripts.find((m) => m.id === id).chapters.map((c) => [c.n, c.text.join()]);
+    if (theSame) {
+      assert.deepEqual(chapters.map((c) => [c.n, texts[`0${c.n}`].text.trim()]), [[1, 'First.'], [2, 'Before it all.']]);
+      assert.deepEqual(found, [[1, 'First.'], [2, 'Before it all.']], 'and the search finds it once');
+    } else assert.equal(chapters.length, 3);
+  });
+
   await check('a chapter that is saved alone mends a count that was taken from a date', async () => {
     const d = await draft();
     const meta = JSON.parse(await fs.readFile(d.file, 'utf8'));

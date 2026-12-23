@@ -190,13 +190,13 @@ export async function listDirSafe(dirPath) {
 }
 
 export function isSameFileName(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  if (a.normalize('NFC') === b.normalize('NFC')) return true;
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
-  }
-  return false;
+  return Boolean(a && b) && fileNameKey(a) === fileNameKey(b);
+}
+
+/** Two names of one file have the same key: accents written in two ways, and capitals where the system makes no difference. */
+export function fileNameKey(name) {
+  const nfc = name.normalize('NFC');
+  return process.platform === 'win32' || process.platform === 'darwin' ? nfc.toLowerCase() : nfc;
 }
 
 /**
@@ -278,7 +278,7 @@ export async function readChapterRevFresh(msDir, chapter) {
 
 /**
  * Locate the on-disk Markdown file for a chapter metadata record.
- * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback.
+ * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback (see `numberInName`).
  */
 export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
   const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
@@ -310,12 +310,10 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
 
   const chNum = chapter && Number.isInteger(Number(chapter.n)) ? Number(chapter.n) : null;
   if (chNum != null) {
-    for (const fileName of mdFiles) {
-      const m = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-      if (m && parseInt(m[1], 10) === chNum && !isKeptFromObsidian(fileName)) {
-        return { file: fileName, fullPath: safeResolve(msDir, fileName) };
-      }
-    }
+    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name));
+    // Yours before what a sync program copied, which sorts first; that is only for when nothing else is left.
+    const file = its.length > 1 ? its.find((name) => copyOfChapter(name, mdFiles) === null) || its[0] : its[0];
+    if (file) return { file, fullPath: safeResolve(msDir, file) };
   }
 
   return null;
@@ -396,17 +394,17 @@ export async function discoverUnlistedChapters(
   nextNHint = 1
 ) {
   const declaredNs = new Set();
-  const usedFileNamesNfc = new Set();
+  const usedKeys = new Set();
   for (const ch of declaredChapters) {
     if (ch && Number.isInteger(Number(ch.n))) declaredNs.add(Number(ch.n));
   }
   for (const f of usedMdFiles) {
-    usedFileNamesNfc.add(f.normalize('NFC'));
+    usedKeys.add(fileNameKey(f));
   }
 
   const candidates = [];
   for (const fileName of mdFiles) {
-    if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
+    if (usedKeys.has(fileNameKey(fileName))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
     if (copyOfChapter(fileName, mdFiles) !== null) continue;

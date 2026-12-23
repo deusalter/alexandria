@@ -32,11 +32,8 @@ function parseTrashedChapterName(trashFileName, msId) {
   const originalFile = trashedFileOf(trashFileName, msId);
   if (!originalFile) return null;
 
-  const m = /^(\d+)(?:-(.*))?\.md$/i.exec(originalFile);
-  if (!m) return null;
-
-  const n = parseInt(m[1], 10);
-  if (!Number.isInteger(n) || n < 1) return null;
+  const n = numberInName(originalFile);
+  if (n === null) return null;
 
   const timestamp = trashFileName.split('-')[0] || '';
   return {
@@ -68,7 +65,7 @@ export async function listTrashedChapterNs(archiveDir, msId) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const parsed = parseTrashedChapterName(entry.name, msId);
-    if (parsed && numberInName(parsed.originalFile) !== null) ns.add(parsed.n);
+    if (parsed) ns.add(parsed.n);
   }
   return ns;
 }
