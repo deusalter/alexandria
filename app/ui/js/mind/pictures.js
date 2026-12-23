@@ -109,6 +109,7 @@ export function picturesPlace(main, graph) {
       s.el.toggleAttribute('data-here', k === id);
       s.foot.inert = k !== id;
     }
+    drawOn();
   }
   const step = by => {
     const ids = order(),
@@ -159,19 +160,24 @@ export function picturesPlace(main, graph) {
     if (c.plain) near.observe(el);
     return s;
   }
-  // They are drawn when you come near them, the one before you first and one at a time: a painting never waits for more than one.
+  // They are drawn when you come near them, the one before you first and one at a time. While an agent paints, only the one
+  // before you is: there is one easel, and a slow computer takes long to set another graph on it.
   const wanted = new Map(); // id → what draws it
   let drawing = false;
-  async function want(id, draw) {
+  function want(id, draw) {
     wanted.set(id, draw);
+    drawOn();
+  }
+  async function drawOn() {
     if (drawing) return;
     drawing = true;
     await null; // for the others that are asked for at the same moment
-    while (wanted.size && !gone) {
+    while (!gone) {
       const ids = order(),
         far = id => Math.abs(ids.indexOf(id) - ids.indexOf(at)),
-        [next] = [...wanted.keys()].sort((a, b) => far(a) - far(b)),
-        go = wanted.get(next);
+        [next] = [...wanted.keys()].filter(id => id === at || !making || making.failed).sort((a, b) => far(a) - far(b));
+      if (!next) break;
+      const go = wanted.get(next);
       wanted.delete(next);
       await go().catch(e => toast(e.message));
     }
@@ -418,7 +424,7 @@ export function picturesPlace(main, graph) {
     blank.draw();
   }
   const off = onChange(what => {
-    if (what === 'making') blank.draw();
+    if (what === 'making') (blank.draw(), drawOn());
     else if (what === 'worn') for (const s of sheets.values()) s.c && fill(s);
     else if (what === 'gone') draw();
   });

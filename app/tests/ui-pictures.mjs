@@ -128,8 +128,9 @@ try {
           .then(() => page.reload());
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       must(/Embers Under Glass\s*Claude Code/.test(await page.locator('.gfoot-which').innerText()), 'its title is not at the foot');
-      await page.waitForTimeout(700); // the picture that stood there until then has gone
-      must((await red()) > 30, `it does not wear it${again ? ' after a restart' : ''}: ${await red()}`);
+      let how = 0; // the picture that stood there until then goes, and a slow computer draws the first one late
+      for (let i = 0; i < 60 && how <= 30; i++) (await page.waitForTimeout(250), (how = await red()));
+      must(how > 30, `it does not wear it${again ? ' after a restart' : ''}: ${how}`);
     }
   });
 
