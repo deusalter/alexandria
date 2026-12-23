@@ -101,10 +101,10 @@ try {
     await page.waitForSelector('#hand:not([hidden])');
     const inHand = await page.evaluate(() => ({
       inside: !!document.activeElement?.closest('#hand'),
-      closeLabel: document.querySelector('#hand .x')?.getAttribute('aria-label') || '',
+      closes: document.querySelector('#hand .hand-head button')?.textContent || '',
     }));
     ok(inHand.inside, 'Opening #hand did not move focus inside the drawer');
-    ok(inHand.closeLabel.length > 0, '#hand close button missing aria-label');
+    ok(inHand.closes === 'Close', 'The first button of #hand is not Close: ' + inHand.closes);
 
     await page.keyboard.press('Escape');
     await page.waitForSelector('#hand[hidden]', { state: 'attached' });

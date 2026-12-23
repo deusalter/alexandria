@@ -22,7 +22,7 @@ const plain = (id) => {
   return words ? words[0].toUpperCase() + words.slice(1) : id;
 };
 
-async function read(file, inCloud) {
+async function readFile(file, inCloud) {
   const stat = await statOrNull(file);
   if (!stat || stat.size > MOST_BYTES || isOnlineOnly(stat, inCloud)) return { stat, text: '' };
   return { stat, text: await fs.readFile(file, 'utf8').catch(() => '') };
@@ -38,9 +38,13 @@ function firstWords(text) {
 }
 
 /** The name for a listed entry, with the day it is of when it has one (Settings writes that as dates are written
- *  there), or nothing when the file's own name says it best (your notes, say). */
-export async function nameFor(base, item, inCloud) {
-  const rel = item.target || item.file;
+ *  there), or nothing when the file's own name says it best (your notes, say). `was` has the words of what is gone. */
+export async function nameFor(base, item, inCloud, was = new Map()) {
+  const rel = item.known || item.target || item.file;
+  const read = async (file, cloud) => {
+    const own = was.get(path.relative(base, file).split(path.sep).join('/'));
+    return own === undefined ? readFile(file, cloud) : { stat: null, text: own };
+  };
   const parts = rel.split('/');
   const [top, id] = parts;
   const stem = path.posix.basename(rel).replace(/\.[^.]+$/, '');
@@ -52,7 +56,7 @@ export async function nameFor(base, item, inCloud) {
 
   if (rel === 'state.json') return 'Your places and settings';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
-  if (top === 'books' && parts.length > 2) return (await titleOf(id)) || plain(id);
+  if (top === 'books' && parts.length > 1) return (await titleOf(id)) || plain(id);
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
   if (top === 'memory' && parts[1] === 'yours') {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0];

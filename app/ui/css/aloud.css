@@ -1,6 +1,7 @@
 /* Read aloud. The page steps back a shade, the sentence being read keeps its ink, and the word being said takes the colour
    of the theme. Your own marks and notes stay as they are. A sentence comes and goes in a short fade: a highlight has no
-   transition of its own, so the two colours it uses are what fades (ui/aloud/reading.js). */
+   transition of its own, so the two colours it uses are what fades (ui/aloud/reading.js), and
+   the highlights are asked of the paragraph that has them, only while it is read: each asking costs one more styling. */
 @property --lit { syntax: '<color>'; inherits: true; initial-value: #000; }
 @property --out { syntax: '<color>'; inherits: true; initial-value: #000; }
 @property --glow { syntax: '<color>'; inherits: true; initial-value: transparent; }
@@ -18,14 +19,14 @@ html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-head, .c
   html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
   html[data-theme] .lamp .book .fnref { color: inherit; }
   html[data-theme] .lamp .book mark.hl { color: var(--ink); }   /* on its wash the paler shade could not be read */
-  ::highlight(aloud) { color: var(--lit); text-shadow: 0 0 .7em var(--glow); }
-  ::highlight(aloud-out) { color: var(--out); }
-  ::highlight(aloud-word) { color: var(--said); }
+  :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud) { color: var(--lit); text-shadow: 0 0 .7em var(--glow); }
+  :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud-out) { color: var(--out); }
+  :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud-word) { color: var(--said); }
 }
 /* Where more contrast is asked for nothing steps back: a line runs under the sentence, thick under the word. */
 @media (prefers-contrast: more) or (forced-colors: active) {
-  ::highlight(aloud) { text-decoration: underline 1px; text-underline-offset: .34em; }
-  ::highlight(aloud-word) { text-decoration: underline 3px; text-underline-offset: .34em; }
+  :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud) { text-decoration: underline 1px; text-underline-offset: calc(.34 * var(--read, 1em)); }
+  :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud-word) { text-decoration: underline 3px; text-underline-offset: calc(.34 * var(--read, 1em)); }
 }
 @media (prefers-reduced-motion: reduce) { .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { transition: none; } }
 .dial.voice .dial-v { min-width: 4.5em; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
