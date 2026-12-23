@@ -154,6 +154,18 @@ await check('both are closed: the next window has the words of both', async () =
   assert.equal(stored(), '', 'nothing is left behind');
 });
 
+await check('a page that is loaded again finds its words, though its lock from before is still there for a moment', async () => {
+  newBrowser();
+  const archive = newArchive(), a = await openWindow(archive);
+  a.keep.put('a-1', { ...archive.at, note: 'Mine', rev: 'r0', conflict: true });
+  archive.notes[0] = { ...archive.notes[0], note: 'Theirs', rev: 'r9' };
+  browser.windows.delete(a);
+  const b = await openWindow(archive);
+  setTimeout(() => a.close(), 100);
+  const { done } = await b.keep.recover();
+  assert.deepEqual(done.map((x) => [x.conflict, x.note, x.current.note]), [[true, 'Mine', 'Theirs']]);
+});
+
 await check('no room for more: what is there stays', async () => {
   newBrowser();
   const archive = newArchive(), a = await openWindow(archive);

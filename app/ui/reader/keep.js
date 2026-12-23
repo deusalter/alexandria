@@ -57,7 +57,9 @@ export function makeKeep(ctx) {
     const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
     // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
     const late = left.filter(({ key, w }) => !known.has(key) && !w.conflict); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(({ w }) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
-    const isGone = await gone(); left = left.filter(({ w }) => w.from === me || isGone(w));
+    // This page as it was before it was loaded again may hold its lock for a moment longer.
+    if ((await gone(), left.some(({ w }) => w.from !== me && !away(w)))) { await wait(400); await gone(); }
+    const isGone = away; left = left.filter(({ w }) => w.from === me || isGone(w));
     for (let { key, raw, w } of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const still = () => rawOf(local, key) === raw;
