@@ -373,7 +373,41 @@ try {
     await page.waitForFunction(() => /Wait for this\?/.test(document.querySelector('.margin.left .dl-said')?.innerText || ''));
     await page.waitForSelector('.dl-foot >> text=Stop');
     finishLive();
-    await page.waitForTimeout(200);
+    const says = words => page.waitForFunction(w => document.querySelector('.margin.left .dl-said')?.innerText.includes(w), words);
+    await says('Still coming from the server.'); // it comes where you opened it again
+    await rests();
+
+    // 3. Opened again while it answers, it can be stopped, and it stays stopped while the archive does not know it yet.
+    next = { text: 'It begins once more at the harbour, and would go on for a long while from there.', hold: true };
+    await ask('And this one?');
+    await says('It begins once more');
+    await page.click('.dlg .dl-close');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await page.waitForSelector('.dl-again');
+    await page.click('.dlg .dl-close');
+    const c = kept(asked.at(-1).threadId);
+    let turns = c.turns.map((t, i) => (i === c.turns.length - 1 ? { ...t, status: 'streaming' } : t)),
+      reads = 0;
+    await page.route('**/api/conversations/*', r => (reads++, r.fulfill({ json: { conversation: { ...c, turns } } })));
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must(reads > 1, 'it is not looked at again');
+    must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
+    await page.click('.dlg .dl-close');
+
+    // 4. One that was asked for in another window comes while you look.
+    turns = [...c.turns, { id: 'turn-90', by: 'you', text: 'Asked elsewhere?', status: 'done' }, { id: 'turn-91', by: 'codex', text: '', status: 'streaming' }];
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.waitForSelector('.margin.left .ans-pulse');
+    turns = [...turns.slice(0, -1), { ...turns.at(-1), text: 'It came from there.', status: 'done' }];
+    await says('It came from there.');
+    await rests();
+    await page.unroute('**/api/conversations/*');
     await page.click('.dlg .dl-close');
   });
 

@@ -463,6 +463,14 @@ async function main() {
         assert.equal(conv.turns.length, 5);
         assert.deepEqual(conv.participants.sort(), ['claude', 'codex']);
 
+        // An answer that was coming when the app was closed is broken off, and is not said to be coming for ever
+        const convFile = path.join(archiveDir, 'summons', 's-01.json'), asKept = await fs.readFile(convFile, 'utf8'), broken = JSON.parse(asKept);
+        broken.turns.at(-1).status = 'streaming';
+        await fs.writeFile(convFile, JSON.stringify(broken));
+        const brokenConv = (await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation;
+        assert.equal(brokenConv.turns.at(-1).status, 'stopped');
+        await fs.writeFile(convFile, asKept);
+
         // Stop on idle conversation returns stopped: false cleanly
         const stopResp = await fetch(`${base}/api/conversations/s-01/stop`, { method: 'POST' });
         assert.equal(stopResp.status, 200);

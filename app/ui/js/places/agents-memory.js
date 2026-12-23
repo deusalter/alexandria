@@ -2,7 +2,7 @@
      #agent-memory                  the three voices, side by side
      #agent-memory/codex            the same, with one of them forward
      #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
@@ -248,6 +248,22 @@ function bring(agent) {
   else go(to, { replace: true });
 }
 
+/** Where it has it from: a link if that is in your archive, otherwise only its name. */
+function from(s) {
+  const p = h('p', { class: 'cm-from' }),
+    words = [s.title, s.author, s.year].filter(Boolean).join(', ') || s.ref || '',
+    chapter = s.ref && (isChapter(s.ref) ? s.ref : chapterOf(s.ref)),
+    href = s.ref && !/^t-/.test(s.ref) && hrefFor(s.ref);
+  if (s.ref && (A.get(s.ref) || (chapter && A.get(chapter)))) p.append(linkTo(s.ref));
+  else p.append(href ? h('a', { href }, words) : words);
+  if (chapter && !A.get(chapter))
+    openChapter(chapter).then(
+      () => p.replaceChildren(linkTo(s.ref)), // it is there, and nothing was known of it yet
+      () => {},
+    );
+  return p;
+}
+
 /** The three agents, each saying what it takes you to be. */
 function voices(page, front) {
   const none = !known.items.length;
@@ -464,19 +480,7 @@ function one(page, c, ctx) {
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
           (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
-          (c.sources || []).map(s =>
-            h(
-              'p',
-              { class: 'cm-from' },
-              s.ref && A.typeOf(s.ref)
-                ? linkTo(s.ref)
-                : h(
-                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
-                    { href: s.ref && hrefFor(s.ref) },
-                    [s.title, s.author, s.year].filter(Boolean).join(', '),
-                  ),
-            ),
-          ),
+          (c.sources || []).map(from),
         )
       : null,
     said,

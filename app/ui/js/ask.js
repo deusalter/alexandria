@@ -232,7 +232,10 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     typed: () => draw(o, ''),
   });
   o.back = () => openOut(o, false);
-  o.mark = markWords(about.range);
+  return show(o);
+}
+function show(o) {
+  o.mark = markWords(o.about.range, o.view.agent);
   if (o.mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   open = o;
@@ -294,6 +297,8 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
   : [{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))]
     .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
+const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
+let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
@@ -308,12 +313,14 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   }
   o.crux = null;
   const run = o.run = { ctrl, turn };
+  coming.add(o);
   draw(o);
   if (open === o) { o.view.wait(); announce(agentName(agent) + ' is answering.'); }
 
   const ended = (status, error) => {
     if (o.run !== run) return;
     o.run = null;
+    coming.delete(o);
     Object.assign(turn, { status, error });
     const attended = open === o && o.view.attended;
     draw(o);
@@ -329,12 +336,12 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
-  run.stop = () => { ctrl.abort(); o.letGoBy = performance.now() + 10000; ended('stopped'); };
+  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; ended('stopped'); };
   const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
   const known = !!(retry && o.id); // the archive has the question already
   askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
-    ctrl, otherwise: 'delta', letGoBy: o.letGoBy, onFail: message => ended('failed', message),
+    ctrl, otherwise: 'delta', letGoBy, onFail: message => ended('failed', message),
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
       if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; return false; }
@@ -356,7 +363,11 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     },
   });
 }
-const stop = o => { if (o.run) o.run.stop(); };
+function stop(o) {
+  if (o.run) o.run.stop();
+  else if (o.id && isComing(o)) api('POST', '/api/conversations/' + encodeURIComponent(o.id) + '/stop').catch(e => draw(o, e.message)); // asked for in another window
+}
+const isComing = o => o.turns.some(t => t.status === 'streaming');
 /** What an agent may rearrange from here. In the Graph a question is about what you chose, so the drawing stays as it is. */
 const rearrangeable = place => ({ state: arrangeState(place === 'graph' ? 'library' : place).state });
 /** Carries out what came with an answer, signed by whoever gave it. */
@@ -399,15 +410,18 @@ function openThread(s, el) {
   closeAsk();
   const a = s.anchor || {}, listed = A.get(s.id), known = item && item.anchor && item.anchor.closest('[data-block]');
   // Closed a moment ago, it is what you saw: the archive may not have been read again since.
-  const saved = (s.turns?.length && !s.turns.some(t => t.status === 'streaming') && s) || listed || s;
+  const saved = (s.turns?.length && !isComing(s) && s) || listed || s;
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  const about = { P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' };
+  const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
+  if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about) })); }
+  const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);
-  if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
+  if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
@@ -416,9 +430,13 @@ async function whole(o) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
-    if (seen(c) === had) return; // it stands as you left it, and its buttons are about these very turns
-    o.turns = c.turns; o.crux = c.crux;
-    if (open === o) draw(o);
+    // An answer you have just stopped may still be ending there: it stays stopped. One asked for in another window comes by and by.
+    const ending = isComing(c) && c.turns.every((t, i) => t.status !== 'streaming' || o.turns[i]?.status === 'stopped');
+    if (seen(c) !== had && !ending) { // else it stands as you left it, and its buttons are about these very turns
+      o.turns = c.turns; o.crux = c.crux;
+      if (open === o) draw(o);
+    }
+    if (isComing(c)) setTimeout(() => { if (open === o && !o.run) whole(o); }, 700);
   } catch (e) { console.error(e); } // what the list had of it is there
 }
 

@@ -4,6 +4,7 @@ import {
   stopConversation,
   computeCrux,
   getConversation,
+  isConversationRunning,
   listConversations,
   deleteConversation,
   restoreConversation,
@@ -194,8 +195,12 @@ export const routes = [
     method: 'GET',
     path: '/api/conversations/:id',
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
-      const conversation = await getConversation(archiveDir, params.id);
+      const before = isConversationRunning(params.id),
+        conversation = await getConversation(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
+      // The app was closed while this answer came: nobody writes it any more.
+      if (!before && !isConversationRunning(params.id))
+        for (const t of conversation.turns || []) if (t.status === 'streaming') t.status = 'stopped';
       sendJson(res, 200, { conversation });
     },
   },
