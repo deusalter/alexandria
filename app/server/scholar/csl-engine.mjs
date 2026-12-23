@@ -426,6 +426,8 @@ function splitNocaseSegments(str) {
 }
 
 const CASE_WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[’'`][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu;
+const LOWER_ABBREVS = new Set(['vs', 'cf', 'etc', 'al']); // before their full stop
+const AFTER_ABBREV_RE = /(?<![\p{L}\p{M}])(?:vs|cf|etc|al)\.\s*$/u; // a full stop that ends no sentence
 const LOWER_DOTTED_ABBREVS = new Set(['e.g.', 'i.e.', 'a.m.', 'p.m.', 's.v.', 'q.v.', 'n.d.', 'n.b.', 'a.k.a.']);
 
 function dottedClusterAt(s, start, end) {
@@ -437,7 +439,8 @@ function dottedClusterAt(s, start, end) {
 }
 
 function hasInternalOrAllCaps(word) {
-  if (word.length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
+  // One letter with its accent written apart is still one letter.
+  if (word.replace(/\p{M}+/gu, '').length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
   if (/\p{Lu}/u.test(word.slice(1))) return true;
   return false;
 }
@@ -462,7 +465,7 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const baseLen = word.replace(/\p{M}+/gu, '').length;
     if (baseLen === 1 && (afterChar === '.' || beforeChar === '.')) {
       const cluster = dottedClusterAt(s, start, end).toLowerCase();
-      if (/^(?:\p{Script=Latin}\.){2,}$/u.test(cluster) && !LOWER_DOTTED_ABBREVS.has(cluster)) {
+      if (/^(?:\p{Script=Latin}\p{M}*\.){2,}$/u.test(cluster) && !LOWER_DOTTED_ABBREVS.has(cluster)) {
         out += word[0].toUpperCase() + word.slice(1);
       } else {
         out += word;
@@ -470,6 +473,11 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
       continue;
     }
     if (hasInternalOrAllCaps(word)) {
+      out += word;
+      continue;
+    }
+    // "vs.", "etc.", "et al.", and the s of "u.s.’s"
+    if (ti > 0 && ((afterChar === '.' && LOWER_ABBREVS.has(word)) || (word === 'et' && /^\s+al\./.test(s.slice(end))) || (/[’']/.test(beforeChar) && s[start - 2] === '.'))) {
       out += word;
       continue;
     }
@@ -481,7 +489,9 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const beforeText = s.slice(0, start);
     const isFirst = isStart && ti === 0;
     const isLast = isEnd && ti === tokens.length - 1;
-    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText);
+    // A word the title itself begins with a capital may begin a sentence, even after "etc."
+    const afterAbbrev = !/^\p{Lu}/u.test(word) && (AFTER_ABBREV_RE.test(beforeText) || /(?:\p{L}\p{M}*\.){2,}\s*$/u.test(beforeText));
+    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText) && !afterAbbrev;
     const lower = word.toLowerCase();
 
     const nextTok = tokens[ti + 1]?.[0] || '';
@@ -517,7 +527,7 @@ function sentenceCasePlain(str) {
 
     const beforeText = s.slice(0, start);
     const isFirst = ti === 0;
-    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText);
+    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText) && !(AFTER_ABBREV_RE.test(beforeText) && !/^\p{Lu}/u.test(word));
     if (isFirst || afterStopPunct) {
       out += hasInternalOrAllCaps(word) ? word : (word[0].toUpperCase() + word.slice(1).toLowerCase());
     } else if (hasInternalOrAllCaps(word)) {
