@@ -106,6 +106,13 @@ try {
     await until(() => document.querySelectorAll('.wait-one').length === 2);
   });
 
+  await runner.check('the last one left out, the keyboard is on the one before it', async () => {
+    const more = path.join(dir, 'More Clippings.txt'); fs.writeFileSync(more, clip('Middlemarch (George Eliot)', 505, 'the growing good of the world is partly dependent on unhistoric acts'));
+    await page.locator('.lib-picker').first().setInputFiles(more); await until(() => document.querySelectorAll('.wait-one').length === 3);
+    await page.locator('.wait-out').last().focus(); await page.keyboard.press('Space'); await until(() => document.querySelectorAll('.wait-one').length === 2);
+    await until(() => document.activeElement === [...document.querySelectorAll('.wait-out')].at(-1));
+  });
+
   await runner.check('it goes back to the Library when nothing waits any more, and Undo comes back to it', async () => {
     const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
     const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');

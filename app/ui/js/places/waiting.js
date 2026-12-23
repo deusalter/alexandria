@@ -78,7 +78,7 @@ export function mountWaiting(page, app) {
       h('p', { class: 'mk-book', dir: 'auto' }, i.quote),
       i.note ? h('p', { class: 'mk-you', dir: 'auto' }, i.note) : null,
       h('p', { class: 'wait-at' }, h('span', null, [i.location, i.date && date(i.date)].filter(Boolean).join(' · ')), h('button', { type: 'button', class: 'word wait-out', onclick: () => leave(i) }, 'Leave out')))));
-    if (at >= 0) (list.querySelectorAll('.wait-out')[at] || list.querySelector('.wait-out:last-of-type') || shelf).focus({ preventScroll: true });
+    if (at >= 0) (list.querySelectorAll('.wait-out')[at] || list.querySelector('.wait-one:last-child .wait-out') || shelf).focus({ preventScroll: true });
   }
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }
 

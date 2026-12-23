@@ -149,9 +149,13 @@ async function act(item, action) {
   if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
-    tell(); const { item: now } = await api('POST', '/api/import/' + item.id, { action });
-    if (now) { hear(now); if (waiting()) listen(); } // when the answer was slow, the queue had nothing to wait for meanwhile, and we no longer listened
-  } catch (e) { over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
+    tell(); await api('POST', '/api/import/' + item.id, { action });
+    // What was heard meanwhile may be older than this answer, or newer: the queue is asked how it stands now.
+    if (action !== 'dismiss') { clearTimeout(closing); events?.abort(); events = null; listen(); }
+  } catch (e) {
+    if (action !== 'dismiss' && over.has(item.id)) return; // you have let it go meanwhile
+    over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle();
+  }
 }
 /** What was left when the window closed goes on, or is still asked. */
 export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
