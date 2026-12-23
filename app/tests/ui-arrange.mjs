@@ -955,7 +955,7 @@ try {
     await page.waitForSelector('#stamp .st-keep', { state: 'detached', timeout: 5000 });
     is(await shown(), ['st-name', 'st-what', 'st-back'], 'In the bar, once it is kept');
 
-    await page.keyboard.press('h');
+    await page.click('#stamp .st-name');
     await page.waitForSelector('#hand:not([hidden]) .views .word', { timeout: 5000 });
     const seen = await page.evaluate(() => { const el = document.getElementById('hand'), b = el.querySelector('.he.st-refused .mk-name'); return { wide: el.scrollWidth - el.clientWidth, name: b.textContent, agent: b.dataset.agent, said: b.closest('.hs').textContent.slice(0, 26) }; });
     is(seen, { wide: 0, name: 'somebody', said: 'somebody retuned the page:' }, 'In the hand');
