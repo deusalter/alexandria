@@ -7,12 +7,12 @@ import {
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
-  answerFor,
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
@@ -239,18 +239,10 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            await (tracksIndexMutation ? answerFor(clientId, answer) : answer());
+            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
           } finally {
-            if (tracksIndexMutation) {
-              try {
-                await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-              } finally {
-                if (isMutation) {
-                  mutationPool.delete(mutationToken);
-                  settleMutation();
-                }
-              }
-            } else if (isMutation) {
+            if (isMutation) {
               mutationPool.delete(mutationToken);
               settleMutation();
             }

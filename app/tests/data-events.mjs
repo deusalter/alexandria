@@ -11,6 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, notifyArchiveChanged } from '../server/archive.mjs';
 import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { answerFor } from '../server/writers.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
 let failed = 0;
@@ -329,24 +330,34 @@ async function run() {
     });
 
     // 3e. A window skips what bears its own name, so nobody else's change may bear it: the window would never show it.
-    await check('what others change while a window is saving does not bear the name of that window', async () => {
-      const metaPath = path.join(bookDir, 'meta.json');
-      const body = JSON.stringify({ key: 'library.order', value: 'title' });
+    const halfSent = async (method, pathname, name, body) => { // the rest of what the window sends is still on its way
       let answered;
       const done = new Promise((resolve, reject) => { answered = { resolve, reject }; });
-      const saving = http.request(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Alexandria-Client': 'win-saving' },
-      }, (res) => { res.resume(); res.on('end', () => answered.resolve(res.statusCode)); });
-      saving.on('error', answered.reject);
+      const sending = http.request(`${base}${pathname}`, {
+        method,
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Length': body.length, ...(name && { 'X-Alexandria-Client': name }) },
+      }, (res) => {
+        let text = '';
+        res.on('data', (part) => { text += part; });
+        res.on('end', () => answered.resolve({ status: res.statusCode, text }));
+      });
+      sending.on('error', answered.reject);
+      const index = getActiveArchiveIndex(tmpArchive);
+      const open = () => index._pendingFullMutations + [...index._pendingMutationScopes.values()].reduce((sum, n) => sum + n, 0);
+      const before = open();
+      sending.write(body.slice(0, 5));
+      for (let i = 0; open() === before; i++) {
+        assert.ok(i < 500, 'the window should be sending');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return () => { sending.end(body.slice(5)); return done; };
+    };
+    await check('what others change while a window is saving does not bear the name of that window', async () => {
+      const metaPath = path.join(bookDir, 'meta.json');
+      const theRest = await halfSent('PUT', '/api/state', 'win-saving', JSON.stringify({ key: 'library.order', value: 'title' }));
       const told = async (from) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'), 15_000, from)).data.clientId;
+      let status;
       try {
-        saving.write(body.slice(0, 5)); // the rest of it is still on its way
-        const index = getActiveArchiveIndex(tmpArchive);
-        for (let i = 0; !index._hasPendingMutations(); i++) {
-          assert.ok(i < 500, 'the window should be saving');
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
         const patch = (title, name) => fetch(`${base}/api/works/w-sea`, {
           method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(name && { 'X-Alexandria-Client': name }) }, body: JSON.stringify({ title }),
         });
@@ -361,9 +372,38 @@ async function run() {
         await notifyArchiveChanged(tmpArchive, ['books']);
         assert.equal(await told(from), undefined, 'changed by the server itself, as when a book you added has been read');
       } finally {
-        saving.end(body.slice(5));
+        ({ status } = await theRest());
       }
-      assert.equal(await done, 200);
+      assert.equal(status, 200);
+    });
+
+    await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
+      const toldOf = async (id, start) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === id), 5_000, start)).data.clientId;
+      let start = sse1.events.length;
+      const manuscript = (title, name) => halfSent('POST', '/api/manuscripts', name, JSON.stringify({ title }));
+      const two = [await manuscript('Made in This Window', 'win-one'), await manuscript('Made by a Script', null)];
+      const index = getActiveArchiveIndex(tmpArchive);
+      let look;
+      index._syncQueue = index._syncQueue.then(() => new Promise((resolve) => { look = resolve; })); // it looks once both have written
+      const made = [];
+      for (const theRest of two) made.push(JSON.parse((await theRest()).text).manuscript);
+      look();
+      assert.equal(await toldOf(made[1].id, start), undefined, 'made by a script, found together with what a window made');
+
+      const theRest = await halfSent('POST', '/api/agent-memory/read', 'win-reading', '{"agent":"nobody"}'); // this one may write anywhere
+      start = sse1.events.length;
+      nodeFs.appendFileSync(path.join(tmpArchive, 'notes', 'w-sea.jsonl'), `${JSON.stringify({ id: 'a-elsewhere', work: 'w-sea', text: 't-sea-1', kind: 'mark', made: '2026-12-22' })}\n`);
+      await theRest();
+      assert.equal(await toldOf('a-elsewhere', start), undefined, 'written by another program while a window waited for its answer');
+
+      start = sse1.events.length;
+      const metaPath = path.join(bookDir, 'meta.json');
+      const titled = async (title) => atomicWriteJson(metaPath, { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), title });
+      await answerFor('win-one', () => titled('Sea Ledger, a Fifth Book'), async () => {
+        await titled('Sea Ledger, a Sixth Book');
+        await notifyArchiveChanged(tmpArchive, ['books']);
+      });
+      assert.equal(await toldOf('w-sea', start), undefined, 'one file, written by a window and then by the server');
     });
 
     // 4. Last-Event-ID replays missed events across reconnects
