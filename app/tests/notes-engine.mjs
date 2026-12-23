@@ -1433,6 +1433,16 @@ async function run() {
       assert.ok(out.includes(`d: [[O'Malley "x"]]`), out);
     });
 
+    await check('a stray apostrophe in one property reaches nothing below it', async () => {
+      const to = (md) => rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: "O'Neil" } : null)).content;
+      for (const above of ["title: 'Tis the season", "title: The season\n  - 'tis here", "a:\n  b: 'twas\n  c: it's"]) {
+        const sent = to(`---\n${above}\nrelated: "[[Old]]"\nplain: [[Old]]\nlast: the dogs'\n---\nBody.\n`);
+        assert.ok(sent.includes(`related: "[[O'Neil]]"\nplain: [[O'Neil]]`), sent);
+      }
+      const found = parseMarkdown("---\ntitle: 'Tis\nrelated: '[[It''s]]'\n---\n").links.map((l) => l.target);
+      assert.deepEqual(found, ["It's"]);
+    });
+
     await check('a file another program makes while a new note is written out is not replaced', async () => {
       const other = path.join(tmpArchive, 'memory', 'notes', 'Raced.md');
       setAtomicFsHooks({ sync: async (fh) => { await fsp.writeFile(other, 'theirs'); await fh.sync(); } });

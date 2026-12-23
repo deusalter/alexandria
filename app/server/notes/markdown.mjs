@@ -563,24 +563,50 @@ function detectEnclosingYamlQuote(line, col, open = null) {
   return quote;
 }
 
+/** Where the quote open as `line` begins is closed, or -1. */
+function closingQuoteAt(line, quote) {
+  for (let k = 0; k < line.length; k++) {
+    if (quote === '"' && line[k] === '\\') k++;
+    else if (line[k] === quote) {
+      if (quote === "'" && line[k + 1] === "'") k++;
+      else return k;
+    }
+  }
+  return -1;
+}
+
+/** A line that reads as the next property or list item, with its indentation. */
+const YAML_ENTRY_RE = /^([ \t]*)(?:-(?:[ \t]|$)|[^\s#'"[\]{}-][^:]*:(?:[ \t]|$)|(?:"[^"]*"|'[^']*')[ \t]*:(?:[ \t]|$))/;
+
 /**
- * For each front matter line, the quote still open as it begins: a quoted value may run over several lines. Only a
- * quote where a value starts is carried, so an apostrophe inside plain words opens nothing.
+ * For each front matter line, the quote still open as it begins: a quoted value may run over several lines. It is
+ * carried only when it really closes before the next property, so a stray one (`title: 'Tis the season`) reaches
+ * nothing below it.
  */
 function computeYamlCarriedQuotes(fmLines, blockFlags) {
   const carried = new Array(fmLines.length).fill(null);
-  let quote = null;
   let valueNext = false;
   for (let i = 0; i < fmLines.length; i++) {
-    carried[i] = quote;
     if (blockFlags[i]) continue;
     const line = fmLines[i];
-    if (!quote) {
-      const startsValue = valueNext || /^[ \t]*-[ \t]/.test(line) || Boolean(matchYamlKeyValuePrefix(line));
-      if (line.trim() && !/^[ \t]*#/.test(line)) valueNext = /:[ \t]*$/.test(line);
-      if (!startsValue) continue;
+    const startsValue = valueNext || /^[ \t]*-[ \t]/.test(line) || Boolean(matchYamlKeyValuePrefix(line));
+    if (line.trim() && !/^[ \t]*#/.test(line)) valueNext = /:[ \t]*$/.test(line);
+    if (!startsValue) continue;
+    const quote = detectEnclosingYamlQuote(line, line.length);
+    if (!quote) continue;
+    const indent = /^[ \t]*/.exec(line)[0].length;
+    for (let j = i + 1; j < fmLines.length; j++) {
+      const entry = YAML_ENTRY_RE.exec(fmLines[j]);
+      if (entry && entry[1].length <= indent) break;
+      const at = closingQuoteAt(fmLines[j], quote);
+      if (at < 0) continue;
+      if (/^[ \t]*($|#|[,\]}])/.test(fmLines[j].slice(at + 1))) {
+        carried.fill(quote, i + 1, j + 1);
+        i = j;
+        valueNext = false;
+      }
+      break;
     }
-    quote = detectEnclosingYamlQuote(line, line.length, quote);
   }
   return carried;
 }
