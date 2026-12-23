@@ -107,7 +107,7 @@ export function makeWord(o) {
       const answer = await o.api('GET', '/api/dictionary/lookup?' + query);
       if (turn === asked && open) draw(answer, all);
     } catch (e) {
-      if (turn === asked && open) { language.textContent = ''; list.replaceChildren(line('lw-none', e.message)); }
+      if (turn === asked && open) { language.textContent = ''; list.replaceChildren(line('lw-none', e.message)); announce(e.message); }
     } finally {
       clearTimeout(slow);
     }

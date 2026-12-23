@@ -85,12 +85,19 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await press('c', /Contents, complementary › .*combobox/);
   await press('ArrowDown', /PHAEDRUS, option/);
   await press('Enter', /PHAEDRUS, article/);
-  await press('Space', /Page \d+ of \d+|\d+% of the book/);
+  // With motion on the page slides, and where you are is said once it has come to rest.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const from = await page.locator('.read-n').textContent(), turned = await press('Space', /\d+% of the book/, /% of the book/);
+  await rest();
+  const now = await page.locator('.read-n').textContent();
+  if (now === from || !turned.some((l) => new RegExp(`(^|\\D)${now} of the book`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('[', /¶ .*INTRODUCTION/i);
 });
 
 await check('a sentence marked, remarked on and asked about, and a word looked up', async () => {
   await press('m', /Marked “/);
+  await press('m', /Already marked\./);
   await press('n', /Your note, textbox, On “/);
   await type('Memory and writing.');
   await rest();
@@ -128,7 +135,12 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
   await tabTo(/Ask, button/, 3);
   await press('Enter', /Claude Code made 1 suggestion/, /made 1 suggestion/);
   await rest();
+  // From the title, where the caret's own "Heading" and "Text" are said too: the suggestion is what stands.
+  await press('Escape', /textbox/);
+  await press('Control+Home', /Heading/);
   await press('Alt+n', /Claude Code, 1 of 1: “is said to weaken” would become “weakens”\. Fewer words\. .+ takes it, .+ leaves it\./);
+  const stands = await page.locator('#say').textContent();
+  if (!/1 of 1/.test(stands)) throw new Error(`the suggestion was spoken over by “${stands}”`);
   await press('Alt+t', /Taken\. No more suggestions\./);
   await press('Control+z', /Undone\. Claude Code, 1 of 1/);
   await press('Alt+l', /Left as it was\./);

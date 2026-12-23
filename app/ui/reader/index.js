@@ -276,7 +276,7 @@ export function mount(host, route, ctx) {
   // A page turned by a key is seen; this is for who does not see it.
   function turned(d) { const was = flow.active?.id; return Promise.resolve(flow.turn(d)).then(() => { const p = !dead && flow.place(); if (p) announce([p.textId !== was && nameOf(book.chapter(p.textId)), flow.type.turned ? `Page ${p.sheet} of ${p.sheets}` : `${Math.round(p.book * 100)}% of the book`].filter(Boolean).join('. ')); }); }
   // Marked by a key: the sentence at the top of the page, when no words are chosen.
-  function markSentence() { if (notes.held) return; const s = notes.current() || sentence(); if (s) Promise.resolve(notes.mark(s)).then((done) => { if (done && !dead) announce('Marked ' + quoted(s.quote)); }); }
+  function markSentence() { if (notes.held) return; const s = notes.current() || sentence(); if (s) Promise.resolve(notes.mark(s)).then((done) => { if (!dead && done != null) announce(done ? 'Marked ' + quoted(s.quote) : 'Already marked.'); }); }
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }

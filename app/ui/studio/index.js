@@ -191,7 +191,7 @@ export function mount(host, route, ctx) {
   }
   function update(u) {
     if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
-    if ((u.selectionSet || u.focusChanged) && view) queueMicrotask(() => !dead && view && sayTitle());
+    if ((u.selectionSet || u.focusChanged) && view) sayTitle();   // at once: what a key says next stands
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }

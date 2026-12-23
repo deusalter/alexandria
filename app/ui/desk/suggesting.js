@@ -95,7 +95,7 @@ export function makeSuggesting(room) {
   }
   const after = (word) => announce([word, told() || 'No more suggestions.'].join(' '));
   const see = (x) => { room.to(x.from); };
-  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); const x = current(room.view().state); announce([told(), x?.ok ? `${keyLabel('Alt T')} takes it, ${keyLabel('Alt L')} leaves it.` : ''].filter(Boolean).join(' ')); return true; }
+  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); const x = current(room.view().state); announce([told(), x?.ok ? `${keyLabel('Alt T')} takes it, ${keyLabel('Alt L')} leaves it.` : x ? `${keyLabel('Alt L')} leaves it.` : ''].filter(Boolean).join(' ')); return true; }
   // On to the one that follows, if there is one further on.
   function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
   function take(ids) {

@@ -14,7 +14,7 @@ const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.cl
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete }) {
+export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   // One kind of line end is put back as it was. A file that mixes them is left alone, but for the block you write in.
   const ends = t => t.includes('\r\n') && !/(^|[^\r])\n/.test(t),
     plain = t => (ends(t) ? t.replaceAll('\r\n', '\n') : t);
@@ -24,7 +24,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     open = null;
   const before = [],
     after = [];
-  const el = h('div', { class: 'sheet', role: 'group', 'aria-label': 'The note' });
+  const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
   const words = () => {
     const s = bare() ? open.was : src;
@@ -504,6 +504,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + more : x));
     put(box, first.insert, from, at);
     box.setSelectionRange(...kept);
+    announce(`Linked to ${first.label}.`);
   }
   function pick(e) {
     if (open.box.selectionStart !== caret || open.box.selectionEnd !== caret) return hide(); // you went elsewhere

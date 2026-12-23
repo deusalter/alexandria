@@ -55,9 +55,13 @@ export function makeNotes(o) {
       else { safe.drop(m.id, m._keepKey, spotOf(page, m)); m._keepKey = null; }
       if (Math.abs(el.getBoundingClientRect().height - it._h) > .5) flow().settle(page);   // it has a line more, or fewer: the others make room
     });
-    words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
-    words.addEventListener('blur', async () => { it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); const left = now(); words.blur(); page.col.focus({ preventScroll: true }); if (left.trim()) Promise.resolve(m.chain).then(() => { if (!m.conflict && m.note === left) announce('Note saved.'); }); } });
+    let found = '';
+    words.addEventListener('focus', () => { found = now(); it.open = true; lit(true); flow().settle(page); });
+    words.addEventListener('blur', async () => {
+      const left = now(), changed = left !== found; it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page);
+      if (changed && left.trim()) Promise.resolve(m.chain).then(() => { if (!m.conflict && m.note === left) announce('Note saved.'); });
+    });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.col.focus({ preventScroll: true }); } });
     m._words = words; return it;
   }
   function items(page) {
@@ -304,7 +308,7 @@ export function makeNotes(o) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
     for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
-    try { for (const [page, m] of made) await create(page, m, ''); return true; } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
+    try { for (const [page, m] of made) await create(page, m, ''); return made.length > 0; } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
     if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();
