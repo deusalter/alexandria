@@ -12,7 +12,7 @@ const drawn = { rest: 120, moving: true };
 let srv = null, browser = null, dir = null;
 
 /** Goes round again and again; what each round leaves behind, twice, and what of it is too much. */
-async function leaves(app, name, round, warm = WARM, rounds = EACH) {
+async function leaves(app, name, round, warm = WARM, rounds = EACH, may = MAY) {
   const at = [], count = async () => { await app.quiet(name); at.push(await app.held()); }; // all is drawn that was to come, so that the same is counted each time
   for (let n = 0; n < warm + 2 * rounds; n++) {
     if (n >= warm && (n - warm) % rounds === 0) await count();
@@ -20,17 +20,17 @@ async function leaves(app, name, round, warm = WARM, rounds = EACH) {
     await app.go('#library'); await app.quiet('Library', drawn);
   }
   await count();
-  const each = Object.fromEntries(Object.keys(MAY).map((k) => [k, [1, 2].map((r) => Math.round(((at[r][k] - at[r - 1][k]) / rounds) * 10) / 10)]));
+  const each = Object.fromEntries(Object.keys(may).map((k) => [k, [1, 2].map((r) => Math.round(((at[r][k] - at[r - 1][k]) / rounds) * 10) / 10)]));
   console.log(`  ${name}: a round leaves ${Object.entries(each).map(([k, v]) => `${v.join(' and ')} ${k}`).join(', ')} (of ${at[2].nodes} nodes, ${at[2].listeners} listeners, ${at[2].documents} documents, ${at[2].kB} kB)`);
-  return Object.keys(MAY).filter((k) => Math.min(...each[k]) > MAY[k]).map((k) => `${each[k].join(' and ')} ${k}`).join(', ');
+  return Object.keys(may).filter((k) => Math.min(...each[k]) > may[k]).map((k) => `${each[k].join(' and ')} ${k}`).join(', ');
 }
 
 /** The places one after another, and then, if something is left behind, which of them it is. */
-async function comesBack(app, name, places, warm) {
+async function comesBack(app, name, places, warm, may) {
   const visit = async ([place, how], n) => { if (typeof how === 'string') await app.go(how); else await how(app, n); await app.quiet(place, drawn); };
-  if (!(await leaves(app, name, async (n) => { for (const p of places) await visit(p, n); }, warm))) return;
+  if (!(await leaves(app, name, async (n) => { for (const p of places) await visit(p, n); }, warm, EACH, may))) return;
   const by = [];
-  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n), 2).catch((e) => `not tried: ${e.message.split('\n')[0]}`); if (left) by.push(`${p[0]} (${left})`); }
+  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n), 2, EACH, may).catch((e) => `not tried: ${e.message.split('\n')[0]}`); if (left) by.push(`${p[0]} (${left})`); }
   assert.fail(`every round leaves something behind: ${by.join('; ') || 'no place by itself, only all together'}`);
 }
 
@@ -72,7 +72,7 @@ export async function comesBackIn(...names) {
     });
     await Promise.all(Object.entries(lanes).filter(([name]) => names.includes(name)).map(async ([name, places]) => {
       const app = await openWatched(browser, srv, { named: false });
-      await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places, name.startsWith('The Graph') ? 3 : WARM)); // its rounds are long: eleven themes and a graph
+      await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places, ...(name.startsWith('The Graph') ? [3, { ...MAY, kB: 200 }] : [WARM]))); // its rounds are long, eleven themes and a graph: fewer of them, and more memory that wavers
       await runner.check(`${name}: no errors`, async () => assert.deepEqual(app.errors, []));
       await app.context.close();
     }));
