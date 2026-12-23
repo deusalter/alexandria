@@ -23,6 +23,7 @@ import {
   safeResolve,
   todayIso,
 } from './common.mjs';
+import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 
 const require = createRequire(import.meta.url);
 const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
@@ -1529,6 +1530,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   headingBuckets.sort((a, b) => b - a);
 
   const headingLevelForLine = (line, prevLine) => {
+    if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
     if (!text || text.length > 160) return 0;
     if (CAPTION_START_RE.test(text)) return 0;
@@ -1610,6 +1612,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       rawBlocks.push({
         kind: curBlock.kind,
         level: curBlock.level,
+        ...(curBlock.lines[0].opens ? { opens: curBlock.lines[0].opens } : {}),
         ...joined,
       });
     }
@@ -1631,9 +1634,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         curBlock.kind === 'h' &&
         curBlock.level === line.headingLevel &&
         curBlock.lines[curBlock.lines.length - 1].page === line.page &&
-        curBlock.lines[curBlock.lines.length - 1].col === line.col &&
-        Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
-        line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55
+        (line.scanGroup
+          ? curBlock.lines[curBlock.lines.length - 1].scanGroup === line.scanGroup
+          : curBlock.lines[curBlock.lines.length - 1].col === line.col &&
+            Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
+            line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55)
       ) {
         curBlock.lines.push(line);
         continue;
@@ -2198,7 +2203,8 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     }
 
     // Determine running headers/footers and page labels.
-    stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
+    const scanParts = (await isScan(doc, pdfjsLib)) ? readScan(pages, pdfPageLabels) : null;
+    if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
     const emptyTextPages = pages.filter(
@@ -2303,7 +2309,9 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
 
       const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
       const outlineTree = await resolveOutlineTree(doc, rawOutline);
-      const sections = splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
+      const sections = scanParts && !outlineTree.length
+        ? partsOfScan(rawBlocks, scanParts, pages, short)
+        : splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
 
       // Map outline nodes to their resolved chapter textId.
       const outlineNodeToTextId = new Map();
@@ -2332,7 +2340,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             type: rb.kind === 'h' ? 'heading' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
-            ...(bi === 0 && firstRepeatsTitle ? { duplicateTitle: true } : {}),
+            ...((bi === 0 && firstRepeatsTitle) || (rb.opens && rb.kind === 'h') ? { duplicateTitle: true } : {}),
             page: rb.page,
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
@@ -2367,6 +2375,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             n: si + 1,
             title: sec.title,
             short: sec.title,
+            ...(sec.label ? { label: sec.label } : {}),
             matter: 'body',
             depth: sec.depth || 0,
             tocPath: sec.tocPath,

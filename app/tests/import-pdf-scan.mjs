@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Scans: a picture of every page, and under it the words a machine read off it, misread here and there and in sizes that
+// say little. The chapters are the book's own, running heads and page numbers are nowhere, and a book in which no part
+// can be told is cut by its pages, under their printed numbers. All of it made up here.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { importPdfBuffer } from '../server/import/pdf.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try { await fn(); console.log(`PASS: ${name}`); } catch (err) {
+    failed++;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim().slice(0, 700)}`);
+  }
+}
+
+const W = 400, H = 600;
+/** A scan of these pages, each a list of [text, y from the top, size, x]; without the picture it is an ordinary PDF. */
+function scan(pages, { title = 'A Made-up Scan', picture = true } = {}) {
+  const objects = ['', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>', '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n\xf0\nendstream', `<< /Title (${title}) /Author (A. Maker) >>`];
+  const add = (body) => objects.push(body), kids = [];
+  for (const lines of pages) {
+    const words = lines.map(([text, y, size = 10, x = 60]) => `BT /F1 ${size} Tf ${picture ? '3 Tr ' : ''}1 0 0 1 ${x} ${H - y} Tm (${text.replace(/[\\()]/g, '\\$&').replace(/[^\x00-\x7e]/g, (c) => '\\' + ({ '—': 0x97, '’': 0x92 }[c] || c.charCodeAt(0)).toString(8))}) Tj ET`);
+    const stream = [picture ? `q ${W} 0 0 ${H} 0 0 cm /Im Do Q` : '', ...words].join('\n');
+    const at = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R >> /XObject << /Im 4 0 R >> >> /Contents ${at} 0 R >>`));
+  }
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  let out = '%PDF-1.4\n'; const offsets = [];
+  objects.forEach((body, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${body}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
+
+const WORDS = 'the keeper of the bridge wrote down each cart that crossed it and what the carter said of the road behind him while the river went by under the stones and nobody in the village asked to see the book until the winter when the ford was closed'.split(' ');
+// Twelve lines of text, no two pages alike.
+const body = (n, from = 90) => Array.from({ length: 12 }, (_, k) => {
+  const at = (n * 7 + k * 11) % WORDS.length, line = [...WORDS.slice(at), ...WORDS].slice(0, 11).join(' ');
+  return [`${k ? '' : `Leaf ${n} says that `}${line}`.slice(0, 66), from + k * 14, 9.6 + ((n + k) % 3) * 0.3];
+});
+const middle = (text, size) => 200 - (text.length * size * 0.66) / 2;   // in capitals
+const head = (text, size = 12) => [text, 40, size, 60];
+
+const archive = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-scan-'));
+async function read(buffer, name) {
+  const { work } = await importPdfBuffer(archive, buffer, name);
+  const dir = path.join(archive, 'books', work.id, 'text'), texts = [];
+  for (const f of (await fs.readdir(dir)).filter((n) => n.endsWith('.json')).sort()) texts.push(JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')));
+  return { work, texts, all: texts.flatMap((t) => t.blocks.map((b) => b.text)).join('\n') };
+}
+
+/** Three chapters behind a title page and a table of contents: 24 leaves, the first four without a printed number. */
+function chapters() {
+  const pages = [[['THE BRIDGE BOOK', 200, 20, 110], ['A. MAKER', 260, 12, 160]], []];
+  pages.push([['CONTENTS', 90, 14, middle('CONTENTS', 14)], ['CHAPTER I', 130, 10, 170], ['Of the Bridge 1', 150, 10, 60], ['CHAPTER II', 180, 10, 170], ['Of the Ford 8', 200, 10, 60], ['CHAPTER III', 230, 10, 170], ['Of the Winter 15', 250, 10, 60]], []);
+  // How the machine read the number of each page, and the head beside it.
+  const misread = { 3: '3', 4: '4', 6: '6', 9: 'g', 11: 'ii', 12: 'i2', 16: '1G', 18: '18°' };
+  const names = ['', 'OF THE BRIDGE', 'OF THE FORD', 'OF THE WINTER'], opens = { 1: ['CHAPTER I.', 1], 8: ['CHAPTEE IL', 2], 15: ['CHAPTER IIL', 3] };
+  let now = 0;
+  for (let n = 1; n <= 20; n++) {
+    if (opens[n]) {
+      now = opens[n][1];
+      const said = now === 2 ? 'OF THE FOBD' : names[now];
+      pages.push([[opens[n][0], 130, 11, middle(opens[n][0], 11)], [said, 160, 9, middle(said, 9)], ...body(n, 200)]);
+      continue;
+    }
+    const number = misread[n] || String(n), text = n % 2 ? `${names[now]} ${number}` : `${number} THE BRIDGE BOOK`;
+    pages.push([head(n === 5 ? 'OE THE BRlDGE s' : n === 10 ? '~ Tne BR1DGE B0OK' : text, 11 + (n % 4)), ...body(n), ...(n === 5 ? [['1 See the register, leaf 9.', 540, 7]] : []), ...(n === 6 ? [['1 See the register, leaf 11.', 540, 7]] : [])]);
+  }
+  return pages;
+}
+
+try {
+  await check('The chapters of a scan are its own, whatever was misread of their numbers', async () => {
+    const { texts, work } = await read(scan(chapters(), { title: 'The Bridge Book' }), 'bridge.pdf');
+    assert.deepEqual(texts.map((t) => [t.label || '', t.title]), [['', 'The Bridge Book'], ['', 'CONTENTS'], ['Chapter 1', 'OF THE BRIDGE'], ['Chapter 2', 'OF THE FORD'], ['Chapter 3', 'OF THE WINTER']]);
+    assert.deepEqual(work.toc.map((t) => t.label), texts.map((t) => t.title));
+    assert.deepEqual(texts.slice(2).map((t) => t.blocks[0].pageLabel), ['1', '8', '15'], 'each begins on its printed page');
+    assert.ok(texts.slice(2).every((t) => t.blocks[0].duplicateTitle && !t.blocks.slice(1).some((b) => b.kind === 'h')), 'its name is said once, and nothing else in it is a heading');
+  });
+
+  await check('Running heads and page numbers are not in the text, and what stands at the foot of a page is', async () => {
+    const { texts, all } = await read(scan(chapters(), { title: 'The Bridge Book Again' }), 'bridge-again.pdf');
+    const text = texts.slice(2).flatMap((t) => t.blocks.slice(1).map((b) => b.text)).join('\n');
+    assert.ok(!/BR.?DGE B.?OK|OF THE|OE THE/.test(text), text.match(/.{0,40}(?:BR.?DGE B.?OK|OF THE|OE THE).{0,40}/)?.[0]);
+    for (let n = 1; n <= 20; n++) assert.ok(text.includes(`Leaf ${n} says that`), `the text of page ${n} is there`);
+    const notes = JSON.stringify(texts);
+    assert.ok(notes.includes('See the register, leaf 9') && notes.includes('See the register, leaf 11'), 'two notes alike under two pages are no running foot');
+    const label = (n) => texts.flatMap((t) => t.blocks.flatMap((b) => [b, ...(b.pageBreaks || [])])).find((b) => b.page === n + 4)?.pageLabel;
+    assert.deepEqual([5, 9, 10, 11, 12, 16, 18].map(label), ['5', '9', '10', '11', '12', '16', '18'], 'and every page has its printed number');
+    assert.ok(!all.includes('i2'));
+  });
+
+  await check('A scan in which no part can be told is cut by its printed pages', async () => {
+    const pages = [[['LETTERS HOME', 200, 20, 120]], []];
+    for (let n = 1; n <= 90; n++) pages.push([head(n % 2 ? `LETTERS HOME ${n}` : `${n} LETTERS HOME`, 10 + (n % 5)), ...body(n), ...(n % 9 === 4 ? [['oe', 330, 26, 180], ['Aveta J', 350, 19, 170]] : []), [`Digitized by ${['Google', 'VjOOglC', 'GoOgIe'][n % 3]}`, 585, 8, 160]]);
+    const { texts, all } = await read(scan(pages, { title: 'Letters Home' }), 'letters.pdf');
+    assert.deepEqual(texts.map((t) => t.title), ['Letters Home', 'Pages 1–40', 'Pages 41–80', 'Pages 81–90']);
+    assert.ok(!texts.some((t) => t.label || t.blocks.some((b) => b.kind === 'h' && /oe|Aveta/.test(b.text))), 'a stain is no heading');
+    assert.ok(!/Digitized|LETTERS HOME \d/.test(all), 'what stands under every page is not the text');
+  });
+
+  await check('Essays without a number are known by the heads over their pages', async () => {
+    const names = ['ON OLD ROADS', 'ON SMALL RIVERS', 'ON TOWNS IN SNOW'], pages = [[['ESSAYS ON THE COUNTRY', 200, 18, 90]]];
+    for (let n = 1; n <= 24; n++) {
+      const name = names[Math.floor((n - 1) / 8)];
+      pages.push((n - 1) % 8 ? [head(n % 2 ? `${name} ${n}` : `${n} ESSAYS ON THE COUNTRY`), ...body(n)] : [[name, 150, 13, middle(name, 13)], ...body(n, 200)]);
+    }
+    const { texts } = await read(scan(pages, { title: 'Essays on the Country' }), 'essays.pdf');
+    assert.deepEqual(texts.map((t) => t.title), ['Essays on the Country', ...names]);
+    assert.ok(!texts.some((t) => t.label), 'no number is made up for them');
+  });
+
+  await check('The same pages without their pictures are read as before', async () => {
+    const { texts } = await read(scan(chapters(), { title: 'Set by Machine', picture: false }), 'machine.pdf');
+    assert.ok(!texts.some((t) => t.label));
+  });
+} finally {
+  await fs.rm(archive, { recursive: true, force: true });
+}
+console.log(`failed: ${failed}`);
+process.exitCode = failed ? 1 : 0;
