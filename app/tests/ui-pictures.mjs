@@ -182,6 +182,28 @@ try {
     }
   });
 
+  await runner.check(
+    'Change lays the sheet over a picture: an agent gets that one and what should be different, and the first stays',
+    async () => {
+      const n = await page.evaluate(() => window.asked.length),
+        before = kept();
+      await page.keyboard.press('End');
+      await page.click('.sh[data-here] >> text=Change');
+      await page.waitForSelector('.sh-blank[data-here][data-over]');
+      await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
+      await page.keyboard.type('colder');
+      await page.click('.sh-who button[data-agent=claude]');
+      const { from, wish, graph, composition } = await asked(n + 1);
+      must(/^embers-under-glass/.test(from) && wish === 'colder' && graph === 'cloisonne' && !composition, `${from}, ${wish}, ${graph}`);
+      await says('done', { composition: { ...MADE, title: 'Cold Glass', colours: { coal: '#041022', ember: '#2060e0' } } });
+      must((await asked(n + 2)).from === from, 'at its second look it does not know what it was to change');
+      await says('done', { done: true });
+      await middle('Cold Glass');
+      must(kept() === `cold-glass.jpg,cold-glass.json,${before}`, kept());
+      must((await page.locator('.sh-blank[data-over]').count()) === 0, 'the sheet still lies on it');
+    },
+  );
+
   await runner.check('stopped, nothing is kept and the wish is still there', async () => {
     await page.keyboard.press('Home');
     const before = kept(),

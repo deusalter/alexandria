@@ -603,7 +603,9 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-under[data-dark] { filter: grayscale(1) invert(1) contrast(1.25) brightness(1.1); }
 html[data-light=night] .sh-under { filter: grayscale(1) invert(1) contrast(1.2); mix-blend-mode: screen; opacity: .4; }
 html[data-light=night] .sh-under[data-dark] { filter: grayscale(1) contrast(1.2); }
-.sh-under:not([src]) { opacity: 0; }
+.sh-blank[data-over] .sh-under { filter: saturate(.6) contrast(.85); mix-blend-mode: normal; opacity: .5; }
+html[data-light=night] .sh-blank[data-over] .sh-under { filter: saturate(1.1) brightness(.5) blur(.6px); opacity: 1; }
+.sh-blank .sh-under:not([src]) { opacity: 0; }
 /* Each colour it mixes runs into the drawing as a wash of it. */
 .sh-wash { mix-blend-mode: multiply; filter: url(#sh-water); }
 html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }

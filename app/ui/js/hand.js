@@ -9,7 +9,7 @@ import { command } from './commands.js';
 import { h } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
-import { PAINTED, making, worn } from './mind/compositions.js';
+import { PAINTED, known, making, worn } from './mind/compositions.js';
 import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
@@ -513,7 +513,8 @@ hand.direct = function (list) {
       sendGraph(e, sendList.map(x => Object.assign({ agent: d.agent }, x)));
     }
     if (c.ok && d.verb === 'graph.compose') { // it is painted while you look, and then put on by graph.wear, which can be stepped back
-      paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || '') }, (id, from) => {
+      const had = d.params.change === true && known().find(c => c.id === (hand.layout.laid.worn || worn())?.id);
+      paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || ''), from: had || null }, (id, from) => {
         hand.direct([{ agent: d.agent, verb: 'graph.wear', params: { id }, reason: d.reason }]);
         hand.log.at(-1).from = from; // Step back takes you to where you asked
         saveState();

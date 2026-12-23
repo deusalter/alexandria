@@ -79,7 +79,7 @@ export function wear(c) {
 }
 
 // ---------- the one being made ----------
-/** { agent, graph, wish, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
+/** { agent, graph, wish, from, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
     picture it is looking at; look: how often it has seen what it made. */
 export let making = null;
 
@@ -111,13 +111,15 @@ const look = (m, payload) =>
     m.ctrl.signal.addEventListener('abort', () => no(Object.assign(new Error('Stopped.'), { stopped: true })), { once: true });
   });
 
-/** Has an agent make one. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
-export async function make({ agent, graph, wish = '' }) {
+/** Has an agent make one, or one like `from`, changed as you wish. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
+export async function make({ agent, graph, wish = '', from = null }) {
   if (making && !making.failed) return null;
+  if (from) graph = from.graph;
   const m = (making = {
     agent,
     graph,
     wish,
+    from,
     title: '',
     colours: [],
     look: 0,
@@ -138,7 +140,7 @@ export async function make({ agent, graph, wish = '' }) {
   try {
     let { names } = await api('GET', '/api/compositions/picture-for-agents');
     const shown = { ...PATIENT, names };
-    const [plain] = await pictures(graph, null, [shown]);
+    const [plain] = await pictures(graph, from, [shown]);
     let good = null, // the last one that could be drawn
       best = null,
       picture = plain,
@@ -156,6 +158,7 @@ export async function make({ agent, graph, wish = '' }) {
         agent,
         graph,
         wish,
+        ...(from ? { from: from.id } : {}),
         nameless: !names,
         picture: await inBase64(picture),
         ...said,

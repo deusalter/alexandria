@@ -1,6 +1,7 @@
 /* The pictures of your graph, one after another: #graph/pictures. Each is a large sheet with its title, whose hand it is and
    what the agent was after. The first is blank, but for your own graph in pencil: write what you have in mind, or nothing,
-   and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur. */
+   and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur.
+   To have one changed, the same sheet is laid over it like tracing paper: write what should be different. */
 import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
 import { h, picture } from '../dom.js';
@@ -15,16 +16,17 @@ import { pictures } from './easel.js';
 const BLANK = 'blank';
 let place = null, // while it is open: { show(c) }
   last = null, // the sheet you had before you
-  wish = ''; // written, and not yet given to an agent
+  wish = '', // written, and not yet given to an agent
+  over = null; // the picture the first sheet lies on, to have it changed
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** An agent paints one: { agent, graph, wish }. It is shown where you look, or you are told, if you have gone elsewhere. */
+/** An agent paints one: { agent, graph, wish, from }. It is shown where you look, or you are told, if you have gone elsewhere. */
 async function paint(what, then = () => {}) {
   store.set('lastAgent', what.agent);
   const c = await make(what);
   if (!c) return;
   last = c.id;
-  if (what.wish === wish.trim()) wish = ''; // it has been granted
+  if (what.wish === wish.trim() && what.from === over) ((wish = ''), (over = null)); // it has been granted
   if (place) then(c, await place.show(c));
   else
     toast(`${agentName(c.agent)} has painted “${c.title}” of your graph.`, 9000, {
@@ -156,6 +158,7 @@ export function picturesPlace(main, graph) {
         { class: 'sh-acts even' },
         h('button', { type: 'button', class: 'mbt', onclick: () => discard(s) }, 'Throw away'),
         h('button', { type: 'button', class: 'mbt', onclick: () => handOn(c) }, 'Hand on'),
+        h('button', { type: 'button', class: 'mbt', onclick: () => change(c) }, 'Change'),
         on
           ? h('button', { type: 'button', class: 'mbt', onclick: () => graph.takesOff() }, 'Take off')
           : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
@@ -165,6 +168,12 @@ export function picturesPlace(main, graph) {
   function put(c) {
     graph.puts(c, sheets.get(c.id)?.img);
     go('#graph');
+  }
+  function change(c) {
+    [over, wish] = [c, ''];
+    blank.draw();
+    bring(BLANK);
+    blank.el.querySelector('input').focus({ preventScroll: true });
   }
   async function handOn(c) {
     try {
@@ -182,6 +191,7 @@ export function picturesPlace(main, graph) {
       next = ids[i + 1] || ids[i - 1];
     try {
       const undo = await throwAway(s.c);
+      if (over?.id === s.c.id) over = null;
       toast(`“${s.c.title}” is in the trash.`, 8000, {
         label: 'Undo',
         run: () =>
@@ -199,7 +209,8 @@ export function picturesPlace(main, graph) {
   // ---------- the blank one ----------
   const blank = blankSheet();
   function blankSheet() {
-    const under = h('img', { class: 'sh-under', alt: '' }),
+    let under = h('img', { class: 'sh-under', alt: '' });
+    const pencilled = under,
       washes = h('div', { class: 'sh-wash' }),
       draft = h('img', { class: 'sh-draft', alt: '', hidden: true }),
       pic = h('div', { class: 'sh-pic' }, under, washes, draft),
@@ -227,12 +238,18 @@ export function picturesPlace(main, graph) {
     let graph = store.get('graph.painted', null),
       agents = null;
     if (!PAINTED[graph]) graph = 'planet';
+    /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
+    const rest = (g, c) => {
+      const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id });
+      if (next !== under) under.replaceWith((under = next));
+      if (!c) lay(g);
+    };
     const lay = async g => {
       try {
         const p = await pencil(g);
         if (gone || (making?.graph || graph) !== g) return;
-        under.src = p.src;
-        under.toggleAttribute('data-dark', p.dark);
+        pencilled.src = p.src;
+        pencilled.toggleAttribute('data-dark', p.dark);
       } catch (e) {
         say(e.message);
       }
@@ -248,16 +265,26 @@ export function picturesPlace(main, graph) {
         ),
       ),
     ];
+    function afresh() {
+      [over, wish] = [null, ''];
+      line.value = '';
+      draw_();
+      line.focus({ preventScroll: true });
+    }
     function start(agent) {
       forgive();
-      paint({ agent, graph, wish: wish.trim() });
+      paint({ agent, graph, wish: wish.trim(), from: over });
     }
     function draw_() {
-      const m = making && !making.failed ? making : null;
+      const m = making && !making.failed ? making : null,
+        on = m ? m.from : over;
       el.toggleAttribute('data-making', !!m);
+      el.toggleAttribute('data-over', !!on);
+      el.setAttribute('aria-label', on ? `A sheet over “${on.title}”` : 'A blank sheet');
+      line.placeholder = on ? 'What should be different' : 'As you see fit';
       line.hidden = !!m;
       title.hidden = !m;
-      lay(m?.graph || graph);
+      rest(m?.graph || graph, on);
       if (m) {
         title.textContent = m.title || m.wish || 'As you see fit';
         // From the middle outwards, as the seeds of a sunflower lie.
@@ -283,14 +310,16 @@ export function picturesPlace(main, graph) {
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
-      acts.replaceChildren(
-        choice('Which graph', Object.entries(PAINTED), graph, g => {
-          graph = g;
-          store.set('graph.painted', g);
-          draw_();
-        }),
-        h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file'),
-      );
+      if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: afresh }, 'A blank sheet'));
+      else
+        acts.replaceChildren(
+          choice('Which graph', Object.entries(PAINTED), graph, g => {
+            graph = g;
+            store.set('graph.painted', g);
+            draw_();
+          }),
+          h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file'),
+        );
       if (making?.failed) say(making.failed);
       else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, 'No agent is installed on this computer.')]));
     }

@@ -120,6 +120,16 @@ try {
     await shows(MADE.title, 'cloisonne');
   });
 
+  await runner.check('asked to change the one it wears, an agent is given that one', async () => {
+    const n = await page.evaluate(() => window.asked.length);
+    await direct([{ agent: 'claude-code', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'colder', change: true } }]);
+    const { from, wish } = await asked(n + 1);
+    must(from === 'embers-under-glass' && wish === 'colder', `${from}, ${wish}`);
+    await page.click('.sh-stop');
+    await page.goBack();
+    await shows(MADE.title, 'cloisonne');
+  });
+
   await runner.check('a graph there is not is refused in words', async () => {
     const [r] = await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cartography', wish: '' } }]);
     must(r.status === 'refused' && /cannot be painted. These can: Planet, Uranographia/.test(r.why), JSON.stringify(r));

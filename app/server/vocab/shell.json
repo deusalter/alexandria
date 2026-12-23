@@ -506,7 +506,8 @@
           "values": ["planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
           "description": "Which graph; the open one if left out."
         },
-        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." }
+        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." },
+        "change": { "type": "boolean", "required": false, "description": "True when they want the painting the graph has on changed (warmer, calmer, larger names) and not another one." }
       }
     },
     "graph.wear": {
