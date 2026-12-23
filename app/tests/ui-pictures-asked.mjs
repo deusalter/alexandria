@@ -255,7 +255,7 @@ try {
       await asked(before + 2);
       await says({ done: true });
       const bar = await shows('Low Water', 'cloisonne');
-      must(/Codex[\s\S]*Step back/.test(bar) && !/Claude/.test(bar), `the bar says ${bar}`);
+      must(/^\s*Codex[\s\S]*Step back/.test(bar), `the bar says ${bar}`); // who laid something here before is named after it
       must((await painter()) === 'Codex', `painted by ${await painter()}`);
     },
   );
