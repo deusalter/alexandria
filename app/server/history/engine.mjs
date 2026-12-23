@@ -11,6 +11,7 @@ import {
   readJsonIfExists,
   safeResolve,
   todayIso,
+  trashNameReadsTwoWays,
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
@@ -106,6 +107,9 @@ function hasPathTraversal(relPath) {
     .some((seg) => seg === '..' || seg === '.');
 }
 
+const formerFilesOf = (ch) => (Array.isArray(ch.formerFiles) ? ch.formerFiles : [])
+  .filter((name) => typeof name === 'string' && /^[^\\/]+\.md$/i.test(name));
+
 async function getDeclaredChapterInfo(archiveDir, relPath) {
   const parts = normalizePosix(relPath).split('/');
   if (parts.length !== 3 || parts[0] !== 'manuscripts' || !parts[2].toLowerCase().endsWith('.md')) {
@@ -117,7 +121,7 @@ async function getDeclaredChapterInfo(archiveDir, relPath) {
   if (!meta || !Array.isArray(meta.chapters)) return null;
   const ch = meta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === fileName);
   if (!ch || !Number.isFinite(Number(ch.n))) return null;
-  return { msId, chNum: Number(ch.n) };
+  return { msId, chNum: Number(ch.n), formerFiles: formerFilesOf(ch) };
 }
 
 async function getSnapshotDeclaredChapterPath(archiveDir, manifest, msId, chNum) {
@@ -158,6 +162,12 @@ async function collectHistoricalChapterPaths(archiveDir, manifests, declaredChap
   for (const m of manifests) {
     const p = await getSnapshotDeclaredChapterPath(archiveDir, m, declaredChapter.msId, declaredChapter.chNum);
     if (p) paths.add(p);
+  }
+  // Names it had between two days, unless another file has that name, now or on a day.
+  for (const name of declaredChapter.formerFiles || []) {
+    const p = normalizePosix(`manuscripts/${declaredChapter.msId}/${name}`);
+    if (manifests.some((m) => m.files.some((f) => normalizePosix(f.path) === p))) continue;
+    if (!(await safeStat(safeResolve(archiveDir, ...p.split('/'))))) paths.add(p);
   }
   return [...paths];
 }
@@ -1419,6 +1429,8 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     // Only redirect a missing manuscript chapter file if a historical snapshot's manuscript.json
     // actually declared that exact filename as chapter `n` and current manuscript.json retitled it.
     // Never redirect an existing file or an undeclared sibling such as a sync conflict copy.
+    // A name it had only between two days is in none of them, but in the chapter's entry. The number in a name proves
+    // nothing: `01-research.md` may be a file of yours beside chapter 1.
     const parts = clean.split('/');
     if (parts.length === 3 && parts[0] === 'manuscripts' && parts[2].toLowerCase().endsWith('.md')) {
       const liveSt = await safeStat(safeResolve(base, ...parts));
@@ -1443,6 +1455,10 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
                 if (cur && cur.file) return normalizePosix(`manuscripts/${msId}/${cur.file}`);
               }
             } catch {}
+          }
+          const cur = meta.chapters.find((c) => c && typeof c.file === 'string' && formerFilesOf(c).includes(parts[2]));
+          if (cur && !manifests.some((m) => m.files.some((f) => normalizePosix(f.path) === clean))) {
+            return normalizePosix(`manuscripts/${msId}/${cur.file}`);
           }
         }
       }
@@ -1505,17 +1521,23 @@ function parseTrashTimestampIso(tsStr) {
   return null;
 }
 
+const pathHashes = (relPath) => [relPath, relPath.replace(/\//g, '\\')]
+  .map((p) => crypto.createHash('sha256').update(p, 'utf8').digest('hex').slice(0, 10));
+
 function trashFilenameMatchesSinglePath(suffix, relPath) {
   const flatExact = relPath.replace(/\//g, '__');
   const flatNeedle = `__${flatExact}`;
-  const posixHash = crypto.createHash('sha256').update(relPath, 'utf8').digest('hex').slice(0, 10);
-  const winHash = crypto.createHash('sha256').update(relPath.replace(/\//g, '\\'), 'utf8').digest('hex').slice(0, 10);
   return (
     suffix === flatExact ||
     suffix.endsWith(flatNeedle) ||
-    suffix.startsWith(`${posixHash}-`) ||
-    suffix.startsWith(`${winHash}-`)
+    pathHashes(relPath).some((hash) => suffix.startsWith(`${hash}-`))
   );
+}
+
+/** Whether the name carries the hash of one of these paths: then it is a copy of that page and of no other. */
+function trashNameHasHashOf(trashName, relPaths) {
+  const suffix = trashName.replace(/^(?:\d{8}T\d{9}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-[a-z0-9]+-/i, '');
+  return relPaths.some((p) => p && pathHashes(p).some((hash) => suffix.startsWith(`${hash}-`)));
 }
 
 function trashFilenameMatchesRelPath(trashName, relPath, alternateRelPaths = []) {
@@ -1554,6 +1576,7 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
     if (!tsIso) continue;
     items.push({
       id: `trash:${e.name}`,
+      ...(trashNameHasHashOf(e.name, [relPath, ...alternateRelPaths]) ? { hashed: true } : {}),
       source: 'trash',
       day: tsIso.slice(0, 10),
       at: tsIso,
@@ -1566,9 +1589,10 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
 }
 
 /**
- * Names in `.trash/` that are certainly copies of this page. A copy's name writes `/` as `__`, so
- * `a/b.md` and `a__b.md` are kept under one name: where both pages are known, neither is touched. While a day cannot be read
- * such a page may be unknown, so then only copies go whose words a readable day has of this page.
+ * Names in `.trash/` that are certainly copies of this page. One that carries the hash of its path is. Another writes `/`
+ * as `__`, so `a/b.md` and an `a__b.md` from before had one name: where both pages are known, neither is touched. While a
+ * day cannot be read such a page may be unknown, and `a__b.md` has had a hash since: then only copies go whose words a
+ * readable day has of this page.
  */
 async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths, manifests) {
   const flat = (p) => p.replace(/\//g, '__').toLowerCase();
@@ -1578,12 +1602,13 @@ async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths
     ...manifests.flatMap((m) => m.files.map((f) => f.path)),
     ...(await collectTrackedArchiveFiles(archiveDir)).map((f) => f.path),
   ];
-  if (known.some((p) => !own.has(p.toLowerCase()) && ownFlat.has(flat(p)))) return [];
+  const shared = known.some((p) => !own.has(p.toLowerCase()) && ownFlat.has(flat(p)));
+  const doubtful = manifests._unreadableCount > 0 || trashNameReadsTwoWays(relPath);
   const words = new Set(
     manifests.flatMap((m) => m.files.filter((f) => own.has(f.path.toLowerCase())).map((f) => f.sha256))
   );
   return (await listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths))
-    .filter((v) => !(manifests._unreadableCount > 0) || words.has(v.sha256))
+    .filter((v) => v.hashed || (!shared && (!doubtful || words.has(v.sha256))))
     .map((v) => v.id.slice('trash:'.length));
 }
 
