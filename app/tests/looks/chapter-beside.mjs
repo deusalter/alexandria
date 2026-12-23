@@ -54,9 +54,8 @@ export async function prepare(dir) {
 }
 export default async ({ page, shot }) => {
   await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => document.fonts.ready);
-  await page.locator('.writing-page .cm-line', { hasText: 'Half-way over' }).click(); await page.keyboard.press('End');
-  await page.keyboard.press('Alt+b'); await page.waitForSelector('.beside-book'); await shot('kinds');
-  await page.keyboard.type('kelp'); await page.waitForTimeout(200); await shot('found');
-  await page.keyboard.press('Enter'); await page.waitForSelector('.second .cm-content'); await page.waitForTimeout(500); await shot('reading');
-  await page.keyboard.press('Escape'); await page.keyboard.type(' He looked at the line'); await page.waitForTimeout(500); await shot('writing');
+  await page.locator('.writing-page .cm-line', { hasText: 'Half-way over' }).click(); await page.keyboard.press('Control+ArrowDown'); await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Alt+b'); await page.waitForSelector('.beside-book'); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); await shot('chapters');
+  await page.keyboard.type('kelp'); await page.waitForTimeout(200); await page.keyboard.press('Enter'); await page.waitForSelector('.second .cm-content'); await page.waitForTimeout(500);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
 };
