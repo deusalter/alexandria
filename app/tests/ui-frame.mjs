@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
@@ -37,6 +38,55 @@ try {
       ok(!wrong.length, `at ${width}: ${wrong.join(', ')}`);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('in the smallest windows the bar stands on two lines, no higher, inside the margins, and is not in small print', async () => {
+    for (const width of [600, 700, 799]) {
+      await page.setViewportSize({ width, height: 800 });
+      const wrong = await page.evaluate(async (list) => {
+        const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme, box = (e) => e.getBoundingClientRect();
+        for (const t of list) {
+          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
+          const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
+          if (places.length !== 7 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
+          for (const line of [[mark, ...tools], places]) line.forEach((e, i) => {
+            const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
+            if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
+          });
+          const add = document.querySelector('.lib-do'); if (add && box(add).right > right + 1) out.push(`${t}: Add books ends at ${Math.round(box(add).right)}`);
+          if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
+          if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
+        }
+        html.dataset.theme = was; return out;
+      }, themes);
+      ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('in the smallest window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+    await open(page, '#settings/look'); await page.setViewportSize({ width: 600, height: 800 }); const wrong = [];
+    for (const t of themes) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
+      const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
+      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t}: ${w}`));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
+  });
+
+  await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
+    await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); }); const seen = [];
+    for (const t of themes) {
+      await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library .lib-by span + span'); await page.evaluate(() => document.fonts.ready);
+      seen.push(await page.evaluate((t) => {
+        const by = document.querySelector('.lib-by'), book = by.closest('.lib-book'); by.closest('.page').dataset.shelf = 'case'; book.querySelector('.lib-title').className = 'lib-title longest'; book.style.width = '300px'; // as many books make it
+        const box = by.getBoundingClientRect(), [who, more] = [...by.children].map((e) => { const r = e.getBoundingClientRect(); return r.top >= box.bottom - 1 ? 'left out' : r.right <= box.right + 1 && r.bottom <= box.bottom + 1 && e.scrollWidth <= e.clientWidth + 1 ? 'whole' : 'cut'; });
+        return `${t}: ${who}, ${more}`;
+      }, t));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole, left out$/.test(x)), seen.join('; '));
   });
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
