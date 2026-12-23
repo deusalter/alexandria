@@ -61,6 +61,7 @@ try {
     ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'what you opened since you chose is in hand');
     ok(/Today[^]*This week[^]*Earlier[^]*Not opened yet/.test(await p.locator('.shelf').innerText()), await p.locator('.shelf').innerText());
     await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[0-3]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
+    p = await open(5, [1280, 800], read, '', keys); await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by title' }).click(); await p.waitForFunction(() => /by title/.test(document.querySelector('.lib-lead').innerText)); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'in another order it is still in hand'); await p.close();
     p = await open(5, [1280, 800], { ...read, libSort: 'title' }, '', keys); ok(/by title/.test(await order(p)), 'what you chose stays'); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w2', 'and so does the book in hand'); await p.close();
   });
 
