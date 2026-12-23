@@ -29,6 +29,10 @@ await check('a printed page is found by its number and by its name; one that beg
     [{ id: 'b1', kind: 'p', text: 'Before any page.' }, { id: 'b2', kind: 'p', text: 'An e-book says only the name.', pageLabel: '[16]' }, { id: 'b3', kind: 'p', text: 'Still there.' }]]); await b.words();
   equal([3, 4, 5, '16', '[16]', 17].map((n) => b.page(n)), [[{ textId: 't0', quote: 'The first words.' }], [{ textId: 't0', block: 'a2', at: 0, quote: 'After a picture.' }], [{ textId: 't0', block: 'a4', at: 20, quote: 'Another begins.' }], ...Array(2).fill([{ textId: 't1', block: 'b2', at: 0, quote: 'An e-book says only the name.' }]), []], 'pages');
 });
+await check('a chapter is found by its number too when only its printed name is shown', () => {
+  const texts = [['Chapter 4', 'CHAPTER IV'], ['Chapter 5', 'The Whale'], [null, 'Preface']].map(([label, title], i) => ({ id: 't' + i, workId: 'w', label, title, chars: 9 })), b = openBook({ A: { get: (id) => id === 'w' ? { id: 'w' } : texts.find((x) => x.id === id), texts, isWorkTextsLoaded: () => true } }, 'w');
+  equal(['chapter 4', 'iv', 'Chapter 5', '5 the', 'pre', 'chapter 6'].map((q) => b.named(q).map((c) => c.id).join()), ['t0', 't0', 't1', 't1', 't2', ''], 'found'); equal(b.chapters.map((c) => c.label), ['', 'Chapter 5', ''], 'shown once');
+});
 await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
   const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20 && shown.endsWith('\u00a0…'), shown);
@@ -44,7 +48,7 @@ await check('Find knows "37%" and "page 214", and says when a book has no such p
   await find('37%'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await shut();
   await p.keyboard.press('f'); await p.fill('.pp-find', 'pi'); await p.waitForFunction(() => parseInt(document.querySelector('.pp-count').textContent, 10) > 9 && document.querySelector('.pp-row .pp-line')); await p.keyboard.press('Escape');   // the letters, not page i
   // Page iii is where a chapter begins: there you stand at its opening, before its first paragraph.
-  for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return (f.active.blocks.get(x.block)?.b || f.active.chapter.blocks[0]).pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); await shut(); }
+  for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['page [91]', '91'], ['[92]', '92'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return (f.active.blocks.get(x.block)?.b || f.active.chapter.blocks[0]).pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); await shut(); }
   await p.keyboard.press('f'); await p.fill('.pp-find', 'page 214'); await p.waitForFunction(() => document.querySelector('.pp-row .pp-q')?.textContent.length > 20 && document.querySelector('.pp-head').textContent);
   await find('page 99999'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book'); await p.keyboard.press('Escape'); await p.close();
 });
