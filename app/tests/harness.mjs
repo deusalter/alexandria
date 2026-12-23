@@ -154,7 +154,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
   assert.equal(DEFAULT_BROWSER_PLACES, 4);
   assert.equal(DEFAULT_MAX_COMMIT_RATIO, 0.85);
   for (const b of [
-    'ui-reader-page.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
+    'ui-reader-page-a.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
     'desktop-archives.mjs', 'desktop-note.mjs', 'desktop-packaging.mjs', 'desktop-shell.mjs',
     'desktop-studio.mjs', 'desktop-updates-icons.mjs', 'reader-set.mjs', 'studio-draft.mjs',
     'studio-editor.mjs', 'export-pdf.mjs', 'export-routes.mjs', 'harness.mjs', 'security.mjs',
