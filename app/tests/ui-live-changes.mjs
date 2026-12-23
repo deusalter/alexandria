@@ -208,7 +208,7 @@ try {
     await says(reading(2, long));
     await has('Reading 2');
     const first = glosses.filter({ hasText: 'Reading 2' });
-    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await first.getByRole('button', { name: 'Read the rest' }).click({ scroll: 'none' });   // Playwright scrolls the page itself when it has to try a click again
     await first.evaluate(e => { e.yours = true; });
     await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
     await has('arms held out');
