@@ -366,26 +366,35 @@ function matchFenceClose(rawLine, fenceChar, fenceLen) {
   return true;
 }
 
-/**
- * A fence opened in a quote or a list item ends with it, so a closing line further down is not its own. True when
- * the fence on `lines[at]` is closed before its quote or list item is left.
- */
-function closesWhereItOpened(lines, at, fenceChar, fenceLen) {
-  const open = /^((?:[ \t]*>[ \t]?)*)([ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)/.exec(lines[at]);
-  const depth = open[1].split('>').length - 1;
-  const indent = open[2].length >= 2 ? open[2].length : 0;
-  if (!depth && !indent) return true;
-  for (let i = at + 1; i < lines.length; i++) {
-    let s = lines[i];
-    for (let d = 0; d < depth; d++) {
-      const m = /^[ \t]*>[ \t]?/.exec(s);
-      if (!m) return false;
-      s = s.slice(m[0].length);
+/** How many quote marks a line starts with (at most `most`), what is after them, and the column its words start in. */
+function inContainers(rawLine, most = Infinity) {
+  let s = String(rawLine || '');
+  let depth = 0;
+  for (let m; depth < most && (m = /^[ \t]*>[ \t]?/.exec(s)); depth++) s = s.slice(m[0].length);
+  return { depth, rest: s, column: columnAfter(/^[ \t]*/.exec(s)[0]) };
+}
+
+/** The column that follows `before`, a tab reaching the next fourth one. */
+function columnAfter(before) {
+  let column = 0;
+  for (const ch of before) column += ch === '\t' ? 4 - (column % 4) : 1;
+  return column;
+}
+
+/** Keeps `lists`, the list items a line is in (innermost last), and says where the innermost one's words begin. */
+function followLists(lists, rawLine) {
+  const { depth, rest, column } = inContainers(rawLine);
+  if (rest.trim()) {
+    while (lists.length) {
+      const top = lists[lists.length - 1];
+      if (top.depth > depth || (top.depth === depth && top.column > column)) lists.pop();
+      else break;
     }
-    if (s.trim() && /^[ \t]*/.exec(s)[0].length < indent) return false;
-    if (matchFenceClose(s, fenceChar, fenceLen)) return true;
+    const marker = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(rest);
+    if (marker) lists.push({ depth, column: columnAfter(marker[0]) });
   }
-  return false;
+  const top = lists[lists.length - 1];
+  return { depth, column: top && top.depth === depth ? top.column : 0 };
 }
 
 /**
@@ -1038,7 +1047,6 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
   // Recognize fences inside lists, blockquotes, and indented blocks, ignore inline triple-backtick
   // lines (` ```cmd``` text `), and only enter a fence if a matching closing fence exists later so
   // an unclosed fence can never disable comment stripping for the rest of the note.
-  const state = { inHtmlComment: false, inObsComment: false };
   const lines = body.split('\n');
   // Single O(L) pass collecting candidate closing fence lines so checking for a matching close is O(1)
   const closeLines = [];
@@ -1062,10 +1070,42 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
     }
     return false;
   };
+
+  // With `contained`, a fence opened in a quote or a list item ends where that does, closed or not.
+  const withoutComments = (contained) => {
+    const state = { inHtmlComment: false, inObsComment: false };
+    const lists = [];
+    let fence = null;
+    return lines.map((rawLine, i) => {
+      // Check active comment state BEFORE fenced code so a comment wrapping a fenced code block
+      // never leaks the block's contents into an agent prompt.
+      if (state.inHtmlComment || state.inObsComment) {
+        return stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
+      }
+      if (fence && contained) {
+        const { depth, rest, column } = inContainers(rawLine, fence.depth);
+        if (depth < fence.depth || (rest.trim() && column < fence.column)) fence = null;
+      }
+      if (fence) {
+        if (matchFenceClose(rawLine, fence.char, fence.len)) fence = null;
+        return rawLine;
+      }
+      const at = contained ? followLists(lists, rawLine) : null;
+      const opened = matchFenceOpen(rawLine);
+      if (opened && hasClosingFenceAfter(i, opened.char, opened.len)) {
+        fence = { ...opened, ...at };
+        // A comment written beside the fence's language is still a comment.
+        return contained ? rawLine.replace(/<!--.*?-->|%%.*?%%/g, ' ') : rawLine;
+      }
+      return stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
+    });
+  };
+  // Where a code block ends can be read two ways. A line goes with only what both readings keep, so that neither
+  // can send what the other holds back.
+  const plain = withoutComments(false);
+  const strict = withoutComments(true);
+
   const cleanedLines = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
   let origCursor = 0;
   let cleanCursor = 0;
   let mappedStart = adjStart;
@@ -1075,27 +1115,8 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    let outLine = rawLine;
-    // Check active comment state BEFORE fenced code so a comment wrapping a fenced code block
-    // never leaks the block's contents into an agent prompt.
-    if (state.inHtmlComment || state.inObsComment) {
-      outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
-    } else if (inFence) {
-      if (matchFenceClose(rawLine, fenceChar, fenceLen)) {
-        inFence = false;
-      }
-    } else {
-      const fOpen = matchFenceOpen(rawLine);
-      if (fOpen && hasClosingFenceAfter(i, fOpen.char, fOpen.len) && closesWhereItOpened(lines, i, fOpen.char, fOpen.len)) {
-        inFence = true;
-        fenceChar = fOpen.char;
-        fenceLen = fOpen.len;
-        // A comment written beside the fence's language is still a comment.
-        outLine = rawLine.replace(/<!--.*?-->|%%.*?%%/g, ' ');
-      } else {
-        outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
-      }
-    }
+    let outLine = plain[i];
+    if (strict[i] !== outLine) outLine = outLine === rawLine ? strict[i] : strict[i] === rawLine ? outLine : '';
     const origLineEnd = origCursor + rawLine.length;
     if (!startMapped && adjStart <= origLineEnd) {
       mappedStart = cleanCursor + Math.min(outLine.length, Math.max(0, adjStart - origCursor));

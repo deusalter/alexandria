@@ -67,6 +67,21 @@ await test('a comment after an unfinished code block in a list or quote is not s
   assert.ok(prepareLinkedNotePromptText('- ```\n  <!-- an example -->\n  ```\n', 'a.md').text.includes('<!-- an example -->'));
 });
 
+await test('a finished block, however it is indented, keeps its comments out and the prose in', async () => {
+  const blocks = [
+    '- ```js\n\tcode %% a heading\n\t```', '-\t```js\n\tcode\n\t```', '1. ```\n\tcode\n\t```',
+    '  ```\ncode\n```', '   ```\ncode\n ```',
+    // Not finished: the list it opened in ends first.
+    '- item\n\t```js\n\tcode',
+  ];
+  for (const block of blocks) {
+    const fence = "```";
+    const note = `${block}\n\nProse <!-- NEVER-SEND --> here.\n\n${fence}\nmore\n${fence}\n`;
+    const sent = prepareLinkedNotePromptText(note, 'a.md').text;
+    assert.ok(sent.includes('Prose') && !sent.includes('NEVER-SEND'), JSON.stringify([note, sent]));
+  }
+});
+
 await test('a passage of one book does not stand for the privacy of a book with a shorter name', async () => {
   const discovery = { nodes: [{ ref: 't-foo-2-1:3' }], sourceWorks: ['w-foo', 'w-foo-2'] };
   const archive = { texts: [{ id: 't-foo-2-1', workId: 'w-foo-2' }] };
