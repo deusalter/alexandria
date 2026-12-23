@@ -340,6 +340,8 @@ export function isFootnoteContainerNode(node) {
 // ("as [66]Tully", "as[66]Tully") one space stays, or two words would become one. Scripts written without spaces keep none.
 const WORD_WITH_SPACES_RE = /(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}]/u;
 export function cutMarker(text, { markerStart, markerEnd }) {
+  // What began with its mark begins with its first word.
+  if (!markerStart || text[markerStart - 1] === '\n') while (/[^\S\n]/.test(text[markerEnd] || '')) markerEnd++;
   const spaced = /\s/.test(text[markerStart] || '');
   const joins = spaced
     ? /[^\s.,;:!?)\]”’»…]/u.test(text[markerEnd] || '')
@@ -361,7 +363,7 @@ const MARK_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?$/i;
 const LINE_START_RE = /^[\s\S]*<\/?(?:p|div|li|ul|ol|dl|dt|dd|h[1-6]|br|hr|table|tr|td|th|blockquote|pre|section|aside|body)\b[^>]*>/i;
 export function collectNoteCalls(html, sourcePath = '', out = new Map()) {
   const attr = (attrs, name) => { const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs); return m ? (m[1] ?? m[2]).trim() : ''; };
-  const src = String(html || '');
+  const src = String(html || '').replace(/<!--[\s\S]*?-->/g, (said) => ' '.repeat(said.length));   // what stands in a remark calls nothing
   out.files ??= new Map();
   if (!out.files.has(sourcePath.toLowerCase())) out.files.set(sourcePath.toLowerCase(), out.files.size);
   const file = out.files.get(sourcePath.toLowerCase());
@@ -442,7 +444,8 @@ function calledNoteMark(node, before, calls, sourcePath) {
   // A note comes after the words that call it. The link at its beginning leads back to them: it calls nothing, also
   // when they are the first words of their paragraph.
   const here = (id) => (calls.get(`${file}#${id}`) || []).filter((c) => (c.file === nth ? c.at < node.startIndex : c.file < nth));
-  // What holds several paragraphs is a note only by a name of its own: else each of them is looked at by itself.
+  // What holds several paragraphs is a note by a name of its own, or when its mark stands before them all or one bracket
+  // holds them all: else each of them is looked at by itself.
   let inner = node, blocks = textBlocks(node);
   while (blocks.length === 1) { inner = blocks[0]; blocks = textBlocks(inner); }
   const several = blocks.length > 1, own = [];
@@ -463,7 +466,17 @@ function calledNoteMark(node, before, calls, sourcePath) {
   // What holds several notes is not one, nor what goes on after the bracket of its note.
   const next = trailingIds(node), front = several && NOTE_FRONT_RE.exec(text);
   if ([...collectAnchorIds(node)].some((id) => !ids.includes(id) && !next.includes(id) && here(id).length)) return '';
-  return front && bracketEnd(text, front[0].length) >= 0 && bracketEnd(text, front[0].length) < text.length - 1 ? '' : mark;
+  if (!several) return mark;
+  const end = front ? bracketEnd(text, front[0].length) : -1;
+  return end === text.length - 1 || (end < 0 && (ids.includes(getAttr(node, 'id').trim()) || wordBefore(node, blocks[0]))) ? mark : '';
+}
+// Whether a word stands in an element before this one in it (null: it is not in it, and there is none).
+function wordBefore(node, stop) {
+  for (const ch of node.children || []) {
+    const found = ch === stop ? false : ch.type === 'text' ? ch.data.trim() !== '' || null : wordBefore(ch, stop);
+    if (found !== null) return found;
+  }
+  return null;
 }
 const leadsBack = (node, id) => countElements(node, (el) => tagName(el) === 'a' && getAttr(el, 'href').endsWith('#' + id)) > 0;
 
@@ -1183,6 +1196,7 @@ export function looksLikeVerseParagraph(pNode, cssHints = null) {
 
 export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '' } = {}) {
   const idSet = collectAnchorIds(fnNode);
+  if (called) for (const id of trailingIds(fnNode)) idSet.delete(id);   // the name of what comes after it
   for (const eid of extraIds) if (eid) idSet.add(eid);
   const ids = [...idSet];
   const primaryId = getAttr(fnNode, 'id').trim() || ids[0] || '';
@@ -1637,7 +1651,7 @@ export function extractHtmlDocument(html, {
 
   const isCalled = (id) => noteCalls.has(`${sourcePath.toLowerCase()}#${id}`);
   // A note that opens a bracket and does not close it goes on in the paragraphs after it, up to the one that does.
-  const taken = new Set();
+  const taken = new Set(), namesAfter = new Map();   // a note -> the names at its end, which are those of what follows
   function restOfNote(node) {
     const plain = (n) => collapseProseWhitespace(extractPlainTextSimple(n)), text = plain(node);
     const front = /^\S{1,8}\s*(?:\(\s*return\s*\))?\s*(?=\[(?:\s|$|Footnote))/i.exec(text);
@@ -1726,12 +1740,13 @@ export function extractHtmlDocument(html, {
         continue;
       }
 
-      if (taken.has(ch)) { trailing = trailingIds(ch); continue; }
+      if (taken.has(ch)) { namesAfter.set(ch, trailing = trailingIds(ch)); continue; }
       const before = [...trailing, ...pendingAnchorIds], called = calledNoteMark(ch, before, noteCalls, sourcePath);
       trailing = noteCalls.size ? trailingIds(ch) : [];
       if (called) {
         const text = textAfterNote(ch), more = text ? [] : restOfNote(ch);
-        if (text) parent.children.splice(parent.children.indexOf(ch) + 1, 0, text);
+        if (text) { parent.children.splice(parent.children.indexOf(ch) + 1, 0, text); trailing = []; }
+        namesAfter.set(ch, trailing);
         for (const x of [ch, ...more]) footnoteNodeSet.add(x);
         for (const x of more) taken.add(x);
         const entry = registerFootnote(more.length ? { ...ch, name: 'div', attribs: { id: getAttr(ch, 'id') }, children: [ch, ...more] } : ch, before, called);
@@ -1801,6 +1816,9 @@ export function extractHtmlDocument(html, {
     }
     return [...out];
   }
+
+  // The names at the end of a note go to the words after it, when no other note has them.
+  const passNames = (node) => { for (const id of namesAfter.get(node) || []) if (!footnoteById.has(id)) pendingIds.add(id); };
 
   function pushTextItem(item, node, curDir, curLang) {
     chargeBudget(1, item.text ? item.text.length : 0);
@@ -2429,6 +2447,7 @@ export function extractHtmlDocument(html, {
           (getAttr(ch, 'id').trim() && footnoteById.get(getAttr(ch, 'id').trim())) ||
           footnoteEntries.find((e) => e.allIds.some((x) => collectAnchorIds(ch).has(x)));
         if (entry) items.push({ kind: 'fn-inline', fnEntry: entry });
+        passNames(ch);
         continue;
       }
 
@@ -2482,6 +2501,7 @@ export function extractHtmlDocument(html, {
       if (entry) {
         items.push({ kind: 'fn-inline', fnEntry: entry });
       }
+      passNames(node);
       return;
     }
 

@@ -312,16 +312,20 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     sec.resolveBlockFootnotes = resolveBlockFootnotes;
   }
 
-  // Keep any unreferenced inline footnotes attached so no note text is ever dropped
-  const referencedFrags = new Set();
-  for (const it of contentItems) {
-    for (const ref of it.fnHrefs || []) referencedFrags.add(ref.frag);
+  // No note text is ever dropped. A title keeps no mark: a note called there stands with the words below that title, and
+  // one that nothing calls at the end.
+  const home = new Map(sections.flatMap((sec) => sec.bodyItems.map((it) => [it, sec])));
+  const referencedFrags = new Set([...home.keys()].flatMap((it) => (it.fnHrefs || []).map((ref) => ref.frag)));
+  const titleOf = new Map();   // fragment -> the chapter whose title calls it
+  for (const [i, it] of contentItems.entries()) {
+    if (home.has(it) || !it.fnHrefs?.length) continue;
+    const sec = home.get(contentItems.slice(i + 1).find((x) => home.has(x)));
+    for (const ref of it.fnHrefs) if (sec && !titleOf.has(ref.frag)) titleOf.set(ref.frag, sec);
   }
-  const unreferencedFns = docData.footnoteEntries.filter(
-    (fn) => !fn.allIds.some((id) => referencedFrags.has(id))
-  );
-  if (unreferencedFns.length > 0 && sections.length > 0) {
-    sections[sections.length - 1].extraFootnotes = unreferencedFns.map((fn) => ({ key: fn, fnData: fn }));
+  for (const fn of docData.footnoteEntries) {
+    if (fn.allIds.some((id) => referencedFrags.has(id))) continue;
+    const sec = titleOf.get(fn.allIds.find((id) => titleOf.has(id))) || sections[sections.length - 1];
+    (sec.extraFootnotes ||= []).push({ key: fn, fnData: fn });
   }
 
   // Keep any collected PG boilerplate in a backmatter section at the end

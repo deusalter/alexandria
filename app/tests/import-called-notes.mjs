@@ -116,6 +116,31 @@ try {
       <p><a id="linknote-9"></a></p><div id="linknote-9b"><p>The end.</p><p>Of it.</p></div>` });
     assert.deepEqual(b.words[0], [`${LONG} And so.`, 'The first year.', 'The second year.', 'The end.', 'Of it.']);
     assert.deepEqual(b.notes[0], [['1', 'Short note.'], ['7', 'First.'], ['8', 'Second.']]);
+    // The name of the note can stand by itself before it, in the same wrapper.
+    const c = await book('Wrapped Again', { 'a.xhtml': `<h2>Chapter I</h2><p>${LONG}${call(1)}${call(2)}${call(3)}${call(4)}</p>
+      <div><p><a id="linknote-1"></a></p><p>1. Short note.</p><p>The first year.</p><p>The second year.</p></div>
+      <div><a id="linknote-2"></a><p>2. [ Another.]</p><p>The third year.</p><p>The fourth.</p></div>
+      <div><p><a id="linknote-3"></a></p><p>3 ${back(3)} [ A long one,</p><p>in two parts.]</p></div>
+      <div><a id="linknote-4">4</a>. <div><div>Not even the hardest of our foes could hear,</div><div>Nor tell without a tear.</div></div></div>` });
+    assert.deepEqual(c.words[0], [LONG, 'The first year.', 'The second year.', 'The third year.', 'The fourth.']);
+    assert.deepEqual(c.notes[0].map((n) => n[0]), ['1', '2', '3', '4']);
+    assert.deepEqual(c.notes[0].slice(2).map((n) => n[1]), ['A long one, / in two parts.', 'Not even the hardest of our foes could hear, / Nor tell without a tear.']);
+  });
+
+  await check('A note called in a title stays with its chapter', async () => {
+    const page = `<h1>Hill Book</h1><h2>Chapter I${call(1)}</h2><p>${LONG}</p><p>So it was.</p><p id="linknote-1">1 ${back(1)} [ On the title.]</p><h2>Chapter II</h2><p>${LONG}${call(2)}</p><p id="linknote-2">2 ${back(2)} [ On the words.]</p>`;
+    const { work } = await importHtmlBuffer(archive, Buffer.from(`<html><head><title>Hill Book</title></head><body>${page}</body></html>`), 'hill-book.html');
+    const html = []; for (const f of (await fs.readdir(path.join(archive, 'books', work.id, 'text'))).sort()) html.push(JSON.parse(await fs.readFile(path.join(archive, 'books', work.id, 'text', f), 'utf8')).footnotes.map((n) => n.paragraphs.join(' / ')));
+    assert.deepEqual(html, [['On the title.'], ['On the words.']], 'one file');
+    assert.deepEqual((await book('Hill Book Too', { 'a.xhtml': page })).notes.map((t) => t.map((n) => n[1])).filter((t) => t.length), [['On the title.'], ['On the words.']], 'an e-book');
+  });
+
+  await check('A name at the end of a note is that of what follows; a mark at the beginning leaves no space; a remark calls nothing', async () => {
+    const b = await book('Names', { 'a.xhtml': `<!-- <a href="#linknote-3" id="linknoteref-3">3</a> --><h2>Chapter I</h2><p>${LONG}${call(1)} See <a href="#later">below</a>.</p><p><a href="#linknote-2" id="linknoteref-2">2</a> It began so.</p>
+      <p id="linknote-1">1 ${back(1)} [ First.]<a id="later"></a></p><p>What comes later.</p><p id="linknote-2">2 ${back(2)} [ Second.]</p><p id="linknote-3">3. The third way is the longest.</p>` });
+    assert.deepEqual(b.words[0], [`${LONG} See below.`, 'It began so.', 'What comes later.', '3. The third way is the longest.']);
+    assert.deepEqual(b.notes[0], [['1', 'First.'], ['2', 'Second.']]);
+    assert.equal(b.texts[0].blocks[0].refs.length, 1, 'only its own mark leads to the note');
   });
 
   await check('A note ends with its bracket, whatever stands behind it', async () => {
