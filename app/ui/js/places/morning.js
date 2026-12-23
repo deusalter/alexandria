@@ -135,21 +135,22 @@ export function mount(main, route, ctx) {
     const say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
     // So many words each: your sentence under the rule, and where it leads; a passage that leads; the two that were found.
     const STEPS = [[34, 90, 58, 30], [34, 90, 42, 30], [34, 90, 42, 30, true], [26, 90, 42, 22, true], [26, 70, 30, 22, true], [18, 54, 30, 16, true], [12, 40, 24, 12, true], [12, 30, 18, 12, true]], mine = draft ? 0 : 1;
-    /** Lays the page out so, and says by how much it is still too tall. */
-    const tall = ([under, first, most, ends, full]) => {
+    /** Lays the page out so. Whether what leads stays off the rule, and the page need not be scrolled. */
+    const lies = ([under, first, most, ends, full], scrolls) => {
       sheet.classList.toggle('is-full', !!full);
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
       if (find) say(find, had, false, ends);
       if (passages) say(lead, book, true, most);
       fit(lead);
-      return Math.max(0, sheet.scrollHeight - sheet.clientHeight, lead.scrollHeight - lead.clientHeight - 1);
+      return lead.scrollHeight <= lead.clientHeight + 1 && (scrolls || sheet.scrollHeight <= sheet.clientHeight);
     };
+    // In a window too low for that it is scrolled, and nothing is left out to no purpose. Of your own words no more is left out than wins room.
     const settle = () => {
-      let left = Infinity, best;
-      for (const step of STEPS) { const over = tall(step); if (over < left) { left = over; best = step; } if (!over) break; }
-      if (best === STEPS[0] && !left) return;
-      // Of your own words no more is left out than that wins room.
-      for (const step of STEPS) if (tall(best.with(mine, step[mine])) <= left) break;
+      for (const scrolls of [false, true]) {
+        const best = STEPS.find(step => lies(step, scrolls));
+        if (best && best !== STEPS[0]) STEPS.some(step => lies(best.with(mine, step[mine]), scrolls));
+        if (best) return;
+      }
     };
     keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
