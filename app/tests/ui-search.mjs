@@ -42,6 +42,11 @@ try {
     const { hits } = await (await fetch(srv.baseUrl + '/api/search?q=perigee', { headers: srv.headers })).json();
     await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.ns'); ok(await page.evaluate(() => location.hash) === '#human-memory/n/Coast/Spring%20tides.md' && hits[0].open === '#human-memory/n/Coast/Spring%20tides.md', hits[0].open);
   });
+  await runner.check('what was found in a folded callout of a note is not hidden in it, and a formula is set', async () => {
+    await post('/api/notes/file', { path: 'Coast/Logbook.md', content: '> [!note]- Storm\n> The barograph fell all night.\n\n> [!note]- Calm\n> Nothing to tell.\n\nThe height is $h = 2^3$ there.\n' });
+    await type('barograph'); await page.waitForSelector('.fi-note mark'); ok(await page.locator('.fi-note .md-call-body mark').isVisible(), 'the word is folded away'); ok(!await page.getByText('Nothing to tell.').isVisible(), 'the other stays folded'); await page.waitForSelector('.fi-note .md-math math');
+    await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
+  });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));

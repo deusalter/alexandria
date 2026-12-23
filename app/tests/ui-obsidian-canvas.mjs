@@ -253,6 +253,31 @@ try {
     }, 'dragging group did not move group and enclosed node', 6000);
   });
 
+  await runner.check('a word pressed twice opens a card for reading: its words are selected, the card stays, and Esc gives it back', async () => {
+    const node = page.locator('.cv-node[data-node-id="n-text"]');
+    const place = () => page.evaluate(() => { const s = document.querySelector('.cv-node[data-node-id="n-text"]').style; return [s.left, s.top, s.transform].join(); });
+    const at = await node.locator('strong').first().boundingBox();
+    const y = at.y + at.height / 2;
+    const was = await place();
+    const chosen = () => page.evaluate(() => String(getSelection()).trim());
+    await page.mouse.dblclick(at.x + 6, y);
+    const word = await chosen();
+    must(word && !/\s/.test(word), 'one word: ' + word);
+    await page.mouse.move(at.x + 2, y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width + 40, y, { steps: 6 });
+    await page.mouse.up();
+    must((await chosen()).length > 2, 'a drag selects: ' + (await chosen()));
+    must((await place()) === was, 'the card moved');
+    await page.keyboard.press('Escape');
+    must((await chosen()) === '', 'nothing is selected after Esc');
+    await page.mouse.move(at.x + 6, y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 46, y + 20, { steps: 6 });
+    await page.mouse.up();
+    must((await place()) !== was, 'and the card can be moved again');
+  });
+
   await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {
     const before = fs.readFileSync(brokenFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Broken.canvas`);

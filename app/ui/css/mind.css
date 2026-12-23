@@ -220,6 +220,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet li::marker { color: var(--ink-soft); }
 .md-task { list-style: none; margin-inline-start: -1.4em !important; }
 .md-box { display: inline-block; width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-inline-end: .5em; }
+.md-box:disabled { cursor: default; }
 .md-task.done > .md-box { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--leaf); }
 .md-task.done > span { color: var(--ink-soft); }
 .md-task.cancelled > span { color: var(--ink-soft); text-decoration: line-through; }
@@ -269,6 +270,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet [data-fade="both"] { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .sheet hr { border: 0; border-top: 1px solid var(--rule); padding: 4px 0; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
+.sheet .flash { outline: none; animation: page-flash 1.4s ease-out; }
 .sheet img { max-width: 100%; height: auto; display: block; }
 .md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"], .md-embed[data-kind="pdf"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
 .sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
@@ -357,7 +359,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node-head a { text-decoration: none; }
 .cv-node-head a:hover { text-decoration: underline; text-decoration-color: var(--accent); }
 .cv-node-head + .cv-body > :is(h1, h2):first-child { display: none; } /* it only repeats the name above it */
-.cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; }
+.cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; } .cv-node.is-read .cv-body { cursor: text; }
 .mind .cv-body :is(h1, h2, h3) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
 .cv-body > :first-child { margin-top: 0; }
 .cv-body > :last-child { margin-bottom: 0; }

@@ -10,6 +10,7 @@ const PDF = /\.pdf$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PAGE_RE = /^page=(\d+)$/i;
+const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
@@ -42,15 +43,14 @@ function normalizeHeading(s) {
     .toLowerCase();
 }
 
-/** Extract the slice of Markdown belonging to a heading path (`Section` or `Parent#Child`). */
-export function extractHeadingSlice(src, headingQuery) {
+/** Which block is the heading of a path (`Section` or `Parent#Child`), and how deep it is. */
+function headingAt(src, blocks, headingQuery) {
   const parts = String(headingQuery || '')
     .split('#')
     .map(normalizeHeading)
     .filter(Boolean);
   if (!parts.length) return null;
 
-  const blocks = blocksOf(src);
   let startIdx = -1;
   let startLevel = 0;
   let depth = 0;
@@ -83,7 +83,15 @@ export function extractHeadingSlice(src, headingQuery) {
     if (depth === 1 && !startLevel) startLevel = level;
   }
 
-  if (startIdx < 0) return null;
+  return startIdx < 0 ? null : { startIdx, startLevel };
+}
+
+/** Extract the slice of Markdown belonging to a heading path. */
+export function extractHeadingSlice(src, headingQuery) {
+  const blocks = blocksOf(src);
+  const found = headingAt(src, blocks, headingQuery);
+  if (!found) return null;
+  const { startIdx, startLevel } = found;
 
   let endIdx = blocks.length;
   for (let i = startIdx + 1; i < blocks.length; i++) {
@@ -103,13 +111,34 @@ export function extractHeadingSlice(src, headingQuery) {
   return src.slice(bodyBlocks[0].start, bodyBlocks.at(-1).end);
 }
 
-/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
-export function extractBlockSlice(src, blockId) {
+/** What tells a line that ends with `^id`, and one that is nothing else. */
+function idMarks(blockId) {
   const target = String(blockId || '').replace(/^\^/, '').trim();
   if (!target) return null;
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tailRe = new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`);
-  const standaloneRe = new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`);
+  return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
+}
+
+/** Where `Section`, `Parent#Child` or `^id` stands in a note that is drawn: its heading, its block, or the item of a list. */
+export function placeIn(el, src, at) {
+  const blocks = blocksOf(src);
+  if (!at.startsWith('^')) return el.children[headingAt(src, blocks, at)?.startIdx] || null;
+  const marks = idMarks(at);
+  for (let i = 0; marks && i < blocks.length; i++) {
+    const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
+      k = lines.findIndex(l => marks.tailRe.test(l));
+    if (k < 0) continue;
+    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    return el.children[lines.length === 1 && i && marks.standaloneRe.test(lines[0]) ? i - 1 : i];
+  }
+  return null;
+}
+
+/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
+export function extractBlockSlice(src, blockId) {
+  const marks = idMarks(blockId);
+  if (!marks) return null;
+  const { tailRe, standaloneRe } = marks;
 
   const blocks = blocksOf(src);
   for (let i = 0; i < blocks.length; i++) {
@@ -182,6 +211,12 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
   return img;
 }
 
+/** A box in what is only shown here cannot be ticked, and says so. */
+export function onlyShown(els) {
+  for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
+  return els;
+}
+
 /** Render a block list read-only inside an embed container. */
 function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
@@ -217,12 +252,12 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           'a',
           {
             class: 'wl',
-            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : ''),
+            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : ''),
           },
           shown,
         );
       }
-      return h('span', { class: 'wl new' }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
     },
     embed: (raw, alt) =>
       renderEmbed(raw, alt, {
@@ -235,7 +270,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
       }),
   };
 
-  return blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx));
+  return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */

@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice } from './embed.js';
+import { extractBlockSlice, extractHeadingSlice, onlyShown } from './embed.js';
 import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
@@ -316,7 +316,7 @@ function renderMarkdownInto(container, src, ctx) {
     if (blk.kind === 'front') continue;
     nodes.push(draw(blk, src, ctx));
   }
-  container.replaceChildren(...nodes);
+  container.replaceChildren(...onlyShown(nodes));
 }
 
 /** Opens a JSON Canvas `.canvas` file inside the Notes leaf. */
@@ -732,10 +732,22 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       el.append(h('div', { class: 'cv-body' }, String(nd.raw.text || nd.raw.label || nd.type)));
     }
 
+    // Pressing a word twice opens the card for reading: its words are selected as anywhere, until you leave it.
+    const reads = on => el.classList.toggle('is-read', on);
+    el.addEventListener('mousedown', e => e.detail > 1 && e.target.closest('.cv-body') && reads(true));
+    el.addEventListener('focusout', e => !el.contains(e.relatedTarget) && reads(false));
+    el.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !el.classList.contains('is-read')) return;
+      e.stopPropagation();
+      getSelection().removeAllRanges();
+      reads(false);
+    });
+
     // Pointer drag to move a node (and enclosed children when dragging a group without Alt).
     el.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('a, button')) return;
       e.stopPropagation();
+      if (el.classList.contains('is-read') && e.target.closest('.cv-body')) return;
       el.focus({ preventScroll: true });
       const startX = e.clientX;
       const startY = e.clientY;
@@ -755,6 +767,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       let dragging = false;
 
       const onMove = ev => {
+        if (el.classList.contains('is-read')) return;
         const dx = (ev.clientX - startX) / zoom;
         const dy = (ev.clientY - startY) / zoom;
         if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
@@ -788,6 +801,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
 
     // Keyboard move on focused node: Arrow keys (10px), Shift+Arrow (40px).
     el.addEventListener('keydown', e => {
+      if (el.classList.contains('is-read')) return;
       const step = e.shiftKey ? 40 : 10;
       let dx = 0,
         dy = 0;

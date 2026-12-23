@@ -204,6 +204,40 @@ try {
     must(fs.readFileSync(path.join(root, 'Source Note.md'), 'utf8') === sourceMd, 'Source Note.md was modified');
   });
 
+  await runner.check('the name of an embed leads to the very heading, block or item, and what is only shown says so', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
+    fs.mkdirSync(path.join(root, 'Sub'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Tides.md'), `# Tides\n\n## Morning\n\n### Low\n\n${long}\n\n## Evening\n\n### **Low**\n\nThe slip is dry.\n\n${long}\n\n- Neaps\n  - Small ones\n- Springs ^big\n\n> [!note] Datum\n> The mark in the wall.\n\n^mark\n\n${long}\n`, 'utf8');
+    fs.writeFileSync(path.join(root, 'Sub', 'Far.md'), 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'utf8');
+    const at = '#human-memory/n/Around.md';
+    fs.writeFileSync(path.join(root, 'Around.md'), '![[Tides#Evening#Low]]\n\n![[Tides#^big]]\n\n![[Tides#^mark]]\n\n[[Tides#Evening#Low|the evening]]\n\n![[Sub/Far]]\n', 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
+    const go = async (link, what) => {
+      await page.evaluate(h => { location.hash = h; }, at);
+      await page.locator(link).click();
+      await page.waitForSelector('.sheet h4 strong');
+      const found = await page.evaluate(({ tag, words }) => {
+        const all = [...document.querySelectorAll('.sheet ' + tag)].filter(x => x.textContent.trim().startsWith(words)), r = all.at(-1).getBoundingClientRect(), v = document.querySelector('.ns.scroller').getBoundingClientRect();
+        return { from: r.top - v.top, room: v.height };
+      }, what);
+      must(found.from > -4 && found.from < found.room - 20, `${link}: ${JSON.stringify(found)}`);
+      return found;
+    };
+    must((await go('.md-embed[data-kind="heading"] .md-embed-from', { tag: 'h4', words: 'Low' })).from < 60, 'the second heading of that name stands at the top');
+    must((await go('.md-block > a.wl', { tag: 'h4', words: 'Low' })).from < 60, 'and from a link in the text');
+    await go('.md-embed[data-kind="block"] >> nth=0 >> .md-embed-from', { tag: 'li', words: 'Springs' });
+    await go('.md-embed[data-kind="block"] >> nth=1 >> .md-embed-from', { tag: '.md-call', words: 'Datum' });
+
+    await page.evaluate(h => { location.hash = h; }, at);
+    const far = page.locator('.md-embed[data-kind="note"]');
+    must(await far.locator('.md-box').isDisabled(), 'a box that ticks nothing can be pressed');
+    await far.locator('a.wl.new').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/Sub/Not%20yet.md'));
+    must(fs.existsSync(path.join(root, 'Sub', 'Not yet.md')), 'made beside the note that speaks of it');
+    must(fs.readFileSync(path.join(root, 'Sub', 'Far.md'), 'utf8') === 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'Far.md was modified');
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
