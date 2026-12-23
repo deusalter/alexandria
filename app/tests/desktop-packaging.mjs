@@ -131,8 +131,9 @@ await runner.check('packaging: the dictionaries are listed from their own licenc
     '# The built-in dictionary', '', 'Packed by a script.', '',
     '## Open English WordNet 2025+', '', 'By the team, <https://en-word.net/>. [CC BY](https://creativecommons.org/licenses/by/4.0/), with the WordNet licence below.', '', '```', 'WordNet 3.1 Copyright 2011 by Princeton University.', '```', '',
     '## Webster’s Unabridged Dictionary, 1913', '', 'Public domain.', '',
+    '## Whitaker’s Words', '', 'Permission is hereby freely given for any and all use of program', 'and data.', '',
   ].join('\n'));
-  assert.deepEqual(list.map((p) => `${p.name}, ${p.licence}`), ['Open English WordNet 2025+, CC BY 4.0 and the WordNet licence', 'Webster’s Unabridged Dictionary, 1913, public domain']);
+  assert.deepEqual(list.map((p) => `${p.name}, ${p.licence}`), ['Open English WordNet 2025+, CC BY 4.0 and the WordNet licence', 'Webster’s Unabridged Dictionary, 1913, public domain', 'Whitaker’s Words, free for any use']);
   assert.match(list[0].notice, /https:\/\/en-word\.net\/\./);
   assert.match(list[0].notice, /CC BY \(https:\/\/creativecommons/);
   assert.match(list[0].notice, /Princeton University/);

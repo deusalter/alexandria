@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { fold } from './fold.mjs';
+import * as latin from './latin.mjs';
 import { openStardict, openTabbed, stardictInfo, Unread } from './stardict.mjs';
 
 const IDLE = 10 * 60 * 1000;
@@ -95,10 +96,26 @@ async function loaded(dictionary) {
 /** A name for a dictionary that does not give one: its file's. */
 const nameOf = (book, file) => book.name || path.basename(file).replace(/\.[^.]+$/, '');
 
+/**
+ * The entries a word has in one dictionary: under its own spelling, then by the dictionary's list of forms, then, for
+ * Latin, under the headwords the table says it may be a form of. A word found no way at all that ends in "que" ("and")
+ * is looked for without it.
+ */
+function entriesFor({ words, forms }, key, code) {
+  const numbers = (map, k) => [map.get(k) ?? []].flat();
+  const direct = numbers(words, key);
+  const through = numbers(forms, key);
+  if (code === 'la') through.push(...latin.headwords(key).flatMap((head) => numbers(words, head)));
+  const all = [...new Set([...direct, ...through])];
+  if (all.length || code !== 'la' || !/...que$/.test(key)) return { direct, all };
+  return { direct: [], all: entriesFor({ words, forms }, key.slice(0, -3), code).all };
+}
+
 /** Forgets every index, as the idle timer does. */
 export function releaseYours() {
   for (const { timer } of open.values()) clearTimeout(timer);
   open.clear();
+  latin.release();
 }
 
 /**
@@ -117,12 +134,9 @@ export async function lookupYours(archiveDir, codes, word, languageOf) {
     try {
       const { book, words, forms } = await loaded(dictionary);
       covered = code;
-      const key = keyOf(word, code);
-      const numbers = (map) => [map.get(key) ?? []].flat();
-      const direct = numbers(words);
-      const through = numbers(forms).filter((n) => !direct.includes(n));
+      const { direct, all: numbers } = entriesFor({ words, forms }, keyOf(word, code), code);
       // An entry that cannot be read does not take the others with it.
-      const tried = await Promise.allSettled([...direct, ...through].slice(0, MOST.entries).map(async (n) => ({ n, ...await book.entry(n) })));
+      const tried = await Promise.allSettled(numbers.slice(0, MOST.entries).map(async (n) => ({ n, ...await book.entry(n) })));
       const failed = tried.find((t) => t.status === 'rejected');
       if (failed) skipped.push({ file: dictionary.at, reason: reason(failed.reason) });
       const read = tried.filter((t) => t.status === 'fulfilled').map((t) => t.value);

@@ -208,6 +208,7 @@ export function dictionaries(markdown) {
     let licence = '';
     if (/WordNet licen[cs]e/i.test(notice)) licence = 'CC BY 4.0 and the WordNet licence';
     else if (/^Public domain\b/im.test(notice)) licence = 'public domain';
+    else if (/for any and all use/i.test(notice)) licence = 'free for any use';
     if (!licence) throw new Error(`dictionary ${name.trim()}: name its licence in scripts/licences.mjs`);
     return { group: 'dictionary', name: name.trim(), licence, notice };
   });
