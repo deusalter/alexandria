@@ -1,6 +1,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { COMMON } from '../ui/js/match.js';
+import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
 
 const MAX_QUERY_CHARS = 512;
@@ -55,12 +57,12 @@ const COMBINING_MARK_RE = /\p{M}/u;
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 function normalizeCharLower(cluster) {
-  // Only strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61),
-  // composing non-Latin NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が, Greek) to NFC lowercase.
+  // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
+  // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
     return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
-  return cluster.normalize('NFC').toLowerCase();
+  return bare(cluster.normalize('NFC')).toLowerCase();
 }
 
 /**
@@ -1010,25 +1012,22 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
 }
 
 /** The chapters whose book's title or author has a typed word, while neither their own words nor a title of their
-    own has any. A title page, called as the book is, has no title of its own. */
+    own has any that tells. A title page, called as the book is, has no title of its own. */
 function namedOnly(idx, parsed) {
-  const any = [...parsed.phrases.map((p) => `"${p.words.join(' ')}"${p.prefix ? '*' : ''}`), ...parsed.terms.map((t) => `"${t.word}"${t.prefix ? '*' : ''}`)].join(' OR ');
+  const token = (p, words) => `"${words}"${p.prefix ? '*' : ''}`;
+  const all = [...parsed.phrases.map((p) => ({ said: token(p, p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
+  // "of" or "the" in a chapter says nothing about it, unless nothing else was typed.
+  const telling = all.some((w) => !w.common) ? all.filter((w) => !w.common) : all;
   try {
     // CROSS JOIN: the text index first, or every chapter of the library is asked about one by one.
     const named = idx.db.prepare(`SELECT d.doc_id, d.title, d.subtitle, d.author FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
-      WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${any})`);
+      WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${all.map((w) => w.said).join(' OR ')})`);
     if (!named.length) return new Set();
-    const rows = (match) => new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(match).map((r) => r.rowid));
-    // Where the title and author have every word, the words name the book: a chapter must then have them together.
-    // Otherwise "of" or "the" would keep nearly all of its chapters.
-    const whole = rows(`{title author} : (${any.replaceAll(' OR ', ' AND ')})`);
-    const typed = [...parsed.phrases.flatMap((p) => p.words), ...parsed.terms.map((t) => t.word)].join(' '), last = parsed.terms.at(-1) || parsed.phrases.at(-1);
-    const said = rows(`{content} : (${any})`), together = whole.size ? rows(`{content} : "${typed}"${last?.prefix ? '*' : ''}`) : whole;
+    const said = new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{content} : (${telling.map((w) => w.said).join(' OR ')})`).map((r) => r.rowid));
     // Its own name counts where it has a word that the book's title and author do not.
-    const each = [...parsed.phrases.map((p) => ({ phrases: [p], terms: [] })), ...parsed.terms.map((t) => ({ phrases: [], terms: [t] }))];
     const has = (text, one) => findMatchRangesInText(text, one).length > 0;
-    const itsOwn = (r) => each.some((one) => has(r.subtitle || '', one) && !has(`${String(r.title).split(' · ')[0]} ${r.author || ''}`, one));
-    return new Set(named.filter((r) => !(whole.has(r.doc_id) ? together : said).has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
+    const itsOwn = (r) => telling.some((w) => has(r.subtitle || '', w.one) && !has(`${String(r.title).split(' · ')[0]} ${r.author || ''}`, w.one));
+    return new Set(named.filter((r) => !said.has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
   } catch {
     return new Set();
   }
@@ -1207,7 +1206,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     }
 
     // A chapter that has what you typed only in its book's title or author is not a passage that says it.
-    const onlyNamed = CJK_RE.test(parsed.raw) ? new Set() : namedOnly(idx, parsed);
+    const onlyNamed = workId || CJK_RE.test(parsed.raw) ? new Set() : namedOnly(idx, parsed); // within one book, its name hides nothing
 
     const counts = emptyCounts();
     let total = 0;
