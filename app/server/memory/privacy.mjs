@@ -42,6 +42,9 @@ function normalizeRef(raw) {
   return s;
 }
 
+/** No step up in a path. Dots within a name are part of it: "And then....md". */
+const plainRef = (ref) => !/[\0\\]/.test(ref) && !ref.split(/[/:]/).includes('..');
+
 function sha256Hex(text) {
   return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
@@ -539,7 +542,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   if (!ref) {
     throw httpError(400, 'A non-empty ref is required.');
   }
-  if (ref.includes('\0') || ref.includes('..') || ref.includes('\\')) {
+  if (!plainRef(ref)) {
     throw httpError(400, 'Invalid ref.');
   }
 
@@ -587,7 +590,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   if (!ref) {
     throw httpError(400, 'A non-empty ref is required.');
   }
-  if (ref.includes('\0') || ref.includes('..') || ref.includes('\\')) {
+  if (!plainRef(ref)) {
     throw httpError(400, 'Invalid ref.');
   }
 
