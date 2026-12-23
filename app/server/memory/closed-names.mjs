@@ -1,0 +1,153 @@
+// What you closed to agents is not named to them either: a link to it in an open note goes as [[…]], with the words
+// you gave the link kept. Applied where text leaves for an agent: the prompt and the MCP answers.
+import fs from 'node:fs/promises';
+
+import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { ensureNoteIndexReady } from '../notes/index-db.mjs';
+import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import { getExclusions, matchExclusion } from './privacy.mjs';
+
+/** Names are compared without regard to case, accents, spacing or the way the accents are written. */
+const fold = (s) => String(s).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const bare = (s) => s.replace(/\.(md|markdown)$/, '');
+
+const WIKI = /(!?)\[\[((?:[^[\]]|\\n){1,600})\]\]/g;
+const INLINE = /(!?\[(?:[^[\]]|\[[^[\]]*\]){0,600}\])\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/g;
+const DEFINITION = /^([ \t]{0,3}\[[^\]\n]+\]:[ \t]*)(<[^<>\n]*>|\S+)/gm;
+
+/** A link's target as a name: no heading, no %20, no ./ before it. */
+function targetName(target) {
+  let t = String(target).replace(/\\n|\r?\n[ \t]*/g, ' ').replace(/[#^][\s\S]*$/, '');
+  try { t = decodeURIComponent(t); } catch { /* a lone % is part of the name */ }
+  return fold(t).replace(/\\/g, '/').replace(/^(\.{0,2}\/)+/, '').replace(/\/+$/, '');
+}
+
+/** Whether your words for a link spell out the name of what it points at. */
+function spells(words, target) {
+  const name = bare(targetName(target).split('/').pop());
+  return Boolean(name) && fold(words).includes(name);
+}
+
+/**
+ * A link as it is sent when what it names is closed: your own words for it stay, unless they only say its name.
+ */
+export function hiddenLink(raw) {
+  const wiki = /^(!?)\[\[([\s\S]*)\]\]$/.exec(raw);
+  if (wiki) {
+    const bar = wiki[2].search(/\\?\|/);
+    const words = bar < 0 ? '' : wiki[2].slice(bar);
+    return `${wiki[1]}[[…${words && !spells(words, wiki[2].slice(0, bar)) ? words : ''}]]`;
+  }
+  const inline = /^(!?)\[([\s\S]*?)\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)[\s\S]*\)$/.exec(raw);
+  if (!inline) return '[[…]]';
+  return `${inline[1]}[${spells(inline[2], inline[3].replace(/^<|>$/g, '')) ? '…' : inline[2]}](…)`;
+}
+
+/** The text with every link to a closed name hidden. `names` is what `closedNames` answered. */
+function hideIn(text, names) {
+  const closed = (target) => {
+    const t = targetName(target);
+    if (!t || /^[a-z][a-z0-9+.-]+:/.test(t)) return false;
+    return names.has(t) || names.has(bare(t));
+  };
+  const address = (url) => closed(url.replace(/^<|>$/g, ''));
+  return text
+    .replace(WIKI, (raw, bang, inner) => {
+      const [target, words] = inner.split(/\\?\|/);
+      if (!closed(target)) return raw;
+      return words && closed(words) ? `${bang}[[…]]` : hiddenLink(raw);
+    })
+    .replace(INLINE, (raw, label, url) => {
+      if (!address(url)) return raw;
+      const bang = label.startsWith('!') ? '!' : '';
+      return closed(label.slice(bang.length + 1, -1)) ? `${bang}[…](…)` : hiddenLink(raw);
+    })
+    .replace(DEFINITION, (raw, label, url) => (address(url) ? `${label}…` : raw));
+}
+
+/** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
+export async function closedNames(archiveDir) {
+  const exclusions = await getExclusions(archiveDir);
+  if (!exclusions.items.length) return null;
+
+  const names = new Set();
+  const open = new Set();
+  const folders = [];
+  const add = (name) => { if (typeof name === 'string' && fold(name)) names.add(fold(name)); };
+  /** The whole path and every tail of it: a link may give as little as the file's name. */
+  const addPath = (rel, into = names) => {
+    const parts = fold(rel).split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const tail = parts.slice(i).join('/');
+      into.add(tail);
+      into.add(bare(tail));
+    }
+  };
+  /** A book or a manuscript goes by its titles. */
+  const addTitles = async (shelf, id, file) => {
+    if (!/^[\w.-]+$/.test(id)) return;
+    const meta = await readJsonIfExists(safeResolve(archiveDir, shelf, id, file), null).catch(() => null);
+    add(meta?.title);
+    add(meta?.short);
+  };
+
+  let notes = false;
+  for (const { ref, label } of exclusions.items) {
+    if (ref.startsWith('note-folder:')) {
+      notes = true;
+      const folder = ref.slice('note-folder:'.length);
+      if (folder !== '.') {
+        addPath(folder);
+        // A link may give only the nearest folders.
+        const parts = fold(folder).split('/');
+        parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
+      }
+    } else if (ref.startsWith('note:')) {
+      notes = true;
+      addPath(ref.slice(5));
+    } else if (ref === 'all:notes' || ref === 'all:linked-notes' || ref === 'all:memory') {
+      notes = true;
+    } else if (ref === 'all:manuscripts') {
+      const all = await fs.readdir(safeResolve(archiveDir, 'manuscripts')).catch(() => []);
+      for (const id of all) await addTitles('manuscripts', id, 'manuscript.json');
+    } else if (ref.startsWith('w-')) {
+      add(label);
+      await addTitles('books', ref, 'meta.json');
+    } else if (ref.startsWith('ms-') && !ref.includes('/')) {
+      add(label);
+      await addTitles('manuscripts', ref, 'manuscript.json');
+    }
+  }
+
+  if (notes) {
+    // Built first if it is not there: without the list of notes a closed name would go out.
+    const { db } = await ensureNoteIndexReady(archiveDir);
+    for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
+      const shut = !evaluateAgentAccess(exclusions, row.path).allowed
+        || matchExclusion(exclusions, `note:${row.path}`, { kind: 'linked-note' });
+      addPath(row.path, shut ? names : open);
+      if (shut && row.aliases_json && row.aliases_json !== '[]') {
+        try { JSON.parse(row.aliases_json).forEach((a) => add(String(a))); } catch { /* no aliases then */ }
+      }
+    }
+  }
+
+  // Also a note that is not written yet, when the link says it is in a closed folder.
+  return {
+    has: (name) => names.has(name)
+      || (!open.has(name) && folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`))),
+  };
+}
+
+/**
+ * `text` as it may leave for an agent. `typed` is what you typed to the agent in this very question: it goes as you
+ * typed it, since you chose to say it.
+ */
+export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
+  if (typeof text !== 'string' || (!text.includes('[[') && !text.includes(']('))) return text;
+  const names = await closedNames(archiveDir);
+  if (!names) return text;
+  const at = typed ? text.lastIndexOf(typed) : -1;
+  if (at < 0) return hideIn(text, names);
+  return hideIn(text.slice(0, at), names) + typed + hideIn(text.slice(at + typed.length), names);
+}

@@ -1,0 +1,126 @@
+// What you closed to agents is not named to them: links in open notes, at the two ways out. Made-up notes only.
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
+import { streamAgentReply } from '../server/agents/cli.mjs';
+import { locateQuote, realQuote } from '../server/agents/quotes.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { hideClosedNames, hiddenLink } from '../server/memory/closed-names.mjs';
+import { setExclusion } from '../server/memory/privacy.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ')}`);
+  }
+}
+
+const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-closed-names-'));
+await ensureArchiveLayout(dir);
+const note = async (rel, text) => {
+  const file = path.join(dir, 'memory', 'notes', ...rel.split('/'));
+  await ensureDir(path.dirname(file));
+  await atomicWriteFile(file, text);
+};
+
+const open = [
+  '# Harbour',
+  '',
+  'See [[Marigold ledger]] and [[marigold LEDGER|the ledger I keep]].',
+  'By path [[vault/quiet/Marigold ledger#Spring]], by alias [[orchard accounts]], by accent [[Cafe zephyr]].',
+  'As a link [my accounts](../quiet/Marigold%20ledger.md) and embedded ![[Marigold ledger]].',
+  'Not written yet: [[quiet/Tallow]].',
+  'An open one: [[Lighthouse log]] and [the log](Lighthouse%20log.md).',
+  '',
+  'The harbour was still when I wrote beside [[Marigold ledger]] about the tide.',
+].join('\n');
+
+await note('vault/open/Harbour.md', open);
+await note('vault/open/Lighthouse log.md', '# Lighthouse log\n\nThe lamp turns.\n');
+await note('vault/quiet/Marigold ledger.md', '---\naliases: [Orchard accounts]\n---\n# Marigold ledger\n\nSums.\n');
+await note('vault/quiet/Café Zéphyr.md', '# Café\n');
+await ensureDir(path.join(dir, 'books', 'w-the-salt-road'));
+await atomicWriteJson(path.join(dir, 'books', 'w-the-salt-road', 'meta.json'), { id: 'w-the-salt-road', title: 'The Salt Road' });
+
+const names = ['Marigold', 'marigold', 'MARIGOLD', 'orchard accounts', 'Zephyr', 'zephyr', 'Tallow'];
+const none = (text) => names.forEach((n) => assert.ok(!text.includes(n), `"${n}" went out in: ${text}`));
+
+await check('with nothing closed, the text goes as it is', async () => {
+  assert.equal(await hideClosedNames(dir, open), open);
+});
+
+await setExclusion(dir, 'note-folder:vault/quiet', true, { label: 'quiet' });
+
+await check('every way of linking a closed note goes as […], with your own words kept', async () => {
+  const sent = await hideClosedNames(dir, open);
+  none(sent);
+  assert.ok(sent.includes('See [[…]] and [[…|the ledger I keep]].'), sent);
+  assert.ok(sent.includes('[my accounts](…)'), sent);
+  assert.ok(sent.includes('embedded ![[…]]'), sent);
+  assert.ok(sent.includes('[[Lighthouse log]] and [the log](Lighthouse%20log.md)'), 'an open note keeps its name');
+  assert.equal(hiddenLink('[[a|b]]'), '[[…|b]]');
+  // Words that only say the name say nothing of your own.
+  assert.equal(await hideClosedNames(dir, '[[Marigold ledger|my Marigold Ledger]], [[Marigold ledger|Orchard accounts]] and [Marigold ledger](../quiet/Marigold%20ledger.md)'), '[[…]], [[…]] and […](…)');
+});
+
+await check('a private book is not named by a link, and the words of an open note are not otherwise touched', async () => {
+  const text = 'From [[The Salt Road]] I copied: salt, "the salt road", and [[Lighthouse log]].';
+  assert.equal(await hideClosedNames(dir, text), text);
+  await setExclusion(dir, 'w-the-salt-road', true, { label: 'The Salt Road' });
+  assert.equal(await hideClosedNames(dir, text), 'From [[…]] I copied: salt, "the salt road", and [[Lighthouse log]].');
+});
+
+await check('what you typed in this question goes as you typed it, and only that', async () => {
+  const typed = 'What did I mean by [[Marigold ledger]]?';
+  const sent = await hideClosedNames(dir, `An open note says [[Marigold ledger]].\n\n${typed}`, { typed });
+  assert.equal(sent, `An open note says [[…]].\n\n${typed}`);
+});
+
+await check('a prompt is sent without the closed names', async () => {
+  let got = '';
+  await streamAgentReply({
+    agent: 'claude',
+    prompt: `Read this note.\n${open}`,
+    archiveDir: dir,
+    runner: async ({ prompt }) => { got = prompt; return 'Read.'; },
+  });
+  assert.ok(got.includes('[[…]]'), got);
+  none(got);
+});
+
+await check('what an agent reads through MCP has no closed names, and its quotation is found in the real note', async () => {
+  const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+  const call = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
+  const read = await call('read_passage', { ref: 'note:vault/open/Harbour.md' });
+  const said = read.content[0].text;
+  assert.ok(!read.isError && said.includes('[[…]]'), said);
+  none(said);
+
+  const found = await call('search_archive', { query: 'harbour tide' });
+  none(found.content[0].text);
+
+  const kept = 'The harbour was still when I wrote beside [[…]] about the tide.';
+  assert.equal(realQuote(open, kept), 'The harbour was still when I wrote beside [[Marigold ledger]] about the tide.');
+  assert.equal(locateQuote(open, kept)?.quote, 'The harbour was still when I wrote beside [[Marigold ledger]] about the tide.');
+  assert.equal(realQuote(open, 'As a link [my accounts](…) and embedded'), 'As a link [my accounts](../quiet/Marigold%20ledger.md) and embedded');
+  assert.equal(realQuote(open, 'See [[…]] and [[…|the ledger I keep]].'), 'See [[Marigold ledger]] and [[marigold LEDGER|the ledger I keep]].');
+  assert.equal(realQuote('See [[Marigold ledger|the Marigold ledger]] and [Marigold ledger](a.md) now.', 'See [[…]] and […](…) now.'),
+    'See [[Marigold ledger|the Marigold ledger]] and [Marigold ledger](a.md) now.');
+  assert.equal(realQuote(open, 'Nothing like [[…]] this.'), null);
+});
+
+closeAllNoteIndexes();
+await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+if (failed) {
+  console.log(`${failed} failed`);
+  process.exit(1);
+}
