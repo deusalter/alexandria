@@ -43,8 +43,10 @@ Frozen before it exists: the prompts, 60, eight passages a call, 20 passages fro
 
 Written on 22 December 2026, before the set was. Only the runs with Claude Code count.
 
-1. **New or old.** Bears with eight a call replaces pairs if it gives at least twice as many good finds per call, and the number of wrong finds in its run is not higher.
+1. **New or old.** Bears with eight a call replaces pairs if it gives at least twice as many good finds per call, and if its share of wrong finds holds: of all the finds of its run at most one in ten is wrong, and the share is not more than five points above that of pairs. With fewer than ten finds in its run, the number is too small to decide this rule: that is said, and the development set and this one are reported apart, never added up.
 2. **Eight or fewer.** Finds that contradict are counted apart: the finds that are good, and where the agent said "contradicts". Divide them by all good finds of the same run. Eight a call stays unless its number is less than half of the number for one a call. (If one a call has no good find that contradicts, eight stays.)
 3. If eight falls by the second rule, it becomes four a call, and four is measured on another set, never on this one. That other set is written on the same evening by the same agent from the same instructions, and stays closed unless it is needed.
 
-On the development set eight a call would have failed both: one wrong find against none, and 2 of 12 against 5 of 12. Those are small numbers, and the rules are not softened for it.
+On the development set eight a call fails the second rule, 2 of 12 against 5 of 12, and also the first: 1 wrong of 14 finds is 7 in 100, against none for pairs. Those are small numbers, and the rules are not softened for it.
+
+**Changed on 22 December 2026, before the set was written.** The rule about wrong finds first said "the number of wrong finds in its run is not higher". A plain number punishes the way that finds more, and one that finds nothing would pass best. So it became a share. The rule about contradictions was not changed.
