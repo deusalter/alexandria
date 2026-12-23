@@ -111,12 +111,17 @@ function wire(f) {
 // ---------- what the drawing says ----------
 let card = null,
   find = null; // while the place is open
-const tell = message => G.post({ type: 'graph.control', ...message });
+let chosen = null, // what the card is about and what Find looks for, as the drawing is told: one that is drawn anew hears it again
+  sought = null;
+const tell = message => {
+  if (message.op === 'find') sought = message.text ? message : null;
+  return G.post({ type: 'graph.control', ...message });
+};
 /** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
 export const closeGraphSelection = () => {
   if (find && find.close()) return true;
   if (!card || !card.close()) return false;
-  state.about = null;
+  state.about = chosen = null;
   tell({ op: 'clear', back: true });
   return true;
 };
@@ -144,10 +149,12 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.select') {
     if (m.node) card.node(m.node);
     else card.close();
+    chosen = m.node && { op: 'go', id: m.node.id };
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
     card.link(m.link);
+    chosen = { op: 'link', id: m.link.id };
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);
@@ -163,6 +170,7 @@ function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
+  if (G.shown) for (const m of [sought, chosen]) if (m) tell(m);
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -279,8 +287,8 @@ export function mount(main) {
     );
     return {};
   }
-  const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph();
+  const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
+  const gid = wanted();
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -302,9 +310,17 @@ export function mount(main) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   }
   const slash = slashTo(() => find);
+  let { theme, light } = state;
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
     focus: () => which,
+    /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
+    again() {
+      if (state.theme !== theme || state.light === light || wanted() !== gid) return false;
+      light = state.light;
+      G.show(gid);
+      return true;
+    },
     key(e) {
       if (slash(e)) return true;
       const t = e.target;
@@ -322,7 +338,7 @@ export function mount(main) {
     },
     destroy() {
       tell({ op: 'clear' });
-      card = find = null;
+      card = find = chosen = sought = null;
       wide(false);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph goes on
     },

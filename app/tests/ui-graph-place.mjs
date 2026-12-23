@@ -240,6 +240,40 @@ try {
     }
   });
 
+  await runner.check('day or night comes to what you chose: the card, the keyboard and the whole window stay', async () => {
+    await page.setViewportSize({ width: 900, height: 560 });
+    await at('graph');
+    // One is the same by day and by night; the other has a plate for each and is drawn anew.
+    for (const name of ['Uranographia', 'Pixelfield']) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      await ready();
+      await key('/');
+      await page.keyboard.type(book.title);
+      await page.waitForSelector('.gfoot-hits button');
+      await page.keyboard.press('Enter');
+      await card.waitFor();
+      await key('f');
+      const light = await page.evaluate(() => {
+        window.chosen = null;
+        addEventListener('message', e => e.data?.type === 'graph.select' && e.data.node && (window.chosen = e.data.node.title));
+        return document.documentElement.dataset.light;
+      });
+      await key('d');
+      await page.waitForFunction(was => document.documentElement.dataset.light !== was, light);
+      if (name === 'Pixelfield') await page.waitForFunction(title => window.chosen === title, book.title); // chosen in the new drawing too
+      const kept = await page.evaluate(() => ({
+        card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
+        wide: document.body.classList.contains('graph-wide'),
+        keys: document.activeElement.textContent,
+      }));
+      must(kept.card === book.title && kept.wide && kept.keys === 'Open', `${name}, after the light changed: ${JSON.stringify(kept)}`);
+      await key('f');
+      await key('Escape');
+      must(!(await card.isVisible()), 'Esc does not close it any more');
+    }
+  });
+
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
