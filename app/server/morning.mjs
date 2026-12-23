@@ -192,7 +192,7 @@ function standsNow(standing, items) {
 
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, and what is in it for the record of what was sent. */
 export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
-  const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
+  const day = dayOf(now), { items, kinds } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
   if (!items.length) return null;
   const has = standsNow(standing, items);
   return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
@@ -200,7 +200,7 @@ export async function morningBrief(archiveDir, { now = Date.now(), standing = nu
 
 /** Makes the page for a day and keeps it. Every call counts towards the daily limit; a reply that cannot be used is asked for once more. */
 export async function composeMorning(archiveDir, { day, agent = 'claude', date, now = Date.now(), runner = null, signal = null, shouldContinue = null } = {}) {
-  const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds, open } = await gather(archiveDir, archive, state, day);
+  const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds } = await gather(archiveDir, archive, state, day);
   if (!items.length) return { status: 'empty', reason: 'There is nothing an agent may see.' };
   const before = await stood(archiveDir, day, items);
   const shown = state.morning?.page, led = shown && shown.day < day ? (shown.theirs || shown).lead : null, lastLed = led === 'shelf' ? 'passage' : led;
