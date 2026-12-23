@@ -161,6 +161,22 @@ kit.registerTheme({
         lastBlockY = Math.max(rN.bottom - pageR.top + 20 * z, firstBlockY + 120 * z);
       }
 
+      // Helper: live screen-space anchor range matching pageR coordinates at any CSS zoom
+      const measure = (it, fallbackH) => {
+        const anchorEl = it.anchor && it.anchor.isConnected ? it.anchor : null;
+        if (anchorEl) {
+          const ar = anchorEl.getBoundingClientRect();
+          return [ar.top - pageR.top, ar.bottom - pageR.top];
+        }
+        if (it.el && it.el.isConnected) {
+          const er = it.el.getBoundingClientRect();
+          return [er.top - pageR.top, er.top - pageR.top + Math.min(fallbackH * z, er.height)];
+        }
+        const y0 = bodyR.top - pageR.top + (it._top || 0) * z;
+        return [y0, y0 + fallbackH * z];
+      };
+      const spans = new Map([...(P.items?.left || []).map((it) => [it, measure(it, 40)]), ...(P.items?.right || []).map((it) => [it, measure(it, 28)])]);
+
       // 1. Orchestral system brackets + boxed Bodoni Moda bar numbers (scaled with zoom, clamped inside gutter)
       let fnIdx = 0;
       const firstBlkL = blocks.length ? (blocks[0].getBoundingClientRect().left - pageR.left) : colLeft;
@@ -176,9 +192,11 @@ kit.registerTheme({
       const brGap = Math.min(4 * z, Math.max(3, (bx - leftEdge) * 0.11));
       const maxBoxW = Math.max(16, (bx - leftEdge) - brGap - 8);
       const bx0 = bx;
+      // Turned pages: only what stands on the open page, and beside its own page. All of it is measured before anything
+      // is drawn: to measure again after every bar would lay the whole chapter out once for each paragraph.
+      const seen = blocks.map((blk) => (P.seen ? P.seen(blk) : blk.getBoundingClientRect()));
       blocks.forEach((blk, idx) => {
-        // Turned pages: only what stands on the open page, and beside its own page.
-        const br = P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        const br = seen[idx];
         if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line
         const bx = bx0 + (P.seen ? br.pageLeft - colR.left : 0);
         const y0 = br.top - pageR.top;
@@ -219,21 +237,6 @@ kit.registerTheme({
         }, g);
       });
 
-      // Helper: live screen-space anchor range matching pageR coordinates at any CSS zoom
-      const itemSpan = (it, fallbackH) => {
-        const anchorEl = it.anchor && it.anchor.isConnected ? it.anchor : null;
-        if (anchorEl) {
-          const ar = anchorEl.getBoundingClientRect();
-          return [ar.top - pageR.top, ar.bottom - pageR.top];
-        }
-        if (it.el && it.el.isConnected) {
-          const er = it.el.getBoundingClientRect();
-          return [er.top - pageR.top, er.top - pageR.top + Math.min(fallbackH * z, er.height)];
-        }
-        const y0 = bodyR.top - pageR.top + (it._top || 0) * z;
-        return [y0, y0 + fallbackH * z];
-      };
-
       // 2. Vertical part-activity ribbons beside the margins (only when viewport has safe room)
       const ribTop = Math.max(bodyR.top - pageR.top + 8 * z, firstBlockY - 12 * z);
       const ribH = Math.max(120 * z, lastBlockY - ribTop);
@@ -262,7 +265,7 @@ kit.registerTheme({
 
         (P.items?.left || []).forEach(it => {
           if (!it.agent || !agX[it.agent]) return;
-          const [y0, y1] = itemSpan(it, 40);
+          const [y0, y1] = spans.get(it);
           drawRibbonArt(g, it.agent, agX[it.agent], y0, Math.max(y1, y0 + 16 * z));
         });
       }
@@ -283,7 +286,7 @@ kit.registerTheme({
 
         (P.items?.right || []).forEach(it => {
           if (it.kind !== 'you') return;
-          const [y0, y1] = itemSpan(it, 28);
+          const [y0, y1] = spans.get(it);
           const h = Math.max(14 * z, y1 - y0);
           const cx = rightStart + rw / 2 + 1;
           svg('rect', { x: cx - 1.75 * z, y: y0, width: 3.5 * z, height: h, fill: 'var(--p-you)' }, g);

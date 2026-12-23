@@ -1,5 +1,5 @@
 // What you wrote on each day: the manuscript as an open book, a leaf for every page you wrote, in the order you wrote them.
-// The arrows go from day to day, Enter opens the manuscript as that day began.
+// The arrows go from day to day and from month to month, Enter opens the manuscript as that day began.
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
 
@@ -10,7 +10,7 @@ const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 *
 // o: { host, id, load(), foot(name, numbers) or foot() to give it back, num(n), scale(), open(day, chapter), onClose(from) }
 export function makeDays(o) {
   let open = false, from = null, data = null, book = null, place = null, on = -1, moved = false, asked = 0, going = 0, spread = 1, colours = null, marks = [];
-  const leaves = h('canvas', { class: 'days-leaves', 'aria-hidden': 'true' }), over = s('svg', { class: 'days-over', 'aria-hidden': 'true' }), words = h('p', { class: 'days-words', 'aria-hidden': 'true' }), list = h('div', { class: 'days-list', role: 'listbox', tabindex: '0', 'aria-label': 'Days' });
+  const leaves = h('canvas', { class: 'days-leaves', 'aria-hidden': 'true' }), over = s('svg', { class: 'days-over', 'aria-hidden': 'true' }), words = h('p', { class: 'days-words', 'aria-hidden': 'true' }), list = h('div', { class: 'days-list', role: 'listbox', tabindex: '0', 'aria-label': 'Days', 'aria-orientation': 'horizontal' });
   const el = h('div', { class: 'desk-days', role: 'region', 'aria-label': 'What you wrote on each day', hidden: true }, leaves, over, words, list); o.host.append(el);
 
   // ---- a day in words ----
@@ -29,7 +29,7 @@ export function makeDays(o) {
   }
   function draw() {
     if (!open) return; const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
-    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), R = Math.max(90, Math.min(W * .43 - 34 * k, H - 172 * k)); place = { x: W / 2, y: H - 92 * k, R, k };
+    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), R = Math.max(90, Math.min(W * .43 - 34 * k, H - 172 * k)); const css = getComputedStyle(el), own = (n) => Number(css.getPropertyValue(n)) || undefined; place = { x: W / 2, y: H - 92 * k, R, k, bend: own('--leaf-bend'), pen: own('--leaf-pen') || 1 };
     colours = ink(); el.style.setProperty('--k', k); over.setAttribute('viewBox', `0 0 ${W} ${H}`); words.style.top = place.y + 26 * k + 'px'; frame();
   }
   function frame() { paint(); edge(el.clientWidth); choose(on); }
@@ -40,7 +40,7 @@ export function makeDays(o) {
     const kinds = { before: { r: .985, w: .7, o: .5, room: 4.2, c: colours.came }, came: { r: .985, w: 1, o: .8, room: 3.4, c: colours.came, dash: [2 * k, 3 * k] }, hand: { r: .985, w: .7, o: .55, room: 3.2, c: colours.you }, first: { r: 1, w: 1, o: .95, room: 4.6, c: colours.you }, cut: { r: .985, w: 1.1, o: .9, room: 3.4, c: colours.cut, to: STUB } };
     for (const [kind, how] of Object.entries(kinds)) {
       const l = book.leaves.filter((x) => x.kind === kind); if (!l.length) continue; const span = Math.abs(turn(l[0].a) - turn(l.at(-1).a)), step = l.length > 1 ? span / (l.length - 1) : 90, mid = leafAt(place, 90, how.r), by = leafAt(place, 90 - step, how.r);
-      g.strokeStyle = how.c; g.lineWidth = Math.max(how.w * k, 1 / sharp); g.lineCap = 'butt'; g.setLineDash(how.dash || []);
+      g.strokeStyle = how.c; g.lineWidth = Math.max(how.w * place.pen * k, 1 / sharp); g.lineCap = 'butt'; g.setLineDash(how.dash || []);
       // Each leaf has a rank: every second, every fourth … goes further in.
       const ranks = []; l.forEach((x, i) => { let n = 0, j = i + 1; while (!(j & 1) && n < 12) { j >>= 1; n++; } (ranks[n] ||= []).push(Object.assign(leafAt(place, turn(x.a), how.r), { end: how.to ? torn(x) : 1 })); });
       ranks.forEach((some, rank) => {
@@ -60,7 +60,7 @@ export function makeDays(o) {
   // The covers, the spine, the months or the years around it.
   function edge(W) {
     over.replaceChildren(); if (!book) return; const { x, y, R, k } = place, rad = Math.PI / 180, size = 17 * k, face = document.createElement('canvas').getContext('2d'), css = getComputedStyle(words); face.font = `italic ${size}px ${getComputedStyle(el).getPropertyValue('--f-display') || css.fontFamily}`;
-    const board = (a) => s('path', { class: 'days-board', d: path(leafAt(place, a, 1.03)), 'stroke-width': 4.5 * k }), named = s('g', { class: 'days-names', 'font-size': size });
+    const board = (a) => s('path', { class: 'days-board', d: path(leafAt(place, a, 1.03)), 'stroke-width': 4.5 * place.pen * k }), named = s('g', { class: 'days-names', 'font-size': size });
     marks = spread < 1 ? [] : around(book.marks, place, { wide: (t) => face.measureText(t).width, high: size * 1.25, gap: .03 * R + 25 * k, W });
     for (const m of marks) { const p = (r, a) => `${(x + (R + r * k) * Math.cos(a * rad)).toFixed(1)},${(y - (R + r * k) * Math.sin(a * rad)).toFixed(1)}`; const t = s('text', { x: m.x, y: m.y, 'dominant-baseline': 'central' }); t.textContent = m.text; named.append(s('path', { d: `M${p(.03 * R / k + 6, m.a)}L${p(.03 * R / k + 15, m.at)}`, 'stroke-width': .8 * k }), t); }
     over.append(board(turn(book.from + LID)), board(turn(book.to - LID)), s('path', { class: 'days-spine', d: `M${x - 10 * k},${y + 2 * k}h${20 * k}`, 'stroke-width': 7 * k }), s('path', { class: 'days-on', d: '' }), s('circle', { class: 'days-tip', r: 0 }), named);
@@ -94,7 +94,7 @@ export function makeDays(o) {
 
   el.addEventListener('keydown', (e) => {
     const k = e.key, done = () => { e.preventDefault(); e.stopPropagation(); }; if (e.ctrlKey || e.metaKey || e.altKey) return; if (k === 'Escape') { done(); return close(); } if (!data?.days.length) return;
-    const go = { ArrowRight: () => step(1), ArrowDown: () => step(1), ArrowLeft: () => step(-1), ArrowUp: () => step(-1), PageDown: () => month(1), PageUp: () => month(-1), Home: () => step(-on), End: () => step(data.days.length - 1 - on), Enter: enter }[k]; if (go) { done(); go(); }
+    const go = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), ArrowDown: () => month(1), ArrowUp: () => month(-1), PageDown: () => month(1), PageUp: () => month(-1), Home: () => step(-on), End: () => step(data.days.length - 1 - on), Enter: enter }[k]; if (go) { done(); go(); }
   });
   const under = (e) => { if (!book || !place || spread < 1) return -1; const r = el.getBoundingClientRect(); return dayAt(book, place, e.clientX - r.left, e.clientY - r.top); };
   el.addEventListener('pointermove', (e) => { const i = under(e); el.classList.toggle('over', i >= 0); if (i >= 0 && i !== on) step(i - on); });

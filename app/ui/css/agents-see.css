@@ -21,6 +21,9 @@
 .see-under { font-size: var(--t-2); color: var(--ground-soft); }
 .see-what { flex: 1; } .see-what .see-name { flex-shrink: 1; } .see-what .see-under { min-width: 0; flex-shrink: 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .see-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 0; }
+.see-writing { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); } .see-writing p { margin: 0; padding: calc(14 * var(--u)) 0; max-width: 62ch; line-height: calc(24 * var(--u)); } .see-writing .choice { flex-shrink: 0; margin-right: calc(var(--s-3) * -1); margin-top: calc((52 * var(--u) - var(--control-h)) / 2); }
+.see-writing .choice.open button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); } .see-writing .choice.open button:hover { text-decoration-color: currentColor; }
+.see-day { display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
 
 .see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
@@ -34,3 +37,4 @@
 .see-of { font-size: var(--t-2); color: var(--ground-soft); } a.see-of { text-underline-offset: 3px; }
 .see-passage p { margin: var(--s-1) 0 0; max-width: 68ch; font: 400 var(--t-3)/var(--l-prose) var(--f-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1099px) { .see-what { flex-direction: column; gap: 0; } .see-sent { padding-left: 0; } }
+@media (max-width: 1099px) { .set-agents .set-line { grid-template-columns: calc(144 * var(--u)) minmax(0, 1fr); } }

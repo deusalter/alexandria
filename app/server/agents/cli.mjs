@@ -523,7 +523,7 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = null, archiveDir = null } = {}
+  { useMcp = true, mcpArgs = null, archiveDir = null, model = null } = {}
 ) {
   let effectiveMcpArgs = [];
   if (Array.isArray(mcpArgs)) {
@@ -548,6 +548,8 @@ export function buildAgentInvocation(
       '--no-session-persistence',
       '--disable-slash-commands',
       '--restricted',
+      // Without a model the CLI uses the one the person chose in it.
+      ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
       ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
     ];
     return { executable: bin.executable, args, stdinText: fullPrompt };
@@ -718,6 +720,7 @@ export async function streamAgentReply({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   runner = null,
   bin = null,
+  model = null,
 }) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
@@ -823,6 +826,7 @@ export async function streamAgentReply({
     const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
       useMcp: Boolean(mcpSession?.inlineSupported),
       mcpArgs: mcpSession?.args || [],
+      model,
     });
 
     // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
