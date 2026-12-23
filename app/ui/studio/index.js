@@ -10,6 +10,7 @@ import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, spl
 import { makeEditor } from './editor.js';
 import { openDraft } from './draft.js';
 import { makeSides, numberOf } from './sides.js';
+import { blank } from './blank.js';
 import { makeContents } from './contents.js';
 import { hits, makeFind } from './find.js';
 import { makeVersions } from './versions.js';
@@ -159,7 +160,7 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (root.classList.contains('away')) { wake(); return true; } return false; }
+    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (root.classList.contains('away')) { wake(); return true; } return false; }
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
@@ -186,7 +187,7 @@ export function mount(host, route, ctx) {
   async function start() {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => { if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); }, onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, printed: () => sides?.soon(), width: leftRoom, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), to: (pos) => go(pos), told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id), picture: desk?.pictures.draw, onChange: update, extensions: [hits, desk?.extensions || []] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id), picture: desk?.pictures.draw, onChange: update, extensions: [hits, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
     sides = makeSides({ printed: desk?.printed, press: desk?.press, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(told(from, to))), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
