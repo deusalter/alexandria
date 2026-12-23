@@ -140,6 +140,27 @@ await runner.check('packaging: the dictionaries are listed from their own licenc
   assert.ok(!list[0].notice.includes('`'));
 });
 
+await runner.check('packaging: what a package says of other people’s code inside it is carried, and its own code is not', async () => {
+  const { programs, parts } = await import('../scripts/licences.mjs');
+  const flat = (s) => s.replace(/\s+/g, ' ').trim();
+  const lock = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package-lock.json'), 'utf8')).packages;
+  const all = flat(programs().map((p) => p.text).join('\n'));
+  let found = 0;
+  for (const [key, entry] of Object.entries(lock)) {
+    if (!key || entry.dev || entry.os || entry.cpu) continue;
+    const file = path.join(APP_DIR, key, 'THIRD_PARTY_NOTICES');
+    if (!fs.existsSync(file)) continue;
+    found++;
+    assert.ok(all.includes(flat(fs.readFileSync(file, 'utf8'))), `${key}: its third-party notices are left out`);
+  }
+  assert.ok(found > 0, 'Mermaid ships such a file');
+  assert.doesNotMatch(all, /export function /, 'a script was taken for a notice');
+  const rows = parts().filter((p) => /mermaid/i.test(p.name));
+  assert.deepEqual(rows.map((p) => p.name), ['mermaid'], 'Mermaid is one row');
+  assert.match(rows[0].notice, /Mike Bostock/);
+  assert.match(rows[0].notice, /@braintree\/sanitize-url/);
+});
+
 await runner.check('packaging: a notice is set as prose without running separate things together', async () => {
   const { paragraphs } = await import('../ui/js/places/notice.js');
   const { families } = await import('../scripts/licences.mjs');
