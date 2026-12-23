@@ -639,10 +639,13 @@ async function run() {
           const body = JSON.stringify({ words: 'the last line' });
           const sock = net.connect(late.address().port, '127.0.0.1', () => sock.write(`PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => setTimeout(() => sock[leave](), 30)));
           sock.on('error', () => {});
-          assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
-          sock.destroy();
-          late.closeAllConnections();
-          late.close();
+          try {
+            assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
+          } finally {
+            sock.destroy();
+            late.closeAllConnections();
+            late.close();
+          }
         }
       }
 
