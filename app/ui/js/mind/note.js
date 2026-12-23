@@ -11,6 +11,7 @@ import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { placeIn, renderEmbed } from './embed.js';
+import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -241,8 +242,8 @@ export async function note(P, at) {
       }
     }
   }
-  /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
-     words you chose are in what changed. What is not saved yet meets it in write(). */
+  /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
+     meets it in write(). */
   let later = null;
   async function catchUp() {
     clearTimeout(later);
@@ -446,7 +447,10 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
-  const aside = margin(P, n, scroll, body.el);
+  const aside = margin(P, n, scroll, body.el),
+    heads = outline(P.col, scroll, body);
+  P.unfold = heads.draw;
+  P.stop.push(heads.stop);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = placeIn(body.el, body.text(), at);
