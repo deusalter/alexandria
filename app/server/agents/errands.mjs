@@ -305,9 +305,12 @@ const asWritten = (f) => [
   ...f.evidence.map((e) => `    ${e.title}: "${e.quote.length > 320 ? `${e.quote.slice(0, 319)}…` : e.quote}"`),
 ].join('\n');
 
-function answerPrompt(rec, findings) {
+function answerPrompt(rec, findings, decided = []) {
   const nonce = crypto.randomBytes(8).toString('hex');
-  const body = findings.map(asWritten).join('\n');
+  const body = [
+    ...findings.map(asWritten),
+    ...(decided.length > 0 ? ['', '== Already said ==', ...decided.map(asSaid)] : []),
+  ].join('\n');
   return [
     `You are ${AGENT_DISPLAY_NAME[rec.agent]}. Somebody asked a question, and you read for it. Below are your findings, each with the passages it rests on.`,
     '',
@@ -318,6 +321,7 @@ function answerPrompt(rec, findings) {
     '- With each claim, the findings it rests on. Only what the findings say. Where they disagree, say so.',
     '- First judge whether they answer the question that was asked: "yes", "partly" or "no". A claim that only comes near it does not answer it.',
     '- If "partly", say in a claim what they leave open.',
+    ...(decided.length > 0 ? ['- Under "Already said" stand claims of yours that the one who asked has already decided on. They stay in the answer. Do not write them again, in other words either: write only what is missing. An empty list is right when nothing is.'] : []),
     `- If "no", the first claim says so in one sentence, without findings, and after it come at most ${MAX_NEAREST} claims: the nearest the books come, or none.`,
     '- Speak of the books and of what they say, never of findings, notes or yourself.',
     `- ${DATA_RULE(nonce)}`,
@@ -327,6 +331,25 @@ function answerPrompt(rec, findings) {
     'Reply with JSON only: {"answered":"yes","claims":[{"text":"...","findings":["f1"]}]}',
   ].join('\n');
 }
+
+const asSaid = (c) => `- ${c.text}`;
+
+/** What the person took or left stays decided, wherever it stands in the answers. */
+const decidedClaims = (r, told = new Set()) => [...(r.earlier || []), r.answer].filter(Boolean).flatMap((a) => a.claims).filter((c) => c.state !== 'open' || told.has(c.id));
+
+/** Those that may be shown to the agent again: every passage of theirs still stands and may be sent, and they leave most of the call to the findings. */
+function decidedThatFit(rec, standing, limit) {
+  const still = new Set(standing.flatMap((f) => f.evidence.map((e) => `${e.ref}/${e.start}/${e.end}`)));
+  let left = limit;
+  return decidedClaims(rec).filter((c) => {
+    const size = roomOf(asSaid(c)) + 1;
+    if (size > left || !c.supported || !c.evidence.every((e) => still.has(`${e.ref}/${e.start}/${e.end}`))) return false;
+    left -= size;
+    return true;
+  });
+}
+
+const sameWords = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 const oneLine = (s, max) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
@@ -515,16 +538,18 @@ async function readParts(archiveDir, id, controller) {
 
 async function writeAnswer(archiveDir, id, controller, rec) {
   const standing = await standingFindings(archiveDir, rec);
-  const used = findingsThatFit(standing, partCharsFor(rec.agent));
+  const limit = partCharsFor(rec.agent);
+  const decided = decidedThatFit(rec, standing, limit / 4);
+  const used = findingsThatFit(standing, limit - decided.reduce((n, c) => n + roomOf(asSaid(c)) + 1, 0));
   let raw = { answered: 'no', claims: [] };
   if (used.length > 0) {
     const call = {
       key: 'claims',
-      prompt: answerPrompt(rec, used),
-      items: used.flatMap((f) => [
+      prompt: answerPrompt(rec, used, decided),
+      items: [...used.flatMap((f) => [
         { ref: `${id}:${f.id}`, kind: 'errand-finding', title: `What ${AGENT_DISPLAY_NAME[rec.agent]} noted`, text: f.text },
         ...f.evidence.map((e) => ({ ref: e.ref, workId: e.workId, kind: 'block', title: e.title, text: e.quote })),
-      ]),
+      ]), ...decided.map((c) => ({ ref: `${id}:${c.id}`, kind: 'errand-claim', title: `What ${AGENT_DISPLAY_NAME[rec.agent]} answered`, text: c.text }))],
     };
     for (let tries = 0; ; tries++) {
       try {
@@ -541,8 +566,12 @@ async function writeAnswer(archiveDir, id, controller, rec) {
   }
   const byId = new Map(used.map((f) => [f.id, f]));
   await change(archiveDir, id, (r) => {
+    // What was taken or left goes on into the new answer as it is, so it stays decided and its note keeps its way back.
+    // So does one you have opened again since: the agent was told not to repeat it.
+    const kept = decidedClaims(r, new Set(decided.map((c) => c.id)));
     if (r.answer) (r.earlier ||= []).push(r.answer);
-    const before = (r.earlier || []).reduce((n, a) => n + a.claims.length, 0);
+    let last = Math.max(0, ...(r.earlier || []).flatMap((a) => a.claims).map((c) => Number(c.id.slice(1)) || 0));
+    for (const a of r.earlier || []) a.claims = a.claims.filter((c) => !kept.includes(c));
     const answered = ['yes', 'partly', 'no'].includes(raw.answered) ? raw.answered : 'yes';
     const claims = [];
     for (const c of raw.claims.slice(0, answered === 'no' ? 1 + MAX_NEAREST : MAX_CLAIMS)) {
@@ -553,8 +582,20 @@ async function writeAnswer(archiveDir, id, controller, rec) {
       for (const e of from.flatMap((x) => byId.get(x).evidence)) {
         if (!evidence.some((x) => x.ref === e.ref && x.start === e.start && x.end === e.end)) evidence.push(e);
       }
-      claims.push({ id: `c${before + claims.length + 1}`, text, findings: from, evidence, supported: evidence.length > 0, state: 'open' });
+      // Said again word for word about the same passage, it is the claim you decided on, not a new one. Its first passages keep their place.
+      const same = kept.findIndex((k) => sameWords(k.text) === sameWords(text)
+        && (k.evidence.length === 0 ? evidence.length === 0 : evidence.some((e) => k.evidence.some((x) => x.ref === e.ref))));
+      if (same >= 0 && (answered !== 'no' || evidence.length > 0)) {
+        const [was] = kept.splice(same, 1);
+        was.findings = [...new Set([...was.findings, ...from])];
+        for (const e of evidence) if (!was.evidence.some((x) => x.ref === e.ref && x.start === e.start && x.end === e.end)) was.evidence.push(e);
+        was.supported = was.evidence.length > 0;
+        claims.push(was);
+        continue;
+      }
+      claims.push({ id: `c${++last}`, text, findings: from, evidence, supported: evidence.length > 0, state: 'open' });
     }
+    claims.push(...kept);
     r.answer = { at: new Date().toISOString(), answered, claims, ...(standing.length > used.length ? { findingsLeftOut: standing.length - used.length } : {}) };
     r.state = 'done';
     r.endedAt = r.answer.at;
@@ -844,7 +885,7 @@ export async function seenErrand(archiveDir, id) {
 }
 
 /** Taking a claim keeps it as a proposed note in the agent's name; the person's notes are not touched. */
-export async function decideClaim(archiveDir, id, claimId, state) {
+export async function decideClaim(archiveDir, id, claimId, state, passage = 0) {
   if (!['open', 'taken', 'left'].includes(state)) throw httpError(400, 'A claim is open, taken or left.');
   await mustRead(archiveDir, id);
   await change(archiveDir, id, async (r) => {
@@ -853,9 +894,10 @@ export async function decideClaim(archiveDir, id, claimId, state) {
     if (claim.state === state) return;
     if (state === 'taken') {
       if (!claim.supported) throw httpError(409, 'No passage stands behind this claim.');
-      const [first] = claim.evidence;
+      const at = claim.evidence[passage];
+      if (!Number.isInteger(passage) || !at) throw httpError(400, 'That passage is not here.');
       const note = await proposeNote(archiveDir, r.agent, {
-        target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: claim.text, reason: `${r.id}: ${r.question}`,
+        target: at.ref, textId: at.textId, workId: at.workId, quote: at.quote, note: claim.text, reason: `${r.id}: ${r.question}`,
       });
       await updateProposedNoteStatus(archiveDir, note.id, 'accepted');
       claim.proposalId = note.id;

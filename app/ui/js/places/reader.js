@@ -28,12 +28,13 @@ function takenNote(x) {
   el.dataset.taken = x.id;
   return { agent: x.agent, target: x.target, el };
 }
+const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
       for (const i of P.items.left.filter(i => i.el.dataset.taken)) flow.drop(P, i.el);
-      for (const g of takenBeside(id => P.blocks.has(id)).map(takenNote)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent' });
+      for (const g of takenBeside(beside(P)).map(takenNote)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent' });
       flow.settle(P);
     }
   });
@@ -47,7 +48,7 @@ function glosses(P) {
       foot: h('a', { href: '#agent-memory/' + agent + '/' + x.id }, 'in ' + agentName(agent) + '’s memory'),
     }) };
   }));
-  return readings.concat(takenBeside(has).map(takenNote), answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null)).map(x => ({ ...x, summons: x.id })));
+  return readings.concat(takenBeside(beside(P)).map(takenNote), answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null)).map(x => ({ ...x, summons: x.id })));
 }
 
 // Your marks change in memory at once.

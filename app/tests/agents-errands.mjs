@@ -305,9 +305,61 @@ try {
       const more = await a.until(id, 'done');
       assert.deepEqual(seen.filter((s) => s.reading).flatMap((s) => s.nights), ['t-harbour-3:1', 't-harbour-4:1', 't-harbour-5:1']);
       assert.equal(more.answer.claims.length, 5);
-      assert.equal(more.earlier[0].claims[0].state, 'taken', 'What you decided is kept');
-      assert.equal(new Set([...more.answer.claims, ...more.earlier[0].claims].map((c) => c.id)).size, 7);
+      assert.deepEqual([more.answer.claims[0].id, more.answer.claims[0].state], ['c1', 'taken'], 'What you decided is kept');
+      assert.deepEqual([...more.answer.claims, ...more.earlier[0].claims].map((c) => c.id), ['c1', 'c3', 'c4', 'c5', 'c6', 'c2'], 'Every claim stands once, under a number of its own');
       assert.deepEqual(more.unread, []);
+    } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('what you took and left stays decided when it reads the rest, whether the agent says it again or not', async () => {
+    for (const again of [true, false]) {
+      const a = await open(`decided-${again}`);
+      const seen = [];
+      const good = goodAgent(seen);
+      setConversationRunner(async (call) => {
+        const reply = await good(call);
+        if (again || !call.prompt.includes('== Already said ==')) return reply;
+        return JSON.stringify({ answered: 'yes', claims: JSON.parse(reply).claims.filter((c) => !call.prompt.includes(`\n- ${c.text}`)) });
+      });
+      try {
+        const id = await a.send({ ceiling: 4 });
+        await a.until(id, 'done');
+        const decide = async (claim, state) => (await a.call('PUT', `/api/errands/${id}/claims/${claim}`, { state })).errand;
+        await decide('c1', 'taken');
+        await decide('c2', 'left');
+        const [note] = await listProposedNotes(a.dir, {});
+        await a.call('POST', `/api/errands/${id}/go-on`, { ceiling: 10 });
+        const e = await a.until(id, 'done');
+        const { prompt } = seen.at(-1);
+        assert.ok(prompt.includes('\n- The keeper put the lamp out on night 1.\n- The keeper put the lamp out on night 2.\n'), 'It is not told what was decided');
+        assert.equal((await listOutbound(a.dir)).flatMap((x) => x.items || []).filter((x) => x.kind === 'errand-claim').length, 2, 'What was sent is written down');
+        assert.deepEqual(e.answer.claims.filter((c) => c.state !== 'open').map((c) => [c.id, c.state, c.proposalId || null]), [['c1', 'taken', note.id], ['c2', 'left', null]]);
+        assert.deepEqual(e.answer.claims.map((c) => c.text.match(/\d/)[0]).sort(), ['1', '2', '3', '4', '5'], 'Each is there once');
+        assert.equal((await listProposedNotes(a.dir, {})).length, 1);
+        assert.equal((await decide('c1', 'open')).answer.claims.find((c) => c.id === 'c1').state, 'open');
+        assert.equal((await listProposedNotes(a.dir, {})).length, 0, 'The way back is gone');
+      } finally {
+        await a.srv.close();
+      }
+    }
+  });
+
+  await check('what you decided on is not sent again once its passage is private', async () => {
+    const a = await open('decided-private');
+    const seen = [];
+    setConversationRunner(goodAgent(seen));
+    try {
+      const id = await a.send({ ceiling: 3 });
+      await a.until(id, 'done');
+      for (const c of ['c1', 'c2']) await a.call('PUT', `/api/errands/${id}/claims/${c}`, { state: 'taken' });
+      await setExclusion(a.dir, 't-harbour-1:1', true);
+      await a.call('POST', `/api/errands/${id}/go-on`, { ceiling: 10 });
+      const e = await a.until(id, 'done');
+      assert.ok(!seen.at(-1).prompt.includes('on night 1.'), 'A claim on a private passage was sent');
+      assert.ok(seen.at(-1).prompt.includes('- The keeper put the lamp out on night 2.'));
+      assert.equal(e.answer.claims.find((c) => c.id === 'c1').state, 'taken', 'It stays with you');
     } finally {
       await a.srv.close();
     }
