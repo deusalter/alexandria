@@ -25,12 +25,13 @@ try {
     { event: 'delta', data: { text: 'The mark ' } }, { event: 'delta', data: { text: 'is **fixed**.' } }, { event: 'done', data: { summon: { id: 's-1', agent: 'claude', prompt: 'Why', response: 'The mark is **fixed**.' } } }]) }); });
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library');
-  const go = async (hash, sel) => { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); return ear.said(); };
+  const go = async (hash, sel) => { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); await page.waitForFunction(() => ![...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent))); return ear.said(); };
+  const waited = /^¶ Reading (your notes|the agents’ memory)$/;   // said where reading takes a while, and that depends on the machine
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('Each of them says once where you are, and has one heading', async () => {
     for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.db, .mind-empty', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water'], ['#agent-memory', '.vc', 'Agents’ memory']]) {
-      const heard = await go(hash, sel), found = await headings();
+      const heard = (await go(hash, sel)).filter((l) => !waited.test(l)), found = await headings();
       ok(heard.length && !twice(heard).length, `${hash} says ${JSON.stringify(heard)}`);
       ok(found.length === 1 && found[0] === name, `${hash} has ${JSON.stringify(found)}`);
     }
@@ -39,6 +40,14 @@ try {
     const parts = [];
     for (let i = 0; i < 3; i++) parts.push(...await ear.press('Tab'));
     ok(['Claude Code', 'Codex', 'Antigravity'].every((name, i) => parts[i]?.startsWith(name + ', region › ')), 'Whose button is it: ' + JSON.stringify(parts));
+  });
+
+  await runner.check('While your notes or the agents’ memory are read, that is said, in a region a screen reader knows already', async () => {
+    const slow = async (r) => { await new Promise((go) => setTimeout(go, 1100)); await r.continue().catch(() => {}); };
+    for (const [hash, path, line] of [['#human-memory', '**/api/notes/tree*', '¶ Reading your notes'], ['#agent-memory', '**/api/agent-memory*', '¶ Reading the agents’ memory']]) {
+      await page.route(path, slow); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForFunction(() => [...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent)));
+      const heard = (await ear.said({ quiet: 300 })).filter((l) => l.includes('Reading')); ok(JSON.stringify(heard) === JSON.stringify([line]), hash + ' says ' + JSON.stringify(heard)); await page.unroute(path); await page.waitForTimeout(700);
+    }
   });
 
   await runner.check('An answer is said once, whole, when it is there', async () => {
