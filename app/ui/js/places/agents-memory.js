@@ -463,7 +463,7 @@ function one(page, c, ctx) {
           'div',
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
-          (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
+          (c.findings || []).map(f => h('p', { class: 'cm-found' }, typeof f === 'object' ? [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ') : f)),
           (c.sources || []).map(s =>
             h(
               'p',
