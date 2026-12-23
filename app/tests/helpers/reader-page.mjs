@@ -105,6 +105,20 @@ await t.together(half([
     equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
     await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();
   }),
+  () => check('no word is divided over the turn of a page, unless a long piece of it would leave a hole; scrolled, it can be divided again', async () => {
+    for (const [w, h, id] of [[1280, 800, 't-moby-dick-42'], [1920, 1080, 't-moby-dick-44']]) {
+      const p = await t.page('#reader/' + id, { w, h }), r = await p.evaluate(async () => {
+        const P = AX.state.page, { flow } = P, SHY = '\u00AD', places = () => P.col.textContent.split(SHY).length, was = places(), over = []; let kept = 0;
+        for (const size of [19, 20, 21, 22]) {
+          flow.setType({ turned: true, size }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept += was - places();
+          const g = flow.geo, wide = (g.spread ? 2 : 1) * (g.measure + g.fold), from = P.col.getBoundingClientRect().left - P.col.scrollLeft, one = document.createRange(), sheet = (n, i) => { one.setStart(n, i); one.setEnd(n, i + 1); const q = [...one.getClientRects()].pop(); return q ? Math.floor((q.left - from + g.fold / 2) / wide) : NaN; };
+          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over.push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
+        }
+        flow.setType({ turned: false }); return { over, kept, back: places() === was };
+      });
+      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
+    }
+  }),
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
     const p = await t.page(M + '45'), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet); await settle(p);
     for (const y of [20, 775]) { const was = await top(); await p.mouse.move(520, y); await p.mouse.wheel(0, 200); await p.waitForFunction((was) => document.querySelector('.page-run').scrollTop > was + 150, was); }

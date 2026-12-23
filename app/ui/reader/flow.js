@@ -1,7 +1,7 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
-import { hyphenatorFor } from './hyphenate.js';
+import { SHY, hyphenatorFor } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
@@ -42,6 +42,7 @@ export function makeFlow(scroller, o) {
     return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH };
   }
   function dress(P) {
+    divide(P);
     const g = geo, s = P.page.style;
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');
     s.setProperty('--margin-w', g.margin + 'px'); s.setProperty('--gutter', g.gutter + 'px'); s.setProperty('--open-w', g.open + 'px');
@@ -280,8 +281,28 @@ export function makeFlow(scroller, o) {
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
   // Pages of a text written from right to left lie the other way, and the browser counts them below nothing.
   const rtl = (P) => getComputedStyle(P.col).direction === 'rtl', to = (P, n) => (rtl(P) ? -1 : 1) * n * stride();
+  // No word is divided over the turn of a page, as in a well-printed book: the places where that word could be broken are taken out, and it goes over whole.
+  // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
+  const PIECE = 7;
+  function divide(P) { for (const { node, at } of (P.kept || []).reverse()) if (at <= node.length) node.insertData(at, SHY); P.kept = []; }
+  function keepWhole(P) {
+    divide(P); if (rtl(P)) return;
+    for (let pass = 0; pass < 4; pass++) {
+      const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, sheetOf = (r) => Math.floor((r.left - from + geo.fold / 2) / stride()), found = [];
+      for (const { el } of P.blocks.values()) {
+        const parts = el._text && el.dataset.shy !== 'own' ? [...el.getClientRects()].map(sheetOf) : [];
+        for (let i = 1; i < parts.length; i++) if (parts[i] > parts[i - 1]) {
+          let a = 0, b = el._text.length - 1; while (a < b) { const m = (a + b) >> 1, r = rangeOf(el, m, m + 1); if (sheetOf(headOf(r)) >= parts[i]) b = m; else a = m + 1; }   // the first letter after the turn
+          const r = rangeOf(el, a, a + 1), n = r.startContainer, at = r.startOffset; if (n.nodeType !== 3 || n.data[at - 1] !== SHY) continue;
+          const start = n.data.slice(0, at).search(/\S+$/), word = /^\S+/.exec(n.data.slice(start))[0]; if (n.data.slice(start, at).replaceAll(SHY, '').length <= PIECE) found.push([n, start, word]);
+        }
+      }
+      if (!found.length) return;
+      for (const [node, start, word] of found.reverse()) for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(start + i, 1); P.kept.push({ node, at: start + i }); }
+    }
+  }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove();
+    P.col.querySelector(':scope > .blank')?.remove(); keepWhole(P);
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n % 2) { P.col.append(h('div', { class: 'blank' })); P.pages = n; return Math.ceil(n / 2); }
     P.pages = n; return geo.spread ? n / 2 : n;
