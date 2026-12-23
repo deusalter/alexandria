@@ -12,7 +12,7 @@ import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, toast } from './pieces.js';
-import { go, lastText } from './router.js';
+import { go, hrefFor, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
@@ -147,11 +147,11 @@ function stand(o) {
 }
 /** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
 function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller');
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
@@ -286,12 +286,14 @@ function errand(o, yes) {
 
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
-  const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
-  if (open && !chosen) { uncover(open.about); open.view.focus(); return; }
+  const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId; // these words are asked about already
+  const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
+  if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
   const o = begin(about);
   findWho(o);
   o.view.focus(draft);
+  requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */
@@ -467,7 +469,7 @@ function openThread(s, el) {
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+    ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   o.view.focus(draft);
@@ -522,12 +524,19 @@ function remember(o) {
 export async function showLastAnswer() {
   const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
   if (!saved) return;
-  const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
+  await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
+}
+/** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
+export async function showQuestion(id) {
+  const saved = A.get(id), { ref, textId } = (saved || {}).anchor || {}, about = A.typeOf(textId) === 'chapter' ? textId : ref;
+  if (saved) await openAt((A.typeOf(about) === 'work' ? '#library/' + about : about && hrefFor(about)) || state.route.hash, saved);
+}
+async function openAt(hash, saved) {
   if (state.route.hash !== hash) go(hash);
   if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
     const { route } = state;
     await state.place.arriving;
     if (state.route !== route) return; // you have gone elsewhere
   }
-  openThread({ ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } }, null);
+  openThread(saved, null);
 }

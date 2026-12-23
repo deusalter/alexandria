@@ -86,18 +86,7 @@ time.ea-do { color: var(--ground-soft); }
 .en-q::placeholder { color: var(--ground-soft); opacity: 1; }
 .en-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); }
 .en-acts .mbt:disabled { opacity: .45; }
-.terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }
-.terms p { margin: 0; }
-.et-rest { opacity: .78; }
-.et-most { font: inherit; color: inherit; padding: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 
-/* ---------- beside a question ---------- */
-.dl-slip { display: grid; gap: var(--s-2); font: var(--t-2)/1.4 var(--f-label); }
-.dlg .sl-reads { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
-.sl-what { padding: 0; min-width: 0; text-align: left; white-space: normal; font-weight: 600; }
-.dl-slip .terms { margin: 0; min-height: 1.5em; }
-.sl-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-1); }
-.sl-acts .mbt:disabled { opacity: .45; }
 
 @media (max-width: 859px) {
   .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; }
