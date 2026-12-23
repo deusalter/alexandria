@@ -23,17 +23,18 @@ export function apart(text) {
 }
 
 // ---- out: the chosen words, and after them the words of their footnotes ----
-export function leaving(text, state) {
-  const { ranges, main: r } = state.selection; if (!text.includes('[^') || ranges.length > 1) return copied(text);
+// as: what becomes of the marks before the names of chapters.
+export function leaving(text, state, as = copied) {
+  const { ranges, main: r } = state.selection; if (!text.includes('[^') || ranges.length > 1) return as(text);
   const first = indexAt(state, r.from), last = indexAt(state, r.to), used = new Set(), notes = []; let out = '';
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
-    const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), as = new Map();
+    const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), now = new Map();
     let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
     for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + part.slice(n.to + 1);   // chosen unseen, and its number was not
     const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
-    for (const id of ids) { if (used.has(id)) as.set(id, free(new Set([...used, ...ids, ...as.values()]))); used.add(as.get(id) || id); }
-    for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, as.get(id) || id)); }
-    out += copied(as.size ? renamed(part, as) : part); if (i < last && own.notes.length && !part.slice(own.notes.at(-1).to).trim()) out += '\n';   // the next name does not run on from a footnote
+    for (const id of ids) { if (used.has(id)) now.set(id, free(new Set([...used, ...ids, ...now.values()]))); used.add(now.get(id) || id); }
+    for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, now.get(id) || id)); }
+    out += as(now.size ? renamed(part, now) : part); if (i < last && own.notes.length && !part.slice(own.notes.at(-1).to).trim()) out += '\n';   // the next name does not run on from a footnote
   }
   const end = /\n*$/.exec(out)[0]; return notes.length ? out.slice(0, out.length - end.length) + '\n\n' + notes.join('\n') + end : out;
 }
