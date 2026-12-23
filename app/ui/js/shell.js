@@ -10,6 +10,7 @@ import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
+import { renewGuide } from './guide.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
@@ -41,7 +42,7 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 let drawnFor = null; // the address the bar was last drawn for
 function drawHead() {
@@ -195,9 +196,10 @@ function wireHead() {
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
-export function start() {
+export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
+  const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -208,8 +210,9 @@ export function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
-  startRouter({ fresh, first: opensHere() ? '#morning' : null });
+  startRouter({ fresh, first });
   startUnsent();
   goOnAdding();
   look();
+  renewGuide();
 }

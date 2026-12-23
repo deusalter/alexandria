@@ -45,13 +45,16 @@ function closeOne() {
   return true;
 }
 
+// F1 is heard wherever you are, also in a field that keeps its keys to itself.
+addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) c.run(); } }, true);
+
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = /^(Ctrl|Alt) /.test(name) && !(optionWrites(e) && typing(e)); // a Mac's Option in a field is writing
-  const number = /^[1-7]$/.test(name), onward = number && since === 1 && typing(e);
+  const number = /^[0-7]$/.test(name), onward = number && since === 1 && typing(e);
   if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing

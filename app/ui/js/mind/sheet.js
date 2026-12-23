@@ -2,7 +2,10 @@
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
+import { chooser } from './choose.js';
+import { deeper } from './indent.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
 const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textContent;
@@ -47,6 +50,9 @@ export function sheet({ text, ctx, onChange, complete }) {
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
+  let composing = false; // a word is being put together by a keyboard that needs several keys for it
+  el.addEventListener('compositionstart', () => (composing = true));
+  for (const over of ['compositionend', 'focusout']) el.addEventListener(over, () => (composing = false));
   let pressing = false,
     stale = false,
     painted = src,
@@ -159,6 +165,41 @@ export function sheet({ text, ctx, onChange, complete }) {
     return cut(start) || cut(start + size) ? null : { start, end: start + size };
   }
 
+  /** Before the page is drawn from what was written elsewhere: gives what puts it back to where you were looking. The block
+      you write in holds still, or else the first one in view that is still there. */
+  function steady(moves) {
+    const view = el.closest('.scroller');
+    if (!view) return () => {};
+    const edge = view.getBoundingClientRect().top, box = open?.box, was = box?.getBoundingClientRect().top;
+    const seen = [...el.children].flatMap((d, i) => {
+      const r = d.getBoundingClientRect();
+      return d === end || d === box || !blocks[i] || r.bottom <= edge + 1 || r.top >= innerHeight ? [] : [{ d, first: i === 0, top: r.top, to: moves(moved(blocks[i].start)) }];
+    });
+    return () => {
+      const x = open ? { d: open.box, top: was } : seen.find(x => x.d.isConnected || x.to !== null);
+      if (!x || (x.first && x.top >= edge)) return; // at the very top you see what is new there
+      const now = x.d.isConnected ? x.d : el.children[blockAt(x.to)];
+      view.scrollTop += now.getBoundingClientRect().top - x.top;
+    };
+  }
+  const blockAt = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
+  /** The change is in the block under your hands, and all you wrote is saved: it is opened again as it is now, with your
+      caret at the word it was at. When that word is gone it is let go: what you type must not land in another. */
+  function reopen(now, crlfNow, moves) {
+    const { box, start } = open, [a, z] = [box.selectionStart, box.selectionEnd].map(x => moves(x + start)), back = steady(moves);
+    src = told = now;
+    crlf = crlfNow;
+    before.length = after.length = 0;
+    open = null;
+    hide();
+    paint();
+    if (a !== null && blocks.length) {
+      const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
+      edit(b, within(a), el.children[i]);
+      open.box.setSelectionRange(within(a), within(z ?? a));
+    } else el.focus({ preventScroll: true });
+    back();
+  }
   const CODE = new Set(['code', 'math', 'front']);
   /** The way what stands above it runs. */
   const over = box => {
@@ -177,7 +218,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       'data-kept': 'yes',
     });
     box.value = src.slice(b.start, b.end);
-    open = { box, start: b.start, end: b.end, first: box.value };
+    open = { box, start: b.start, end: b.end, first: box.value, kind: b.kind };
     box.folds = foldsOf(at);
     editedAt = b.start;
     remember();
@@ -242,15 +283,16 @@ export function sheet({ text, ctx, onChange, complete }) {
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
     if (choosing && pick(e)) return;
+    if (chosen.beyond(e)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       close();
       el.focus({ preventScroll: true });
-    } else if (e.key === 'ArrowUp' && flat && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
+    } else if (e.key === 'ArrowUp' && flat && !e.shiftKey && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
       e.preventDefault();
       step(-1);
-    } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
+    } else if (e.key === 'ArrowDown' && flat && !e.shiftKey && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
       if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
@@ -276,6 +318,14 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
       else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
+    } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !CODE.has(open.kind)) {
+      // in a list it sets the item in or out; Escape and then Tab leaves the page
+      const to = deeper(box.value, at, box.selectionEnd, e.shiftKey);
+      if (!to) return;
+      e.preventDefault();
+      if (to.words === box.value.slice(to.from, to.to)) return;
+      put(box, to.words, to.from, to.to);
+      box.setSelectionRange(to.a, to.b);
     } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
       const m = /b/i.test(e.key) ? '**' : '*',
@@ -326,8 +376,37 @@ export function sheet({ text, ctx, onChange, complete }) {
   addEventListener('pointerup', released);
   addEventListener('pointercancel', released);
   el.tabIndex = -1;
+  /** Puts words in place of a stretch, and the caret after them. `left`: what the page is when nothing more is written there. */
+  function replace(from, to, words, caret, left) {
+    close();
+    remember();
+    src = src.slice(0, from) + words + src.slice(to);
+    paint();
+    write(caret);
+    if (left != null && open) open.was = left;
+    change();
+  }
+  const chosen = chooser({
+    el,
+    close,
+    replace,
+    write: at => write(at),
+    paint: () => stale && paint(),
+    get src() {
+      return src;
+    },
+    get blocks() {
+      return blocks;
+    },
+    get open() {
+      return open;
+    },
+    moved,
+    onEdgeLine,
+    draws: () => el.querySelectorAll(':scope > .md-block'),
+  });
   el.addEventListener('keydown', e => {
-    if (open || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (open || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) {
       e.preventDefault();
@@ -476,6 +555,11 @@ export function sheet({ text, ctx, onChange, complete }) {
       else write(to);
     },
     isOpen: () => !!open,
+    /** One step back, or on again. */
+    undo(on) {
+      close();
+      undo(...(on ? [after, before] : [before, after]));
+    },
     text: words,
     start() {
       const begin = next?.src === src ? next.to : null;
@@ -494,11 +578,12 @@ export function sheet({ text, ctx, onChange, complete }) {
       hide();
       paint();
     },
-    /** Takes in what was written elsewhere. The block under your hands keeps its place and your caret; false when the
-        change is in it, or a press is under way, and nothing was done. */
+    /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
+        caret; false when a press is under way, or a word being put together, and nothing was done. */
     follow(t) {
       if (pressing) return false;
-      const now = plain(t);
+      const now = plain(t),
+        moves = samePlace(bare() ? open.was : src, now);
       let next = now;
       if (bare()) {
         open.was = now;
@@ -507,7 +592,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         open.start = open.end = next.length;
       } else if (open) {
         const mine = placeIn(now);
-        if (!mine) return false;
+        if (!mine) return !composing && (reopen(now, ends(t), moves), true);
         if (open.was != null) {
           // begun at the end: this is the page again when you take your words out
           const above = now.slice(0, mine.start),
@@ -517,6 +602,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         open.start = mine.start;
         open.end = mine.end;
       }
+      const back = steady(moves);
       src = next;
       told = now;
       crlf = ends(t);
@@ -526,10 +612,12 @@ export function sheet({ text, ctx, onChange, complete }) {
         before.push(bare() ? src : src.slice(0, open.start) + open.first + src.slice(open.end));
       }
       paint();
+      back();
       return true;
     },
     destroy() {
       hide();
+      chosen.destroy();
       removeEventListener('pointerup', released);
       removeEventListener('pointercancel', released);
     },
