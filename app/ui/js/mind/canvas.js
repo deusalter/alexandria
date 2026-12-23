@@ -20,6 +20,8 @@ const COLOR_HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 2.5;
 const pendingSaves = new Map(); // relPath -> Promise of latest in-flight canvas save
+const written = new Map(); // relPath -> rev of what was saved last from here
+const unsaved = new Map(); // relPath -> hands over the moves of a canvas you left before they could be saved
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const svgEl = (tag, attrs) => {
@@ -195,6 +197,22 @@ export function patchCanvasPositions(rawText, movedMap) {
   }
 }
 
+const readCanvas = text => {
+  try {
+    const it = JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
+    return it && typeof it === 'object' && !Array.isArray(it) ? it : null;
+  } catch {
+    return null;
+  }
+};
+/** The text with your moves in it. A card that is no longer there is left out. Null when it is no canvas. */
+function withMoves(text, moves) {
+  const it = readCanvas(text);
+  if (!it || !Array.isArray(it.nodes)) return null;
+  const there = new Set(it.nodes.map(x => x?.id));
+  return patchCanvasPositions(text, new Map([...moves].filter(([id]) => there.has(id))));
+}
+
 function parseColor(c) {
   const s = String(c ?? '').trim();
   if (COLOR_PRESET_RE.test(s)) return { attr: s, hex: null };
@@ -320,10 +338,12 @@ function renderMarkdownInto(container, src, ctx) {
 }
 
 /** Opens a JSON Canvas `.canvas` file inside the Notes leaf. */
-export async function canvasView(P, n, { saveCopy, raw, picture }) {
+export async function canvasView(P, n, tools, before = null) {
+  const { saveCopy, picture } = tools;
   // If a move on this canvas was still saving across a theme switch or quick reopen, wait and read fresh state.
-  if (P.path && pendingSaves.has(P.path)) {
-    await pendingSaves.get(P.path).catch(() => {});
+  // The same when it was read before that save was done.
+  if (!before && (pendingSaves.has(P.path) || (written.has(P.path) && written.get(P.path) !== n.rev))) {
+    while (pendingSaves.has(P.path)) await pendingSaves.get(P.path).catch(() => {});
     if (!P.page.isConnected) return;
     const fresh = await ask('/api/notes/file', { path: P.path }).catch(() => null);
     if (!P.page.isConnected) return;
@@ -332,15 +352,11 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
   const name = P.path.split('/').pop();
   const titleText = stem(name).replace(/\.canvas$/i, '');
   const rawContent = typeof n.content === 'string' ? n.content : '';
-  let parsed = n.canvas && typeof n.canvas === 'object' ? n.canvas : null;
-  if (!parsed && rawContent) {
-    try {
-      const obj = JSON.parse(rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent);
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
-    } catch {
-      parsed = null;
-    }
-  }
+  // Your moves that are in no file yet: since this was drawn last, or since you left it.
+  const moves = before?.moves || unsaved.get(P.path)?.() || new Map(); // card -> { x, y }
+  const withMine = moves.size ? withMoves(rawContent, moves) : null;
+  let parsed = !withMine && !before && n.canvas && typeof n.canvas === 'object' ? n.canvas : null;
+  if (!parsed && rawContent) parsed = readCanvas(withMine || rawContent);
 
   if (!parsed || (!Array.isArray(parsed.nodes) && parsed.nodes !== undefined)) {
     const broken = h(
@@ -365,13 +381,15 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
   }
 
   let savedText = rawContent;
-  let currentText = rawContent;
+  let currentText = withMine || rawContent;
   let mtime = n.mtimeMs;
   let rev = n.rev || null;
   let saveTimer = null;
   let busy = Promise.resolve();
   let under = 0;
   let left = false;
+  let gone = false; // drawn anew, or opened again: another one has its moves now
+  let hands = 0; // a card or the ground is being dragged
   let saveFailed = false;
   const safe = () => currentText === savedText;
 
@@ -418,11 +436,12 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
   const writeSave = async () => {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (currentText === savedText) {
+    if (gone || currentText === savedText) {
       saveFailed = false;
       return true;
     }
     const textToWrite = currentText;
+    const sent = [...moves];
     try {
       const res = await api('PUT', '/api/notes/file', {
         path: P.path,
@@ -432,11 +451,14 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       });
       mtime = res.note.mtimeMs;
       rev = res.note.rev || null;
+      written.set(P.path, rev);
       savedText = textToWrite;
       saveFailed = false;
+      for (const [id, at] of sent) if (moves.get(id) === at) moves.delete(id);
       emit('notes:changed');
       return true;
     } catch (err) {
+      if (err?.status === 409 && (await together())) return true;
       saveFailed = true;
       if (err && (err.status === 409 || err.status === 404)) {
         toast('This canvas changed somewhere else. Reload to see the latest version.', 6000);
@@ -447,6 +469,51 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       return false;
     }
   };
+  /** Another program wrote in the file: what it wrote stays, and the cards you moved go where you put them. */
+  async function together() {
+    for (let i = 0; i < 4; i++) {
+      const now = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
+      const sent = [...moves];
+      const text = typeof now?.content === 'string' ? withMoves(now.content, moves) : null;
+      if (text === null) return false;
+      try {
+        const { note } = text === now.content ? { note: now } : await api('PUT', '/api/notes/file', { path: P.path, content: text, expectedMtimeMs: now.mtimeMs, ...(now.rev ? { expectedRev: now.rev } : {}) });
+        written.set(P.path, note.rev || null);
+        for (const [id, at] of sent) if (moves.get(id) === at) moves.delete(id);
+        emit('notes:changed');
+        await anew({ ...now, content: text, mtimeMs: note.mtimeMs, rev: note.rev });
+        return true;
+      } catch (err) {
+        if (err?.status !== 409) return false;
+      }
+    }
+    return false;
+  }
+  /** Draws what the file has now where you are looking. */
+  async function anew(now) {
+    while (hands && !left) await new Promise(r => setTimeout(r, 60));
+    if (left || !P.page.isConnected) {
+      savedText = now.content;
+      currentText = withMoves(savedText, moves) ?? savedText;
+      mtime = now.mtimeMs;
+      rev = now.rev || null;
+      return;
+    }
+    const at = document.activeElement;
+    retire();
+    await canvasView(P, now, tools, { leaf, tx, ty, zoom, moves, focus: at === viewport ? '' : leaf.contains(at) ? at.closest('.cv-node')?.dataset.nodeId : null });
+  }
+  /** The file changed while this is open. */
+  async function catchUp() {
+    if (gone || left || !P.page.isConnected) return;
+    const now = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
+    if (gone || left || typeof now?.content !== 'string') return;
+    if (now.content === savedText) {
+      mtime = now.mtimeMs;
+      rev = now.rev || null;
+    } else if (moves.size) await writeSave();
+    else if (Array.isArray(readCanvas(now.content)?.nodes)) await anew(now);
+  }
   const enqueueSave = () => {
     under++;
     const p = (busy = busy
@@ -465,6 +532,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       const nd = byId.get(id);
       if (nd) movedMap.set(id, { x: nd.x, y: nd.y });
     }
+    for (const [id, at] of movedMap) moves.set(id, at);
     const patched = patchCanvasPositions(currentText, movedMap);
     if (patched == null) return;
     currentText = patched;
@@ -699,11 +767,13 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       if (cleanPath && PICTURE.test(cleanPath)) {
         body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
       } else if (cleanPath && isNote(cleanPath)) {
-        ask('/api/notes/file', { path: cleanPath })
+        let shown = null;
+        el.again = () => ask('/api/notes/file', { path: cleanPath })
           .then(res => {
             if (!el.isConnected) return;
             const noteObj = res && res.note;
-            if (!noteObj || typeof noteObj.content !== 'string') return;
+            if (!noteObj || typeof noteObj.content !== 'string' || noteObj.content === shown) return;
+            shown = noteObj.content;
             let slice = noteObj.content;
             if (subpath.startsWith('#^')) {
               const found = extractBlockSlice(slice, subpath.slice(2));
@@ -715,6 +785,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
             renderMarkdownInto(body, slice, mdCtx);
           })
           .catch(() => {});
+        el.again();
       }
     } else if (nd.type === 'link') {
       const url = String(nd.raw.url || '');
@@ -751,6 +822,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
           }
         }
       }
+      hands++;
       const origins = groupTargets.map(t => ({ nd: t, x: t.x, y: t.y }));
       let dragging = false;
 
@@ -770,6 +842,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
         updateEdges();
       };
       const onUp = () => {
+        hands--;
         removeEventListener('pointermove', onMove);
         removeEventListener('pointerup', onUp);
         removeEventListener('pointercancel', onUp);
@@ -840,6 +913,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
     const startY = e.clientY;
     const origTx = tx;
     const origTy = ty;
+    hands++;
     viewport.classList.add('is-panning');
     const onMove = ev => {
       tx = origTx + (ev.clientX - startX);
@@ -847,6 +921,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       applyTransform();
     };
     const onUp = () => {
+      hands--;
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
       removeEventListener('pointercancel', onUp);
@@ -939,15 +1014,17 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
     '▾',
   );
 
-  const leaf = h(
-    'div',
-    { class: 'ns is-canvas' },
-    h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn),
-    viewport,
-  );
-  P.leaf.append(leaf);
-  requestAnimationFrame(fitView);
-  margin(P, n, leaf, null);
+  const leaf = before?.leaf || h('div', { class: 'ns is-canvas' });
+  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn), viewport);
+  if (before) {
+    ({ tx, ty, zoom } = before);
+    applyTransform();
+    if (before.focus != null) (byId.get(before.focus)?.el || viewport).focus({ preventScroll: true });
+  } else {
+    P.leaf.append(leaf);
+    requestAnimationFrame(fitView);
+    margin(P, n, leaf, null);
+  }
 
   const done = keeps(() => enqueueSave().then(() => safe()));
   const leaving = e => {
@@ -976,6 +1053,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
           rev = res.note.rev || null;
           savedText = text;
           saveFailed = false;
+          moves.clear();
         }
       })
       .catch(() => {});
@@ -984,10 +1062,21 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
   function finish() {
     done();
     removeEventListener('beforeunload', leaving);
+    if (unsaved.get(P.path) === handOver) unsaved.delete(P.path);
   }
+  function retire() {
+    gone = true;
+    clearTimeout(saveTimer);
+    finish();
+  }
+  const handOver = () => (retire(), moves);
+  if (!safe()) saveTimer = setTimeout(() => enqueueSave(), 500);
 
   P.save = () => enqueueSave();
+  P.follow = () => (busy = busy.then(catchUp, catchUp));
   P.stop.push(async () => {
+    if (gone) return;
+    unsaved.set(P.path, handOver);
     clearTimeout(saveTimer);
     await enqueueSave();
     left = true;
