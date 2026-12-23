@@ -10,8 +10,8 @@
 .writing-page .ed-sign { color: var(--ink-soft); opacity: .6; font-style: normal; font-weight: 400; }
 .writing-page .ed-h { font-family: var(--f-display); font-size: 1.2em; line-height: calc(var(--line) * 1); padding-top: var(--line); }
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
-.writing-page .ed-li, .writing-page .in-li { padding-inline-start: calc(6px + 1.5em * (1 + var(--deep, 0))); } .writing-page .ed-li { text-indent: -1.5em; }
-.writing-page .ed-before { display: inline-block; min-width: 1.5em; text-indent: 0; font-variant-numeric: lining-nums; } .writing-page .ed-dot { color: var(--ink-soft); }
+.writing-page .ed-li, .writing-page .in-li { padding-inline-start: calc(6px + 1.5em * var(--deep, 0) + var(--sign, 1.5em)); } .writing-page .ed-li { text-indent: calc(-1 * var(--sign, 1.5em)); }
+.writing-page .ed-before { display: inline-block; min-width: var(--sign, 1.5em); text-indent: 0; font-variant-numeric: lining-nums; } .writing-page .ed-dot { color: var(--ink-soft); }
 .writing-page .deep1 { --deep: 1; } .writing-page .deep2 { --deep: 2; } .writing-page .deep3 { --deep: 3; }
 .writing-page .apart { padding-top: calc(var(--line) * .5); }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
