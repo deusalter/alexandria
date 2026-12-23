@@ -80,7 +80,7 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
 export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
   el.classList.add('stand', 'even');
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
-  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
+  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
@@ -104,7 +104,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
 
   function layout() {
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
-    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => onCover(word, 15.5 * u))) }));
+    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
