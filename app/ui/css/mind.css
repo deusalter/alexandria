@@ -599,6 +599,8 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-title[hidden] { display: none; }
 .sh-blank .sh-foot { grid-template-areas: "title acts" "say acts"; }
 .sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
+/* As large as the page, whatever size a theme gives an agent beside a text. */
+.pictures .sh .sh-say.mk-agent[data-agent] { font-size: inherit; line-height: 1.42; }
 .sh-say p { margin: 0; display: inline; }
 .sh-say .mk-name { margin-right: var(--s-3); }
 .sh-acts { grid-area: acts; display: flex; align-items: center; gap: var(--s-1); padding-top: var(--s-2); height: fit-content; color: var(--ground-ink); }
