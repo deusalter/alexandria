@@ -107,23 +107,24 @@ const LATIN = /\p{Script=Latin}+/gu, SCRIPTS = [
 // Code, tags, and where a link leads.
 const NOT_WORDS = /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]*[ \t]*$|(?![\s\S]))|`[^`\n]*`|<\/?[a-z][^<>\n]*>|(?<=\])\([^()\s]*(?:\s[^()\n]*)?\)|(?:https?:\/\/|www\.)[^\s<>)\]]+/gim;
 // Latin letters do not tell their language, but its smallest words do. They are counted in a dozen places of the book.
-// Danish, Norwegian and Swedish share most of theirs: each has the same ones here, so that those which differ decide.
+// A word that several of them have says little: it counts for one, shared out among them. So each says here also what it shares with the others.
 const SMALL = Object.entries({
   en: 'the and of to in that was he it his with had not you for she at from', de: 'der die und das nicht ich zu den ist sie ein mit sich auf dem es war von eine',
-  fr: 'le la les et des un une que est dans pas il elle qui du je ne au se', es: 'el la los que y en una por con no se las del un su lo más',
-  it: 'il di che la e un per non una del si della con le i gli era è', pt: 'que o a não uma os do da em com para se um ele ela na no mais',
-  nl: 'de het een en van ik niet dat is te hij zijn op met voor was er aan', da: 'og det at en et den til er ikke jeg på med var af han som de der mig sig blev efter fra nu op ud hvad havde om men kan skal så',
+  fr: 'le la les et des un une que est dans pas il elle qui du je ne au se de en à', es: 'el la los que y en una por con no se las del un su lo más de a',
+  it: 'il di che la e un per non una del si della con le i gli era è a da in', pt: 'que o a não uma os do da em com para se um ele ela na no mais de por',
+  nl: 'de het een en van ik niet dat is te hij zijn op met voor was er aan om men kan nu af die bij naar zich maar', da: 'og det at en et den til er ikke jeg på med var af han som de der mig sig blev efter fra nu op ud hvad havde om men kan skal så',
   sv: 'och det att en ett den till är inte jag på med var av han som de där mig sig blev efter från nu upp ut vad hade om men kan skall så',
   no: 'og det at en et den til er ikke jeg på med var av han som de der meg seg ble etter fra nå opp ut hva hadde om men kan skal så ikkje eg dei å',
-  pl: 'i w nie się na to że z do jest jak był ale tak co od po przez', la: 'et in est non ad cum ut qui sed quod esse nec atque ab ex si enim',
-}).map(([lang, words]) => [lang, new Set(words.split(' '))]);
+  pl: 'i w nie się na to że z do jest jak był ale tak co od po przez a o', la: 'et in est non ad cum ut qui sed quod esse nec atque ab ex si enim',
+}), HAVE = new Map();
+for (const [lang, words] of SMALL) for (const w of new Set(words.split(' '))) HAVE.set(w, [...(HAVE.get(w) || []), lang]);
 function toldByWords(texts) {
   const all = texts.join('\n'), part = Math.max(1500, Math.floor(all.length / 12)), words = Array.from({ length: 12 }, (_, k) => all.slice(k * part, k * part + 1500)).join(' ').normalize('NFC').toLowerCase().match(/\p{L}+/gu) || [];
   if (words.length < 60) return null;
-  // Only Swedish has ä and ö, and only the other two æ and ø.
-  const has = (re) => words.filter((w) => re.test(w)).length, sv = has(/[äö]/) - has(/[æø]/), not = sv > 0 ? ['da', 'no'] : sv < 0 ? ['sv'] : [];
-  const [best] = SMALL.filter(([lang]) => !not.includes(lang)).map(([lang, small]) => [lang, words.filter((w) => small.has(w)).length / words.length]).sort((a, b) => b[1] - a[1]);
-  return best[1] > 0.08 ? best[0] : null;
+  const small = {}, told = {}, give = (to, langs = []) => { for (const l of langs) to[l] = (to[l] || 0) + 1 / langs.length / words.length; };
+  // Its letters help where the small words are much the same, but do not make it a language of the list by themselves.
+  for (const w of words) { give(small, HAVE.get(w)); give(told, HAVE.get(w)); give(told, /[äö]/.test(w) ? ['de', 'sv'] : /[æø]/.test(w) ? ['da', 'no'] : []); }
+  const [best] = Object.entries(told).sort((a, b) => b[1] - a[1])[0] || []; return small[best] > 0.05 ? best : null;
 }
 /** The language and direction of the whole book: what it is said to be in, or else what its words are in, unless most of its letters are of another script.
     All its words are counted, letters without their signs, so that neither its title nor what its chapters open with nor long quotations decide it. A
