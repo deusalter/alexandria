@@ -33,6 +33,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce', acceptDownloads: true });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  await page.clock.setFixedTime(new Date('2026-12-01T01:00:00'));   // Cloisonné is lit by the clock: at noon it is red enough to pass for worn
   page.setDefaultTimeout(60000);
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/agents', r =>
