@@ -55,7 +55,7 @@ await check('preview gives the same warnings as the export, without breaking scr
   } finally { await server.stop(false); }
 });
 await check('a book in Arabic opens from the right, and each paragraph stands on the side its script begins', async () => {
-  const AR = 'المترجم رجل يقف بين بيتين، يسمع في كل واحد منهما صوتًا لا يسمعه أهل البيت الآخر، ويحمل الكلام من هنا إلى هناك.', EN = 'The translator stands between two houses and hears a voice in each.', to = path.join(dir, 'manuscripts', 'ms-ar'); fs.mkdirSync(to);
+  const AR = 'المترجم رجل يقف بين بيتين.', EN = 'The translator stands between two houses and hears a voice in each.', to = path.join(dir, 'manuscripts', 'ms-ar'); fs.mkdirSync(to);
   fs.writeFileSync(path.join(to, '01.md'), [`${AR} قال *الجاحظ* ذلك.[^1]`, EN, `> ${AR}`, `- ${AR}`, `[^1]: ${AR}`].join('\n\n')); fs.writeFileSync(path.join(to, 'manuscript.json'), JSON.stringify({ id: 'ms-ar', title: 'كتاب الترجمة', byline: 'أحمد', kind: 'novel', chapters: [{ n: 1, title: 'المترجم', file: '01.md' }] }));
   const browser = await launchBrowser(); try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 860 } }); let html = ''; await page.route('**/preview', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
