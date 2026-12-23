@@ -17,6 +17,7 @@ import {
   assertVersionId,
   cacheChapterStat,
   chapterFileName,
+  chapterNameBeside,
   discoverUnlistedChapters,
   EMPTY_REV,
   findChapterFileOnDisk,
@@ -741,6 +742,12 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       filesToTrashAfterMeta.push(u.file);
     }
 
+    const fileByN = new Map(); // the name each chapter's file gets
+    for (const { n, title } of chapterItems) {
+      const next = textsByN.has(n) ? Buffer.from(textsByN.get(n), 'utf8') : null;
+      fileByN.set(n, await chapterNameBeside(msDir, chapterFileName(n, title), (existingByN.get(n) || unlistedByN.get(n))?.file, next));
+    }
+
     // Refresh revs/words for untouched chapters in parallel using high-res stat cache.
     const untouchedFreshByN = new Map();
     const untouchedToCheck = [];
@@ -749,7 +756,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const existing = existingByN.get(item.n);
       if (!existing) continue;
       const oldFile = typeof existing.file === 'string' && existing.file ? existing.file : null;
-      const targetFile = chapterFileName(item.n, item.title);
+      const targetFile = fileByN.get(item.n);
       if (oldFile && oldFile !== targetFile) continue; // handled as rename below
       untouchedToCheck.push({ n: item.n, existing });
     }
@@ -780,7 +787,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           : unlisted
             ? unlisted.file
             : null;
-      const targetFile = chapterFileName(n, title);
+      const targetFile = fileByN.get(n);
       const targetPath = safeResolve(msDir, targetFile);
       activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
@@ -1200,7 +1207,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const words = wordCount(buf.toString('utf8'));
       const existing = existingByN.get(targetN) || null;
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-      const targetFile = chapterFileName(targetN, vEntry.title);
+      const targetFile = await chapterNameBeside(msDir, chapterFileName(targetN, vEntry.title), oldFile, buf);
       const targetPath = safeResolve(msDir, targetFile);
       written.push({ n: targetN, before: await standing(existing), after: buf.toString('utf8') });
 
@@ -1315,7 +1322,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const existing = existingByN.get(n) || null;
         written.push({ n, before: await standing(existing), after: buf.toString('utf8') });
         const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-        const targetFile = chapterFileName(n, vEntry.title);
+        const targetFile = await chapterNameBeside(msDir, chapterFileName(n, vEntry.title), oldFile, buf);
         const targetPath = safeResolve(msDir, targetFile);
         activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 

@@ -5,9 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
+import { moveToTrash, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
-import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
+import { getDraft, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -356,6 +356,53 @@ try {
     assert.equal(await fs.readFile(path.join(a.at, '02-the-weighbridge.md'), 'utf8'), 'My notes.\n');
   });
 
+  await check('a file of yours at the name a chapter would get is left there, whatever the chapter is called and wherever it comes from', async () => {
+    const mine = async (a, file) => assert.equal(await fs.readFile(path.join(a.at, file), 'utf8'), 'My notes.\n');
+    // The Studio writes these names anew when it first saves the chapter.
+    for (const [i, [file, studio]] of [['Epilogue.md', '02-epilogue.md'], ['02 The Door.md', '02-the-door.md'], ['2-toll.md', '02-toll.md']].entries()) {
+      const a = await archive('typed-' + i);
+      await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+      await fs.writeFile(path.join(a.at, file), 'Written by hand.\n');
+      await a.day(1);
+      const [, { title }] = (await getDraft(a.dir, a.id)).manuscript.chapters;
+      await a.save([[1, 'Quay'], [2, title]], { 2: 'Written on.\n' });
+      assert.deepEqual(await a.files(), ['01-quay.md', studio]);
+      await a.day(2);
+      await a.save([[1, 'Quay']]);
+      await a.day(3);
+      await fs.writeFile(path.join(a.at, studio), 'My notes.\n');
+      await a.bringBack(file, (v) => v.day === DAYS[0]);
+      await a.save([[1, 'Quay'], [2, title]], { 1: 'The quay, edited.\n' });
+      await mine(a, studio);
+      await a.save([[1, 'Quay'], [2, title]], { 2: 'Written on again.\n' });
+      await mine(a, studio);
+      const [, back] = (await getDraft(a.dir, a.id)).manuscript.chapters;
+      assert.deepEqual([back.title, back.file], [title, file]);
+      await a.forget(file);
+      await mine(a, studio);
+      // Once yours is gone the chapter gets the name.
+      await fs.unlink(path.join(a.at, studio));
+      await a.save([[1, 'Quay'], [2, title]]);
+      assert.equal(await fs.readFile(path.join(a.at, studio), 'utf8'), 'Written on again.\n');
+    }
+    // A new title, with and without new words, and a version that had another.
+    const a = await archive('new-title');
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    const { version: { id: before } } = await createNamedVersion(a.dir, a.id, { name: 'Before' });
+    await a.save([[1, 'Quay'], [2, 'Toll']]);
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My notes.\n');
+    await a.save([[1, 'Quay'], [2, 'Toll House']]);
+    await mine(a, '02-toll-house.md');
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await mine(a, '02-toll-house.md');
+    assert.equal(await fs.readFile(path.join(a.at, '02-toll.md'), 'utf8'), 'Second wording.\n');
+    for (const chapter of [2, null]) {
+      await restoreVersion(a.dir, a.id, before, chapter ? { n: chapter } : {});
+      await mine(a, '02-toll-house.md');
+      assert.equal(await fs.readFile(path.join(a.at, '02-toll.md'), 'utf8'), 'First wording.\n');
+    }
+  });
+
   await check('a day on which another chapter had the number of the one you bring back does not give it its title', async () => {
     const a = await archive('number-of-another');
     await a.save([[1, 'Quay'], [2, 'Old']], { 1: 'The quay.\n', 2: 'The old one.\n' });
@@ -401,6 +448,7 @@ try {
     await a.save([[1, 'Quay'], [2, 'Toll']], { 2: 'First wording.\n' });
     await a.day(2);
     await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    await moveToTrash(a.dir, path.join(a.at, '02-toll-house.md')); // the Studio did this itself until December 2026
     await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
     await a.day(3);
     assert.deepEqual(await a.listed('02-toll-house.md'), DAYS.slice(1, 3));

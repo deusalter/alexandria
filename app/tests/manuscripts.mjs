@@ -1121,7 +1121,7 @@ async function run() {
       const libWithLeftover = (await readArchive()).manuscripts.find((m) => m.id === m2.id);
       assert.deepEqual(libWithLeftover.chapters.map((c) => c.n), [1]);
 
-      // An unaccounted stray file sitting at a rename target (`01-renamed-target.md`) is moved to `.trash/` first!
+      // A file of yours that has the name a title would give the chapter's file stays: the chapter keeps its own name.
       const strayText = 'Stray unaccounted file bytes.';
       await fs.writeFile(path.join(m2Dir, '01-renamed-target.md'), strayText, 'utf8');
       const renameOverStray = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
@@ -1130,10 +1130,10 @@ async function run() {
         texts: {},
       });
       assert.equal(renameOverStray.status, 200);
-      const trashEntries = await fs.readdir(path.join(tmpArchive, '.trash'));
-      const trashedStray = trashEntries.filter((f) => f.includes(`-manuscripts__${m2.id}__01-renamed-target.md`));
-      assert.ok(trashedStray.length >= 1, 'Unaccounted file at target path must be moved to .trash/ first');
-      assert.equal(await fs.readFile(path.join(tmpArchive, '.trash', trashedStray[0]), 'utf8'), strayText);
+      assert.equal(await fs.readFile(path.join(m2Dir, '01-renamed-target.md'), 'utf8'), strayText);
+      const [keptName] = renameOverStray.json.manuscript.chapters;
+      assert.equal(keptName.title, 'Renamed Target');
+      assert.notEqual(keptName.file, '01-renamed-target.md');
 
       // (c) Review #5: single-chapter restore returns a removed chapter to its original place (with and without parts)
       const m5 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Restore Place', kind: 'novel' })).json.manuscript;

@@ -448,6 +448,21 @@ export async function discoverUnlistedChapters(
 }
 
 /**
+ * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name. Then the chapter
+ * keeps its own until that one is gone. What an interrupted save left under the name has the chapter's words, those it had
+ * or those it gets now (`next`), and is not in the way.
+ */
+export async function chapterNameBeside(msDir, wanted, own, next = null) {
+  if (!own || isSameFileName(own, wanted)) return wanted;
+  const read = (name) => fs.readFile(safeResolve(msDir, name)).catch((err) => {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  });
+  const [there, mine] = [await read(wanted), await read(own)];
+  return !there || !mine || there.equals(mine) || next?.equals(there) ? wanted : own;
+}
+
+/**
  * Before writing to `targetPath`, if a file already exists there that is NOT the
  * expected `accountedFile`, move that unaccounted file to `<archive>/.trash/` first
  * so nobody's writing is ever overwritten.
