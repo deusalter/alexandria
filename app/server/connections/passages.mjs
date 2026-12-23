@@ -1,5 +1,6 @@
 // What an archive holds, as passages that can be found and shown: book paragraphs, Reader notes, memories
-// and linked notes. Rows of the full-text index in, passages out, and a passage with a quote as an item.
+// and linked notes, and for who asks for them the drafts in Studio. Rows of the full-text index in, passages
+// out, and a passage with a quote as an item.
 //
 // - Every quote is an exact slice of the source (`sourceText.slice(start, end) === quote`).
 // - Privacy is the caller's: `privacyEntryFor` gives what `checkRefsPrivacy` needs to know.
@@ -70,12 +71,15 @@ export function getIndexCache(idx) {
   for (const d of idx.db.prepare("SELECT doc_id, ref_key, kind, entity_id, work_id, text_id FROM search_docs WHERE kind IN ('book', 'note', 'memory', 'note-doc')").all()) {
     if (d.kind !== 'book' || d.text_id) docs.set(d.doc_id, d);
   }
+  // Apart from the rest, so that nothing reads a draft without having asked for drafts.
+  const drafts = new Map(idx.db.prepare("SELECT doc_id, ref_key, kind, entity_id, work_id, text_id FROM search_docs WHERE kind = 'manuscript' AND text_id IS NOT NULL").all().map((d) => [d.doc_id, d]));
   const cache = {
     db: idx.db,
     revision: rev,
     worksById,
     textsById,
     docs,
+    drafts,
     chapterLru: new Map(),
     noteLru: new Map(),
   };
@@ -101,10 +105,11 @@ export function ftsAnyOf(tok, max = 28) {
 }
 
 export const isBookDoc = (d) => d.kind === 'book';
-export const isOwnDoc = (d) => d.kind !== 'book';
+export const isDraftDoc = (d) => d.kind === 'manuscript';
+export const isOwnDoc = (d) => !isBookDoc(d) && !isDraftDoc(d);
 
 /** Every readable document that matches, best first. The join is done here: the table's rows hold whole chapters. */
-export function searchDocs(idx, cache, matchExpr) {
+export function searchDocs(idx, cache, matchExpr, { drafts = false } = {}) {
   if (!matchExpr) return [];
   try {
     return idx.db
@@ -113,7 +118,7 @@ export function searchDocs(idx, cache, matchExpr) {
          ORDER BY bm25(search_fts, 1.0, 0.5, 1.0) ASC, rowid ASC LIMIT ?`
       )
       .all(matchExpr, MAX_MATCHES)
-      .map((r) => cache.docs.get(r.id))
+      .map((r) => cache.docs.get(r.id) || (drafts && cache.drafts.get(r.id)))
       .filter(Boolean);
   } catch {
     return [];
@@ -223,7 +228,7 @@ function buildOpenRouteForCandidate(item) {
   return '#library';
 }
 
-/** Every readable passage in the given index rows: book paragraphs, Reader notes, memories, linked notes. */
+/** Every readable passage in the given index rows: book paragraphs, Reader notes, memories, linked notes, drafts. */
 export async function loadPassages(archiveDir, idx, cache, docRows, maybeYield) {
   const chapters = await Promise.all(docRows.filter((r) => r.kind === 'book').map(async (r) => {
     const tMeta = cache.textsById.get(r.text_id);
@@ -293,6 +298,7 @@ export async function loadPassages(archiveDir, idx, cache, docRows, maybeYield) 
   for (const r of docRows) {
     if (r.kind === 'note') out.push(...readerNotePassages(idx, cache, r));
     else if (r.kind === 'memory') out.push(...memoryPassages(idx, r));
+    else if (isDraftDoc(r)) out.push(...draftPassages(idx, r));
   }
   return out;
 }
@@ -329,6 +335,65 @@ function readerNotePassages(idx, cache, row) {
     rawText,
     charOffset: rawText.length - rawText.trimStart().length,
   }];
+}
+
+// What stands in a draft and is not the writer's own prose: comments (Studio marks a quotation with one, and
+// some are notes to oneself), quoted blocks, code, headings, pictures, footnotes, and a quotation with its source.
+const NOT_YOUR_PROSE = [
+  /<!--[\s\S]*?(?:-->|$)/g,
+  /%%[\s\S]*?(?:%%|$)/g,
+  /(?:^|\n)[ \t]*(```|~~~)[\s\S]*?(?:\n[ \t]*\1[^\n]*|$)/g,
+  /(?:^|\n)[ \t]*>[\s\S]*?(?=\n[ \t]*\r?\n|$)/g,
+  /(?:^|\n)[ \t]*(?:#{1,6}[ \t]|!\[)[^\n]*/g,
+  /(?:^|\n)[ \t]*\[\^[^\]\n]{1,80}\]:[\s\S]*?(?=\n[ \t]*\r?\n|$)/g,
+  /(?:“[^”\n]{1,2000}”|"[^"\n]{1,2000}")\s*(?:\[[^[\]\n]{0,300}@[^[\]\n]{0,300}\]|(?=<!--\s*ax-quote))/g,
+];
+
+/** The paragraphs of a chapter as it was last saved, each without the words that are somebody else's: of one
+    that is cut by them, the longest piece. A passage is always an exact slice of the chapter. */
+function draftPassages(idx, row) {
+  const at = /^ms-ch:(.*):(\d+)$/.exec(String(row.ref_key || ''));
+  const rec = at && idx.db.prepare('SELECT manuscript_id, title, last_edited, data_json FROM manuscript_chapters WHERE dir_name = ? AND seq = ?').get(at[1], Number(at[2]));
+  let paras = [];
+  try { paras = JSON.parse(rec.data_json).text; } catch { return []; }
+  if (!Array.isArray(paras) || !paras.length) return [];
+  const rawText = paras.join('\n\n');
+  const cuts = NOT_YOUR_PROSE.flatMap((re) => [...rawText.matchAll(re)].map((m) => [m.index, m.index + m[0].length])).sort((a, b) => a[0] - b[0]);
+  const draft = idx.db.prepare('SELECT title FROM manuscripts WHERE dir_name = ?').get(at[1]);
+  const base = {
+    ref: row.entity_id,
+    kind: 'draft',
+    blockType: 'chapter',
+    provenance: 'human',
+    workId: rec.manuscript_id,
+    manuscriptId: rec.manuscript_id,
+    textId: row.entity_id,
+    title: draft?.title || rec.title,
+    author: 'You',
+    year: yearOf(rec.last_edited),
+    date: rec.last_edited || null,
+    place: rec.title,
+    rawText,
+  };
+  const out = [];
+  let from = 0;
+  for (const para of paras) {
+    const end = from + para.length;
+    let best = [from, from];
+    const piece = (a, b) => { if (b - a > best[1] - best[0]) best = [a, b]; };
+    let cursor = from;
+    for (const [a, b] of cuts) {
+      if (b <= cursor || a >= end) continue;
+      piece(cursor, a);
+      cursor = b;
+    }
+    piece(cursor, end);
+    const slice = rawText.slice(...best);
+    const text = slice.trim();
+    if (text && !isBoilerplateBlock(text, { isHuman: true })) out.push({ ...base, text, charOffset: best[0] + slice.length - slice.trimStart().length });
+    from = end + 2;
+  }
+  return out;
 }
 
 // Letters keep their writer's name, and what an agent said in a conversation is left out.
@@ -429,5 +494,6 @@ export const privacyEntryFor = (p) => ({
   sourceWorkId: p.sourceWorkId || null,
   textId: p.textId || null,
   targetRef: p.targetRef || null,
+  ...(p.manuscriptId ? { manuscriptId: p.manuscriptId } : {}),
   workTitle: p.title || p.ref,
 });

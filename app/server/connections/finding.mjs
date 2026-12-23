@@ -19,8 +19,9 @@ const AT_ONCE = { asked: 4, unasked: 8 };
 
 const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
 
-/** Which passages lie in a book, a chapter or a folder of notes. */
+/** Which passages lie in a book, a chapter, a draft or a folder of notes. */
 function within(ref) {
+  if (ref.startsWith('ms-')) return (p) => p.manuscriptId === ref;
   if (ref.startsWith('w-')) return (p) => p.workId === ref || p.sourceWorkId === ref;
   if (ref.startsWith('t-')) return (p) => p.textId === ref;
   if (!ref.startsWith('note-folder:')) return null;

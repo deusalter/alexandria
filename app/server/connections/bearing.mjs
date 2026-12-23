@@ -7,7 +7,7 @@
 
 import crypto from 'node:crypto';
 import { checkRefsPrivacy, extractJsonObjectWithPredicate } from './judge.mjs';
-import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isOwnDoc, loadPassages, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
+import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isDraftDoc, isOwnDoc, loadPassages, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
 import { countWords, extractContentTokens, locateVerbatimQuote, normalizeText, splitSentencesWithOffsets } from './text-utils.mjs';
 import { loadStaticVectorModel } from '../vectors.mjs';
 
@@ -17,6 +17,7 @@ export const SHORTLIST_BOOKS = 20; // passages the agent reads, from books
 export const SHORTLIST_OWN = 20; // and from the person's own notes, letters and memories
 const CHAPTERS_PER_QUERY = 40;
 const NOTES_PER_QUERY = 60;
+const DRAFTS_PER_QUERY = 12; // whole chapters, on top of the notes, so that a long draft crowds none of them out
 const RECALLED_WEIGHT = 1.3;
 const RANK_OFFSET = 8;
 const PER_QUERY_RANKS = 80;
@@ -143,7 +144,8 @@ function worksNamed(cache, from) {
   return out;
 }
 
-export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
+/** `drafts`: the person's drafts are among their own writing. Not while they write one. */
+export async function findShortlist(archiveDir, idx, answer, keep, maybeYield, { drafts = false } = {}) {
   const cache = getIndexCache(idx);
   const model = await loadStaticVectorModel({ archiveDir });
   const queries = [
@@ -152,10 +154,12 @@ export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
   ];
   const books = new Map();
   const own = new Map();
+  const chapters = new Map();
   for (const q of queries) {
-    const rows = searchDocs(idx, cache, ftsAnyOf(extractContentTokens(q.text)));
+    const rows = searchDocs(idx, cache, ftsAnyOf(extractContentTokens(q.text)), { drafts });
     for (const r of firstOf(rows, isBookDoc, CHAPTERS_PER_QUERY)) books.set(r.doc_id, r);
     for (const r of firstOf(rows, isOwnDoc, NOTES_PER_QUERY)) own.set(r.doc_id, r);
+    for (const r of firstOf(rows, isDraftDoc, DRAFTS_PER_QUERY)) chapters.set(r.doc_id, r);
     for (const workId of q.from ? worksNamed(cache, q.from) : []) {
       for (const r of firstOf(rows, (d) => isBookDoc(d) && d.work_id === workId, 6)) books.set(r.doc_id, r);
     }
@@ -170,7 +174,7 @@ export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
     const barred = new Set(priv.excluded.map((e) => e.ref));
     return list.filter(({ p }) => !barred.has(p.ref)).slice(0, max);
   };
-  return [...await pick(books, SHORTLIST_BOOKS), ...await pick(own, SHORTLIST_OWN)];
+  return [...await pick(books, SHORTLIST_BOOKS), ...await pick(new Map([...own, ...chapters]), SHORTLIST_OWN)];
 }
 
 export function safeTag(...texts) {

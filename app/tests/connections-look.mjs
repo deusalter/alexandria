@@ -4,13 +4,15 @@
 // unasked look (finding.mjs), which begin that way too.
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { closeArchiveIndex, ensureArchiveLayout, loadArchive, withArchiveIndex } from '../server/archive.mjs';
+import { findShortlist, readSearchAnswer } from '../server/connections/bearing.mjs';
 import { abortActiveLooks } from '../server/connections/index.mjs';
 import { lookForOne } from '../server/connections/finding.mjs';
-import { LEAST_FIT, chooseStart, findStart, lookFromStart } from '../server/connections/look.mjs';
+import { LEAST_FIT, chooseStart, chooseStarts, findStart, lookFromStart, readIdeas } from '../server/connections/look.mjs';
 import { buildLearningProfile } from '../server/connections/learning.mjs';
 import { getDiscoverySettings, listDiscoveries, saveDiscovery, updateDiscoverySettings } from '../server/connections/store.mjs';
 import { canonicalPairKey } from '../server/connections/text-utils.mjs';
@@ -38,6 +40,11 @@ const book = (dir, id, title, blocks) => Promise.all([
   }),
 ]);
 const note = (dir, name, text) => atomicWriteFile(path.join(dir, 'memory', 'notes', name), `${text}\n`, 'utf8');
+/** A draft in Studio: its chapters as { title, text, edited? }. */
+const draft = async (dir, id, title, chapters) => {
+  await atomicWriteJson(path.join(dir, 'manuscripts', id, 'manuscript.json'), { id, title, kind: 'essay', started: '2026-12-01', chapters: chapters.map((c, i) => ({ id: `${id}/0${i + 1}`, n: i + 1, title: c.title, file: `0${i + 1}-c.md`, lastEdited: c.edited || '2026-12-20' })) });
+  for (const [i, c] of chapters.entries()) await atomicWriteFile(path.join(dir, 'manuscripts', id, `0${i + 1}-c.md`), `${c.text}\n`, 'utf8');
+};
 const mark = (dir, work, n, quote, date) => atomicWriteFile(path.join(dir, 'notes', `w-${work}.jsonl`), `${JSON.stringify({ id: `a-${work}`, date, kind: 'mark', workId: `w-${work}`, textId: `t-${work}-1`, target: `t-${work}-1:${n}`, quote, note: '' })}\n`, 'utf8');
 
 const IDEA = JSON.stringify({ idea: true, same: ['A man who owns his crossing never waits upon another for his bread.'], against: ['The toll keeper grew rich by standing still.'], recalled: [{ text: 'PLANTED WORDS nobody ever wrote about ferrymen and rope.', from: 'Memory' }] });
@@ -320,6 +327,104 @@ try {
     assert.equal((await one(dir, off)).modeOff, true); assert.equal(off.prompts.length, 1);
     await updateDiscoverySettings(dir, { mode: 'ask' }); await setExclusion(dir, 'w-river', true, { label: 'The Lower River' });
     const a = agentThat(), blocked = await one(dir, a, { about: 'w-river' }); assert.deepEqual([blocked.blocked, a.prompts.length], [true, 0]);
+  });
+
+  // ---------- Drafts ----------
+  const TRADE = 'I would rather own the tools of my trade and be poor with them than be paid well by somebody who can lock the door at night.';
+
+  await check('somebody whose only words are a draft: the look nobody asked for begins there, and keeps its exact words', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await draft(d, 'ms-trade', 'On Trade', [{ title: 'Tools', text: `# Tools\n\nTo do.\n\n${TRADE}` }]); });
+    const seen = [], a = agentThat({ left: 'I would rather own the tools of my trade' });
+    const res = await one(dir, a, { unasked: true, maxAttempts: 3, onLooking: (x) => seen.push([x.left.ref, x.left.quote]) });
+    assert.equal(res.status, 'found', res.reason);
+    assert.deepEqual(seen, [['ms-trade/01', TRADE], ['ms-trade/01', TRADE]]);
+    assert.deepEqual(res.discovery.nodes.map((n) => n.ref), ['ms-trade/01', 't-river-1:1']);
+    assert.ok(TRADE.includes(res.discovery.nodes[0].quote)); assert.ok(!a.prompts.some(isPair));
+    const other = agentThat({ words: null }); await one(dir, other, { about: 'ms-trade' });
+    assert.equal(other.prompts.length === 0 || other.prompts.every(isPair), true, 'Looked from once');
+  });
+
+  await check('a draft is found from a note, never from another chapter of itself, and not while you write', async () => {
+    const { dir, look } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await draft(d, 'ms-trade', 'On Trade', [{ title: 'Tools', text: `${TRADE} A man who owns his crossing would see why.` }, { title: 'Doors', text: `${SECRET}\n\nWhoever owns his crossing never waits upon another for his bread, and I have seen it.` }]); });
+    const a = agentThat({ words: 'I would rather own', right: 'I would rather own the tools of my trade' }), res = await look(await pick(dir, 'note:tools.md'), a);
+    assert.deepEqual([res.status, res.discovery?.nodes[1].ref], ['found', 'ms-trade/01'], res.reason);
+    const b = agentThat({ words: null }); await look(await pick(dir, 'ms-trade/01'), b);
+    assert.ok(b.prompts[1].includes(NOTE) && !b.prompts[1].includes('Whoever owns his crossing'));
+    const list = (more) => withArchiveIndex(dir, (idx) => findShortlist(dir, idx, readSearchAnswer(IDEA), () => true, async () => {}, more));
+    assert.ok((await list({ drafts: true })).some((x) => x.p.kind === 'draft'));
+    assert.ok(!(await list()).some((x) => x.p.kind === 'draft'), 'While you write, drafts stay out');
+  });
+
+  await check('a private draft, or a private chapter of one, is neither a beginning nor sent', async () => {
+    const { dir } = await anArchive(async (d) => {
+      await books(d); await note(d, 'tools.md', NOTE); await updateDiscoverySettings(d, { ceiling: 50 });
+      await draft(d, 'ms-kept', 'Kept', [{ title: 'One', text: `${TRADE} ${PLAIN_SECRET}` }]);
+      await draft(d, 'ms-half', 'Half', [{ title: 'Open', text: 'A door that somebody else can lock is no door of mine, whatever I pay for the room behind it.' }, { title: 'Shut', text: SECRET }]);
+    });
+    await setExclusion(dir, 'ms-kept', true, { label: 'Kept' }); await setExclusion(dir, 'ms-half/02', true, { label: 'Shut' });
+    const a = agentThat({ words: null }); await one(dir, a, { unasked: true, maxAttempts: 9 });
+    assert.ok(a.prompts.some((p) => p.includes('A door that somebody else can lock')));
+    for (const words of [PLAIN_SECRET, 'I would rather own', 'my brother']) assert.ok(!a.prompts.some((p) => p.includes(words)), words);
+    const shut = agentThat(); assert.equal((await one(dir, shut, { about: 'ms-half/02' })).blocked, true); assert.equal((await one(dir, shut, { about: 'ms-kept' })).blocked, true); assert.equal(shut.prompts.length, 0);
+    await setExclusion(dir, 'all:manuscripts', true); await note(dir, 'more.md', `${NOTE} Not even my father could.`);
+    const b = agentThat({ words: null }); await one(dir, b, { unasked: true, maxAttempts: 9 });
+    assert.ok(b.prompts.length && !b.prompts.some((p) => p.includes('A door that')));
+  });
+
+  await check('of a draft only your own prose goes out: no notes to yourself, no quotations, no marks of Studio', async () => {
+    const hidden = ['remember the workshop', 'over two paragraphs', 'copied out of a book', 'and carried on', 'the words of a private book', 'w-secret', 'code = 1', 'Heading', 'picture.png', 'said a footnote'];
+    const { dir } = await anArchive(async (d) => { await books(d); await draft(d, 'ms-trade', 'On Trade', [{ title: 'Tools', text: [
+      '# Heading of it all with more than enough words in it to be a passage of its own if anybody took it for one',
+      `<!-- remember the workshop -->\n${TRADE}`, '%% a thought that runs over\n\nover two paragraphs, which nobody but me should ever read, not today and not later %%',
+      '> copied out of a book by somebody who had read it and wanted to keep the words close\nand carried on without the mark on the next line, as one may',
+      'My father used to say that a borrowed hammer strikes for its owner, and I have never found him wrong: “the words of a private book” [@secret, 12]<!-- ax-quote id="q" work="w-secret" -->.',
+      '```\nlet code = 1; // a rather long line of code that has more than twelve words in it, all told\n```', '![a picture of the river with quite a few words beneath it for the reader](pictures/picture.png)', '[^1]: said a footnote that goes on for more than twelve words so that it might be taken for one',
+    ].join('\n\n') }]); });
+    const a = agentThat({ words: null }); await one(dir, a, { unasked: true, maxAttempts: 9 });
+    assert.ok(a.prompts.some((p) => p.includes(TRADE)) && a.prompts.some((p) => p.includes('a borrowed hammer strikes for its owner')));
+    for (const words of hidden) assert.ok(!a.prompts.some((p) => p.includes(words)), words);
+  });
+
+  await check('notes and drafts take turns, and a paragraph changed after its idea was read is a new one', async () => {
+    const line = (i) => `The ${i} thing my father taught me about owning a trade is that nobody lends you patience, whatever they say.`;
+    const { dir } = await anArchive(async (d) => {
+      await books(d); await updateDiscoverySettings(d, { ceiling: 50 });
+      await draft(d, 'ms-long', 'Long', [{ title: 'One', text: Array.from({ length: 20 }, (_, i) => line(`draft ${i}`)).join('\n\n') }]);
+      for (let i = 0; i < 6; i++) await note(d, `n${i}.md`, line(`note ${i}`));
+    });
+    assert.deepEqual((await chooseStarts(dir, { count: 8 })).map((p) => p.ref.slice(0, 2)), ['no', 'ms', 'no', 'ms', 'no', 'ms', 'no', 'ms']);
+    const [first] = await chooseStarts(dir, { count: 1 }); await readIdeas(dir, [first], { runner: agentThat().runner });
+    assert.deepEqual((await chooseStarts(dir, { count: 8 })).map((p) => [p.ref, p.read]), [[first.ref, true]], 'Its idea is kept: it comes alone');
+    await note(dir, first.ref.slice(5), `${first.text} Nobody.`);
+    const next = await chooseStarts(dir, { count: 8 }); assert.equal(next.length, 8); assert.ok(next.some((p) => p.text.endsWith('Nobody.')));
+  });
+
+  await check('a note that goes on to quote is yours up to there', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'opens.md', `As the old writer has it:\n> ${SECRET}`); await note(d, 'mine.md', `${NOTE}\n> ${WHEAT}`); });
+    const a = agentThat({ words: null }); await one(dir, a, { unasked: true, maxAttempts: 9 });
+    assert.ok(a.prompts[0].includes(NOTE) && !a.prompts[0].includes(WHEAT) && !a.prompts[0].includes('my brother'));
+  });
+
+  await check('an answer that cannot be read is said to be that, and what was given up comes again after a month', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); await updateDiscoverySettings(d, { ceiling: 50 }); });
+    const res = await one(dir, { runner: async () => 'I cannot help with that.' }, { maxAttempts: 9, unasked: true });
+    assert.match(res.reason, /could not be read/);
+    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    assert.equal(await chooseStart(dir, { date: day(20) }), null); assert.ok(await chooseStart(dir, { date: day(40) }));
+  });
+
+  await check('an archive without drafts sends what it sent before drafts were read, to the letter', async () => {
+    const { dir } = await anArchive(async (d) => {
+      await books(d); await updateDiscoverySettings(d, { ceiling: 50 });
+      const said = [NOTE, SECRET, `${TRADE} So my father said, and his before him.`, 'A road is only as long as the shoes you have for it, and I have worn out three pairs on other people\'s errands.', 'Whoever owns his crossing never waits upon another for his bread, and I have seen it at the lower river myself.'];
+      for (const [i, text] of said.entries()) { await note(d, `n${i}.md`, text); const at = new Date(Date.UTC(2026, 10, 1 + i)); await fs.utimes(path.join(d, 'memory', 'notes', `n${i}.md`), at, at); }
+      await mark(d, 'river', 2, WHEAT, '2026-12-20'); await mark(d, 'roads', 1, TOLL, '2026-12-19');
+    });
+    const a = agentThat({ words: null });
+    for (let i = 0; i < 4; i++) await one(dir, a, { unasked: true, maxAttempts: 3 });
+    const sent = a.prompts.map((p) => p.replace(/(A|LIBRARY|PASSAGES?)_[0-9a-f]{12}/g, '$1'));
+    // Taken from the code as it was measured (docs/quality-eval/discoveries.md): a change here is a change of what was measured.
+    assert.deepEqual([sent.length, crypto.createHash('sha256').update(JSON.stringify(sent)).digest('hex').slice(0, 16)], [8, 'bcdf43e68b447866']);
   });
 
   await check('two looks at once do not begin with the same passage', async () => {
