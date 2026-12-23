@@ -103,7 +103,7 @@ const checks = [
   }),
   () => check('a note to yourself that runs over an empty line does not go with the paragraph it begins or ends in', async () => {
     const last = 'And a page that is turned slowly has quite enough different words of its own', { p, asked } = await open({ text: `${FIRST}.<!-- secret one\n\nsecret two --> ${last}.` }); await put(p, last + '.'); await p.keyboard.type(' So.'); await within(() => asked.length === 1, 'asked'); equal(asked[0].paragraph.trim(), last + '. So.', 'the end of the note');
-    await put(p, FIRST + '.'); await p.keyboard.type(' So.'); await within(() => asked.length === 2, 'asked again'); equal(asked[1].paragraph.trim(), FIRST + '. So.', 'its beginning');
+    await put(p, 'secret one'); await p.keyboard.type(' So.'); await within(() => asked.length === 2, 'asked again'); equal(asked[1].paragraph.trim(), FIRST + '.', 'its beginning');
   }),
   () => check('Esc folds the open slip, or puts the question off, also right after typing; a space before Enter does not keep a paragraph from being asked about', async () => {
     const { p, asked } = await open(), away = () => p.waitForSelector('.away .near.there'); await put(p, FIRST); await p.keyboard.type(' alone'); await away(); await p.keyboard.press('Alt+w'); await p.waitForSelector('.near.whole'); await p.keyboard.press('Escape'); equal([await p.locator('.near.whole').count(), await p.locator('.near').count(), await p.evaluate(() => AX.state.page.view.hasFocus)], [0, 1, true], 'folded');

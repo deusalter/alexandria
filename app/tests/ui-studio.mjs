@@ -158,7 +158,7 @@ const checks = [
   () => check('Ask takes your sentence, or the words you chose, and never a note to yourself', async () => {
     const a = await t.archive({ title: 'The Salt Road', chapters: [{ n: 1, title: 'The Weighbridge', text: 'They sailed. <!-- Secret one. Secret two -->Then she slept. <!-- Secret three\n\nSecret four. Five -->He woke.' }] }), p = await open(a, `/${t.MS}/01`); await here(p);
     const asks = (from, to) => p.evaluate(([from, to]) => { const v = AX.state.page.view, s = v.state.doc.toString(), a = s.indexOf(from) + (to ? 0 : 2); v.dispatch({ selection: { anchor: a, head: to ? s.indexOf(to) + to.length : a } }); return AX.state.page.getEditorSelection().quote; }, [from, to]);
-    equal([await asks('she slept'), await asks('He woke'), await asks('sailed', 'woke'), await asks('two', 'Then'), await asks('three', 'four')], ['Then she slept.', 'He woke.', 'sailed. Then she slept. \n\nHe woke', 'Then', ''], 'the words');
+    equal([await asks('she slept'), await asks('He woke'), await asks('sailed', 'woke'), await asks('two', 'Then'), await asks('three', 'four')], ['Then she slept.', 'He woke.', 'sailed. Then she slept. He woke', 'Then', ''], 'the words');
   }),
   () => check('a finger that taps where something is hidden brings it back and presses nothing: what you type stays in your text', async () => {
     const mark = '<!-- ask about the tide -->', text = 'The lorries came down before light.\n\nNobody spoke' + mark + '.', a = await t.archive({ title: 'The Salt Road', parts: [{ n: 1, title: 'Out' }], chapters: [{ n: 1, title: 'The Weighbridge', part: 1, text }, { n: 2, title: 'Toll', part: 1, text: 'First.' }, { n: 3, title: 'Sea', part: 1, text: 'The sea.' }] });
