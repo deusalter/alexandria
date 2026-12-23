@@ -135,6 +135,7 @@ export const routes = [
       const { warnings } = await connectExternalAgent(archiveDir, body.agent, {
         ...(body.scope !== undefined ? { scope: body.scope } : {}),
         ...(body.projects !== undefined ? { projects: body.projects } : {}),
+        ...(body.byHand !== undefined ? { byHand: Boolean(body.byHand) } : {}),
       });
       sendJson(res, 200, { ...(await getExternalMcpStatus(archiveDir)), warnings });
     },
@@ -147,7 +148,7 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      const { warnings } = await disconnectExternalAgent(archiveDir, body.agent);
+      const { warnings } = await disconnectExternalAgent(archiveDir, body.agent, { byHand: body.byHand === true });
       const status = await getExternalMcpStatus(archiveDir);
       sendJson(res, 200, { ...status, warnings });
     },
