@@ -13,6 +13,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { wrote } from '../writers.mjs';
 import {
   IMPORT_LIMITS,
   decodeXmlBuffer,
@@ -1261,6 +1262,7 @@ async function renameDirWithRetry(src, dest) {
   let lastErr;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(src, dest);
       await fs.rename(src, dest);
       return;
     } catch (err) {
