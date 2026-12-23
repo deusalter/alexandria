@@ -367,7 +367,7 @@ function one(page, c, ctx) {
   const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
   for (const x of [...(c.history || []), { sure: c.sure }]) {
     if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
-    if (x.note && !app.includes(x.note)) steps.at(-1).notes.push(x.note);
+    if (x.note && x.by !== 'you' && !app.includes(x.note)) steps.at(-1).notes.push(x.note);
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
