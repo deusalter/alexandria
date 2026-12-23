@@ -32,8 +32,9 @@ export function makeBeside(o) {
   const keep = () => { const pos = second.at(), s = chapterAt(pos); if (s) o.store.set(P.kept, { n: s.n, at: Math.max(0, pos - s.pos) }); };
   function chapter(n, pos) {
     leave(); const s = sectionOf(P.of(), 'chapter', n), was = o.store.get(P.kept, null); if (!s) return choose();
-    second = makeSecond({ place, of: P.of, geo: P.geo, set: P.set, lang: P.lang, onPlace: (x) => { name.textContent = called(x); }, onRest: keep }); here.hidden = false; second.go(pos ?? (was?.n === n ? Math.min(s.end, s.pos + was.at) : s.body));
+    second = makeSecond({ place, of: P.of, geo: P.geo, set: P.set, lang: P.lang, onPlace: (x, titled) => { name.textContent = titled ? P.within(x) : called(x); name.setAttribute('aria-label', called(x)); }, onRest: keep }); here.hidden = false; second.go(pos ?? (was?.n === n ? Math.min(s.end, s.pos + was.at) : s.body));
   }
+  // While you see the title of the chapter, the line above says what it stands in; then its name.
   // The two change about: you write at the place you were reading, and the one you wrote at stands beside it.
   function change() { const to = second.at(), was = P.at(), s = chapterAt(was); if (el.classList.contains('whole')) close(); else { if (s) o.set({ chapter: s.n }); second.go(was); } P.go(to); }
 
