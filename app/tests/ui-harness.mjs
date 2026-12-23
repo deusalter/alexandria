@@ -298,7 +298,7 @@ async function bePatient(browser) {
 // page.route() returns when a question of ours no longer reaches the server.
 const inForce = new WeakSet(), PROBE = '/ui/index.html?is-it-in-force';
 async function routeInForce(browser) {
-  const page = await browser.newPage(), kind = Object.getPrototypeOf(page), plain = kind.route;
+  const page = await browser.newPage(), kind = Object.getPrototypeOf(page), plain = kind.route, all = kind.unrouteAll;
   await page.close();
   if (plain.inForce) return browser;
   kind.route = async function (...args) {
@@ -310,6 +310,7 @@ async function routeInForce(browser) {
     return done;
   };
   kind.route.inForce = true;
+  kind.unrouteAll = function (...args) { inForce.delete(this); return all.apply(this, args); };   // ours goes with the rest
   return browser;
 }
 
