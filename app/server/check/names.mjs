@@ -37,31 +37,33 @@ function firstWords(text) {
   return words.length ? `“${words.slice(0, 6).join(' ')}${words.length > 6 ? '…' : ''}”` : null;
 }
 
-/** The name for a listed entry, or nothing when the file's own name says it best (your notes, say). */
+/** The name for a listed entry, with the day it is of when it has one (Settings writes that as dates are written
+ *  there), or nothing when the file's own name says it best (your notes, say). */
 export async function nameFor(base, item, inCloud) {
   const rel = item.target || item.file;
   const parts = rel.split('/');
   const [top, id] = parts;
   const stem = path.posix.basename(rel).replace(/\.[^.]+$/, '');
-  const titleOf = async (...at) => {
-    const title = json((await read(path.join(base, ...at), inCloud)).text)?.title;
-    return typeof title === 'string' && title.trim() ? title.trim() : null;
+  const word = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const titleOf = async (book) => {
+    const meta = json((await read(path.join(base, 'books', book, 'meta.json'), inCloud)).text);
+    return word(meta?.short) || word(meta?.title);
   };
 
   if (rel === 'state.json') return 'Your places and settings';
-  if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf('books', stem, 'meta.json')) || plain(stem)}`;
-  if (top === 'books' && parts.length > 2) return (await titleOf('books', id, 'meta.json')) || plain(id);
+  if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
+  if (top === 'books' && parts.length > 2) return (await titleOf(id)) || plain(id);
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
   if (top === 'memory' && parts[1] === 'yours') {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0];
-    return day ? `Your notes of ${dayName(day)}` : null;
+    return day ? { name: 'Your notes', day } : null;
   }
   if (top === 'summons' && parts.length === 2) {
     const { stat, text } = await read(path.join(base, ...item.file.split('/')), inCloud);
     const words = firstWords(text);
     if (words) return words;
     const day = /"(?:createdAt|date|at)"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] || (stat && localDay(stat.mtime));
-    return day ? `A conversation, ${dayName(day)}` : 'A conversation';
+    return { name: 'A conversation', ...(day ? { day } : {}) };
   }
   if (top === 'manuscripts' && parts.length === 3) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);

@@ -251,7 +251,8 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
 
   await offerEarlier(base, found, inCloud);
   await Promise.all(found.filter((i) => i.code !== 'restore').map(async (item) => {
-    item.name = (await nameFor(base, item, inCloud).catch(() => null)) || item.name;
+    const named = await nameFor(base, item, inCloud).catch(() => null);
+    if (named) Object.assign(item, typeof named === 'string' ? { name: named } : named);
   }));
 
   const since = new Map(before.items.map((i) => [i.id, i.since]));

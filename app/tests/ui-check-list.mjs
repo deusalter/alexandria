@@ -85,6 +85,12 @@ try {
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok((await page.locator('.set-wrong').textContent()).includes('books/w-gone/meta.json'), 'not listed');
   });
+  await runner.check('a day in a name is written as dates are written here', async () => {
+    await put('memory/yours/2026-03-04.json', '');
+    await check();
+    await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
+    ok((await page.locator('.set-wrong .set-name').allTextContents()).includes('Your notes, 4 Mar 2026'), 'the day is not written so');
+  });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close(); await srv.stop(false); await fs.rm(dir, { recursive: true, force: true });

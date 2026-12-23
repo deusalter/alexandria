@@ -61,7 +61,7 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
   const dir = await archive('broken', {
     'state.json': '',
     'notes/w-one.jsonl': '{"id":"a"}\n{"id":\n',
-    'books/w-one/meta.json': '{"title":"One Book"}',
+    'books/w-one/meta.json': '{"title":"One Book; or, The Long Name of It","short":"One Book"}',
     'manuscripts/m/01-door.md': Buffer.concat([Buffer.from('Words'), Buffer.alloc(64)]),
     'manuscripts/m/02-sea.md': Buffer.from([0x63, 0x61, 0x66, 0xe9]),
     'summons/s.json': '{"half',
@@ -248,7 +248,7 @@ await check('a broken file is called what you call it, and brought back from the
   for (const [rel, body] of Object.entries(broken)) await put(dir, rel, body);
   await runCheck(dir, { retryMs: 0, synced: false });
   const { items } = await getCheck(dir);
-  assert.deepEqual(items.map((i) => i.name).sort(), ['A conversation, 12 January', 'Tides, in The Harbour', 'Your notes of 4 March', '“Why does the whale matter so…”'].sort());
+  assert.deepEqual(items.map((i) => [i.name, i.day].filter(Boolean).join(' · ')).sort(), ['A conversation · 2026-01-12', 'Tides, in The Harbour', 'Your notes · 2026-03-04', '“Why does the whale matter so…”'].sort());
   assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
   const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
   assert.equal(back.done, '4 files are back. The broken ones are in the trash.');

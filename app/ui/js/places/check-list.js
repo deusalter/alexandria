@@ -1,11 +1,14 @@
 /* What the archive's check found that needs you, at the head of Settings, Archive: the file, what is wrong, and one
    thing to do. Nothing at all when there is nothing. Many of one kind stand as one line until you open it. */
-import { api } from '../archive.js';
+import { api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 
 const MANY = 3;
+
+// A day in a name, or a name that is only a day, is written as dates are written everywhere here.
+const called = it => (it.day ? `${it.name}, ${date(it.day)}` : /^\d{4}-\d{2}-\d{2}$/.test(it.name) ? date(it.name) : it.name);
 
 export function checkList(host) {
   const list = h('div', { class: 'set-lines set-wrong', hidden: true });
@@ -46,7 +49,7 @@ export function checkList(host) {
 
   // Under a line that has already said what is wrong, it is not said again.
   const row = (it, said = true) => line(
-    it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, it.name) : h('span', { class: 'set-name' }, it.name),
+    it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
     said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, action(it), it.detail || null);
 
   const all = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
