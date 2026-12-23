@@ -1008,6 +1008,32 @@ async function main() {
       const chLongIntro = JSON.parse(await fs.readFile(path.join(dir, 'books', rLongIntro.work.id, 'text', '001.json'), 'utf8'));
       assert.ok(!chLongIntro.blocks.some((b) => b.type === 'table'), '2-row essay layout table after 7 intro paragraphs must unwrap');
 
+      // (a5) Two-row layout tables where the essay <p>s have 3+ links OR a footer row under the essay has 3 inline links still unwrap
+      const essayPWithLinks = Array.from({ length: 10 }, (_, i) =>
+        i < 3 ? `<p>EssayP${i} ${p30} See <a href="/ref${i}">reference ${i}</a>.</p>` : `<p>EssayP${i} ${p30}</p>`
+      ).join('');
+      const linkedEssayTbl = `<html><head><title>Linked Essay Layout</title></head><body><table>
+        <tr><td>Head</td><td>Sub</td></tr>
+        <tr><td>Aside</td><td>${essayPWithLinks}</td></tr>
+      </table></body></html>`;
+      const rLinkedEssay = await importWebPage(dir, 'https://example.org/linked-essay-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(linkedEssayTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/linked-essay-tbl',
+      });
+      const chLinkedEssay = JSON.parse(await fs.readFile(path.join(dir, 'books', rLinkedEssay.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chLinkedEssay.blocks.some((b) => b.type === 'table'), '2-row layout table whose <p> essay contains 3+ links must unwrap');
+
+      const footerLinksTbl = `<html><head><title>Footer Links Layout</title></head><body><table>
+        <tr><td>Side</td><td>${essayBr}</td></tr>
+        <tr><td>Note</td><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td></tr>
+      </table></body></html>`;
+      const rFooterLinks = await importWebPage(dir, 'https://example.org/footer-links-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(footerLinksTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/footer-links-tbl',
+      });
+      const chFooterLinks = JSON.parse(await fs.readFile(path.join(dir, 'books', rFooterLinks.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chFooterLinks.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline footer links below essay must unwrap');
+
       // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
       const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
         ${Array.from({ length: 10 }, (_, i) => `<tr><td>RowLead${i} ${p30}<ul><li>Item${i}</li></ul>RowTail${i}</td></tr>`).join('')}
