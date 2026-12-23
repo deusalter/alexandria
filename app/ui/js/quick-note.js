@@ -35,6 +35,18 @@ let wantHideAfterSave = false;
 let lastRequestedHeight = MIN_HEIGHT;
 let activeEntry = null; // { id, body, date } when updating an entry edited during an in-flight save
 
+// Whether every saved word is still there: what was added went in at one place. Anything else may be
+// another note, and a saved note is only ever written over when it loses nothing.
+function keeps(text, saved) {
+  if (text.startsWith(saved)) return true;
+  const a = saved.split(/\s+/).filter(Boolean), b = text.split(/\s+/).filter(Boolean);
+  if (b.length < a.length) return false;
+  let p = 0, s = 0;
+  while (p < a.length && a[p] === b[p]) p++;
+  while (s < a.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  return p + s === a.length;
+}
+
 function refreshDate() {
   dateEl.textContent = longDate(iso());
 }
@@ -122,7 +134,7 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
   clearRetry();
   const attemptText = text;
   const today = iso();
-  const updating = activeEntry;
+  const updating = activeEntry && keeps(attemptText, activeEntry.body) ? activeEntry : null;
   savingPromise = (async () => {
     try {
       const res = updating
@@ -170,7 +182,7 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
           bodyEl.value = bodyEl.value.slice(attemptText.length).replace(/^\r?\n/, '');
           activeEntry = null;
         } else if (entryId) {
-          // Text was edited earlier in the note (or already updating in place) while the save was in flight: update that entry in place.
+          // Changed other than at the end while the save was in flight: the next save writes this entry anew, if it keeps every word.
           activeEntry = { id: entryId, body: attemptText, date: updating ? updating.date : today };
         }
         updateWindowHeight();

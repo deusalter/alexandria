@@ -370,6 +370,34 @@ try {
         const prefixAll = (await Promise.all(filesAfterPrefixEdit.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
         assert.ok(prefixAll.includes('Inserted beginning, original ending.'), 'Updated prefix text must be saved on disk');
 
+        // 3b3. Other words put in their place during a slow save are another note: both are kept.
+        let releaseOther;
+        const heldOther = new Promise((r) => { releaseOther = r; });
+        let otherPosted;
+        const otherPostSeen = new Promise((r) => { otherPosted = r; });
+        await qnPage.route('**/api/memory', async (route) => {
+          if (route.request().method() === 'POST') {
+            otherPosted();
+            await heldOther;
+          }
+          await route.continue();
+        });
+        await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
+        await qnPage.locator('#qn-body').fill('Call the dentist about Thursday.');
+        await qnPage.locator('#qn-body').press('Escape');
+        await otherPostSeen;
+        await qnPage.locator('#qn-body').fill('A line for chapter two: the tide turned.');
+        releaseOther();
+        await waitFor(
+          async () => (await qnPage.locator('#qn-body').inputValue()) === '',
+          'the second note saves after the first'
+        );
+        await qnPage.unroute('**/api/memory');
+        const both = (await Promise.all((await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'))
+          .map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
+        assert.ok(both.includes('Call the dentist about Thursday.'), 'a saved note is not written over by another');
+        assert.ok(both.includes('A line for chapter two: the tide turned.'), 'the other note is saved too');
+
         // 3b3. Choosing Stay in the main window's "Unsaved writing" dialog leaves an open slip editable (not stuck read-only).
         await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
         await qnPage.locator('#qn-body').fill('');
@@ -471,7 +499,7 @@ try {
         assert.equal(exited, true, 'App must exit cleanly without hanging on hidden quick-note window');
 
         const finalFiles = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
-        assert.equal(finalFiles.length, 7, 'All quick notes (including prefix-edited single entry and last quit flush) must be saved');
+        assert.equal(finalFiles.length, 9, 'All quick notes (including prefix-edited single entry and last quit flush) must be saved');
         const allText = (await Promise.all(finalFiles.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
         assert.ok(allText.includes('Third note, slow to save.'));
         assert.ok(allText.includes('Added after quitting was called off.'), 'words added after a called-off quit are saved');
