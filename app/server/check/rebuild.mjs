@@ -79,6 +79,29 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   return out;
 }
 
+/** The file a book came from as it lies there now, to know whether it changed since it was tried. */
+export async function ownFileStamp(base, dir) {
+  const folder = path.join(base, ...dir.split('/'));
+  const names = (await fs.readdir(folder).catch(() => [])).filter((n) => /^source\.[a-z0-9]+$/i.test(n)).sort();
+  const stats = await Promise.all(names.map((n) => statOrNull(path.join(folder, n))));
+  return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs].join()).join('|');
+}
+
+/** A chapter is not written over another one of the same book, unless that one goes back to its own place as well. */
+async function sparing(base, dir, rels, own) {
+  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(base, ...dir.split('/'), 'meta.json'), 'utf8')));
+  const read = async (rel) => readChapter(await fs.readFile(path.join(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)))?.id;
+  const placeOf = new Map([...own].filter(([rel]) => isChapter(rel)).map(([rel, bytes]) => [readChapter(bytes)?.id, rel]));
+  const standing = new Map();
+  for (const rel of rels) if (isChapter(rel)) standing.set(rel, await read(rel));
+  let given = rels.filter((rel) => own.has(rel));
+  for (let n = -1; n !== given.length;) {
+    n = given.length;
+    given = given.filter((rel) => !ids.includes(standing.get(rel)) || given.includes(placeOf.get(standing.get(rel))));
+  }
+  return given;
+}
+
 const stagingDir = (base) => safeResolve(base, '.alexandria', 'check-staging');
 /** What a stopped mending left there. It is only ever a copy of what a book's own file or a backup gives. */
 export const clearStaging = (base) => fs.rm(stagingDir(base), { recursive: true, force: true }).catch(() => {});
@@ -92,9 +115,9 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
   const own = await fromOwnFile(base, dir);
   const out = [];
   const stage = path.join(stagingDir(base), crypto.randomBytes(6).toString('hex'));
-  const wanted = new Set(rels);
-  for (const rel of write && own ? rels : []) {
-    for (const name of (isChapter(rel) && own.has(rel) && readChapter(own.get(rel))?.pictures) || []) {
+  const wanted = new Set(own ? await sparing(base, dir, rels, own) : []);
+  for (const rel of write ? [...wanted] : []) {
+    for (const name of (isChapter(rel) && readChapter(own.get(rel))?.pictures) || []) {
       const picture = `${dir}/assets/${name}`;
       if (!(await statOrNull(path.join(base, ...picture.split('/'))))) wanted.add(picture);
     }
