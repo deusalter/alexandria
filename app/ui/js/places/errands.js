@@ -7,7 +7,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
-import { closeMenu, openMenu } from '../menu.js';
+import { arrow, closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
@@ -398,7 +398,7 @@ function compose(page) {
   const drawWho = () =>
     who.replaceChildren(
       b(
-        [agentName(carried.agent), h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾')],
+        [agentName(carried.agent), ' ', arrow()],
         e => openMenu(e.currentTarget, AGENTS.map(a => ({ label: agentName(a), on: a === carried.agent, act: () => ((carried.agent = a), store.set('lastAgent', a), drawWho(), line.look(), who.firstChild.focus()) })), { label: 'Who reads' }),
         '',
         { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
