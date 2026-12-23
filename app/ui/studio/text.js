@@ -10,6 +10,8 @@ const MARK = /^\uE000([\uE002\uE003])([\uE010-\uE019]+)\uE001/, MARKS = /\uE000[
 const LINES = /\r\n?|\n/;
 export const markOf = (kind, n) => OPEN + KIND[kind] + [...String(n)].map((d) => String.fromCharCode(DIGIT + +d)).join('') + CLOSE;
 export const unmarked = (s) => s.replace(MARKS, '');
+// The names of chapters and parts as headings, for a program that sets them.
+export const named = (s) => s.replace(/^\uE000[\uE002\uE003][\uE010-\uE019]+\uE001(.*)$/gm, (m, name) => (name.trim() ? `\n# ${name}\n` : ''));
 // As it leaves by the clipboard: without the marks, but a line of somebody's own that begins like one stays whole.
 export const copied = (s) => s.split('\n').map((l) => /^\uE004+\uE000/.test(l) ? l.slice(1) : unmarked(l)).join('\n');
 const readMark = (line) => { const m = MARK.exec(line); return m && { kind: m[1] === KIND.part ? 'part' : 'chapter', n: Number([...m[2]].map((c) => c.charCodeAt(0) - DIGIT).join('')), len: m[0].length }; };
@@ -190,6 +192,10 @@ export function putBack(state, { n, title, text, after = [] }) {
   const mark = markOf('chapter', n) + oneLine(title) + '\n' + words; if (!l.length || (!after.length && l[0].kind === 'chapter')) return change(state, { from: 0, insert: state.toText(mark + (state.doc.length ? '\n' : '')) });
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
   return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
+}
+// Only the names, as they stand in an order that has the same parts and chapters in the same places.
+export function retitle(state, order) {
+  const changes = sections(state).flatMap((s) => { const title = oneLine(order[s.i].title); return title === s.title ? [] : [{ from: s.name, to: s.head, insert: title }]; }); return changes.length ? change(state, changes) : null;
 }
 // The whole manuscript in another order or with other words. The caret keeps its chapter, or goes to the one that stands there now.
 export function replace(state, order, texts) {

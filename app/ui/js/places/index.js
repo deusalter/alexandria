@@ -10,8 +10,6 @@ import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as gathered from './gathered.js';
 import * as settings from './settings.js';
-import * as exporting from './export.js';
-import * as bringIn from './bring-in.js';
 import * as sources from './sources.js';
 import * as questions from './questions.js';
 
@@ -23,8 +21,8 @@ const whenOpened = (load, ...names) => {
     mount(main, r, app) {
       if (place) return place.mount(main, r, app);
       let left = false;
-      Promise.all([load(), ...names.map(n => looks(n))]).then(([m]) => { place = m; if (!left) app.again(); }).catch(e => { console.error(e); if (!left) main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); });
-      return { destroy() { left = true; } };
+      Promise.all([load(), ...names.map(n => looks(n))]).then(([m]) => { place = m; if (!left) app.again(); }).catch(e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
+      return { late: true, destroy() { left = true; } };
     },
   };
 };
@@ -40,8 +38,8 @@ export const places = {
   graph,
   gathered, // what an agent laid side by side: no place of its own in the bar
   settings,
-  export: exporting,
-  'bring-in': bringIn,
+  export: whenOpened(() => import('./export.js')),
+  'bring-in': whenOpened(() => import('./bring-in.js')),
   sources,
   questions,
   errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries

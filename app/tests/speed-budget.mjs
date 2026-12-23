@@ -92,7 +92,7 @@ try {
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|desk\/(press|bringin)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 248, `Open made ${requests.length} requests (limit 248)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
@@ -278,6 +278,8 @@ try {
     );
     const idleScriptMs = (await getScriptMs()) - idleScriptBefore;
     const idleReqs = requests.slice(beforeIdle).filter((r) => r.startsWith('/api/'));
+    // The server looks through the archive once, a moment after the start, and the page asks what it found: once is no poll.
+    if (idleReqs.includes('/api/archive/check')) idleReqs.splice(idleReqs.indexOf('/api/archive/check'), 1);
     assert.equal(rafCount, 0, `Idle Library ran ${rafCount} rAF callbacks in 1.5 s`);
     assert.equal(idleReqs.length, 0, `Idle Library polled API: ${idleReqs.join(', ')}`);
     assert.ok(idleScriptMs < 150, `Idle Library spent ${Math.round(idleScriptMs)} ms of script work in 1.5 s (limit 150 ms)`);

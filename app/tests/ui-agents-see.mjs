@@ -167,6 +167,12 @@ try {
     await page.setViewportSize({ width: 640, height: 800 }); const wide = await page.locator('.see-open').first().evaluate(e => e.querySelector('.see-name').clientWidth / e.clientWidth); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide);
   });
 
+  await check('an agent that keeps a copy of what it is asked says so, and a warning it gave stands beside it', async () => {
+    const stands = async agents => { await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: agents })); await start(); await page.waitForFunction(() => [...document.querySelectorAll('.set-agent .set-soft')].every(x => x.textContent)); return page.locator('.set-agent .set-soft').allTextContents(); };
+    const here = { installed: true, version: '1.6.3', warning: null, keepsCopy: false };
+    equal(await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'Warning: a setting is old.' }, { id: 'antigravity', ...here, keepsCopy: true }]), ['1.6.3', '1.6.3. Warning: a setting is old.', '1.6.3. It keeps its own copy of what it is asked.'], 'The rows');
+  });
+
   await check('no script failed', () => equal(errors, [], 'Errors'));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(finish() ? 1 : 0);
