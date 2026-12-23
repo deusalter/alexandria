@@ -82,7 +82,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
-:is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } :is(.book, .writing-page).narrow .tethers { display: none; }
+:is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } .narrow .margin > :is(:focus-within, .held) { visibility: visible; } /* on its way out of the margin: the keyboard stays in it */ :is(.book, .writing-page).narrow .tethers { display: none; }
 html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-w)) 0; column-gap: 30px; }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
@@ -125,7 +125,7 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease); }
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; }
-.read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
+.read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
 .read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -136,8 +136,30 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
-.reading-host.away .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
+.reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
+
+/* Optical recognition of scanned pages: one control in the foot, uncertain words, crop preview, colophon. */
+.reading-host.beside.ocr-running > .read-foot { padding: 0 var(--s-4); }
+.ocr-foot { display: inline-flex; align-items: center; gap: var(--s-1); }
+.ocr-foot[hidden] { display: none; }
+.ocr-count { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums tabular-nums; color: var(--ground-soft); white-space: nowrap; padding-inline-start: var(--s-2); }
+.ocr-notice { position: absolute; z-index: 26; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--edge, 52px); background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); }
+.ocr-notice[hidden] { display: none; }
+.ocr-notice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ocr-notice-close { flex: none; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: calc(28 * var(--u, 1px)); padding: 0 var(--s-2); color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; }
+.ocr-notice-close:hover, .ocr-notice-close:focus-visible { color: var(--ink); }
+.book .ocr-unsure { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1.5px; text-decoration-color: color-mix(in srgb, currentColor 42%, transparent); text-underline-offset: .18em; }
+.book .ocr-unsure:hover, .book .ocr-unsure:focus-visible { text-decoration-color: var(--accent); background: var(--wash-1); }
+.ocr-crop { position: fixed; z-index: 27; pointer-events: none; padding: var(--s-2); background: var(--leaf); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-width: min(380px, calc(100vw - 32px)); }
+.ocr-crop[hidden] { display: none; }
+.ocr-crop canvas { display: block; max-width: 100%; height: auto; background: #fff; }
+html[data-light=day] .ocr-crop canvas { mix-blend-mode: multiply; }
+html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
+.book .book-colophon { margin-top: calc(var(--line) * 2); padding-top: var(--line); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); text-indent: 0; break-inside: avoid; }
+.book .scanned { display: inline-block; text-indent: 0; }
+.book .scanned button { min-width: 2.5em; min-height: var(--control-h, 36px); font: var(--t-2)/1 var(--f-text); font-variant-numeric: oldstyle-nums tabular-nums; padding: 0; text-align: start; justify-content: flex-start; color: var(--ink-soft); }
+.book .scanned button:hover { color: var(--accent); }
 
 /* The line of the book, along the very edge. Pressing it goes there. */
 .read-thread { position: absolute; inset: auto 0 0 0; height: 3px; z-index: 21; color: color-mix(in srgb, var(--ground-ink) 24%, transparent); cursor: pointer; transition: height var(--m-1, 120ms); }
@@ -154,12 +176,12 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 
 /* Your notes: written where they stand. */
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
-.book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:focus-within { z-index: 5; }
+.book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
 .book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
-.book .note:focus-within .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
+.book .note:is(:focus-within, .held) .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
 .book .note.folded .note-acts { display: none; }
 .book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
 .book .flash, .book mark.hl.flash { outline: none; animation: page-flash 1.4s ease-out; } @keyframes page-flash { 0%, 30% { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
@@ -202,14 +224,18 @@ html[data-light=day] .orig-page { mix-blend-mode: multiply; } html[data-light=ni
 .orig-n { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; white-space: nowrap; padding: 0 var(--s-1); }
 .orig-trouble { font-family: var(--f-text); font-size: var(--t-3); font-style: italic; } .orig-trouble button { text-decoration: underline; text-underline-offset: 3px; }
 /* Only scanned: the pages are the book, and their numbers stand beside them. */
-.scan > .page-run { width: calc(100% - var(--orig-w)); } .scan > .read-foot .acts, .scan > .read-foot .read-place, .scan > .ribbon { display: none; }
+.scan > .page-run { width: calc(100% - var(--orig-w)); }
+.scan > .read-foot { grid-template-columns: minmax(0, 1fr); padding: 0 var(--edge, 52px); }
+.scan > .read-foot .acts { margin-inline-start: calc(-1 * var(--s-2)); }
+.scan > .read-foot .acts > :not(.ocr-foot), .scan > .read-foot .acts.far, .scan > .read-foot .middle, .scan > .read-foot .read-place, .scan > .ribbon { display: none; }
+.scan > .read-foot.saying .middle { display: grid; }
 html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-height: 1.12; overflow-wrap: anywhere; } .scan .text-head { padding-top: calc(var(--line) * 2); margin-bottom: var(--line); }
 .scan .pn { display: none; } html[data-theme] .scan p.blk { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; text-align: start; margin-bottom: var(--line); } .scan p.first::first-line { font: inherit; font-variant-caps: normal; letter-spacing: 0; }
-.scan .scanned { display: inline-block; text-indent: 0; } .scan .scanned button { min-width: 2.5em; min-height: var(--control-h, 36px); font: var(--t-2)/1 var(--f-text); font-variant-numeric: oldstyle-nums tabular-nums; padding: 0; text-align: start; justify-content: flex-start; color: var(--ink-soft); } .scan .scanned button:hover { color: var(--accent); } .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
+.scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 
 /* The setting of the type, on one line. */
 .type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
 .type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
-@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar { display: none; } }
+@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
