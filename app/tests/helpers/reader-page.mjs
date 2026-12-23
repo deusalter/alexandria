@@ -281,7 +281,7 @@ await t.together(half([
     await p.waitForSelector('[data-block="t-moby-dick-70:9"].flash, [data-block="t-moby-dick-70:9"] .flash'); equal(await hash(), to, 'at once'); await p.waitForTimeout(700); equal(await hash(), to, 'and while you rest there');
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
-    const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
+    const p = await t.page(M + '42'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
     await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
     // The same by an address: it leaves no way back to where you still are.
