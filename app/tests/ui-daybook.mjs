@@ -252,6 +252,9 @@ try {
     must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
     must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
     must((await page.textContent('.db-note q')) === words.text.slice(0, 30), 'the words it was written beside are not there');
+    await page.locator('.db-note').first().hover();
+    const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
+    must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });

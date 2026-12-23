@@ -798,7 +798,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
     if (h.id === ref) {
       const base = Array.isArray(h.text) ? h.text.filter((x) => String(x || '').trim().length > 0) : [];
       const turns = Array.isArray(h.turns) ? h.turns.filter((t) => String(t?.text || '').trim().length > 0) : [];
-      const arr = (h.text || []).concat((Array.isArray(h.turns) ? h.turns : []).map((t) => t.text || ''));
+      const arr = (h.text || []).concat((Array.isArray(h.turns) ? h.turns : []).map((t) => t?.text || ''));
       const baseProv = h.voice === 'correspondent' ? 'correspondent' : 'human';
       const baseAuthor = baseProv === 'correspondent' ? (h.with || 'Correspondent') : 'You';
 
