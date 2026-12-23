@@ -123,8 +123,9 @@ function firstRecord({ text, records, compression, version, codepage, title, ext
   u16(records.length, 4096, encryption, 0).copy(head, 8);
   head.write('MOBI', 16, 'latin1');
   u32(264, 2, codepage, 1, version).copy(head, 20);
-  const bytes = codepage === 65001 ? Buffer.from(title) : ascii(title);
-  const lines = exth.map(([type, value]) => { const b = Buffer.isBuffer(value) ? value : typeof value === 'number' ? u32(value) : codepage === 65001 ? Buffer.from(value) : ascii(value); return Buffer.concat([u32(type, b.length + 8), b]); });
+  const letters = codepage === 65001 ? (s) => Buffer.from(s) : codepage === 1251 ? russian : ascii;
+  const bytes = letters(title);
+  const lines = exth.map(([type, value]) => { const b = Buffer.isBuffer(value) ? value : typeof value === 'number' ? u32(value) : letters(value); return Buffer.concat([u32(type, b.length + 8), b]); });
   const more = Buffer.concat(lines);
   const pad = Buffer.alloc((4 - (more.length % 4)) % 4);
   const extra = Buffer.concat([ascii('EXTH'), u32(12 + more.length, lines.length), more, pad]);
@@ -137,6 +138,8 @@ function firstRecord({ text, records, compression, version, codepage, title, ext
   return Buffer.concat([head, extra, bytes, Buffer.alloc(8)]);
 }
 
+/** The letters of Windows for Russian. */
+const russian = (s) => Buffer.from([...s].map((c) => { const n = c.codePointAt(0); return n >= 0x410 && n <= 0x44f ? n - 0x350 : n; }));
 const said = ({ authors = [], cover, more = [] }) => [...authors.map((a) => [100, a]), ...more, ...(cover === undefined ? [] : [[201, cover]])];
 
 /**
@@ -144,7 +147,7 @@ const said = ({ authors = [], cover, more = [] }) => [...authors.map((a) => [100
  * contents: [{ label, to: name, level? }].
  */
 function olderRecords({ html, title, contents = [], pictures = [], packing = 'palm', trailing = 0, codepage = 65001, encryption, behind, ...rest }) {
-  const encode = codepage === 65001 ? (s) => Buffer.from(s) : (s) => Buffer.from(s.replace(/[—“”’]/g, (c) => ({ '—': '\x97', '“': '\x93', '”': '\x94', '’': '\x92' })[c]), 'latin1');
+  const encode = codepage === 65001 ? (s) => Buffer.from(s) : codepage === 1251 ? russian : (s) => Buffer.from(s.replace(/[—“”’]/g, (c) => ({ '—': '\x97', '“': '\x93', '”': '\x94', '’': '\x92' })[c]), 'latin1');
   // A link has ten digits, so that the places do not move when it is filled in.
   const long = html.replace(/\{\{pic:(\d+)\}\}/g, (_, n) => `<img recindex="${n.padStart(5, '0')}" alt="A drawing">`).replace(/\{\{([\w-]+)\}\}/g, 'filepos=\u0001$1\u0002');
   const place = new Map();

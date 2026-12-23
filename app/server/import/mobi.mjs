@@ -67,7 +67,8 @@ function headerOf(records, at) {
   }
   return head;
 }
-const decoderOf = ({ codepage }) => { const d = new TextDecoder(codepage === 65001 ? 'utf-8' : 'windows-1252'); return (b) => d.decode(b); };
+const LETTERS = { 65001: 'utf-8', 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5' };
+const decoderOf = ({ codepage }) => { const d = new TextDecoder(LETTERS[codepage] || (codepage >= 1250 && codepage <= 1258 ? `windows-${codepage}` : 'windows-1252')); return (b) => d.decode(b); };
 const numberIn = (head, type) => { const b = head.exth.get(type)?.[0]; return b && b.length === 4 && b.readUInt32BE(0) !== NONE ? b.readUInt32BE(0) : null; };
 
 // ---------- the text ----------
@@ -477,7 +478,7 @@ function epubOf({ pages, others, guide, contents }, pictures, head, cover, decod
   });
   map += '</navPoint>'.repeat(depth.length);
   put('toc.ncx', `<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${map}</navMap></ncx>`);
-  put('book.opf', `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">${say('title', [title].filter(Boolean))}${say('creator', listOf(head, 100, decode), ' opf:role="aut"')}${say('publisher', listOf(head, 101, decode))}${say('subject', listOf(head, 105, decode))}${say('date', listOf(head, 106, decode))}${say('description', listOf(head, 103, decode))}${say('language', [listOf(head, 524, decode)[0] || LOCALES[head.locale & 0xff]].filter(Boolean))}${cover ? '<meta name="cover" content="cover-picture"/>' : ''}</metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${files.map((f, i) => `<item id="${f === cover ? 'cover-picture' : 'f' + i}" href="${f.name}" media-type="${f.type}"/>`).join('')}</manifest><spine toc="ncx">${pages.map((_, i) => `<itemref idref="f${i}"/>`).join('')}</spine><guide>${guide.map((g) => `<reference type="${xml(g.type)}" href="${xml(g.href)}"/>`).join('')}</guide></package>`);
+  put('book.opf', `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">${say('title', [title].filter(Boolean))}${say('creator', listOf(head, 100, decode), ' opf:role="aut"')}${say('publisher', listOf(head, 101, decode))}${say('subject', listOf(head, 105, decode))}${say('date', listOf(head, 106, decode))}${say('description', listOf(head, 103, decode))}${say('language', [listOf(head, 524, decode)[0] || LOCALES[head.locale & 0xff]].filter(Boolean))}${cover ? '<meta name="cover" content="cover-picture"/>' : ''}</metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${files.map((f, i) => `<item id="${f === cover ? 'cover-picture' : 'f' + i}" href="${f.name}" media-type="${f.type}"/>`).join('')}</manifest><spine toc="ncx"${listOf(head, 527, decode)[0] === 'rtl' ? ' page-progression-direction="rtl"' : ''}>${pages.map((_, i) => `<itemref idref="f${i}"/>`).join('')}</spine><guide>${guide.map((g) => `<reference type="${xml(g.type)}" href="${xml(g.href)}"/>`).join('')}</guide></package>`);
   return zip.toBuffer();
 }
 // The languages of the older files are numbers of Windows.

@@ -130,6 +130,14 @@ await check('both kinds in one file: the newer one is read', async () => {
   assert.equal((await fs.readdir(path.join(dir, 'assets'))).length, 1, 'its pictures stand with the older one');
 });
 
+await check('other letters, and a book from right to left', async () => {
+  const russian = await read(olderKindle({ title: 'Гавань', authors: ['Анна Смотритель'], codepage: 1251, contents: [{ label: 'Глава 1', to: 'one' }], html: '<html><body>[[one]]<p><b>Глава 1</b></p><p>Никто не проснулся, и лодки стояли тихо у берега.</p></body></html>' }), 'harbour.mobi');
+  assert.deepEqual([russian.work.title, russian.work.author, russian.chapters[0].blocks[0].text], ['Гавань', 'Анна Смотритель', 'Никто не проснулся, и лодки стояли тихо у берега.']);
+  const hebrew = await read(newerKindle({ title: 'הנמל', authors: ['עדה כהן'], more: [[524, 'he'], [527, 'rtl']], contents: [{ label: 'הרציף', piece: 0, id: 'a' }], pages: [{ skeleton: '<html><head><title>x</title></head><body>|</body></html>', pieces: ['<h1 id="a">הרציף</h1><p>איש לא היה ער, והסירות עמדו בשקט ליד החוף כל הלילה.</p>'] }] }), 'harbour.azw3');
+  assert.equal(hebrew.chapters[0].dir, 'rtl');
+  assert.equal(hebrew.chapters[0].blocks[0].text, 'איש לא היה ער, והסירות עמדו בשקט ליד החוף כל הלילה.');
+});
+
 await check('a plain text for the Palm keeps its paragraphs', async () => {
   const { work, chapters } = await read(palmText('Nobody was awake.\nThe boats < the quay & lay still.\n\nIt turned all night.\n', 'Harbour_Notes'), 'notes.prc');
   assert.equal(work.title, 'Harbour Notes');
