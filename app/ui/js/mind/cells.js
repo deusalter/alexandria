@@ -158,7 +158,7 @@ export function grid(page) {
       cols = wide.map(w => h('col', { style: `width:${w}px` })),
       sum = wide.reduce((a, b) => a + b, 0),
       c = td.cellIndex,
-      room = wide[c] + Math.max(0, d.clientWidth - sum),
+      room = wide[c] + Math.max(0, d.clientWidth - parseFloat(getComputedStyle(d).paddingInlineEnd) - sum),
       beside = parseFloat(getComputedStyle(td).paddingInlineEnd),
       size = w => ((as.style.width = w), as.getBoundingClientRect().width + beside);
     table.prepend(h('colgroup', null, cols));

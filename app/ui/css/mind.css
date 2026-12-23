@@ -277,7 +277,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
 .md-embed[data-kind="image"] { display: inline-block; max-width: 100%; }
-.md-table { overflow-x: auto; }
+.md-table { overflow-x: auto; padding-inline-end: 3px; margin-inline-end: -3px; } /* room for the caret after the last word */
 .md-table table { border-collapse: collapse; font-size: var(--t-3); }
 .md-table :is(th, td) { text-align: start; padding-block: var(--s-1); padding-inline: 0 var(--s-4); border-bottom: 1px solid var(--rule); font-weight: 400; vertical-align: top; }
 .md-table :is(th, td):last-child { padding-inline-end: 0; }
