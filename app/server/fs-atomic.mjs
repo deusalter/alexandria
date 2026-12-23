@@ -297,6 +297,30 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
   }
 }
 
+const readText = (filePath) => fs.readFile(filePath, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+const ANEW = Symbol('written by another program meanwhile');
+
+/** Whether the file holds `raw` still, or is still not there when that is null. Else `untilKept` begins anew. */
+export async function stillHolds(filePath, raw) {
+  if ((await readText(filePath)) === raw) return;
+  throw Object.assign(new Error('Another program is writing this file. Your change was not saved; try again.'), { statusCode: 503, [ANEW]: true });
+}
+
+/**
+ * For a file that is read, changed and written back whole: `work` does all of that, and writes with `stillHolds` as its
+ * beforeRename. When another program wrote the file meanwhile, it is done anew with what is there now, so that no line is lost.
+ */
+export async function untilKept(work) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (!err?.[ANEW] || tries === 6) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * tries));
+    }
+  }
+}
+
 export async function atomicWriteJson(filePath, obj, opts = {}) {
   await atomicWriteFile(filePath, JSON.stringify(obj, null, 2) + '\n', 'utf8', opts);
 }
