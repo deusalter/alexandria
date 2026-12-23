@@ -41,7 +41,7 @@ export function addEverywhere() {
 }
 
 /** Held down, not pressed: the page as it was before any agent touched it. */
-export const HELD = { key: 'U', name: 'Without the agents' };
+export const HELD = { key: 'U', name: 'Without the agents’ changes' };
 
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
@@ -50,5 +50,5 @@ export const PLACE_KEYS = {
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
-  graph: [['/', 'Find'], ['P', 'Pictures'], ['Y', 'Days'], ['Space', 'Play the days'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
+  graph: [['/', 'Find'], ['P', 'Pictures'], ['Y', 'Days'], ['Space', 'Play the days'], ['F', 'The whole window'], ['Shift D', 'Without ornament']],
 };

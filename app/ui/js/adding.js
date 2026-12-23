@@ -12,6 +12,36 @@ import { hearServer } from './stream.js';
 const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
+const HTML_FILE_RE = /^(.+)\.(?:html?|xhtml)$/i;
+const SAVED_ASSETS_DIR_RE = /^(.+?)(?:_files|\.files|-dateien|_fichiers|_archivos|_arquivos|_bestanden|_pliki|_file)$/i;
+const isHtmlName = name => HTML_FILE_RE.test(name || '');
+const isSavedAssetsDir = (dirName, htmlStems) => {
+  if (!dirName || !htmlStems || !htmlStems.size) return false;
+  const m = SAVED_ASSETS_DIR_RE.exec(String(dirName).toLowerCase());
+  return Boolean(m && htmlStems.has(m[1]));
+};
+function withoutSavedPageFrames(files) {
+  const htmlByDir = new Map();
+  for (const file of files) {
+    const parts = (file.webkitRelativePath || file.name).split('/');
+    const m = HTML_FILE_RE.exec(parts[parts.length - 1]);
+    if (!m) continue;
+    const dirKey = parts.slice(0, -1).join('/').toLowerCase();
+    let stems = htmlByDir.get(dirKey);
+    if (!stems) htmlByDir.set(dirKey, (stems = new Set()));
+    stems.add(m[1].toLowerCase());
+  }
+  if (!htmlByDir.size) return files;
+  return files.filter(file => {
+    const parts = (file.webkitRelativePath || file.name).split('/');
+    if (!isHtmlName(parts[parts.length - 1])) return true;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const parentKey = parts.slice(0, i).join('/').toLowerCase();
+      if (isSavedAssetsDir(parts[i], htmlByDir.get(parentKey))) return false;
+    }
+    return true;
+  });
+}
 
 // ---------- the queue ----------
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
@@ -161,7 +191,7 @@ export async function goOnAdding() { try { const { items } = await api('GET', '/
 // ---------- choosing files ----------
 const asks = folder => {
   const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: KINDS.join(',') }),
-    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden)).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
+    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(withoutSavedPageFrames(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden))).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
 const one = asks(false), many = asks(true);
@@ -238,13 +268,34 @@ function fromFolder(all) {
 /** Everything in a drop, folders opened. */
 async function dropped(items) {
   const out = [], files = [];
-  const walk = async (entry, into) => {
-    if (entry.isFile) { out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into }); return; }
+  const walk = async (entry, into, insideSavedAssets = false) => {
+    if (entry.isFile) {
+      if (insideSavedAssets && isHtmlName(entry.name)) return;
+      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
+      return;
+    }
     const reader = entry.createReader();
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of part) if (!hidden(x.name)) await walk(x, into);
+    const kids = [];
+    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part);
+    const htmlStems = new Set();
+    for (const x of kids) {
+      if (!x.isFile || hidden(x.name)) continue;
+      const m = HTML_FILE_RE.exec(x.name);
+      if (m) htmlStems.add(m[1].toLowerCase());
+    }
+    for (const x of kids) {
+      if (hidden(x.name)) continue;
+      await walk(x, into, insideSavedAssets || (x.isDirectory && isSavedAssetsDir(x.name, htmlStems)));
+    }
   };
   const entries = [...items].filter(x => x.kind === 'file').map(x => { const e = x.webkitGetAsEntry && x.webkitGetAsEntry(); if (!e) files.push(x.getAsFile()); return e; }).filter(Boolean); // all at once: they are gone after a pause
-  for (const e of entries) await walk(e, e.isDirectory ? e.name : '');
+  const topHtmlStems = new Set();
+  for (const e of entries) {
+    if (!e.isFile) continue;
+    const m = HTML_FILE_RE.exec(e.name);
+    if (m) topHtmlStems.add(m[1].toLowerCase());
+  }
+  for (const e of entries) await walk(e, e.isDirectory ? e.name : '', e.isDirectory && isSavedAssetsDir(e.name, topHtmlStems));
   return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory) };
 }
 /** Dropping files or folders anywhere on the place adds them. */
