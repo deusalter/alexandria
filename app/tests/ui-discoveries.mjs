@@ -221,6 +221,7 @@ try {
   });
 
   await runner.check('an answer that comes late leaves what you typed into Find, the caret, the row and the place as they are', async () => {
+    const others = items;
     items = [make(1), ...Array.from({ length: 60 }, (_, i) => make(i + 2, { status: 'kept', date: '2026-12-01' }))];
     const late = async doing => {
       let answered;
@@ -260,6 +261,7 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await find())[0] === '', 'coming back later, an old word stands in Find');
+    items = others;
   });
 
   await runner.check('an agent can put them in another order', async () => {
