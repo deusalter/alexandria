@@ -3,7 +3,7 @@ import {
   handleSummon,
   stopConversation,
   computeCrux,
-  getConversation,
+  conversationNow,
   listConversations,
   deleteConversation,
   restoreConversation,
@@ -194,7 +194,7 @@ export const routes = [
     method: 'GET',
     path: '/api/conversations/:id',
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
-      const conversation = await getConversation(archiveDir, params.id);
+      const conversation = await conversationNow(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
       sendJson(res, 200, { conversation });
     },

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { handleSummon } from '../server/agents.mjs';
+import { conversationNow, handleSummon, stopConversation } from '../server/agents.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -17,7 +17,7 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
-/* The server's own conversations, on a second port (hence bypassCSP), with recorded words in place of the agents': `next` says what comes.
+/* The server's own conversations, also when one is read or stopped, on a second port (hence bypassCSP), with recorded words in place of the agents': `next` says what comes.
    next.after is waited for first, next.hold keeps an answer open, next.fail ends it. */
 const asked = [];
 let next = {},
@@ -28,7 +28,9 @@ const words = async ({ prompt, onDelta, signal }) => {
   await next.after;
   if (next.fail) throw new Error(next.fail);
   onDelta(text.slice(0, text.length / 2));
-  if (next.hold) await new Promise(done => signal.addEventListener('abort', done));
+  const { hold, ends } = next;
+  if (hold) await new Promise(done => signal.addEventListener('abort', done));
+  await ends; // an agent takes its time to end
   onDelta(text.slice(text.length / 2));
 };
 const start = () =>
@@ -38,7 +40,12 @@ const start = () =>
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
       let raw = '';
       req.on('data', c => (raw += c));
-      req.on('end', () => {
+      req.on('end', async () => {
+        const [, id, what] = /^\/api\/conversations\/([^/]+)(\/stop)?$/.exec(req.url) || [];
+        if (id) {
+          const now = what ? stopConversation(id) : { conversation: await conversationNow(srv.archiveDir, id) };
+          return res.writeHead(what || now.conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(now));
+        }
         const q = JSON.parse(raw);
         if (slow > 0) {
           slow--;
@@ -74,7 +81,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(port => {
     const real = window.fetch;
-    window.fetch = (url, o) => real(String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+    window.fetch = (url, o) => real(/^\/api\/(summon$|conversations\/)/.test(url) ? `http://127.0.0.1:${port}${url}` : url, o);
   }, port);
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r =>
@@ -386,6 +393,57 @@ try {
     finishLive();
     await page.waitForTimeout(200);
     await page.click('.dlg .dl-close');
+  });
+
+  const card = async () => { await page.locator('.margin.left .gloss button').click(); await slip.waitFor(); };
+  await runner.check('an answer you left and came back to can be stopped, and asked for once more', async () => {
+    await card();
+    next = { text: 'It would take the whole evening to tell, and then some.', hold: true };
+    await ask('And after that?');
+    await page.waitForFunction(() => /It would take/.test(document.querySelector('.dl-said').innerText));
+    await page.click('.dlg .dl-close');
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.click('#places a[href="#reader"]');
+    await card();
+    await page.click('.dl-foot >> text=Stop');
+    next = { text: 'Then it was morning.' };
+    await page.click('.dl-again button');
+    await page.waitForFunction(() => /Then it was morning/.test(document.querySelector('.dl-said').innerText));
+    await rests();
+  });
+
+  await runner.check('stopped, closed and opened again at once, it stays stopped though its agent has not ended yet', async () => {
+    let end;
+    next = { text: 'It is a long way round, by the lights and the bar.', hold: true, ends: new Promise(done => (end = done)) };
+    await ask('Which way?');
+    await page.waitForFunction(() => /It is a long way/.test(document.querySelector('.dl-said').innerText));
+    await page.keyboard.press('Escape');
+    await rests();
+    await reopen();
+    must(/It is a long way/.test(await page.locator('.dl-said').innerText()), 'what had come is gone');
+    must((await page.locator('.dl-again button').count()) === 1 && (await line.isVisible()), 'it is taken for an answer that is still coming');
+    next = { text: 'By the lights.' };
+    await page.click('.dl-again button'); // the archive says 409 until the agent has ended
+    setTimeout(end, 500);
+    await page.waitForFunction(() => /By the lights/.test(document.querySelector('.dl-said').innerText));
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('an answer that was coming when the app was closed can be asked for again another day', async () => {
+    const id = asked.at(-1).threadId, c = kept(id);
+    Object.assign(c.turns.at(-1), { status: 'streaming', text: '' });
+    fs.writeFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), JSON.stringify(c));
+    await page.reload();
+    await card();
+    next = { text: 'Here it is after all.' };
+    await page.click('.dl-again button');
+    await page.waitForFunction(() => /Here it is after all/.test(document.querySelector('.dl-said').innerText));
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
   });
 
   await runner.check('closed before a word had come, the answer still finds its paragraph', async () => {

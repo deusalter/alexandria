@@ -290,6 +290,13 @@ export async function getConversation(archiveDir, id) {
   return hydrateThread(raw);
 }
 
+/** The same as it is shown. An answer that was coming when the app was closed is not coming any more: it was stopped. */
+export async function conversationNow(archiveDir, id) {
+  const thread = await getConversation(archiveDir, id);
+  if (!thread || isConversationRunning(thread.id)) return thread;
+  return { ...thread, turns: thread.turns.map((t) => (t.status === 'streaming' ? { ...t, status: 'stopped' } : t)) };
+}
+
 export async function listConversations(archiveDir, { anchorRef = null, limit = 50 } = {}) {
   const summonsDir = safeResolve(archiveDir, 'summons');
   const files = await fs.readdir(summonsDir).catch(() => []);

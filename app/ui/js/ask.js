@@ -160,10 +160,10 @@ function leave(o) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
-    item.whole = () => wholeGloss(o.id);
+    item.whole = () => wholeGloss(o);
     item.el.remove();
     item.anchor = o.mark || o.about.block;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, letGoBy: o.letGoBy, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
     P.left.append(item.el);
   } else takeCardAway(o.at);
   settleCard(o.at);
@@ -358,7 +358,10 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     },
   });
 }
-const stop = o => { if (o.run) o.run.stop(); };
+const stop = o => {
+  if (o.run) o.run.stop();
+  else if (o.id) api('POST', `/api/conversations/${encodeURIComponent(o.id)}/stop`).then(() => whole(o), e => console.error(e)); // you left it, or it was asked for in another window
+};
 /** What an agent may rearrange from here. In the Graph a question is about what you chose, so the drawing stays as it is. */
 const rearrangeable = place => ({ state: arrangeState(place === 'graph' ? 'library' : place).state });
 /** Carries out what came with an answer, signed by whoever gave it. */
@@ -396,11 +399,13 @@ export function glossOf(s) {
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text]));
   return el;
 }
+/** Whether the archive's copy is behind what you saw here: an answer you stop is written down only once its agent has ended. */
+const behind = (copy, here) => here.some(t => { const x = copy.find(y => y.id === t.id); return !!x && t.status !== 'streaming' && (x.status === 'streaming' || (String(x.text || '').length < t.text.length && t.text.startsWith(x.text || ''))); });
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
-async function wholeGloss(id) {
+async function wholeGloss({ id, turns }) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(id));
-    return c.turns.some(t => t.status === 'streaming') ? undefined : { el: glossOf(c), agent: c.agent };
+    return c.turns.some(t => t.status === 'streaming') || behind(c.turns, turns) ? undefined : { el: glossOf(c), agent: c.agent };
   } catch (e) { if (e.status === 404) return null; throw e; }
 }
 /** Opens a conversation again beside what it was about. */
@@ -415,17 +420,21 @@ function openThread(s, el) {
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  o.letGoBy = s.letGoBy; // stopped a moment ago, it may still be ending
   findWho(o);
   o.view.focus(draft);
   if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
-async function whole(o) {
+async function whole(o, times = 10) {
   const seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, t.directives || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
+    const late = behind(c.turns, o.turns), coming = !late && c.turns.some(t => t.status === 'streaming');
+    if (coming || (late && times)) setTimeout(() => open === o && whole(o, coming ? times : times - 1), 1000); // until it has all come
+    if (late) return;
     if (seen(c) === had) return; // it stands as you left it, and its buttons are about these very turns
     o.turns = c.turns; o.crux = c.crux;
     if (open === o) draw(o);

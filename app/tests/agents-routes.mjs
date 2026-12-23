@@ -463,6 +463,14 @@ async function main() {
         assert.equal(conv.turns.length, 5);
         assert.deepEqual(conv.participants.sort(), ['claude', 'codex']);
 
+        // An answer nobody is working on any more, because the app was closed meanwhile, was stopped; the file is left as it is
+        const file = path.join(archiveDir, 'summons', 's-01.json'), whole = await fs.readFile(file, 'utf8'), cut = JSON.parse(whole);
+        cut.turns.at(-1).status = 'streaming';
+        await fs.writeFile(file, JSON.stringify(cut));
+        assert.equal((await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation.turns.at(-1).status, 'stopped');
+        assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).turns.at(-1).status, 'streaming');
+        await fs.writeFile(file, whole);
+
         // Stop on idle conversation returns stopped: false cleanly
         const stopResp = await fetch(`${base}/api/conversations/s-01/stop`, { method: 'POST' });
         assert.equal(stopResp.status, 200);
