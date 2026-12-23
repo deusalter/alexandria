@@ -133,6 +133,8 @@ export function mount(main, route, shell) {
     pageOf: id => pageOf(it, id),
     key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
+    /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
+    again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }

@@ -67,22 +67,38 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
+/** Another theme or light: the place is drawn again, but not under a field you are writing in. It waits until you have left that. */
+function dress() {
+  clearTimeout(undressed);
+  if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } // Settings shows a theme by wearing it
+  const was = document.activeElement;
+  if (!state.place?.again && was?.matches('#main :is(textarea, input:not([type=search]), [contenteditable])')) { drawOrnament(); fitHead(); undressed = setTimeout(dress, 1000); return; }
+  render({ keepScroll: true });
+  if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
+}
+let undressed = 0;
 function render({ restore = null, keepScroll = false } = {}) {
+  clearTimeout(undressed);
   const r = state.route, main = document.getElementById('main');
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
-  if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
-  state.place = null;
-  state.about = null;
-  clearPlaceKeys();
-  main.innerHTML = '';
-  try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
-  catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
+  // A page of words draws itself again where it stands. Taken off the page and put back, it would lose the caret, and what you go on typing.
+  const stays = keepScroll && Boolean(state.place?.again?.());
+  if (!stays) {
+    if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
+    state.place = null;
+    state.about = null;
+    clearPlaceKeys();
+    main.innerHTML = '';
+    try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
+    catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
+  }
   drawHead();
   drawOrnament();
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
+  if (stays) { document.body.classList.remove('quiet'); return; }
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
@@ -166,7 +182,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', dress);
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();

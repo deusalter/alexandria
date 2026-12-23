@@ -161,7 +161,7 @@ function specimenSVG(w, g) {
 
 // Presentational Zeyada lead on the first 2-3 words of your notes (matches 06-codex LG.Margin.lead).
 function applyZeyadaLead(el) {
-  if (!el || el.classList.contains('lg-led')) return;
+  if (!el || el === document.activeElement || el.classList.contains('lg-led')) return; // not in a note you are writing: it would move the caret
   el.classList.add('lg-led');
   const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const tn = tw.nextNode();

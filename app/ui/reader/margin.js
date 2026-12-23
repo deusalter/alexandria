@@ -76,3 +76,12 @@ function drawTethers(P, body, col, view) {
     line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
+
+/** Moves what stands beside the text without taking it off the page: a note you are writing in is not left by it, and keeps the caret. */
+export function move(into, el, before = null) {
+  const on = el.contains(document.activeElement) && document.activeElement, sel = getSelection(), caret = on && on.contains(sel.anchorNode) && [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset];
+  try { into.moveBefore(el, before); } catch { into.insertBefore(el, before); }
+  if (!on) return;
+  if (document.activeElement !== on) on.focus({ preventScroll: true });
+  if (caret) sel.setBaseAndExtent(...caret);
+}
