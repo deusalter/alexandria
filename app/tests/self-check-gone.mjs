@@ -160,6 +160,7 @@ await check('something else in the trash, or something from before, does not hid
   await put(dir, `trash/books/w-sea-too-${Date.now() + 1000}-0a1b/meta.json`, '{}');
   await put(dir, 'trash/notes/manifest.jsonl', JSON.stringify({ id: 'tr-1', originalPath: 'deep/idea.md', trashedAt: new Date(YESTERDAY - HOUR).toISOString() }) + '\n');
   await copyToTrash(dir, path.join(dir, 'manuscripts/ms-door/02-two.md')); // before it is written over, and read once more since
+  await new Promise((done) => setTimeout(done, 5)); // a copy made in the very millisecond of a reading counts as made since
   await look(dir);
   const lost = ['scholar/projects/rp-one/project.json', 'memory/notes/templates.md', 'memory/notes/idea.md', 'scholar/quotations/q-1.json', 'summons/s-1.json', 'state.json', 'books/w-sea/meta.json', 'memory/notes/deep/idea.md', 'manuscripts/ms-door/02-two.md'];
   for (const rel of [...lost, 'scholar/projects/rp-two/project.json', 'templates/letter.md', 'discoveries/d-7.json']) await lose(dir, rel);
