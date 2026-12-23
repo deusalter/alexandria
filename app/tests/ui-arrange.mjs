@@ -690,7 +690,7 @@ try {
     // The light is yours now: what the agent did is still told as it did it.
     const told = () => page.evaluate(() => window.alexandria.log.at(-1).said);
     const saidAfterD = await told();
-    if (!/ to Proof, negative$/.test(saidAfterD)) throw new Error(`The agent chose the night, not the day you chose: “${saidAfterD}”`);
+    if (!/ to Progressive Proof, negative$/.test(saidAfterD)) throw new Error(`The agent chose the night, not the day you chose: “${saidAfterD}”`);
 
     await page.waitForTimeout(250);
     await page.reload({ waitUntil: 'load' });
