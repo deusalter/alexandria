@@ -49,6 +49,9 @@ const tell = (archiveDir, id) => broadcastArchiveChange(archiveDir, [{ kind: 'tw
 // ---------- what both are given ----------
 
 const flat = (words) => words.replace(/\s+/g, ' ').trim();
+/** Words taken from a page bring along the places where a line may break. Nobody sees them, and no word is found with them. */
+const unbroken = (words) => words.replace(/\u00ad/g, '');
+const anchorOf = (raw) => { const anchor = normalizeAnchorInput(raw); return anchor && { ...anchor, quote: unbroken(anchor.quote) }; };
 const PRIVATE = 'marked never to be sent to agents.';
 
 /** What is asked, and the words it is asked about, may leave: neither is private, nor taken from something private. */
@@ -61,7 +64,7 @@ async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
   const place_ = anchor?.quote && about.blocks.find((b) => b.isAnchored);
   const its = place_ ? await readPlaces(archiveDir, [{ ref: place_.ref }], await privacyOf(archiveDir)) : [];
   const quote = its.some((p) => flat(p.whole).includes(flat(anchor.quote))) ? '' : anchor?.quote;
-  const words = [prompt, quote].filter(Boolean).map((text, i) => ({ id: `words-${i}`, by: 'you', text }));
+  const words = [prompt, quote].filter(Boolean).map((text, i) => ({ id: `words-${i}`, by: 'you', text: unbroken(text) }));
   if ((await filterPriorTurnsForPrivacy(archiveDir, null, words)).excludedIds.size) throw httpError(403, `Your question holds words ${PRIVATE}`);
 }
 
@@ -406,7 +409,7 @@ export async function planTwo(archiveDir, body = {}) {
   let passages = [];
   try {
     agents = await bothOf(archiveDir, body.agents);
-    const asked = { prompt: questionOf(body.prompt), anchor: normalizeAnchorInput(body.anchor) };
+    const asked = { prompt: questionOf(body.prompt), anchor: anchorOf(body.anchor) };
     await mayBeSent(archiveDir, asked);
     passages = await gather(archiveDir, asked);
     if (!passages.length) blockedReason = 'Nothing in your books bears on this.';
@@ -422,7 +425,7 @@ const waitingTurn = (n, agent) => ({ id: `turn-${n}`, by: agent, text: '', at: n
 export async function askTwo(archiveDir, body = {}) {
   const agents = await bothOf(archiveDir, body.agents);
   const prompt = questionOf(body.prompt);
-  const anchor = normalizeAnchorInput(body.anchor);
+  const anchor = anchorOf(body.anchor);
   await mayBeSent(archiveDir, { prompt, anchor });
   const passages = await gather(archiveDir, { prompt, anchor });
   if (!passages.length) throw httpError(409, 'Nothing in your books bears on this.');

@@ -243,6 +243,7 @@ try {
       assert.equal((await ask(about)).status, 403, 'quoted');
       assert.ok(await plan(about), 'The plan has to say so');
       assert.equal((await ask({ prompt: `Is this true: "${WIND}"` })).status, 403, 'in the question');
+      assert.equal((await ask({ prompt: `Is this true: ${WIND.replace('harbour', 'har\u00adbour').replace('night', 'ni\u00adght')}` })).status, 403, 'copied from the page');
       assert.equal((await ask({ anchor: { ref: 't-harbour-1:1', quote: WIND } })).status, 403, 'quoted under another address');
       assert.equal((await at.call('POST', `/api/two/${before}/go-on`, { prompt: 'Are you sure?' })).status, 403, 'asked on about it');
       const c = await at.until((await at.ask()).id);

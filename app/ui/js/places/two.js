@@ -262,7 +262,7 @@ function one(page, id, chosenId) {
       points.length > 1 && !whole
         ? h('div', { class: 'fd-step' }, b('←', () => step(-1), '', { 'aria-label': 'Previous point' }), h('span', null, `${points.indexOf(chosen) + 1} of ${points.length}`), b('→', () => step(1), '', { 'aria-label': 'Next point' }))
         : h('span'),
-      c.running ? b('Stop', () => api('POST', `/api/two/${id}/stop`).then(r => take(r.conversation), sorry), 'eo-away') : b('Reply to both', () => writing(true), 'eo-away'),
+      c.running ? b('Stop', () => api('POST', `/api/two/${id}/stop`, {}).then(r => take(r.conversation), sorry), 'eo-away') : b('Reply to both', () => writing(true), 'eo-away'),
     );
     if (held) [...foot.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent) === held)?.focus({ preventScroll: true });
   }

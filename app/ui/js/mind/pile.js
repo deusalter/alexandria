@@ -1,6 +1,6 @@
 /* Your books lying in a pile, spines towards you, and your folders on top of them as sheets of paper: for choosing one
    of them, or none. A book is as thick and as long as it is, in its own cloth. The one you choose slides out. */
-import { byline } from '../byline.js';
+import { byline, called } from '../byline.js';
 import { h } from '../dom.js';
 
 const light = colour => {
@@ -33,7 +33,7 @@ const lie = t => {
   };
 };
 /** A book of yours as a thing in a pile. */
-export const spine = w => ({ id: w.id, name: w.short || w.title, by: byline(w), cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm });
+export const spine = w => ({ id: w.id, name: called(w), by: byline(w), cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm });
 /** Books that lie there closed, with nothing to choose: each opens where href(id) says. */
 export function closed({ side, label, things, href }) {
   const rows = things.map(t => ({ by: t.by, el: h('a', { href: href(t.id), ...lie(t) }, h('span', null, t.name)) }));

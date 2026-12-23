@@ -89,7 +89,9 @@ function passage() {
   };
   if (!s.isCollapsed && P.col.contains(s.anchorNode)) {
     const range = s.getRangeAt(0), from = range.startContainer;
-    const quote = s.toString().trim(), el = from.nodeType === 1 ? from : from.parentElement;
+    const el = from.nodeType === 1 ? from : from.parentElement;
+    const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && range.intersectsNode(number); // the paragraph's number is not its words
+    const quote = (counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) return about(el, quote, range);
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }.
