@@ -239,6 +239,61 @@ try {
     assert.ok(ids.Oar);
   });
 
+  await check('a mark waits for its entry, or holds for all of that day, when another one is opened meanwhile', async () => {
+    const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords.\n`;
+    const rules = async () => JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8'));
+    const is = async (name, want) => {
+      const id = (await until([name]))[name];
+      assert.equal(await isExcluded(dir, id), want, `${name} (${id})`);
+    };
+    const learnt = async (file, list = 'items') => {
+      const end = Date.now() + 6000;
+      while (Date.now() < end && !(await rules())[list].some((x) => x.files?.includes(file))) await new Promise((r) => setTimeout(r, 40));
+    };
+    let date = '2025-05-0';
+    let n = 0;
+    for (const open of [(ref) => ask('DELETE', `/api/privacy/exclusions?ref=${ref}`), allow]) {
+      for (const away of [true, false]) {
+        n += 1;
+        const on = `${date}${n}`;
+        const [mail, stroll, zeta] = [`Mail${n}`, `Stroll${n}`, `Zeta${n}`];
+        await put(yours(mail), day('Mail', on));
+        await put(yours(stroll), day('Stroll', on));
+        await until([mail, stroll]);
+        await shut(`h-${on}`);
+        // Away for a moment, or renamed.
+        await fs.rename(at(yours(mail)), away ? path.join(root, 'mail.md') : at(yours(zeta)));
+        await learnt(`${stroll}.md`);
+        assert.equal((await entries())[stroll], `h-${on}`);
+        await open(`h-${on}`);
+        await is(stroll, false);
+        if (away) await fs.rename(path.join(root, 'mail.md'), at(yours(mail)));
+        await is(away ? mail : zeta, true);
+        await again();
+        await is(stroll, false);
+        await is(away ? mail : zeta, true);
+        await fs.unlink(at(yours(stroll)));
+        await again();
+        await is(away ? mail : zeta, true);
+        // It is opened like any other.
+        await allow((await entries())[away ? mail : zeta]);
+        await is(away ? mail : zeta, false);
+      }
+    }
+  });
+
+  await check('rules that cannot be read keep nobody from writing', async () => {
+    const file = at('privacy/exclusions.json');
+    const kept = await fs.readFile(file, 'utf8');
+    await fs.writeFile(file, '{"items": [');
+    try {
+      await ask('POST', '/api/memory', { title: 'Made up', date: '2025-05-20', body: 'Words typed just now.' });
+      assert.equal(await fs.readFile(file, 'utf8'), '{"items": [', 'The rules are as they were');
+    } finally {
+      await fs.writeFile(file, kept);
+    }
+  });
+
   await check('a mark or an opening from an earlier version learns its entry at the start', async () => {
     const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords.\n`;
     await put(yours('Reed'), day('Reed', '2025-04-14'));

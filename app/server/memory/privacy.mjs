@@ -12,7 +12,7 @@ import {
 import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
-import { filesFor, filesOfRule, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
+import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -344,22 +344,27 @@ function normalizeExclusionList(list) {
  * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
  * passed to another file since: what you said about that other one stays with it.
  */
-async function rulesBeside(archiveDir, current, ref) {
+async function rulesBeside(archiveDir, current, ref, marking) {
   if (!ref.startsWith('h-')) {
     const others = (rules) => rules.filter((x) => x.ref !== ref);
-    return { items: others(current.items), allow: others(current.allow), its: () => ({}) };
+    return { items: others(current.items), allow: others(current.allow), its: () => ({}), held: false };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  const items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
   return {
-    items: rulesOfOthers(current.items, ref, ids, { wait: true }),
+    items,
     allow: rulesOfOthers(current.allow, ref, ids),
     its: (rules) => filesFor(rules, ref, ids),
+    // The mark of another entry may still hold for this one. All your days private is no such mark.
+    held: !items.some((x) => x.ref === 'all:memory') && heldByOthers(items, current.items, ref, ids) && { files: [ids.given.get(ref).file] },
   };
 }
 
 /** The ids of entries that no new one may get (`idsTaken`). */
 export async function takenEntryIds(archiveDir) {
-  return idsTaken(await getExclusions(archiveDir), await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
+  // Rules that cannot be read keep nobody from writing.
+  const rules = await getExclusions(archiveDir).catch(() => ({ items: [], allow: [] }));
+  return idsTaken(rules, await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
 }
 
 /**
@@ -456,9 +461,13 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
 
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const beside = await rulesBeside(archiveDir, current, ref);
+    const beside = await rulesBeside(archiveDir, current, ref, excluded);
     const { items } = beside;
     const allow = excluded ? beside.allow : current.allow;
+    if (!excluded && beside.held) {
+      allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
+      allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    }
     if (excluded) {
       items.push({
         ref,
@@ -497,7 +506,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
 
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const beside = await rulesBeside(archiveDir, current, ref);
+    const beside = await rulesBeside(archiveDir, current, ref, false);
     const { allow } = beside;
     const items = allowed ? beside.items : current.items;
     if (allowed) {
@@ -507,6 +516,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
         ...beside.its(current.allow),
+        ...(allowed && beside.held),
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -620,7 +630,8 @@ export async function getArchiveSensitivity(archiveDir) {
  *   note is gone;
  * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
  *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
- *   a longer id also for the entry that would have it, and one that names a file for that file under any id;
+ *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
+ *   While that file cannot be found, the rule holds for all of that day that you did not open;
  * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
@@ -639,7 +650,7 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
     const its = !mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long);
     if (its) return its;
   }
-  const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && id.startsWith(`${x.ref}-`)) || null);
+  const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && (id === x.was || id.startsWith(`${x.was || x.ref}-`))) || null);
   const first = besides?.get(ref);
   if (!first) return given(ref);
   return findExcluded(first)
@@ -708,8 +719,11 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   };
 
   const findExcluded = (candidate) => {
+    if (candidate.startsWith('h-')) {
+      const its = naming(items, candidate);
+      if (its || naming(exclusionsData.allow, candidate)) return its;
+    }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
-    if (candidate.startsWith('h-')) return naming(items, candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
       return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
     }
