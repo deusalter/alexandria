@@ -358,12 +358,11 @@ async function runSuite() {
 
       const naturalTmp = await listTmpFiles(summonsDir);
 
-      // Also plant explicit partial .tmp files across directories to guarantee loadArchive ignores them
-      // and startup cleanup removes dead-PID orphans immediately.
-      const plantedSummonTmp = '.s-crash-00.json.99999999.deadbeef.tmp';
-      const plantedNoteTmp = '.w-test.jsonl.99999999.deadbeef.tmp';
-      await fs.writeFile(path.join(summonsDir, plantedSummonTmp), '{half-written', 'utf8');
-      await fs.writeFile(path.join(crashArchive, 'notes', plantedNoteTmp), '{"broken', 'utf8');
+      // Also plant half-written saves: loading ignores them, and opening the archive again deletes none of them.
+      const plantedSummonTmp = path.join(summonsDir, '.s-crash-00.json.99999999.deadbeef0001.tmp');
+      const plantedNoteTmp = path.join(crashArchive, 'notes', '.w-test.jsonl.99999999.deadbeef0002.tmp');
+      await fs.writeFile(plantedSummonTmp, '{half-written', 'utf8');
+      await fs.writeFile(plantedNoteTmp, '{"broken', 'utf8');
 
       const loaded = await loadArchive(crashArchive);
       assert.equal(loaded.summons.length, concurrency, `Expected ${concurrency} summons loaded, got ${loaded.summons.length}`);
@@ -372,21 +371,12 @@ async function runSuite() {
         assert.ok(loaded.summons.some((item) => item.id === id), `Missing summon ${id} after crash kills`);
       }
 
-      // Restarting the archive cleans up dead-PID orphaned .tmp files immediately.
       await ensureArchiveLayout(crashArchive);
-      assert.equal(await fileExists(path.join(summonsDir, plantedSummonTmp)), false, 'Planted dead-PID summons .tmp should be cleaned on startup');
-      assert.equal(await fileExists(path.join(crashArchive, 'notes', plantedNoteTmp)), false, 'Planted dead-PID notes .tmp should be cleaned on startup');
+      await cleanupStaleTempFiles(crashArchive, { maxAgeMs: 0 });
+      assert.equal(await fs.readFile(plantedSummonTmp, 'utf8'), '{half-written', 'An unfinished save that differs from its file stays');
+      assert.equal(await fs.readFile(plantedNoteTmp, 'utf8'), '{"broken', 'An unfinished save without its file stays');
 
-      // On Windows/busy hosts a few killed child PIDs can be immediately recycled by unrelated OS processes;
-      // forcing age sweep (maxAgeMs: 0) once all workers are stopped removes any remaining .tmp files.
-      const remainingAfterStartup = await listTmpFiles(summonsDir);
-      if (remainingAfterStartup.length > 0) {
-        await cleanupStaleTempFiles(crashArchive, { maxAgeMs: 0 });
-      }
-      assert.deepEqual(await listTmpFiles(summonsDir), [], 'All orphaned summons .tmp files should be cleaned');
-      assert.deepEqual(await listTmpFiles(path.join(crashArchive, 'notes')), [], 'All orphaned notes .tmp files should be cleaned');
-
-      return `kills=${totalKills}, saves=${totalSaves}, natural_tmp=${naturalTmp.length}, startup_left=${remainingAfterStartup.length}, corruptions=0`;
+      return `kills=${totalKills}, saves=${totalSaves}, natural_tmp=${naturalTmp.length}, corruptions=0`;
     });
 
     // 3. Two windows editing one chapter (optimistic concurrency + HTTP 409)
@@ -1286,31 +1276,35 @@ async function runSuite() {
       assert.equal(await fileExists(path.join(archive, '.trash')), false, 'Newly saved chapter must not be trashed');
     });
 
-    // 15. Stale .tmp cleanup removes dead-PID and aged .tmp files while preserving live in-flight .tmp and real files
-    await check('cleanupStaleTempFiles removes orphaned .tmp files and preserves live or real files', async () => {
+    // 15. Unfinished saves are never deleted: only an old, empty or identical one goes to the trash
+    await check('cleanupStaleTempFiles deletes nothing and keeps every unfinished save that differs', async () => {
       const dir = path.join(tmpRoot, 'tmp-cleanup');
       const sub = path.join(dir, 'nested');
       await fs.mkdir(sub, { recursive: true });
+      await fs.writeFile(path.join(sub, 'chapter.md'), 'the saved words', 'utf8');
 
-      const deadTmp = path.join(dir, '.state.json.99999999.deadbeef0001.tmp');
-      const oldLiveTmp = path.join(sub, `.chapter.md.${process.pid}.deadbeef0002.tmp`);
-      const freshLiveTmp = path.join(sub, `.chapter.md.${process.pid}.deadbeef0003.tmp`);
-      const realFile = path.join(sub, '01-real.md');
+      const dayAndMore = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      const make = async (name, text, old = true) => {
+        const file = path.join(sub, name);
+        await fs.writeFile(file, text, 'utf8');
+        if (old) await fs.utimes(file, dayAndMore, dayAndMore);
+        return file;
+      };
+      const same = await make('.chapter.md.99999999.deadbeef0001.tmp', 'the saved words');
+      const empty = await make('.other.md.99999999.deadbeef0002.tmp', '');
+      const differs = await make('.chapter.md.99999999.deadbeef0003.tmp', 'words found nowhere else');
+      const alone = await make('.lost.md.99999999.deadbeef0004.tmp', 'the only copy');
+      const young = await make('.chapter.md.99999999.deadbeef0005.tmp', 'the saved words', false);
+      const running = await make(`.chapter.md.${process.pid}.deadbeef0006.tmp`, 'the saved words');
+      const yours = await make('draft.tmp', '');
 
-      await fs.writeFile(deadTmp, 'partial', 'utf8');
-      await fs.writeFile(oldLiveTmp, 'stale', 'utf8');
-      await fs.writeFile(freshLiveTmp, 'active', 'utf8');
-      await fs.writeFile(realFile, 'real chapter words', 'utf8');
-
-      const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000);
-      await fs.utimes(oldLiveTmp, twentyMinutesAgo, twentyMinutesAgo);
-
-      const { removed } = await cleanupStaleTempFiles(dir);
-      assert.equal(removed.length, 2, `Expected 2 stale .tmp files removed, got ${removed.length}`);
-      assert.equal(await fileExists(deadTmp), false, 'Dead-PID .tmp should be removed');
-      assert.equal(await fileExists(oldLiveTmp), false, 'Aged live-PID .tmp should be removed');
-      assert.equal(await fileExists(freshLiveTmp), true, 'Fresh live-PID .tmp must be preserved');
-      assert.equal(await fileExists(realFile), true, 'Normal archive file must never be removed');
+      const { moved } = await cleanupStaleTempFiles(dir);
+      assert.deepEqual(moved.sort(), [same, empty].sort());
+      for (const file of [differs, alone, young, running, yours, path.join(sub, 'chapter.md')]) {
+        assert.equal(await fileExists(file), true, `${path.basename(file)} must stay`);
+      }
+      const trash = await fs.readdir(path.join(dir, '.trash'));
+      assert.equal(trash.length, 2, 'what was put away is in the trash');
     });
 
     // 16. Locked old-version or corrupt index.db held open by another process must never block startup

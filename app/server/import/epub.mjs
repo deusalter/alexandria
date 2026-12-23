@@ -247,6 +247,16 @@ function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
 }
 
+// A picture whose address leads out of the book (from the root, up past it, or a file: address) is left
+// out: it is never read, and the book is not refused for it.
+function picturePath(baseDir, src) {
+  try {
+    return resolveRelativePath(baseDir, src).fullPath;
+  } catch {
+    return null;
+  }
+}
+
 function isIgnoredExternalUri(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return false;
@@ -454,8 +464,8 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
       const rawSrc = getAttr(imgEl, 'src') || getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href');
       if (rawSrc && !isIgnoredExternalUri(rawSrc)) {
         const baseDir = path.posix.dirname(cp);
-        const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
-        const buf = readZipBuffer(zip, fullPath);
+        const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+        const buf = fullPath && readZipBuffer(zip, fullPath);
         if (buf) {
           const img = inspectAndSanitizeImage(buf, '', fullPath);
           if (img) return img;
@@ -1265,7 +1275,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const resolveImage = (rawSrc, sourcePath) => {
     if (!rawSrc || isIgnoredExternalUri(rawSrc)) return null;
     const baseDir = sourcePath ? path.posix.dirname(sourcePath) : opfDir;
-    const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    if (!fullPath) return null;
     const key = fullPath.toLowerCase();
     if (assetCache.has(key)) return assetCache.get(key);
     const rawBuf = readZipBuffer(zip, fullPath);
