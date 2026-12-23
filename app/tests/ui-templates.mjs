@@ -27,7 +27,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  // A save that has just made a note changes the address when its answer comes, and Playwright can take that for the
+  // arrival: the reload then comes back to the note. So the address is the one asked for before the page is reloaded.
+  const at = async place => {
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    await page.goto(to);
+    await page.waitForURL(to);
+    await page.reload();
+  };
   const name = n => page.getByRole('navigation', { name: 'Templates' }).getByRole('button', { name: n });
   const item = n => page.locator('.menu-list button', { hasText: n }).first();
   const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
@@ -65,6 +72,8 @@ try {
     await until(() => list(notes).length === 2, 'writing on it made no file');
     const made = list(notes).find(f => f !== 'Field walk.md');
     await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
+    // The page takes the note's address when the save has answered. The next check goes to /new, where it still is until then.
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
   });
 
   await runner.check('an empty page works without the names: Tab reaches the writing first, and they go with the first letter', async () => {
