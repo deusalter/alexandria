@@ -261,7 +261,7 @@ html[data-theme] .summon.composer.summon-bar {
   color: inherit;
 }
 
-.summon.answer .ans-pulse {
+:is(.summon.answer, .duo) .ans-pulse {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -276,7 +276,7 @@ html[data-theme] .summon.composer.summon-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .summon.answer .ans-pulse {
+  :is(.summon.answer, .duo) .ans-pulse {
     animation: none;
     opacity: .8;
   }

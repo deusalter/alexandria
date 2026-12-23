@@ -55,7 +55,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
-    P.body.style.minHeight = need > col.height ? need + 'px' : '';
+    P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
   } else P.body.style.minHeight = '';
   if (tethers) drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));
 }
@@ -75,7 +75,8 @@ function drawTethers(P, body, col, view, z) {
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
-    if (far) { it.anchor?.closest?.('.blk')?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
+    if (far) { const block = it.anchor?.closest?.('.blk'), back = !!block?.matches(':dir(rtl)'); block?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '') + (back ? ' back' : '')); t.setAttribute('x', back ? it._ar.right - body.left + 10 : it._ar.left - body.left - 10);   // where the paragraph begins
+      t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(from.get(it).right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
