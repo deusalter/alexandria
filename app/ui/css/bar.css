@@ -59,7 +59,7 @@ html[data-hangs] #stamp { position: absolute; top: 100%; right: var(--edge); pad
 html[data-hangs] #stamp + #tools { margin-left: auto; }
 
 /* Out of the way while you read on or write. Reaching for it, or scrolling up, brings it back; a signature stays. */
-body.quiet #head:not(:hover):not(:focus-within) > :not(#stamp), body.chrome-quiet #head:not(:hover):not(:focus-within) > :not(#stamp) { opacity: 0; }
+body.quiet #head:not(:hover):not(:focus-within) > :is(#skip, #back, .wordmark, #places, #tools), body.chrome-quiet #head:not(:hover):not(:focus-within) > :is(#skip, #back, .wordmark, #places, #tools) { opacity: 0; }
 body.quiet #head:not(:hover):not(:focus-within), body.chrome-quiet #head:not(:hover):not(:focus-within) { background: transparent; } 
 body.quiet #head:not(:hover):not(:focus-within)::after, body.chrome-quiet #head:not(:hover):not(:focus-within)::after { opacity: 0; }
 #head > * { transition: opacity var(--m-2); }

@@ -9,7 +9,7 @@
 .desk-host .sug { cursor: pointer; } .desk-host .sug.here { cursor: auto; } .desk-host .sug .gx:empty { display: none; } .sug .sug-was { margin: var(--s-1) 0 0; } .sug .sug-was s { opacity: .75; } .sug .sug-was b { font-weight: inherit; }
 .sug-acts { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-top: var(--s-1); } .sug-acts button { font-family: var(--f-label); font-size: var(--t-2); font-style: normal; min-height: var(--control-h, 36px); color: inherit; text-decoration: underline 1px; text-underline-offset: .25em; } .sug-acts button:hover { text-decoration-thickness: 2px; }
 
-::highlight(edited) { background-color: color-mix(in srgb, var(--p-you) 26%, transparent); }
+.writing-page::highlight(edited) { background-color: color-mix(in srgb, var(--p-you) 26%, transparent); }
 /* Asking for it: one line for what to look for, one for where and by whom. */
 .sug-line { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: var(--s-1); width: min(calc(620 * var(--u, 1px)), calc(100% - 2 * var(--s-3))); padding: var(--s-3) var(--s-4) var(--s-2); }
 .sug-ask, .sug-row { display: flex; align-items: center; gap: var(--s-1) var(--s-3); } .sug-row { flex-wrap: wrap; justify-content: space-between; margin-inline: calc(-1 * var(--s-2)); } .sug-ask .pp-find { flex: 1; min-width: 0; margin: 0; } .type-line .sug-go { font-weight: 600; margin-inline-end: calc(-1 * var(--s-2)); }

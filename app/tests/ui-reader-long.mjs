@@ -32,12 +32,12 @@ const OLD = fs.readdirSync(new URL('./before/', import.meta.url));
 async function fresh(old) {
   const p = await t.page('#library', { ready: '#main > *' }); p.setDefaultTimeout(60000);
   if (old) for (const f of OLD) { const at = f.slice(0, -4).replaceAll('~', '/'), body = fs.readFileSync(new URL('./before/' + f, import.meta.url), 'utf8'); await p.route('**/ui/' + at + '*', (r) => r.fulfill({ body, contentType: at.endsWith('.js') ? 'text/javascript' : 'text/css' })); }
-  await p.goto(t.base + '/ui/index.html#reader/t-moby-dick-60'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-60"] .blk'); return p;
+  await p.goto(t.base + '/ui/index.html#reader/t-moby-dick-60'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-61"] .blk'); await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(700); return p;
 }
 const settled = async (p) => { await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(600); };
 const scroll = (p, ms = 2000) => p.evaluate((ms) => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + ms; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); }), ms);
 await check('how long it takes, untraced', async () => {
-  for (let i = 0; i < 3; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms'); await p.context().close(); }
+  for (let i = 0; i < 2; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 4000; }); await p.waitForTimeout(600); const e = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms; near the end', e.n, 'worst', e.worst, 'ms'); await p.context().close(); }
 });
 await check('what the browser does', async () => {
   const p = await fresh(false);

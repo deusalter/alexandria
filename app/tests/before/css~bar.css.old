@@ -1,0 +1,65 @@
+/* The bar: where you can go at the left, what you can do from anywhere at the right. The same ten words in the
+   same order in every theme; a theme gives them its face, its ground and its mark for the place you are in. */
+#head {
+  position: fixed; inset: 0 0 auto; z-index: 30; height: var(--bar-h); padding: 0 var(--edge); display: flex; align-items: center;
+  background: var(--head-bg); color: var(--head-ink); --soft: color-mix(in srgb, currentColor 78%, transparent);
+  font-family: var(--bar-face, var(--f-label)); font-size: var(--bar-t, var(--t-3)); white-space: nowrap; transition: opacity var(--m-2);
+}
+#head::after { content: ""; position: absolute; left: var(--edge); right: var(--edge); bottom: 0; height: 1px; background: currentColor; opacity: .4; }
+#head a { text-decoration: none; }
+#head .wordmark { font: var(--title-style) var(--title-weight) var(--t-5)/1 var(--f-display); letter-spacing: -.012em; margin-right: var(--s-5); }
+.place, .tool {
+  position: relative; display: flex; align-items: center; height: var(--control-h); padding: 0 var(--bar-pad, var(--s-3));
+  font-style: var(--bar-style, normal); font-weight: var(--bar-weight, 400); letter-spacing: var(--bar-track, 0); text-transform: var(--bar-case, none);
+  color: inherit; transition: background-color var(--m-1);
+}
+.place:hover, .tool:hover { background: var(--wash-1); }
+.tool { color: var(--soft); } .tool:hover, .tool.here { color: inherit; }
+.place.here::after, .tool.here::after { content: ""; position: absolute; left: var(--bar-pad, var(--s-3)); right: var(--bar-pad, var(--s-3)); bottom: calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--bar-mark, var(--accent)); }
+#places { display: flex; margin-left: calc(var(--bar-pad, var(--s-3)) * -1); }
+.place.apart { margin-left: var(--bar-gap, var(--s-4)); }
+#unsent { color: var(--bar-mark, var(--accent)); } #unsent[hidden] { display: none; } /* words the archive does not have yet */
+#tools { display: flex; margin: 0 calc(var(--bar-pad, var(--s-3)) * -1) 0 auto; }
+
+#back { position: absolute; left: 0; width: var(--edge); height: 100%; display: grid; place-items: center; }
+#back:hover { background: var(--wash-1); } #back:disabled { visibility: hidden; }
+#back svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#skip { position: absolute; left: var(--edge); top: var(--s-2); z-index: 1; height: var(--control-h); padding: 0 var(--s-3); background: var(--head-ink); color: var(--ground); font-size: var(--t-2); transform: translateY(-200%); }
+#skip:focus { transform: none; }
+
+/* An agent has arranged something: its name, what it did, and the way back. It stands here on every screen. */
+#stamp { display: flex; align-items: center; flex: none; margin-left: auto; padding-left: var(--s-4); font-size: var(--t-2); }
+#stamp[hidden] { display: none; }
+#stamp:not([hidden]) + #tools { margin-left: var(--s-4); }
+#stamp button { height: var(--control-h); padding: 0 var(--s-2); white-space: nowrap; } #stamp button:hover { background: var(--wash-1); }
+#stamp .st-name { color: var(--v); font-family: var(--vf); }
+#stamp .st-what { color: var(--soft); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; padding-right: var(--s-2); }
+#stamp .st-few { display: none; }
+#stamp .st-back { text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+#stamp[data-agent=claude] { --v: var(--v-claude, var(--p-claude)); --vf: var(--f-claude); }
+#stamp[data-agent=codex] { --v: var(--v-codex, var(--p-codex)); --vf: var(--f-codex); }
+#stamp[data-agent=antigravity] { --v: var(--v-antigravity, var(--p-antigravity)); --vf: var(--f-antigravity); }
+
+/* It fits every window by these steps, in this order (shell.js, fitHead). */
+html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); }
+html:not([data-bar="0"], [data-bar="1"]) { --bar-t: var(--t-2); --bar-track: 0; }
+html:not([data-bar="0"], [data-bar="1"]) #stamp .st-what { display: none; }
+html:is([data-bar="3"], [data-bar="4"], [data-bar="5"], [data-bar="6"]) #head .wordmark { display: none; }
+html:is([data-bar="4"], [data-bar="5"], [data-bar="6"]) { --bar-pad: calc(6 * var(--u)); --bar-gap: var(--s-1); }
+html:is([data-bar="4"], [data-bar="5"], [data-bar="6"]) #stamp .st-rest { display: none; }
+html:is([data-bar="4"], [data-bar="5"], [data-bar="6"]) #stamp .st-few { display: inline; }
+html:is([data-bar="5"], [data-bar="6"]) { --bar-pad: calc(4 * var(--u)); --bar-t: var(--t-1); }
+html:is([data-bar="5"], [data-bar="6"]) #stamp { font-size: var(--t-1); padding-left: var(--s-2); }
+html[data-bar="6"] #head { height: auto; min-height: var(--bar-h); flex-wrap: wrap; row-gap: var(--s-1); padding-top: var(--s-1); padding-bottom: var(--s-1); }
+html[data-bar="6"] #places { flex-wrap: wrap; margin-left: 0; }
+html[data-bar="6"] #tools { margin-left: auto; }
+html[data-bar="6"] .place.apart { margin-left: var(--s-2); }
+/* In a window too narrow for all of it the signature hangs under the bar. */
+html[data-hangs] #stamp { position: absolute; top: 100%; right: var(--edge); padding: 0 var(--s-1); font-size: var(--t-2); background: var(--ground); border: solid currentColor; border-width: 0 1px 1px; }
+html[data-hangs] #stamp + #tools { margin-left: auto; }
+
+/* Out of the way while you read on or write. Reaching for it, or scrolling up, brings it back; a signature stays. */
+body.quiet #head:not(:hover):not(:focus-within) > :not(#stamp), body.chrome-quiet #head:not(:hover):not(:focus-within) > :not(#stamp) { opacity: 0; }
+body.quiet #head:not(:hover):not(:focus-within), body.chrome-quiet #head:not(:hover):not(:focus-within) { background: transparent; } 
+body.quiet #head:not(:hover):not(:focus-within)::after, body.chrome-quiet #head:not(:hover):not(:focus-within)::after { opacity: 0; }
+#head > * { transition: opacity var(--m-2); }
