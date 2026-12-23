@@ -58,6 +58,7 @@ try {
   const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
   const says = (kind, data) => page.evaluate(([k, d]) => window.says(k, d), [kind, data]);
   const middle = title => page.waitForFunction(t => document.querySelector('.sh[data-here] .sh-title')?.textContent === t, title);
+  const paintings = n => page.waitForFunction(n => document.querySelectorAll('.sh:not(.sh-blank, [data-id^=plain-])').length === n, n);
   const kept = () => {
     const dir = path.join(srv.archiveDir, 'compositions');
     return fs.existsSync(dir) ? fs.readdirSync(dir).sort().join() : '';
@@ -75,10 +76,17 @@ try {
     }, shot);
   };
 
-  await runner.check('the first sheet is blank, with the agents that are on this computer', async () => {
+  await runner.check('without a painting the five drawings hang there, the one you have in front of you', async () => {
     await open();
+    const all = await page.evaluate(() => [...document.querySelectorAll('.sh')].map(s => s.getAttribute('aria-label')));
+    must(all.length === 6 && all[0] === 'A blank sheet' && all[1] === 'Cloisonné', all.join());
+    await page.waitForFunction(() => document.querySelector('.sh[data-here] img').naturalWidth === 1600);
+    must((await page.locator('.sh[data-here] >> text=Wear').count()) === 0, 'you are to put on what you have on');
+  });
+
+  await runner.check('the first sheet is blank, with the agents that are on this computer', async () => {
+    await page.keyboard.press('Home');
     await page.waitForFunction(() => document.querySelectorAll('.sh-who button').length === 2);
-    must((await page.locator('.sh').count()) === 1, 'there is more than the blank one');
     await page.locator('.sh-blank .choice >> text=Cloisonné').click();
     await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
   });
@@ -150,7 +158,7 @@ try {
   await runner.check('thrown away it is in the trash, and Undo has it back', async () => {
     await page.waitForTimeout(760); // a key soon after another is taken for typing
     await page.keyboard.press('Delete');
-    await page.waitForFunction(() => document.querySelectorAll('.sh').length === 1);
+    await paintings(0);
     must(!kept(), `still there: ${kept()}`);
     await page.click('#toast button');
     await middle(MADE.title);
@@ -163,7 +171,7 @@ try {
     await page.setInputFiles('.sh-blank input[type=file]', other);
     await page.waitForFunction(() => /not a picture/.test(document.getElementById('toast').textContent));
     await page.setInputFiles('.sh-blank input[type=file]', file);
-    await page.waitForFunction(() => document.querySelectorAll('.sh').length === 3);
+    await paintings(2);
     fs.rmSync(other);
     fs.rmSync(file);
   });
@@ -173,8 +181,8 @@ try {
     for (const [key, want] of [
       ['Home', 0],
       ['ArrowRight', 1],
-      ['End', 2],
-      ['ArrowLeft', 1],
+      ['End', 7],
+      ['ArrowLeft', 6],
     ]) {
       await page.keyboard.press(key);
       await page.waitForTimeout(200);
@@ -187,7 +195,8 @@ try {
     async () => {
       const n = await page.evaluate(() => window.asked.length),
         before = kept();
-      await page.keyboard.press('End');
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowRight');
       await page.click('.sh[data-here] >> text=Change');
       await page.waitForSelector('.sh-blank[data-here][data-over]');
       await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
@@ -215,6 +224,21 @@ try {
     await page.waitForSelector('.sh-blank:not([data-making])');
     must((await page.inputValue('.sh-blank input.sh-title')) === 'the sea at night', 'the wish has gone');
     must(kept() === before, 'something was kept');
+  });
+
+  await runner.check('Paint lays the blank sheet over one of the five, and Wear gives you that one as it is', async () => {
+    await page.click('.sh-blank .choice >> text=Planet');
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForTimeout(760);
+    await page.keyboard.press('End');
+    await page.click('.sh[data-here] >> text=Paint');
+    await page.waitForFunction(() => /Pixelfield/.test(document.querySelector('.sh-blank .choice [aria-checked=true]')?.textContent));
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForTimeout(760);
+    await page.keyboard.press('End');
+    await page.click('.sh[data-here] >> text=Wear');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=pixelfield]');
+    must(/^Pixelfield/.test(await page.locator('.gfoot-which').innerText()), 'its name is not at the foot');
   });
   must(!errors.length, errors.join(' | '));
 } finally {

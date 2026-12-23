@@ -1,11 +1,13 @@
 /* The pictures of your graph, one after another: #graph/pictures. Each is a large sheet with its title, whose hand it is and
    what the agent was after. The first is blank, but for your own graph in pencil: write what you have in mind, or nothing,
    and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur.
-   To have one changed, the same sheet is laid over it like tracing paper: write what should be different. */
+   To have one changed, the same sheet is laid over it like tracing paper: write what should be different.
+   After the paintings come the five drawings as they are. */
 import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
 import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
+import { on } from '../bus.js';
 import { choice, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
@@ -42,24 +44,35 @@ export function paintFor(what, wear) {
   paint(what, (c, img) => setTimeout(() => place && last === c.id && (place.fly(c, img), wear(c.id, from)), 1600)); // long enough to have seen it
 }
 
-// ---------- your graph in pencil ----------
-const pencils = {}; // graph → address of its picture as it is, drawn when it is wanted
-const pencil = graph =>
-  (pencils[graph] ??= pictures(graph, null, [{ width: 1280, names: false }]).then(
-    async ([blob]) => {
-      const img = await createImageBitmap(blob, { resizeWidth: 8, resizeHeight: 5 }),
-        at = new OffscreenCanvas(8, 5).getContext('2d');
-      at.drawImage(img, 0, 0);
-      const d = at.getImageData(0, 0, 8, 5).data;
-      let light = 0;
-      for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
-      return { src: URL.createObjectURL(blob), dark: light < 0.45 };
-    },
-    e => {
-      delete pencils[graph];
-      throw e;
-    },
-  ));
+// ---------- the five as they are ----------
+const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${graph}`, graph, title, plain: true }));
+let drawn = new Map(); // `graph light` → { src, pencil, dark }: addresses of its picture and of one to lie under the blank sheet
+on('archive:changed', () => (drawn = new Map()));
+const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
+function draws(graph) {
+  const key = keyOf(graph),
+    now = drawn;
+  if (!now.has(key))
+    now.set(
+      key,
+      pictures(graph, null, [{ width: 1600 }, { width: 1280, names: false }]).then(
+        async ([whole, bare]) => {
+          const img = await createImageBitmap(bare, { resizeWidth: 8, resizeHeight: 5 }),
+            at = new OffscreenCanvas(8, 5).getContext('2d');
+          at.drawImage(img, 0, 0);
+          const d = at.getImageData(0, 0, 8, 5).data;
+          let light = 0;
+          for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
+          return { src: URL.createObjectURL(whole), pencil: URL.createObjectURL(bare), dark: light < 0.45 };
+        },
+        e => {
+          now.delete(key);
+          throw e;
+        },
+      ),
+    );
+  return now.get(key);
+}
 
 // Colour runs over wet paper, and dries darker at its edge: two noises push it about, a wide one and a fine one.
 const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
@@ -67,13 +80,15 @@ const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0
 <feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="3" seed="3" result="fine"/><feDisplacementMap in="run" in2="fine" scale="16" xChannelSelector="G" yChannelSelector="R"/><feGaussianBlur stdDeviation=".8"/>
 </filter></svg>`;
 
-/** The place. graph: { dressed() the picture your graph has on, puts(c, img) your choice of one, takesOff(), fly(c, img) }. */
+/** The place. graph: { dressed() the picture your graph has on, shown() which graph it is, puts(c, img) your choice of one,
+    takesOff(), fly(c, img) }. */
 export function picturesPlace(main, graph) {
   const strip = h('ol', { class: 'sheets', tabindex: '-1', 'aria-label': 'Pictures of your graph' }),
     said = h('p', { class: 'unseen', 'aria-live': 'polite' }),
     root = h('div', { class: 'page mind pictures' }, h('h1', { class: 'unseen' }, 'Pictures of your graph'), strip, said);
   root.insertAdjacentHTML('beforeend', WATER);
   main.append(root);
+  const five = [...DRAWN].sort((a, b) => (b.graph === graph.shown()) - (a.graph === graph.shown())); // the one you have first
   const sheets = new Map(); // id → { el, foot, c }
   let gone = false,
     at = null; // the sheet in the middle
@@ -101,7 +116,7 @@ export function picturesPlace(main, graph) {
     if (to === at) return;
     if (root.contains(document.activeElement) && document.activeElement !== strip) strip.focus({ preventScroll: true });
     bring(to);
-    said.textContent = sheets.get(to).c ? `${sheets.get(to).c.title}, ${agentName(sheets.get(to).c.agent)}` : 'A blank sheet';
+    said.textContent = sheets.get(to).el.getAttribute('aria-label');
   };
   let resting = 0;
   strip.addEventListener('scroll', () => {
@@ -133,18 +148,62 @@ export function picturesPlace(main, graph) {
 
   // ---------- a sheet ----------
   function sheet(c) {
-    const img = picture(pictureOf(c), { class: 'sh-pic', draggable: 'false' }),
-      el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': `${c.title}, ${agentName(c.agent)}` }, img),
+    const look = { class: 'sh-pic', draggable: 'false' },
+      img = c.plain ? h('img', { ...look, alt: '' }) : picture(pictureOf(c), look),
+      el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': c.plain ? c.title : `${c.title}, ${agentName(c.agent)}` }, img),
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
     el.append(foot);
     const s = { el, foot, c, img };
     fill(s);
+    if (c.plain) near.observe(el);
     return s;
+  }
+  // They are drawn when you come near them, the one before you first and one at a time: a painting never waits for more than one.
+  const wanted = new Map(); // id → what draws it
+  let drawing = false;
+  async function want(id, draw) {
+    wanted.set(id, draw);
+    if (drawing) return;
+    drawing = true;
+    await null; // for the others that are asked for at the same moment
+    while (wanted.size && !gone) {
+      const ids = order(),
+        far = id => Math.abs(ids.indexOf(id) - ids.indexOf(at)),
+        [next] = [...wanted.keys()].sort((a, b) => far(a) - far(b)),
+        go = wanted.get(next);
+      wanted.delete(next);
+      await go().catch(e => toast(e.message));
+    }
+    drawing = false;
+  }
+  const near = new IntersectionObserver(
+    seen => {
+      for (const { isIntersecting, target } of seen) {
+        if (!isIntersecting) continue;
+        near.unobserve(target);
+        want(target.dataset.id, () => develop(sheets.get(target.dataset.id)));
+      }
+    },
+    { root: strip, rootMargin: '0px 40%' },
+  );
+  async function develop({ c, img }) {
+    img.src = (await draws(c.graph)).src;
+    if (!still()) img.animate([{ filter: 'blur(24px)' }, { filter: 'none' }], { duration: 700, easing: 'ease-out' });
   }
   function fill(s) {
     const { c } = s,
-      on = graph.dressed()?.id === c.id;
+      on = c.plain ? !graph.dressed() && graph.shown() === c.graph : graph.dressed()?.id === c.id;
+    if (c.plain)
+      return s.foot.replaceChildren(
+        h('h2', { class: 'sh-title' }, c.title),
+        h(
+          'div',
+          { class: 'sh-acts even' },
+          h('button', { type: 'button', class: 'mbt', onclick: () => blank.over(null, c.graph) }, 'Paint'),
+          on ? null : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
+        ),
+      );
     s.foot.replaceChildren(
       h('h2', { class: 'sh-title' }, c.title),
       h(
@@ -158,7 +217,7 @@ export function picturesPlace(main, graph) {
         { class: 'sh-acts even' },
         h('button', { type: 'button', class: 'mbt', onclick: () => discard(s) }, 'Throw away'),
         h('button', { type: 'button', class: 'mbt', onclick: () => handOn(c) }, 'Hand on'),
-        h('button', { type: 'button', class: 'mbt', onclick: () => change(c) }, 'Change'),
+        h('button', { type: 'button', class: 'mbt', onclick: () => blank.over(c) }, 'Change'),
         on
           ? h('button', { type: 'button', class: 'mbt', onclick: () => graph.takesOff() }, 'Take off')
           : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
@@ -168,12 +227,6 @@ export function picturesPlace(main, graph) {
   function put(c) {
     graph.puts(c, sheets.get(c.id)?.img);
     go('#graph');
-  }
-  function change(c) {
-    [over, wish] = [c, ''];
-    blank.draw();
-    bring(BLANK);
-    blank.el.querySelector('input').focus({ preventScroll: true });
   }
   async function handOn(c) {
     try {
@@ -207,8 +260,8 @@ export function picturesPlace(main, graph) {
   }
 
   // ---------- the blank one ----------
-  const blank = blankSheet();
-  function blankSheet() {
+  const blank = blankSheet(graph.shown());
+  function blankSheet(now) {
     let under = h('img', { class: 'sh-under', alt: '' });
     const pencilled = under,
       washes = h('div', { class: 'sh-wash' }),
@@ -235,24 +288,25 @@ export function picturesPlace(main, graph) {
       el = h('li', { class: 'sh sh-blank', 'data-id': BLANK, 'aria-label': 'A blank sheet' }, pic, foot);
     line.value = wish;
     pic.addEventListener('click', () => (at === BLANK ? line.focus({ preventScroll: true }) : bring(BLANK)));
-    let graph = store.get('graph.painted', null),
+    let graph = store.get('graph.painted', null), // which of the five you have painted
       agents = null;
-    if (!PAINTED[graph]) graph = 'planet';
+    if (!PAINTED[graph]) graph = now;
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
       const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id });
       if (next !== under) under.replaceWith((under = next));
       if (!c) lay(g);
     };
-    const lay = async g => {
-      try {
-        const p = await pencil(g);
-        if (gone || (making?.graph || graph) !== g) return;
-        pencilled.src = p.src;
+    const lay = g => {
+      if (pencilled.dataset.of === keyOf(g)) return;
+      pencilled.dataset.of = keyOf(g);
+      pencilled.removeAttribute('src');
+      want(BLANK, async () => {
+        const p = await draws(g);
+        if (gone || pencilled.dataset.of !== keyOf(g)) return;
+        pencilled.src = p.pencil;
         pencilled.toggleAttribute('data-dark', p.dark);
-      } catch (e) {
-        say(e.message);
-      }
+      });
     };
     const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents ? names() : []));
     const names = () => [
@@ -265,10 +319,13 @@ export function picturesPlace(main, graph) {
         ),
       ),
     ];
-    function afresh() {
-      [over, wish] = [null, ''];
+    /** Lays it over a picture, or over one of the five in pencil, for you to write on. */
+    function lie(c, g = graph) {
+      [over, wish, graph] = [c, '', g];
+      store.set('graph.painted', g);
       line.value = '';
       draw_();
+      bring(BLANK);
       line.focus({ preventScroll: true });
     }
     function start(agent) {
@@ -310,7 +367,7 @@ export function picturesPlace(main, graph) {
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
-      if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: afresh }, 'A blank sheet'));
+      if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: () => lie(null) }, 'A blank sheet'));
       else
         acts.replaceChildren(
           choice('Which graph', Object.entries(PAINTED), graph, g => {
@@ -343,13 +400,14 @@ export function picturesPlace(main, graph) {
         toast(e.message, 6000);
       }
     }
-    return { el, foot, draw: draw_ };
+    return { el, foot, draw: draw_, over: lie };
   }
 
   // ---------- all of them ----------
   async function draw() {
-    const list = await all();
+    const list = [...(await all())];
     if (gone) return;
+    list.push(...five);
     const ids = new Set([BLANK, ...list.map(c => c.id)]);
     for (const [id, s] of sheets) if (!ids.has(id)) (s.el.remove(), sheets.delete(id));
     sheets.set(BLANK, blank);
@@ -394,7 +452,7 @@ export function picturesPlace(main, graph) {
     if (s?.c) put(s.c);
     else blank.el.querySelector('input').focus();
   });
-  onKey(['Delete'], () => sheets.get(at)?.c && discard(sheets.get(at)));
+  onKey(['Delete'], () => sheets.get(at)?.c && !sheets.get(at).c.plain && discard(sheets.get(at)));
   onKey(['Escape'], () => go('#graph'));
   return {
     destroy() {
@@ -402,6 +460,7 @@ export function picturesPlace(main, graph) {
       place = null;
       clearTimeout(resting);
       off();
+      near.disconnect();
       removeEventListener('resize', stay);
     },
   };

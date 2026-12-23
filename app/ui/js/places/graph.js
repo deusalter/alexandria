@@ -84,8 +84,9 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
-  veil.querySelector('.gv-name').textContent = due(gid) ? '' : g.name;
-  shows(due(gid));
+  const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
+  veil.querySelector('.gv-name').textContent = due(gid) || flown ? '' : g.name;
+  if (!flown) shows(due(gid));
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
@@ -183,8 +184,9 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
+  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
   mine();
-  wear(c);
+  wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
     forget(c.graph);
@@ -320,6 +322,7 @@ hear('archive:changed', () => {
   if (open) G.show(open);
 });
 
+const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main) {
   if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
     main.append(
@@ -333,10 +336,9 @@ export function mount(main) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    return picturesPlace(main, { dressed, puts, takesOff, fly });
+    return picturesPlace(main, { dressed, shown: shownNow, puts, takesOff, fly });
   }
-  const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = due(gid) ? dressed() : null;
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
