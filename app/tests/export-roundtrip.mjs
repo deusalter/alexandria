@@ -302,6 +302,26 @@ try {
     assert.equal(pMdIn.chapters.length, partNames.length);
     assert.deepEqual(pMdIn.chapters.map((c) => c.part), [1, 2, 3, 4, 5]);
   });
+
+  await check('A novel in manuscript format comes back from Word without its title page or THE END as words of yours', async () => {
+    const { manuscript: ms } = await createManuscript(tmpDir, { title: 'The Salt Road', kind: 'novel' });
+    const own = ['The lorries came at dawn.', 'Clara Fenwick\n\nIt was over.\n\nTHE END'];
+    await saveManuscriptChapter(tmpDir, ms.id, 1, { title: 'Arrival', text: own[0] });
+    await saveManuscriptChapter(tmpDir, ms.id, 2, { title: 'Chapter 9 \u2014 Departure', text: own[1] });
+    const metaPath = safeResolve(tmpDir, 'manuscripts', ms.id, 'manuscript.json');
+    await atomicWriteJson(metaPath, { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), subtitle: 'A novel', author: 'Clara Fenwick', byline: 'Clara Fenwick' });
+
+    for (const options of [{}, { authorAddress: '12 Quay Lane\nclara@example.org' }, { includeTitlePage: false }]) {
+      const out = await exportManuscriptDocx(tmpDir, ms.id, options);
+      const back = await importDraftBuffer(tmpDir, out.buffer, out.filename);
+      const named = JSON.stringify(options);
+      assert.deepEqual(back.chapters.map((c) => c.title), ['Arrival', 'Chapter 9 \u2014 Departure'], named);
+      assert.deepEqual(back.chapters.map((c) => c.text.trim()), own, named + ': your own THE END stays, the closing one goes');
+      assert.equal(back.manuscript.title, 'The Salt Road', named);
+      assert.equal(back.manuscript.author, 'Clara Fenwick', named);
+      if (options.includeTitlePage !== false) assert.equal(back.manuscript.subtitle, 'A novel', named);
+    }
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
