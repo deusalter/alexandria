@@ -130,6 +130,9 @@ export async function proposeNote(archiveDir, rawAgent, input) {
       ...(typeof input.reason === 'string' && input.reason.trim() ? { reason: input.reason.trim() } : {}),
       ...(typeof input.source === 'string' && input.source.trim() ? { source: input.source.trim() } : {}),
       ...(input.untrustedData ? { untrustedData: true } : {}),
+      // Another agent did not agree: what it said goes along, so the note never stands there as if it were settled.
+      ...(normalizeAgentId(input.disputed?.agent) && typeof input.disputed.note === 'string' && input.disputed.note.trim()
+        ? { disputed: { agent: normalizeAgentId(input.disputed.agent), note: input.disputed.note.trim() } } : {}),
     };
 
     rows.push({ raw: JSON.stringify(proposal), obj: proposal });
