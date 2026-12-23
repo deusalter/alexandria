@@ -60,8 +60,8 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'g', kind: 'p', text: 'שלום considerable 😀 extraordinary' },
     { id: 'i', kind: 'letter', text: 'Its own soft\u00ADhyphen here\nconsiderable extraordinary' },
     { id: 'j', kind: 'letter', dateline: 'Lon\u00ADdon, a Wednes\u00ADday', signature: 'Your friend,\nElea\u00ADnor', text: 'Lon\u00ADdon, a Wednes\u00ADday\nWords here.\nYour friend,\nElea\u00ADnor' },
-    { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.' },
-    { id: 'l', kind: 'p', first: true, text: 'A stretch of small cap\u00ADitals with hy\u00ADphens of its own, and more.', sc: [[13, 41]], em: [[20, 34]] },
+    { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.', sc: [[0, 60]] },
+    { id: 'l', kind: 'p', text: 'A stretch of small cap\u00ADitals with hy\u00ADphens of its own, and more.', sc: [[13, 41]], em: [[20, 34]] },
     { id: 'm', kind: 'letter', dateline: 'Edin\u00ADburgh', signature: 'J. Fen\u00ADwick', text: 'Words here, con\u00ADsiderable ones.' },
   ];
   for (const b of blocks) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
