@@ -335,7 +335,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const file = book.parts.length === 1 ? book.parts[0].rel : book.dir;
       const stamp = book.parts.map((p) => [p.rel, p.why, ...(p.stamp || [])].join()).sort().join('|');
       found.push(makeItem('book', book.dir, {
-        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, problem: book.problem, ...(book.detail ? { detail: book.detail } : {}),
+        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, problem: book.problem, stays: book.stays, ...(book.detail ? { detail: book.detail } : {}),
         stamp: crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16),
       }));
     }

@@ -88,6 +88,20 @@ export function saidOf(parts, { total, called }) {
   return said.join(' ');
 }
 
+/** What stays so in a book that is left as it is, for the line will not be there to say it. */
+export function staysOf(parts, { total, called }) {
+  const chapters = parts.filter((p) => p.is === 'chapter' && (p.why === 'gone' || p.why === 'broken'));
+  if (chapters.length) {
+    const how = chapters.every((p) => p.why === 'gone') ? 'gone' : chapters.every((p) => p.why === 'broken') ? 'unreadable' : 'missing';
+    const name = chapters.length === 1 && called(chapters[0].textId);
+    if (chapters.length === total) return `${total === 1 ? 'Its words stay' : 'All its chapters stay'} ${how} in the Reader.`;
+    return `${name ? `The chapter “${name}” stays` : chapters.length === 1 ? 'A chapter stays' : `${chapters.length.toLocaleString('en')} chapters stay`} ${how} in the Reader.`;
+  }
+  if (parts.some((p) => p.is === 'chapter')) return 'Its chapters stay as they are in the Reader.';
+  const pictures = parts.filter((p) => p.is === 'picture').length;
+  return `${[parts.some((p) => p.is === 'cover') && 'its cover', pictures && (pictures === 1 ? 'a picture in it' : `${pictures.toLocaleString('en')} pictures in it`)].filter(Boolean).join(' and ').replace(/^./, (c) => c.toUpperCase())} ${parts.length === 1 ? 'stays' : 'stay'} missing.`;
+}
+
 /** A picture that holds nothing: no bytes, or only zeros where every picture says what it is. */
 async function holdsNothing(file, stat) {
   if (!stat.size) return true;
@@ -187,7 +201,7 @@ export async function lookAtBooks(base, { files: all, states, pictures, unread, 
       const called = (id) => toc.get(id)?.label;
       const names = parts.filter((p) => p.is === 'chapter').map((p) => called(p.textId)).filter(Boolean);
       books[dir] = {
-        key, parts, seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }),
+        key, parts, seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }), stays: staysOf(parts, { total, called }),
         opens: parts.filter((p) => p.is === 'chapter').length < total,
         ...(names.length > 1 ? { detail: names.slice(0, MOST_NAMES).join(', ') + (names.length > MOST_NAMES ? '…' : '') } : {}),
       };

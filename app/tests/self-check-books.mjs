@@ -253,10 +253,13 @@ await check('what you leave is not said again until more of the book is lost', a
   const { dir, book } = await shelf('left');
   await lose(dir, `${book}/cover.png`);
   const { items } = await run(dir);
-  await resolveCheck(dir, { id: items[0].id, leave: true });
+  assert.equal((await resolveCheck(dir, { id: items[0].id, leave: true })).done, 'Left as it is. Its cover stays missing.');
   assert.deepEqual((await run(dir, { full: true })).items, []);
   await lose(dir, `${book}/text/001.json`);
-  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['The chapter “Loomings” is gone. Its cover is gone.']);
+  const more = (await run(dir)).items;
+  assert.deepEqual(more.map((i) => i.problem), ['The chapter “Loomings” is gone. Its cover is gone.']);
+  assert.ok(!('stays' in (await getCheck(dir)).items[0]), 'only said when it is left');
+  assert.equal((await resolveCheck(dir, { id: more[0].id, leave: true })).done, 'Left as it is. The chapter “Loomings” stays gone in the Reader.');
   await close(dir);
 });
 

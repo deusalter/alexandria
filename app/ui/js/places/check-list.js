@@ -49,12 +49,15 @@ export function checkList(host) {
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id), leave: true }, e.currentTarget, e.detail === 0) }, group.length === 1 ? group[0].leave : 'Leave them')
     : null);
 
-  const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
+  // A long title takes two lines at most; the whole of it is in its tooltip.
+  const name = (tag, props, text) => h(tag, { title: text, ...props }, h('span', { class: 'set-two' }, text));
+
+  const line = (named, problem, where, what, title) => h('div', { class: 'set-line' }, named,
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
   // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
-    it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
+    it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
     said || it.code === 'book' ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
   const all = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
