@@ -6,6 +6,7 @@ import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
+import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
@@ -46,6 +47,11 @@ function syncLive(force = false) {
 on('search:open', () => syncLive());
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
+// Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
+on('elsewhere', ({ changes, own }) => {
+  const id = now?.studio.id;
+  if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
+});
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
 const remarks = id => answersFor(to => {
@@ -65,7 +71,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
@@ -96,9 +102,10 @@ export function mount(main, route, shell) {
   return {
     get page() { return it.page; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
-    // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
+    // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
+      it.studio.book?.reader?.follow?.();
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
