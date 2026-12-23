@@ -11,6 +11,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -154,7 +155,12 @@ export async function loadArchiveExclusionMap(archiveDir) {
     }
   }
 
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks };
+  // Only a rule about an entry asks what the entries say about their ids.
+  const entries = (await getExclusions(archiveDir)).items.some((x) => x.ref.startsWith('h-'))
+    ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'))
+    : null;
+
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries };
 }
 
 /**
@@ -537,6 +543,58 @@ export async function getArchiveSensitivity(archiveDir) {
 }
 
 /**
+ * The rule that keeps a page private because of another one it may be a copy of, or null:
+ * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
+ *   note is gone;
+ * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
+ *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them;
+ * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
+ * One page too many stays private, rather than one too few. A rule of its own always comes first.
+ */
+function matchAlike(findExcluded, items, ref, archiveMap) {
+  if (ref.startsWith('note:')) {
+    for (const rel of originalsOfNote(ref.slice('note:'.length))) {
+      const hit = findExcluded(`note:${rel}`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!ref.startsWith('h-')) return null;
+  const { carried, besides } = archiveMap?.entries || {};
+  const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && id.startsWith(`${x.ref}-`)) || null);
+  const first = besides?.get(ref);
+  if (!first) return given(ref);
+  return findExcluded(first)
+    || (carried.has(first) ? null : items.find((x) => x.ref.startsWith(`${first}-`) && !carried.has(x.ref)) || null);
+}
+
+/**
+ * Pages you see that are private because of another one, with the rule that makes them so: `{ [ref]: ref }`.
+ * `entryIds` are the ids of the entries as they are shown.
+ */
+export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
+  const out = {};
+  const said = new Set([...exclusionsData.items, ...exclusionsData.allow].map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
+  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => x.ref.startsWith('note:') || x.ref.startsWith('h-')) };
+  const archiveMap = entryIds.length ? await loadArchiveExclusionMap(archiveDir) : null;
+  const look = (ref) => {
+    if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
+    const hit = matchExclusion(without, ref, {}, archiveMap);
+    if (hit) out[ref] = hit.ref;
+  };
+  for (const id of entryIds) look(id);
+  const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
+  for (const folder of folders) {
+    const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+    for (const name of names) {
+      const rel = folder === '.' ? name : `${folder}/${name}`;
+      if (originalsOfNote(rel).length && !copyOfNote(name, names)) look(`note:${rel}`);
+    }
+  }
+  return out;
+}
+
+/**
  * Check whether a ref (and optional parent metadata) is excluded by a loaded exclusion set.
  * Walks from most-specific ref to least-specific ancestor/scope: the first hit in `allow`
  * permits it; the first hit in `items` excludes it.
@@ -597,6 +655,10 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
     if (findAllowed(candidate)) {
       return null;
+    }
+    if (candidate === chain[0]) {
+      const alike = matchAlike(findExcluded, items, candidate, archiveMap);
+      if (alike) return alike;
     }
   }
 

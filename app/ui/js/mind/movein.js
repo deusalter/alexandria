@@ -427,6 +427,7 @@ function report(page) {
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
         isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : from(x),
       ),
+      some('file is a sync program’s copy of another one', 'files are sync programs’ copies of other ones', R.syncCopies, x => from(x, last(x.of))),
       // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
       some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
       some(
