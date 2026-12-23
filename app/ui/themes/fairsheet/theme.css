@@ -171,7 +171,7 @@ html[data-theme=fairsheet][data-surface=studio] #main {
 }
 
 html[data-theme=fairsheet] ::selection {
-  background: color-mix(in srgb, var(--p-you) 26%, transparent);
+  background: color-mix(in srgb, var(--p-you) 15%, transparent);
 }
 
 /* ── Top navigation strip (#head) in outer chart margin ─────────────────── */
@@ -206,6 +206,7 @@ html[data-theme=fairsheet] .place-title .ep {
   margin-left: 14px;
 }
 
+@media (min-width: 1200px) { html[data-theme=fairsheet]:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open .fs-neatline { right: calc(var(--hand-w) + 8px); } }
 /* ── Ornament slot: the Admiralty double neat line. It is measured from the bar, so its four sides are alike;
       the minutes are laid from the middle of each side, so its four corners are too ───── */
 .fs-neatline {
@@ -964,12 +965,6 @@ html[data-theme=fairsheet] #hand {
   background: var(--leaf);
   border-color: var(--ink);
   font-family: var(--f-label);
-}
-html[data-theme=fairsheet] #hand .he {
-  border-left: 2px dashed var(--p-claude);
-}
-html[data-theme=fairsheet] #hand .he[data-agent=codex] {
-  border-left-style: dotted;
 }
 html[data-theme=fairsheet] #hand .he.st-stepped-back,
 html[data-theme=fairsheet] #hand .he.st-superseded,

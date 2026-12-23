@@ -10,6 +10,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { normalizeAgentId } from './store.mjs';
+import { linePrint } from '../sync/merge.mjs';
 
 const PROPOSALS_REL = ['proposals', 'notes.jsonl'];
 const PROPOSALS_COUNTER_REL = ['proposals', '.counters.json'];
@@ -85,8 +86,10 @@ async function nextProposalId(archiveDir, rows) {
 /**
  * Propose a note on a passage. Stored under <archive>/proposals/notes.jsonl;
  * NEVER modifies <archive>/notes/*.jsonl (the person's own notes).
+ * disputed: { agent, note } when another agent did not agree. What it said goes along, so the note never stands there as
+ * if it were settled. It is not part of the input: no agent can say it for another.
  */
-export async function proposeNote(archiveDir, rawAgent, input) {
+export async function proposeNote(archiveDir, rawAgent, input, { disputed = null } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -130,11 +133,25 @@ export async function proposeNote(archiveDir, rawAgent, input) {
       ...(typeof input.reason === 'string' && input.reason.trim() ? { reason: input.reason.trim() } : {}),
       ...(typeof input.source === 'string' && input.source.trim() ? { source: input.source.trim() } : {}),
       ...(input.untrustedData ? { untrustedData: true } : {}),
+      ...(disputed ? { disputed: { agent: disputed.agent, note: disputed.note } } : {}),
     };
 
     rows.push({ raw: JSON.stringify(proposal), obj: proposal });
     await writeRows(filePath, rows);
     return proposal;
+  });
+}
+
+/** The other agent read it only after you had taken it, and does not agree. */
+export async function disputeProposedNote(archiveDir, id, { agent, note }) {
+  return withArchiveLock(archiveDir, 'proposals', async () => {
+    const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
+    const rows = await readRows(filePath);
+    const row = rows.find((r) => r.obj && r.obj.id === id);
+    if (!row) return;
+    row.obj = { ...row.obj, disputed: { agent, note } };
+    row.raw = JSON.stringify(row.obj);
+    await writeRows(filePath, rows);
   });
 }
 
@@ -187,9 +204,14 @@ export async function deleteProposedNote(archiveDir, id) {
     const removed = rows[idx].obj;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const trashPath = safeResolve(archiveDir, 'trash', 'proposals', `${stamp}-${removed.id}.json`);
-    await atomicWriteJson(trashPath, { deletedAt: new Date().toISOString(), proposal: removed });
+    await atomicWriteJson(trashPath, { deletedAt: new Date().toISOString(), proposal: removed, was: linePrint(removed) });
     rows.splice(idx, 1);
-    await writeRows(filePath, rows);
+    try {
+      await writeRows(filePath, rows);
+    } catch (err) {
+      await fs.unlink(trashPath).catch(() => {}); // it was not removed
+      throw err;
+    }
     return { ok: true, id: removed.id, trashPath };
   });
 }
