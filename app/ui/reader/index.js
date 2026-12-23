@@ -2,7 +2,7 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { h } from './set.js';
-import { rangeOf } from './offsets.js';
+import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
@@ -107,7 +107,7 @@ export function mount(host, route, ctx) {
   function here() {                                   // a bookmark whose words are on the open page or screen
     const P = flow.active; if (!P) return null; const s = scroller.getBoundingClientRect();
     return bookmarks().find((m) => { if (m.textId !== P.id) return false; if (!m.block) return at?.block == null; const el = P.blocks.get(m.block)?.el; if (!el) return false;
-      const r = (el._text && rangeOf(el, m.at, m.at + 1) || el).getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
+      const w = el._text && rangeOf(el, m.at, m.at + 1), r = w ? headOf(w) : el.getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
   }
   function bookmark() {
     if (!flow.active) return;
@@ -183,10 +183,13 @@ export function mount(host, route, ctx) {
     if (letters[low] && !e.shiftKey) { done(); letters[low](); }
   }
   let rolled = 0, rolledAt = 0;
-  scroller.addEventListener('wheel', (e) => {
+  const roll = (e) => {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
     rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
-  }, { passive: false });
+  };
+  scroller.addEventListener('wheel', roll, { passive: false });
+  // The hand often rests on a bar while you read: the page goes on all the same.
+  const bars = [document.getElementById('head'), root].filter(Boolean), overBar = (e) => { if (e.ctrlKey || e.defaultPrevented || original?.open || (root.contains(e.target) && e.target !== root && !foot.contains(e.target))) return; if (flow.type.turned) roll(e); else scroller.scrollBy({ top: e.deltaY * [1, flow.geo?.line || 30, flow.geo?.H || 600][e.deltaMode] }); }; for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
   const ro = new ResizeObserver(() => { paint(); fits(foot, status); panel.resize(); original?.resize(); }); ro.observe(root);
 
   // ---- opening it ----
@@ -216,6 +219,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }
