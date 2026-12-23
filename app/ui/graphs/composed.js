@@ -59,9 +59,11 @@ const SKYWARD = {
   gx: [
     'a place on the sky, for patterns that turn with the stars: gx, gy and gz, each -1 to 1; gz is 1 at the pole, in the middle of the chart',
     'madeFar.x',
+    1,
+    -1,
   ],
-  gy: ['', 'madeFar.y'],
-  gz: ['', 'madeFar.z'],
+  gy: ['', 'madeFar.y', 1, -1],
+  gz: ['', 'madeFar.z', 1, -1],
 };
 
 export const PARTS = {
@@ -73,8 +75,8 @@ export const PARTS = {
       knows: {
         ...GROUP,
         ...PLACE,
-        wx: ['a place on the plate itself, for patterns that move with it: wx and wy, -1 to 1 over all things', 'madeWorld.x', 4],
-        wy: ['', 'madeWorld.y', 4],
+        wx: ['a place on the plate itself, for patterns that move with it: wx and wy, -1 to 1 over all things', 'madeWorld.x', 4, -4],
+        wy: ['', 'madeWorld.y', 4, -4],
         land: ['0 in the open sea, 1 where most things lie together', 'madeLand'],
         shore: ['1 on the pixels where land begins', 'madeShore'],
         dither: [
