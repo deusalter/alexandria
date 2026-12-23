@@ -61,8 +61,9 @@ try {
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
     await page.setViewportSize({ width: 600, height: 800 }); // the narrowest window: the buttons stand apart, each with all of its words
-    const [one, two] = await page.locator('.vc .big').evaluateAll(all => all.map(e => ({ ...e.getBoundingClientRect().toJSON(), cut: e.scrollWidth - e.clientWidth })));
-    must(two.left - one.right >= 8 && one.cut < 2 && two.cut < 2, `one button lies over the other: ${JSON.stringify([one, two])}`);
+    const all = await page.locator('.vc :is(h2, .big)').evaluateAll(all => all.map(e => ({ ...e.getBoundingClientRect().toJSON(), cut: e.scrollWidth - e.clientWidth })));
+    const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    must(all.length === 5 && all.every((a, i) => a.right <= 600 && a.cut < 2 && all.slice(i + 1).every(b => apart(a, b))), `they lie over each other: ${JSON.stringify(all)}`);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('.vc[data-agent=claude] >> text=Let it get to know you');
     must(

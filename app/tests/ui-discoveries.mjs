@@ -311,11 +311,13 @@ try {
   await runner.check('in a narrow window everything at the foot is still in it', async () => {
     const was = items;
     items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
-    await page.setViewportSize({ width: 683, height: 800 }); // half of a common screen
     await at('discovery');
     await page.waitForSelector('.fd-step');
-    const last = await page.locator('.fd-look > :last-child').boundingBox();
-    must(last.x + last.width <= 683, `Look now ends at ${last.x + last.width} in a window of 683`);
+    for (const width of [960, 683, 600]) {
+      await page.setViewportSize({ width, height: 800 }); // half of two common screens, and the narrowest window
+      const all = await page.locator('.fd-foot :is(a, button)').evaluateAll(all => all.map(e => e.getBoundingClientRect().toJSON()));
+      must(all.length > 7 && all.every(r => r.left >= 0 && r.right <= width && r.bottom <= 800), `the foot does not fit in ${width}: ${JSON.stringify(all)}`);
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
     items = was;
     await at('discovery');
