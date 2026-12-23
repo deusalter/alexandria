@@ -2313,7 +2313,17 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const sec = sections[si];
         const textId = `t-${workSlug}-${si + 1}`;
         const fileStem = String(si + 1).padStart(3, '0');
+        const secTitleNorm = normHeadingForMatch(sec.title);
+        const firstRepeatsTitle =
+          sec.blocks.length > 1 &&
+          sec.blocks[0].kind === 'h' &&
+          Boolean(secTitleNorm) &&
+          normHeadingForMatch(sec.blocks[0].text) === secTitleNorm &&
+          !(sec.blocks[0].supers && sec.blocks[0].supers.length);
 
+        // Keep block 0 in place so block IDs (:1, :2, ...) NEVER shift across Replace,
+        // remove+re-import, bookmarks, or repeated paragraphs; flag duplicateTitle so Reader
+        // and Discoveries hide it unless a mark, note, or footnote is anchored to it.
         const chapterBlocks = sec.blocks.map((rb, bi) => {
           const n = bi + 1;
           const blk = {
@@ -2322,6 +2332,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             type: rb.kind === 'h' ? 'heading' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
+            ...(bi === 0 && firstRepeatsTitle ? { duplicateTitle: true } : {}),
             page: rb.page,
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
