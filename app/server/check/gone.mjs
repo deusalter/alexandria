@@ -98,26 +98,37 @@ const idOf = (text) => /^---\r?\n[\s\S]*?^id:\s*["']?([^\s"']+)/m.exec(text.slic
 const half = (own, now) => { const shared = own.filter((l) => now.has(l)).length; return shared > 0 && shared * 2 >= own.length; };
 
 /**
- * What the history last knew of each file (`last`), and what it knew when the archive was last read (`before`): a day
- * kept since then may already hold the damage. `trash()` answers what the trash knows; it is read when first asked for.
+ * What the history last knew of each file (`last`), and what it knew of it since the archive was last read, newest first
+ * (`versions`): a day kept since then may already hold the damage. `on(at)` is one of those days, by path. `trash()`
+ * answers what the trash knows; it is read when first asked for.
  */
 export async function readPast(base, { known = {}, settled = () => false, since = 0, inCloud }) {
   const asked = Object.entries(known).filter(([rel]) => !settled(rel));
   const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
   const last = new Map();
-  const before = new Map();
+  const versions = new Map();
+  const complete = new Set(); // those whose version of the last reading is there
   for (const day of days) {
+    const then = !(since > 0) || Date.parse(day.at) <= since;
     for (const f of day.files) {
       // The file a book came from is known by name only, and an empty file had nothing in it to lose.
       if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size) continue;
       const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag };
       if (!last.has(f.path)) last.set(f.path, was);
-      if (!before.has(f.path) && (!(since > 0) || Date.parse(day.at) <= since)) before.set(f.path, { ...was, mtimeMs: f.mtimeMs });
+      if (complete.has(f.path)) continue;
+      const its = versions.get(f.path) || [];
+      if (its.at(-1)?.sha !== was.sha) its.push({ ...was, mtimeMs: f.mtimeMs });
+      versions.set(f.path, its);
+      if (then) complete.add(f.path);
     }
   }
-  for (const [rel, was] of last) if (!before.has(rel)) before.set(rel, was);
+  const byPath = new Map();
+  const on = (at) => {
+    if (!byPath.has(at)) byPath.set(at, new Map((days.find((d) => d.at === at)?.files || []).map((f) => [f?.path, f])));
+    return byPath.get(at);
+  };
   let trash = null;
-  return { days, since, last, before, trash: () => (trash ||= (async () => {
+  return { days, since, last, versions, on, trash: () => (trash ||= (async () => {
     const files = await readTrash(base, inCloud);
     return { files: new Map(files), knows: await trashKnows(base, files, inCloud) };
   })()) };
