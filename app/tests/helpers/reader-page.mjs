@@ -106,17 +106,17 @@ await t.together(half([
   () => check('no word is divided over the turn of a page, unless a long piece of it would leave a hole; scrolled, it can be divided again', async () => {
     for (const [w, h, id] of [[1280, 800, 't-moby-dick-42'], [1920, 1080, 't-moby-dick-44']]) {
       const p = await t.page('#reader/' + id, { w, h }), r = await p.evaluate(async () => {
-        const P = AX.state.page, { flow } = P, SHY = '\u00AD', led = () => [...P.col.querySelectorAll('.blk')].reduce((n, el) => n + (el._held || []).filter((g) => g.shy).length, 0), places = () => P.col.textContent.split(SHY).length + led(), was = places(), over = []; let kept = 0;
-        for (const size of [19, 20, 21, 22]) {
-          flow.setType({ turned: true, size }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept += was - places();
+        const P = AX.state.page, { flow } = P, SHY = '\u00AD', led = () => [...P.col.querySelectorAll('.blk')].reduce((n, el) => n + (el._held || []).filter((g) => g.shy).length, 0), places = () => P.col.textContent.split(SHY).length + led(), was = places(), over = { ragged: [], even: [] }, kept = { ragged: 0, even: 0 };
+        for (const edge of ['ragged', 'even']) for (const size of [19, 20, 21, 22]) {
+          flow.setType({ turned: true, size, edge }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept[edge] += flow.active.kept.length;
           const g = flow.geo, wide = (g.spread ? 2 : 1) * (g.measure + g.fold), from = P.col.getBoundingClientRect().left - P.col.scrollLeft, one = document.createRange(), sheet = (n, i) => { one.setStart(n, i); one.setEnd(n, i + 1); const q = [...one.getClientRects()].pop(); return q ? Math.floor((q.left - from + g.fold / 2) / wide) : NaN; };
-          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over.push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
+          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over[edge].push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
         }
         // Marked, the paragraph is set again, and the word that went over whole stays whole.
         const id = flow.active.kept[0]?.el.dataset.block, breaks = () => flow.active.blocks.get(id).el.textContent.split(SHY).length, again = id ? [breaks()] : [0, 0]; if (id) { flow.replaceBlock(flow.active, id); again.push(breaks()); }
         flow.setType({ turned: false }); return { over, kept, again, back: places() === was };
       });
-      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
+      equal(r.over.ragged.filter((x) => x.length <= 7), [], 'divided: ' + r.over.ragged); ok(r.over.even.length * 3 <= r.kept.even, `divided: ${r.over.even}, of ${r.kept.even}`); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept.ragged > 0 && r.kept.even > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + JSON.stringify(r.kept)); await p.close();
     }
   }),
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {

@@ -300,23 +300,27 @@ export function makeFlow(scroller, o) {
   const rtl = (P) => getComputedStyle(P.col).direction === 'rtl', to = (P, n) => (rtl(P) ? -1 : 1) * n * stride();
   // No word is divided over the turn of a page, as in a well-printed book: the places where that word could be broken are taken out, and it goes over whole.
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
-  const PIECE = 7;
-  function divide(P) { for (const { node, at } of (P.kept || []).reverse()) if (at <= node.length) node.insertData(at, SHY); P.kept = []; }
-  function whole(P, el, off) { const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(at + i, 1); P.kept.push({ el, off, node, at: at + i }); } }
+  // A paragraph set as a whole is chosen anew instead, with a divided word at the end of a page costing more: all its lines make room for it.
+  const PIECE = 7, TURN = 200, FACING = 40;
+  function divide(P) { for (const { el, node, at } of (P.kept || []).reverse()) { el._turns = null; if (node && at <= node.length) node.insertData(at, SHY); } P.kept = []; }
+  function whole(P, el, off) { if (Array.isArray(off)) { el._turns = off; P.kept.push({ el, off }); return; } const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(at + i, 1); P.kept.push({ el, off, node, at: at + i }); } }
   function keepWhole(P) {
     if (P.kept?.length) compose(P); if (rtl(P)) return;
-    for (let pass = 0; pass < 4; pass++) {
-      const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, sheetOf = (r) => Math.floor((r.left - from + geo.fold / 2) / stride()), found = [];
-      for (const { el } of P.blocks.values()) {
-        const parts = el._text && el.dataset.shy !== 'own' ? [...el.getClientRects()].map(sheetOf) : [];
-        for (let i = 1; i < parts.length; i++) if (parts[i] > parts[i - 1]) {
-          let a = 0, b = el._text.length - 1; while (a < b) { const m = (a + b) >> 1, r = rangeOf(el, m, m + 1); if (sheetOf(headOf(r)) >= parts[i]) b = m; else a = m + 1; }   // the first letter after the turn
+    const all = [...P.blocks.values()].map((x) => x.el); let start = 0;   // what stands before the first change stays as it is
+    for (let pass = 0; pass < 8; pass++) {
+      const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, leafOf = (r) => Math.floor((r.left - from + geo.fold / 2) / (geo.measure + geo.fold)), turns = (a, b) => !geo.spread || a >> 1 !== b >> 1, found = [];
+      for (let i = start; i < all.length; i++) {
+        const el = all[i], boxes = el._text && el.dataset.shy !== 'own' ? [...el.getClientRects()] : [], parts = boxes.map(leafOf), led = P.setting && el._held; if (parts.length < 2) continue;
+        const high = led && parseFloat(getComputedStyle(el).lineHeight); let n = 0; const lies = (b) => Math.round(b.height / high), ends = led ? parts.slice(1).map((p, i) => [(n = i + 2 < parts.length ? n + lies(boxes[i]) : el._lines - lies(boxes[i + 1])) - 1, turns(parts[i], p) ? TURN : FACING]) : null;   // counted from the end: a page may be left a line short for the last two
+        for (let i = 1; i < parts.length; i++) if (parts[i] > parts[i - 1] && (led || turns(parts[i - 1], parts[i]))) {
+          let a = 0, b = el._text.length - 1; while (a < b) { const m = (a + b) >> 1, r = rangeOf(el, m, m + 1); if (leafOf(headOf(r)) >= parts[i]) b = m; else a = m + 1; }   // the first letter after the turn
           const r = rangeOf(el, a, a + 1), n = r.startContainer, at = r.startOffset; if (n.nodeType !== 3 || n.data[at - 1] !== SHY) continue;
+          if (led) { if (String(ends) !== String(el._turns)) found.push([el, ends]); break; }
           const start = n.data.slice(0, at).search(/\S+$/); if (n.data.slice(start, at).replaceAll(SHY, '').length <= PIECE) found.push([el, offsetAt(el, n, start)]);
         }
       }
       if (!found.length) return;
-      const els = [...new Set(found.map(([el]) => el))]; lines.free(els); for (const [el, off] of found) whole(P, el, off); if (P.setting) set(P, els);
+      start = all.indexOf(found[0][0]); const els = [...new Set(found.map(([el]) => el))]; lines.free(els); for (const [el, off] of found) whole(P, el, off); if (P.setting) set(P, els);
     }
   }
   // The first page of a chapter ends on the same line as the page that faces it: what is left under it goes over the title.

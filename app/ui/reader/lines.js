@@ -42,8 +42,9 @@ function placesIn(el, wide) {
 }
 
 // The lines that leave the least to forgive: the places where they end, or null when there is no way. less: by how much the
-// first lines are shorter than the others, for an indent or beside a large letter.
-function choose(P, W, less, em) {
+// first lines are shorter than the others, for an indent or beside a large letter. dear: what a divided word costs at the end of
+// the n-th line, where a page ends there.
+function choose(P, W, less, em, dear) {
   const N = less.length, best = [[{ cost: 0, ties: 0 }]], fits = (k, a, room) => P[k].x - P[a].after <= room + .02;
   for (let j = 1; j < P.length; j++) {
     const b = P[j], got = [];
@@ -54,7 +55,7 @@ function choose(P, W, less, em) {
         // The browser takes what still fits: behind this place nothing may fit that cannot be taken from it.
         if (b.kind !== 'end') { let k = j + 1; while (k < P.length && P[k].after - P[i].after <= room && !((P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room))) k++; if (k < P.length && (P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room)) continue; }
         const gaps = b.spaces - P[i].gone, r = gaps ? left / gaps / (em * STRETCH) : left > .5 ? 9 : 0, ties = b.kind === SHY || b.drawn ? from.ties + 1 : 0;
-        let cost = b.kind === 'end' ? (far < em * 2.2 ? 60 : 0) : 1 + 12 * Math.min(r, 9) ** 3; if (b.kind === SHY) cost += b.stub ? 30 : 14; if (ties > 1) cost += 40 * (ties - 1) ** 2;
+        let cost = b.kind === 'end' ? (far < em * 2.2 ? 60 : 0) : 1 + 12 * Math.min(r, 9) ** 3; if (b.kind === SHY) cost += (b.stub ? 30 : 14) + (dear[n] || 0); if (ties > 1) cost += 40 * (ties - 1) ** 2;
         const m = Math.min(n + 1, N); if (!got[m] || from.cost + cost < got[m].cost) got[m] = { cost: from.cost + cost, from: i, n, ties };
       }
     }
@@ -102,7 +103,8 @@ export function makeLines() {
     const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), ...(el.classList.contains('first') ? behind(el, all[i]) : { P: all[i], less: [parseFloat(c.textIndent) || 0] }) }; }).filter((x) => x?.P && x.W > 0);
     const done = [];
     for (const { el, P, em, W, less } of jobs) {
-      const ends = choose(P, W, less, em), take = []; if (!ends) continue; let a = 0, n = 0;
+      const dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
+      const ends = choose(P, W, less, em, dear), take = []; if (!ends) continue; el._lines = ends.length + one; let a = 0, n = 0;
       for (const j of ends) { const room = W - (less[n++] || 0) + 1; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
       el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
       const z = P[ends.at(-2)]; if (z) done.push([el, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
