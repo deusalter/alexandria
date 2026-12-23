@@ -217,7 +217,8 @@ try {
     await page.fill('.dl-line', 'paint my graph like the sea');
     await page.keyboard.press('Enter');
     const { to, state } = await asked(1);
-    must(to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass', `${to}: ${JSON.stringify(state.pictures)}`);
+    const kept = await page.evaluate(async () => (await import('/ui/js/mind/compositions.js')).known().map(c => c.id));
+    must(to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass', `${to}: ${JSON.stringify(state)}, and kept are ${kept}`);
     await says({
       say: 'This one is of the sea.',
       scope: 'shell',

@@ -127,7 +127,7 @@ export const PARTS = {
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp with a glow around it, 2 a bright lamp', 'madeLight', 0, 2.5],
         rays: ['number', 'the fine cross of light on it: 0 none, 1 long', 'madeRays', 0, 1],
-        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
+        seen: ['number', '0.25 faint, 1 whole; it cannot be gone', 'madeSeen', 0.25, 1],
       },
     },
     sky: {
@@ -192,7 +192,7 @@ export const PARTS = {
         colour: ['colour', 'its colour', 'madeColour'],
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2.5],
-        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
+        seen: ['number', '0 not there, 1 whole; a thing is never gone, 0.25 at least', 'madeSeen', 0, 1],
         across: ['number', 'moved to the right, in widths of its flock, -1 to 1', 'madeMove.x', -1, 1],
         up: ['number', 'moved up, in widths of its flock, -1 to 1', 'madeMove.y', -1, 1],
       },
@@ -619,7 +619,7 @@ export function wardrobe(gl, programs, sources) {
     if (composed) {
       const made = Object.entries(sources).map(async ([name, [vs, fs]]) => [
         name,
-        await programs.another(name, into(vs, composed), into(fs, composed, true)),
+        await programs.another(name, into(vs, composed), into(fs, composed, composed.graph !== 'pixelfield')), // its squares are too large to measure a line by
       ]);
       next = Object.fromEntries(await Promise.all(made));
       next.facts = factsTexture(gl, truths);
