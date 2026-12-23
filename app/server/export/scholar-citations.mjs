@@ -265,9 +265,8 @@ function fallbackCacheKey(archiveDir) {
 async function safeStat(filePath) {
   try {
     return await fs.stat(filePath);
-  } catch (err) {
-    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
-    throw err;
+  } catch {
+    return null;
   }
 }
 
@@ -323,23 +322,28 @@ function rebuildFallbackSourceMap(cache) {
   cache.version += 1;
 }
 
-async function readBookEntryIfChanged(booksDir, dirName, prev) {
+async function readBookEntryIfChanged(booksDir, dirName, prev, { forceRead = false } = {}) {
   const metaPath = safeResolve(booksDir, dirName, 'meta.json');
   const st = await safeStat(metaPath);
   if (!st || !st.isFile()) {
-    return { changed: Boolean(prev), entry: null };
+    const wasPresent = Boolean(prev && prev.mtimeMs !== -1);
+    return {
+      changed: wasPresent,
+      entry: { mtimeMs: -1, size: -1, rec: null },
+      missingMeta: true,
+    };
   }
-  if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
-    return { changed: false, entry: prev };
+  if (!forceRead && prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+    return { changed: false, entry: prev, missingMeta: false };
   }
   try {
     const meta = await readJsonBomSafe(metaPath);
     const rec = meta && typeof meta === 'object' && !Array.isArray(meta)
       ? buildBookCslRecord(meta, dirName)
       : null;
-    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec } };
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec }, missingMeta: false };
   } catch {
-    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec: null } };
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec: null }, missingMeta: false };
   }
 }
 
@@ -391,9 +395,12 @@ function getOrCreateFallbackCache(archiveDir) {
     legacyDir: safeResolve(archiveDir, 'sources'),
     closed: false,
     initialized: false,
+    forceRefresh: false,
     booksDirStat: null,
     legacyDirStat: null,
     bookFiles: new Map(),
+    missingMetaDirs: new Set(),
+    dirtyBookDirs: new Set(),
     legacyFiles: new Map(),
     sourceMap: new CaseInsensitiveSourceMap(),
     version: 0,
@@ -403,6 +410,21 @@ function getOrCreateFallbackCache(archiveDir) {
   };
   FALLBACK_CACHE.set(key, cache);
   return cache;
+}
+
+/**
+ * Invalidate cached shelf-book / legacy fallback metadata after an in-app metadata write or book removal.
+ * Pass `bookDirName` to re-read only that book on the next citation/export request.
+ */
+export function invalidateFallbackSourcesCache(archiveDir, bookDirName = null) {
+  if (!archiveDir) return;
+  const cache = FALLBACK_CACHE.get(fallbackCacheKey(archiveDir));
+  if (!cache) return;
+  if (typeof bookDirName === 'string' && bookDirName.trim()) {
+    cache.dirtyBookDirs.add(bookDirName.trim());
+  } else {
+    cache.forceRefresh = true;
+  }
 }
 
 async function syncDirEntries(cache, booksSt, legacySt, { refreshBooksDir, refreshLegacyDir }) {
@@ -423,19 +445,29 @@ async function syncDirEntries(cache, booksSt, legacySt, { refreshBooksDir, refre
     }
     for (const existing of [...cache.bookFiles.keys()]) {
       if (!nextBookDirs.has(existing)) {
+        const prev = cache.bookFiles.get(existing);
         cache.bookFiles.delete(existing);
-        dirty = true;
+        cache.missingMetaDirs.delete(existing);
+        cache.dirtyBookDirs.delete(existing);
+        if (prev?.rec) dirty = true;
       }
     }
     const dirList = [...nextBookDirs];
     await runPool(dirList, async (dirName) => {
-      const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, cache.bookFiles.get(dirName));
+      const forceRead = cache.dirtyBookDirs.delete(dirName);
+      const { changed, entry, missingMeta } = await readBookEntryIfChanged(
+        cache.booksDir,
+        dirName,
+        cache.bookFiles.get(dirName),
+        { forceRead }
+      );
       if (changed) dirty = true;
-      if (entry) cache.bookFiles.set(dirName, entry);
-      else cache.bookFiles.delete(dirName);
+      cache.bookFiles.set(dirName, entry);
+      if (missingMeta) cache.missingMetaDirs.add(dirName);
+      else cache.missingMetaDirs.delete(dirName);
     });
-    const postBooksSt = await safeStat(cache.booksDir).catch(() => booksSt);
-    cache.booksDirStat = dirStatSnapshot(postBooksSt);
+    const postBooksSt = await safeStat(cache.booksDir);
+    cache.booksDirStat = dirStatSnapshot(postBooksSt || booksSt);
   }
 
   if (refreshLegacyDir) {
@@ -464,11 +496,12 @@ async function syncDirEntries(cache, booksSt, legacySt, { refreshBooksDir, refre
       if (entry) cache.legacyFiles.set(fileName, entry);
       else cache.legacyFiles.delete(fileName);
     });
-    const postLegacySt = await safeStat(cache.legacyDir).catch(() => legacySt);
-    cache.legacyDirStat = dirStatSnapshot(postLegacySt);
+    const postLegacySt = await safeStat(cache.legacyDir);
+    cache.legacyDirStat = dirStatSnapshot(postLegacySt || legacySt);
   }
 
   cache.initialized = true;
+  cache.forceRefresh = false;
   cache.lastSweepAt = Date.now();
   if (dirty) rebuildFallbackSourceMap(cache);
 }
@@ -489,12 +522,13 @@ function scheduleFallbackStatSweep(cache) {
         await runPool(chunk, async (dirName) => {
           const prev = cache.bookFiles.get(dirName);
           if (!prev) return;
-          const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, prev);
+          const { changed, entry, missingMeta } = await readBookEntryIfChanged(cache.booksDir, dirName, prev);
           if (changed) {
             dirty = true;
-            if (entry) cache.bookFiles.set(dirName, entry);
-            else cache.bookFiles.delete(dirName);
+            cache.bookFiles.set(dirName, entry);
           }
+          if (missingMeta) cache.missingMetaDirs.add(dirName);
+          else cache.missingMetaDirs.delete(dirName);
         });
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -527,8 +561,9 @@ function scheduleFallbackStatSweep(cache) {
 /**
  * Return cached `{ sourceMap, version }` for shelf books (`<archive>/books/<id>/meta.json`) and
  * legacy `<archive>/sources/*.json`. Callers must treat `sourceMap` as read-only.
+ * Pass `{ verifyFiles: true }` (used by exports) to stat all tracked files before returning.
  */
-export async function getCachedFallbackSourcesMap(archiveDir) {
+export async function getCachedFallbackSourcesMap(archiveDir, { verifyFiles = false } = {}) {
   if (!archiveDir) {
     return { sourceMap: new CaseInsensitiveSourceMap(), version: 0 };
   }
@@ -544,34 +579,67 @@ export async function getCachedFallbackSourcesMap(archiveDir) {
   const booksSnap = dirStatSnapshot(booksSt);
   const legacySnap = dirStatSnapshot(legacySt);
 
-  const booksDirChanged = !cache.initialized || !dirStatEqual(cache.booksDirStat, booksSnap);
-  const legacyDirChanged = !cache.initialized || !dirStatEqual(cache.legacyDirStat, legacySnap);
-  // For small shelves, also verify existing files inline so immediate in-place meta.json edits are never stale.
-  const inlineBookCheck = !booksDirChanged && cache.bookFiles.size > 0 && cache.bookFiles.size <= INLINE_STAT_LIMIT;
-  const inlineLegacyCheck = !legacyDirChanged && cache.legacyFiles.size > 0 && cache.legacyFiles.size <= INLINE_STAT_LIMIT;
+  const booksDirChanged = !cache.initialized || cache.forceRefresh || !dirStatEqual(cache.booksDirStat, booksSnap);
+  const legacyDirChanged = !cache.initialized || cache.forceRefresh || !dirStatEqual(cache.legacyDirStat, legacySnap);
+  const inlineBookCheck = !booksDirChanged && cache.bookFiles.size > 0 && (verifyFiles || cache.bookFiles.size <= INLINE_STAT_LIMIT);
+  const inlineLegacyCheck = !legacyDirChanged && cache.legacyFiles.size > 0 && (verifyFiles || cache.legacyFiles.size <= INLINE_STAT_LIMIT);
+  const targetedBookCheck = !booksDirChanged && !inlineBookCheck && (cache.dirtyBookDirs.size > 0 || cache.missingMetaDirs.size > 0);
 
-  if (booksDirChanged || legacyDirChanged || inlineBookCheck || inlineLegacyCheck) {
+  if (booksDirChanged || legacyDirChanged || inlineBookCheck || inlineLegacyCheck || targetedBookCheck) {
     if (cache.loadPromise) {
       await cache.loadPromise;
-      return getCachedFallbackSourcesMap(archiveDir);
+      return getCachedFallbackSourcesMap(archiveDir, { verifyFiles });
     }
     const p = (async () => {
+      const refreshTargetedBooks = async () => {
+        let dirty = false;
+        const targets = new Set([...cache.dirtyBookDirs, ...cache.missingMetaDirs]);
+        await runPool([...targets], async (dirName) => {
+          const forceRead = cache.dirtyBookDirs.delete(dirName);
+          const { changed, entry, missingMeta } = await readBookEntryIfChanged(
+            cache.booksDir,
+            dirName,
+            cache.bookFiles.get(dirName),
+            { forceRead }
+          );
+          if (changed) {
+            dirty = true;
+            cache.bookFiles.set(dirName, entry);
+          }
+          if (missingMeta) cache.missingMetaDirs.add(dirName);
+          else cache.missingMetaDirs.delete(dirName);
+        });
+        return dirty;
+      };
+
       if (booksDirChanged || legacyDirChanged) {
         await syncDirEntries(cache, booksSt, legacySt, {
           refreshBooksDir: booksDirChanged || inlineBookCheck,
           refreshLegacyDir: legacyDirChanged || inlineLegacyCheck,
         });
+        if (targetedBookCheck && !booksDirChanged && !inlineBookCheck) {
+          if (await refreshTargetedBooks()) rebuildFallbackSourceMap(cache);
+        }
       } else {
         let dirty = false;
         if (inlineBookCheck) {
           await runPool([...cache.bookFiles.keys()], async (dirName) => {
-            const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, cache.bookFiles.get(dirName));
+            const forceRead = cache.dirtyBookDirs.delete(dirName);
+            const { changed, entry, missingMeta } = await readBookEntryIfChanged(
+              cache.booksDir,
+              dirName,
+              cache.bookFiles.get(dirName),
+              { forceRead }
+            );
             if (changed) {
               dirty = true;
-              if (entry) cache.bookFiles.set(dirName, entry);
-              else cache.bookFiles.delete(dirName);
+              cache.bookFiles.set(dirName, entry);
             }
+            if (missingMeta) cache.missingMetaDirs.add(dirName);
+            else cache.missingMetaDirs.delete(dirName);
           });
+        } else if (targetedBookCheck) {
+          if (await refreshTargetedBooks()) dirty = true;
         }
         if (inlineLegacyCheck) {
           await runPool([...cache.legacyFiles.keys()], async (fileName) => {
@@ -600,11 +668,11 @@ export async function getCachedFallbackSourcesMap(archiveDir) {
 /**
  * Load shelf books (`<archive>/books/<id>/meta.json`) and legacy `<archive>/sources/*.json`
  * (single object, top-level array, or `{ items: [...] }`) into a fresh case-insensitive map.
- * Used as fallback behind `<archive>/scholar/sources/` by both exports and Studio citations.
+ * Used as fallback behind `<archive>/scholar/sources/` by exports (always verifies file stats).
  */
 export async function loadFallbackSourcesMap(archiveDir) {
   if (!archiveDir) return new CaseInsensitiveSourceMap();
-  const { sourceMap } = await getCachedFallbackSourcesMap(archiveDir);
+  const { sourceMap } = await getCachedFallbackSourcesMap(archiveDir, { verifyFiles: true });
   return new CaseInsensitiveSourceMap(sourceMap);
 }
 

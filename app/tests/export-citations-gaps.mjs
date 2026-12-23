@@ -401,6 +401,68 @@ try {
       assert.equal(removedRes.status, 200);
       const removedData = await removedRes.json();
       assert.deepEqual(removedData.missing, ['shelf-501']);
+
+      // Editing a book via PATCH /api/works/:id on a >64-book shelf updates the VERY FIRST citation and export
+      const patchRes = await fetch(`${bigUrl}/api/works/w-shelf-005`, {
+        method: 'PATCH',
+        headers: bigHeaders,
+        body: JSON.stringify({ title: 'Harbour Book 005 Renamed' }),
+      });
+      assert.equal(patchRes.status, 200);
+      const firstCiteAfterPatch = await fetch(`${bigUrl}/api/manuscripts/${bigMs.id}/citations`, {
+        method: 'POST',
+        headers: bigHeaders,
+        body: JSON.stringify({ style: 'chicago-note-bibliography', texts: { '01': 'Updated [@shelf-005, 3].' } }),
+      });
+      assert.equal(firstCiteAfterPatch.status, 200);
+      const patchedCiteData = await firstCiteAfterPatch.json();
+      assert.ok(
+        patchedCiteData.works.some((w) => String(w.text || '').includes('Harbour Book 005 Renamed')),
+        `First Studio citation after PATCH was stale: ${JSON.stringify(patchedCiteData.works)}`
+      );
+
+      // Even an external in-place meta.json edit on a >64-book shelf is fresh on the VERY FIRST export
+      await fs.writeFile(
+        safeResolve(booksDir, 'w-shelf-006', 'meta.json'),
+        JSON.stringify({ id: 'w-shelf-006', title: 'Harbour Book 006 Disk Edit', author: 'Author 006', year: 1806 }),
+        'utf8'
+      );
+      await saveManuscriptChapter(bigArchive, bigMs.id, 1, {
+        title: 'Notes',
+        text: 'Exported [@shelf-005, 3] and [@shelf-006, 4].',
+      });
+      const bigMd = await exportManuscriptMarkdown(bigArchive, bigMs.id, { layout: 'single', citationStyle: 'chicago-note-bibliography' });
+      assert.ok(bigMd.content.includes('Harbour Book 005 Renamed'), `Export missed PATCH title: ${bigMd.content}`);
+      assert.ok(bigMd.content.includes('Harbour Book 006 Disk Edit'), `Export missed external meta.json edit: ${bigMd.content}`);
+
+      // A book folder seen before its meta.json arrives is still picked up immediately once meta.json is written
+      const lateDir = safeResolve(booksDir, 'w-late-book');
+      await fs.mkdir(lateDir, { recursive: true });
+      const beforeLate = await fetch(`${bigUrl}/api/manuscripts/${bigMs.id}/citations`, {
+        method: 'POST',
+        headers: bigHeaders,
+        body: JSON.stringify({ style: 'chicago-note-bibliography', texts: { '01': 'Late [@late-book, 1].' } }),
+      });
+      assert.equal(beforeLate.status, 200);
+      assert.deepEqual((await beforeLate.json()).missing, ['late-book']);
+
+      await fs.writeFile(
+        safeResolve(lateDir, 'meta.json'),
+        JSON.stringify({ id: 'w-late-book', title: 'Late Arriving Ledger', author: 'Sync Author', year: 1920 }),
+        'utf8'
+      );
+      const afterLate = await fetch(`${bigUrl}/api/manuscripts/${bigMs.id}/citations`, {
+        method: 'POST',
+        headers: bigHeaders,
+        body: JSON.stringify({ style: 'chicago-note-bibliography', texts: { '01': 'Late [@late-book, 1].' } }),
+      });
+      assert.equal(afterLate.status, 200);
+      const afterLateData = await afterLate.json();
+      assert.equal(afterLateData.missing.length, 0, `Late meta.json stayed missing: ${JSON.stringify(afterLateData)}`);
+      assert.ok(
+        afterLateData.works.some((w) => String(w.text || '').includes('Late Arriving Ledger')),
+        `Late meta.json missing from works: ${JSON.stringify(afterLateData.works)}`
+      );
     } finally {
       await bigServer.close();
     }
