@@ -1,6 +1,7 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
-import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
+import { voice } from '../aloud.js';
+import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
 import { hand } from '../hand.js';
@@ -69,7 +70,7 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
-  A, store, api, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
+  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -102,7 +103,7 @@ function open(it, route, shell) {
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
-  (isChapter(id) ? openChapter(id) : A.loadWorkTexts(id)).then(() => {
+  (isChapter(id) ? openChapter(id) : openBook(id)).then(() => {
     if (now !== it) return;
     if (toOpen(route.arg) === id && !listed(id)) throw new Error('The chapters of this book could not be loaded.');
     wait.remove(); open(it, route, shell); focusHere(it);
@@ -143,6 +144,8 @@ export function mount(main, route, shell) {
     pageOf: id => pageOf(it, id),
     key: e => (evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
+    /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
+    again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
