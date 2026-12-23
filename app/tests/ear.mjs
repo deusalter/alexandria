@@ -111,9 +111,10 @@ export async function listen(page) {
   await page.addInitScript(inPage);
   const ear = {
     kept: [],
-    /** What was said since the last time, once nothing more has come for `quiet` ms. */
-    async said({ quiet = 160, most = 4000 } = {}) {
+    /** What was said since the last time, once nothing more has come for `quiet` ms; `some`: the first of it is waited for. */
+    async said({ quiet = 160, most = 4000, some = false } = {}) {
       const until = Date.now() + most;
+      while (some && !(await page.evaluate(() => window.__ear.size())) && Date.now() < until) await page.waitForTimeout(20);
       let n = -1;
       for (;;) {
         const now = await page.evaluate(() => window.__ear.size());

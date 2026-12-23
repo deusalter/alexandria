@@ -298,6 +298,7 @@ function foot(kind, middle, offered = false) {
       {
         type: 'button',
         class: 'mbt',
+        'aria-describedby': 'fd-what',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
         onclick: e =>
@@ -341,6 +342,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
       offered || state.route.arg === 'look' || !known.items.length
         ? null
