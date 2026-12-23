@@ -92,7 +92,7 @@ export function mount(host, route, ctx) {
   const flow = makeFlow(scroller, {
     chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
-    items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
+    items(P) { notes.items(P); voices(P); },
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
     onChapter(P) { P.flow = flow; setTimeout(notes.left); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); store.set('last.reader', P.id); store.set(KEY.last, P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
@@ -100,6 +100,36 @@ export function mount(host, route, ctx) {
     onSet() { panel.resize(); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) });
+  // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
+  // something else now says it in the same place. The rest is not touched. True if anything changed.
+  function voices(P) {
+    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false;
+    for (const it of P.items.left.filter((x) => x.said || x.summons)) {
+      const i = come.findIndex((g) => g.id === (it.summons || it.said)), g = i < 0 ? null : come.splice(i, 1)[0], old = it.el, there = !!g || !!(it.summons && ctx.A.get(it.summons));
+      if (old.says == null || it.answering?.()) continue;   // open, or not yet all said
+      if (it.whole) { const told = g ? g.el.says : there; if (told !== old.says && told !== old.told) inFull(P, it); old.told = told; continue; }
+      if (g ? g.el.says === old.says && (it.summons || g.target === it.block) : there) continue;
+      change(P, it, g); moved = true;
+    }
+    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
+    return moved;
+  }
+  /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
+  function change(P, it, g) {
+    const old = it.el, at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor;
+    if (!g) { flow.drop(P, old); if (asked) { const p = asked.parentNode; asked.replaceWith(...asked.childNodes); p?.normalize(); } }
+    else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
+    if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
+  }
+  // A conversation you had open says all you saw. The list the archive gives may be behind it, and has no answer that was
+  // stopped: before anything is changed, the whole conversation is asked for.
+  async function inFull(P, it) {
+    const old = it.el; let g;
+    try { g = await it.whole(); } catch (e) { console.error(e); }
+    if (g === undefined) { old.told = null; return; }   // with the next news, then
+    if (dead || it.el !== old || it.answering?.() || !P.col.isConnected || !P.items.left.includes(it) || g?.el.says === old.says) return;
+    flow.stay(() => { change(P, it, g); flow.settle(P); });
+  }
 
   // ---- where you are ----
   function tellPlace() {
@@ -146,9 +176,21 @@ export function mount(host, route, ctx) {
     for (const m of bookmarks()) thread.append(h('i', { style: `left:${(upTo(m.textId, m.frac || 0) * 100).toFixed(2)}%` }));
   }
   const chapterAt = (x) => { const f = x / root.clientWidth; let i = starts.findLastIndex((s) => s <= f); return book.chapters[Math.max(0, i)]; };
-  thread.addEventListener('pointermove', (e) => { const r = root.getBoundingClientRect(), x = e.clientX - r.left, c = chapterAt(x); label.textContent = nameOf(c); label.hidden = false; const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(r.width - w - 8, x - w / 2)) + 'px'; });
-  thread.addEventListener('pointerleave', () => { label.hidden = true; });
-  thread.addEventListener('click', (e) => { if (scan) original.go(Math.ceil((e.clientX - root.getBoundingClientRect().left) / root.clientWidth * original.count)); else jump({ textId: chapterAt(e.clientX - root.getBoundingClientRect().left).id }); });
+  // Over the line you read the words that stand there, and a press goes to them.
+  const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
+  function tellLine() {
+    if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
+    // They end with a whole word.
+    if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
+    const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(root.clientWidth - w - 8, over - w / 2)) + 'px';
+  }
+  thread.addEventListener('pointerenter', () => { if (!scan) book.words().then(tellLine, () => {}); });
+  thread.addEventListener('pointermove', (e) => { over = e.clientX - root.getBoundingClientRect().left; tellLine(); });
+  thread.addEventListener('pointerleave', () => { over = null; label.hidden = true; root.classList.remove('telling'); });
+  thread.addEventListener('click', async (e) => {
+    const x = over ?? e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
+    await book.words().catch(() => {}); if (!dead) jump(wordsAt(x) || { textId: chapterAt(x).id });
+  });
 
   // ---- bookmarks ----
   const bookmarks = () => { const b = store.get(KEY.marks, []); return Array.isArray(b) ? b.filter((m) => book.chapter(m.textId)) : []; };
@@ -521,8 +563,8 @@ export function mount(host, route, ctx) {
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
-    // The archive was read again: marks made, changed or taken away elsewhere are followed on the pages that are here.
-    follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); aloud?.draw(); },
+    // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
+    follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
     destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); notes.destroy(); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
