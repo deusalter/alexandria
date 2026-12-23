@@ -158,6 +158,8 @@ export function discoveryPrivacyCheckItems(discovery, { archive = null } = {}) {
     if (!w.startsWith('w-')) return false;
     const slug = w.slice(2);
     return specificRefs.some((sr) => {
+      // A text the archive knows says which book it is: t-foo-2-1 may be of w-foo-2.
+      if (textToWork.has(sr.split(/[:#]/)[0])) return false;
       if (!sr.startsWith(`t-${slug}-`)) return false;
       const tail = sr.split(/[:#]/)[0].slice(`t-${slug}-`.length);
       return /^(?:pre-)?\d+(?:-\d+)*$/.test(tail);

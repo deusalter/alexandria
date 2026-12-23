@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
 
 const MAX_QUERY_CHARS = 512;
@@ -55,12 +56,12 @@ const COMBINING_MARK_RE = /\p{M}/u;
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 function normalizeCharLower(cluster) {
-  // Only strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61),
-  // composing non-Latin NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が, Greek) to NFC lowercase.
+  // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
+  // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
     return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
-  return cluster.normalize('NFC').toLowerCase();
+  return bare(cluster.normalize('NFC')).toLowerCase();
 }
 
 /**
