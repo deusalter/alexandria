@@ -1168,7 +1168,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     smartTypography,
     space: { wide: (paper.width - 2 * sideMargin) / 1440, high: (paper.height - 2880) / 1440 * 0.68 },
   });
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
 
   const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
   const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
