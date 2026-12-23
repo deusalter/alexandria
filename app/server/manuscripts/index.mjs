@@ -32,6 +32,8 @@ export {
   getVersion,
 } from './versions.mjs';
 
+export { forgetSitting, noted, writingDays } from './days.mjs';
+
 export {
   getDraft,
   saveDraft,
