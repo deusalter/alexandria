@@ -31,6 +31,7 @@ await t.together(half([
       await p.evaluate((x) => AX.go('#reader/' + x), asked); await waiting; await again(); letGo();
       const what = `${asked}, ${part} held, read again ${before} times before`;
       await p.waitForSelector('.book[data-text="t-phaedrus-1"] .blk', { timeout: 8000 }).catch(async () => { throw new Error(what + ': ' + (await p.innerText('.page.reader').catch(() => 'nothing')).slice(0, 90)); });
+      await p.waitForFunction(() => ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), null, { timeout: 8000 }).catch(() => {}); // the chapter may stand there before the list of all of them
       equal(await p.evaluate(() => { const ids = ALEXANDRIA.texts.filter((x) => x.workId === 'w-phaedrus').map((x) => x.id); return [ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), ALEXANDRIA.isTextLoaded('t-phaedrus-1'), ids.length - new Set(ids).size]; }), [true, true, 0], what);
       await p.close();
     }
