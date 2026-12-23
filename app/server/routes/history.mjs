@@ -1,6 +1,11 @@
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
+  getHistoryRestoreStatus,
+  recoverInterruptedHistoryRestore,
+  restoreArchiveToDaySafe,
+} from '../history/restore.mjs';
+import {
   captureArchiveSnapshot,
   forgetHistoryPaths,
   getHistoryDay,
@@ -138,6 +143,42 @@ export const routes = [
           },
         ],
       });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/days/:id/restore',
+    paramLabels: { id: 'day snapshot id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const keepNewerFiles = body && Object.prototype.hasOwnProperty.call(body, 'keepNewerFiles')
+        ? body.keepNewerFiles !== false
+        : true;
+      const createCheckpoint = body && Object.prototype.hasOwnProperty.call(body, 'createCheckpoint')
+        ? body.createCheckpoint !== false
+        : true;
+      const result = await restoreArchiveToDaySafe(archiveDir, params.id, {
+        keepNewerFiles,
+        createCheckpoint,
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/restore-status',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const status = await getHistoryRestoreStatus(archiveDir);
+      sendJson(res, 200, status);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/recover',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await recoverInterruptedHistoryRestore(archiveDir, { here: body?.here === true });
       sendJson(res, 200, result);
     },
   },

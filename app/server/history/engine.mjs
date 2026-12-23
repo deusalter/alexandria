@@ -71,7 +71,7 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-async function withHistoryLock(archiveDir, fn) {
+export async function withHistoryLock(archiveDir, fn) {
   const key = archiveKey(archiveDir);
   const prev = historyOpLocks.get(key) || Promise.resolve();
   let release;
@@ -416,6 +416,30 @@ function objectRelPath(sha256, ext) {
   return `${sha256.slice(0, 2)}/${sha256}${ext}`;
 }
 
+/**
+ * Run `fn(item, index)` for every item, a few at once: a safe write waits for the disk, and thousands
+ * one after another would keep you waiting. After a failure no new item is begun, and the error is
+ * thrown only once everything already begun has ended.
+ */
+export async function eachAtOnce(items, fn, limit = 16) {
+  let next = 0;
+  let failure = null;
+  const work = async () => {
+    while (next < items.length && !failure) {
+      const i = next++;
+      try {
+        await fn(items[i], i);
+      } catch (err) {
+        failure = failure || { err };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
+  if (failure) throw failure.err;
+}
+
+const objectsBeingWritten = new Map(); // absolute path -> promise, so two equal pages write one object
+
 async function storeHistoryObject(archiveDir, relPath, buf) {
   const sha256 = sha256Buf(buf);
   const ext = safeExtForObject(relPath);
@@ -426,12 +450,22 @@ async function storeHistoryObject(archiveDir, relPath, buf) {
   if (existing && existing.isFile() && existing.size === buf.length) {
     return { sha256, objRel, written: false };
   }
-  await ensureDir(path.dirname(objAbs));
-  await atomicWriteFile(objAbs, buf);
+  const underway = objectsBeingWritten.get(objAbs);
+  if (underway) {
+    await underway;
+    return { sha256, objRel, written: false };
+  }
+  const writing = ensureDir(path.dirname(objAbs)).then(() => atomicWriteFile(objAbs, buf));
+  objectsBeingWritten.set(objAbs, writing);
+  try {
+    await writing;
+  } finally {
+    objectsBeingWritten.delete(objAbs);
+  }
   return { sha256, objRel, written: true };
 }
 
-async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
+export async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
   if (!objRel || typeof objRel !== 'string' || hasPathTraversal(objRel)) return null;
   const objAbs = safeResolve(historyObjectsDir(archiveDir), ...objRel.split('/'));
   const buf = await safeReadBuf(objAbs);
@@ -444,7 +478,7 @@ async function readHistoryObject(archiveDir, objRel, expectedSha256 = null) {
  * Collect every tracked user-authored archive file, plus `books/<id>/meta.json` and
  * reference-only `books/<id>/source.<ext>` entries (EPUBs/PDFs are hashed by path and never copied).
  */
-async function collectTrackedArchiveFiles(archiveDir) {
+export async function collectTrackedArchiveFiles(archiveDir) {
   const base = path.resolve(archiveDir);
   const found = [];
 
@@ -499,7 +533,7 @@ async function collectTrackedArchiveFiles(archiveDir) {
   return found;
 }
 
-function assertValidSnapshotId(id) {
+export function assertValidSnapshotId(id) {
   if (
     typeof id !== 'string' ||
     !/^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9][a-z0-9_-]{0,40}|T[0-9]{2}-[0-9]{2}-[0-9]{2}Z(?:-[a-z0-9_-]{1,40})?)?$/i.test(id)
@@ -557,10 +591,39 @@ function summarizeSnapshot(record) {
     source: 'snapshot',
     counts: record.counts || { manuscripts: 0, notes: 0, memories: 0, annotations: 0, books: 0, totalFiles: 0 },
     totalBytes: typeof record.totalBytes === 'number' ? record.totalBytes : 0,
+    changed: Number.isInteger(record.changed) ? record.changed : null,
   };
 }
 
-async function readAllSnapshotManifests(archiveDir) {
+/** Pages of words by path: not settings, privacy, logs, book files or the order of a draft's chapters. */
+function wordPages(files) {
+  const pages = new Map();
+  for (const f of files) {
+    if (!f || !f.words || f.referenceOnly) continue;
+    const base = path.posix.basename(String(f.path || '')).toLowerCase();
+    const isPage =
+      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      (f.domain === 'manuscript' && base.endsWith('.md')) ||
+      (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
+    if (isPage) pages.set(f.path, f.sha256);
+  }
+  return pages;
+}
+
+/** How many pages were added, changed or taken away since the newest copy of an earlier day; null without one. */
+function countChangedPages(files, dayStr, manifests) {
+  const before = manifests.find((m) => typeof m.day === 'string' && m.day < dayStr);
+  if (!before) return null;
+  const then = wordPages(before.files);
+  let changed = 0;
+  for (const [p, sha] of wordPages(files)) {
+    if (then.get(p) !== sha) changed += 1;
+    then.delete(p);
+  }
+  return changed + then.size;
+}
+
+export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
   const manifests = [];
@@ -635,7 +698,7 @@ export async function captureArchiveSnapshot(
   return withHistoryLock(archiveDir, () => captureArchiveSnapshotUnlocked(archiveDir, opts));
 }
 
-async function captureArchiveSnapshotUnlocked(
+export async function captureArchiveSnapshotUnlocked(
   archiveDir,
   {
     name = null,
@@ -677,14 +740,14 @@ async function captureArchiveSnapshotUnlocked(
   }
 
   const tracked = await collectTrackedArchiveFiles(base);
-  const files = [];
+  const found = new Array(tracked.length);
   let filesReused = 0;
   let filesHashed = 0;
   let bytesRead = 0;
 
-  for (const item of tracked) {
+  await eachAtOnce(tracked, async (item, i) => {
     const st = await safeStat(item.abs);
-    if (!st || !st.isFile()) continue;
+    if (!st || !st.isFile()) return;
     const mtimeRounded = Math.round(st.mtimeMs);
     const prev = prevByPath.get(item.path);
 
@@ -697,9 +760,9 @@ async function captureArchiveSnapshotUnlocked(
         if (!objSt || !objSt.isFile()) reusable = false;
       }
       if (reusable) {
-        files.push({ ...prev });
+        found[i] = { ...prev };
         filesReused += 1;
-        continue;
+        return;
       }
     }
 
@@ -709,7 +772,7 @@ async function captureArchiveSnapshotUnlocked(
       filesHashed += 1;
       bytesRead += st.size;
       const cls = classifyHistoryPath(item.path);
-      files.push({
+      found[i] = {
         path: item.path,
         domain: cls.domain,
         title: cls.title,
@@ -720,8 +783,8 @@ async function captureArchiveSnapshotUnlocked(
         sha256,
         obj: null,
         referenceOnly: true,
-      });
-      continue;
+      };
+      return;
     }
 
     if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
@@ -729,7 +792,7 @@ async function captureArchiveSnapshotUnlocked(
       filesHashed += 1;
       bytesRead += st.size;
       const cls = classifyHistoryPath(item.path);
-      files.push({
+      found[i] = {
         path: item.path,
         domain: cls.domain,
         title: cls.title,
@@ -740,12 +803,12 @@ async function captureArchiveSnapshotUnlocked(
         sha256,
         obj: null,
         referenceOnly: true,
-      });
-      continue;
+      };
+      return;
     }
 
     const buf = await safeReadBuf(item.abs);
-    if (!buf) continue;
+    if (!buf) return;
     filesHashed += 1;
     bytesRead += buf.length;
     const { sha256, objRel } = await storeHistoryObject(base, item.path, buf);
@@ -753,7 +816,7 @@ async function captureArchiveSnapshotUnlocked(
     const cls = classifyHistoryPath(item.path, decoded);
     const words = decoded != null ? wordCount(decoded) : 0;
 
-    files.push({
+    found[i] = {
       path: item.path,
       domain: cls.domain,
       title: cls.title,
@@ -763,8 +826,9 @@ async function captureArchiveSnapshotUnlocked(
       words,
       sha256,
       obj: objRel,
-    });
-  }
+    };
+  });
+  const files = found.filter(Boolean);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 
@@ -779,6 +843,7 @@ async function captureArchiveSnapshotUnlocked(
     machineTag: tag,
     counts,
     totalBytes,
+    changed: countChangedPages(files, dayStr, prevManifests),
     files,
   };
 
@@ -1048,9 +1113,17 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         keptFiles.push(f);
         if (f.obj) stillReferenced.add(f.obj);
       }
-      if (keptFiles.length !== beforeLen) {
+      // A checkpoint made before a restore also names the files that restore brought back or made private.
+      const named = {};
+      let unnamed = false;
+      for (const key of ['addedByRestore', 'madePrivateByRestore']) {
+        if (!Array.isArray(m[key])) continue;
+        named[key] = m[key].filter((x) => x && !snapTargetKeys.has(normKey(x.path ?? x)));
+        if (named[key].length !== m[key].length) unnamed = true;
+      }
+      if (keptFiles.length !== beforeLen || unnamed) {
         const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
-        const updated = { ...m, counts, totalBytes, files: keptFiles };
+        const updated = { ...m, counts, totalBytes, ...named, files: keptFiles };
         const fname = m._fileName || `${m.id}.json`;
         await atomicWriteJson(safeResolve(daysDir, fname), updated);
         updatedSnapshots += 1;

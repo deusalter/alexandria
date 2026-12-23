@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+// Going back to a day must not hurt what came after it: pages made private since stay private, words
+// written meanwhile stay, another computer's unfinished restore is left alone, a deleted book stays whole.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { startServer } from '../server/index.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteFile, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
+import {
+  getHistoryRestoreStatus,
+  historyRestoreJournalPath,
+  recoverInterruptedHistoryRestore,
+  restoreArchiveToDaySafe,
+} from '../server/history/restore.mjs';
+import { restoreWork, trashWork } from '../server/import/works.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { moveNoteOrFolder } from '../server/notes/store.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`);
+  } finally {
+    resetAtomicFsHooks();
+  }
+}
+
+const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-restore-safety-'));
+const abs = (dir, rel) => path.join(dir, ...rel.split('/'));
+const read = (dir, rel) => fs.readFile(abs(dir, rel), 'utf8').catch(() => null);
+const write = (dir, rel, text) => atomicWriteFile(abs(dir, rel), text, 'utf8');
+const note = (name) => `memory/notes/${name}.md`;
+const daysOf = { day: '2026-12-18', now: Date.parse('2026-12-18T10:00:00Z'), auto: true };
+const trashNames = (dir) => fs.readdir(path.join(dir, '.trash')).catch(() => []);
+
+async function archive(name, files) {
+  const dir = path.join(tmpRoot, name);
+  await ensureArchiveLayout(dir);
+  for (const [rel, text] of Object.entries(files)) await write(dir, rel, text);
+  return dir;
+}
+
+const JOURNAL = '# Journal\n\nThe letter I never sent is under the stairs.\nNobody in the house knows about it.\n';
+
+try {
+  await check('a note moved into a private folder since does not come back open to agents', async () => {
+    const dir = await archive('private-folder', { [note('Journal')]: JOURNAL, [note('Other')]: 'Still here.\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    const api = async (method, url, body) => {
+      const base = `http://${srv.host}:${srv.port}`;
+      const res = await fetch(base + url, {
+        method,
+        headers: { Origin: base, 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.ok(res.ok, `${url}: ${res.status}`);
+      return res.json();
+    };
+    try {
+      await fs.mkdir(abs(dir, 'memory/notes/Private'), { recursive: true });
+      await api('PUT', '/api/notes/privacy', { folder: 'Private', allowAgents: false });
+      await api('POST', '/api/notes/move', { from: 'Journal.md', to: 'Private/Journal.md' });
+      const rules = JSON.parse(await read(dir, 'privacy/exclusions.json')).items;
+      const there = await api('POST', `/api/history/days/${day.id}/restore`, {});
+      assert.equal(await read(dir, note('Journal')), JOURNAL);
+      assert.deepEqual(there.madePrivate, [note('Journal')]);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Other.md'), true, 'A note that never left stays as it was');
+
+      const back = await api('POST', `/api/history/days/${there.checkpointId}/restore`, {});
+      assert.equal(await read(dir, note('Journal')), null);
+      assert.deepEqual(JSON.parse(await read(dir, 'privacy/exclusions.json')).items, rules, 'The undo takes the rule back');
+      await api('POST', `/api/history/days/${back.checkpointId}/restore`, {});
+      assert.equal(await read(dir, note('Journal')), JOURNAL);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false, 'Undoing the undo keeps it private too');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  await check('a private note renamed since does not come back open, also where another note has its old name', async () => {
+    const dir = await archive('private-rename', { [note('Journal')]: JOURNAL, [note('Diary')]: `${JOURNAL}More.\n` });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'privacy/exclusions.json', JSON.stringify({ items: [{ ref: 'note:Journal.md' }, { ref: 'note:Diary.md' }] }));
+    await moveNoteOrFolder(dir, 'Journal.md', 'Health.md');
+    await moveNoteOrFolder(dir, 'Diary.md', 'Health 2.md');
+    await write(dir, note('Diary'), 'Shopping: bread and two lemons.\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.madePrivate, [note('Diary'), note('Journal')]);
+    for (const n of ['Journal.md', 'Diary.md', 'Health.md', 'Health 2.md']) assert.equal(await isNoteAllowedForAgents(dir, n), false, n);
+
+    const manifest = `history/days/${there.checkpointId}.json`;
+    await forgetHistoryPaths(dir, { relPath: note('Diary') });
+    assert.doesNotMatch(await read(dir, manifest), /Diary/, 'A forgotten note is not named by the checkpoint');
+  });
+
+  await check('a note moved into a folder that was private already, and deleted there, does not come back open', async () => {
+    const dir = await archive('private-gone', { [note('Journal')]: JOURNAL, [note('Private/Old')]: 'Old.\n' });
+    await setFolderAgentAccess(dir, 'Private', false);
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
+    await captureArchiveSnapshot(dir, { ...daysOf, day: '2026-12-19', now: daysOf.now + 86400e3 });
+    await fs.unlink(abs(dir, note('Private/Journal')));
+    await restoreArchiveToDaySafe(dir, day.id);
+    assert.equal(await read(dir, note('Journal')), JOURNAL);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
+  });
+
+  await check('a deleted note comes back as open as it was when nothing was made private since', async () => {
+    const dir = await archive('still-open', { [note('Gone')]: 'Words.\n', [note('Private/Old')]: 'Old.\n' });
+    await setFolderAgentAccess(dir, 'Private', false);
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await fs.unlink(abs(dir, note('Gone')));
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.madePrivate, []);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Gone.md'), true);
+  });
+
+  await check('words another program writes during a restore are left as they are', async () => {
+    const files = { [note('A')]: 'day A\n', [note('B')]: 'day B\n', [note('Gone')]: 'day Gone\n' };
+    const dir = await archive('meanwhile', files);
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, note('A'), 'now A\n');
+    await write(dir, note('B'), 'now B\n');
+    await fs.unlink(abs(dir, note('Gone')));
+    await write(dir, note('New'), 'new\n');
+    await write(dir, note('New 2'), 'new 2\n');
+    const typed = { [note('A')]: 'typed A\n', [note('Gone')]: 'typed Gone\n', [note('New')]: 'typed New\n' };
+    const there = await restoreArchiveToDaySafe(dir, day.id, {
+      keepNewerFiles: false,
+      _beforeWrite: async (rel) => {
+        if (typed[rel]) await fs.writeFile(abs(dir, rel), typed[rel]);
+      },
+    });
+    for (const [rel, text] of Object.entries(typed)) assert.equal(await read(dir, rel), text);
+    assert.deepEqual(there.changedMeanwhile, Object.keys(typed).sort());
+    assert.equal(await read(dir, note('B')), 'day B\n');
+    assert.equal(await read(dir, note('New 2')), null);
+    assert.deepEqual([there.restoredFiles, there.removedFiles], [1, 1]);
+    await restoreArchiveToDaySafe(dir, there.checkpointId);
+    assert.equal(await read(dir, note('Gone')), 'typed Gone\n', 'The undo does not take new words away');
+  });
+
+  const crashed = async (name) => {
+    const names = ['1', '2', '3', '4', '5', '6'];
+    const dir = await archive(name, Object.fromEntries(names.map((n) => [note(n), `day ${n}\n`])));
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    for (const n of names) await write(dir, note(n), `now ${n}\n`);
+    await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { _faultAfter: 'mid-swap' }), { code: 'SIMULATED_CRASH' });
+    const all = async (d = dir) => (await Promise.all(names.map((n) => read(d, note(n))))).join('');
+    return { dir, day, all, now: names.map((n) => `now ${n}\n`).join('') };
+  };
+  const removeFromTrash = async (dir, prefix) => {
+    for (const n of await trashNames(dir)) if (n.startsWith(prefix)) await fs.rm(path.join(dir, '.trash', n), { recursive: true });
+  };
+
+  await check('another computer leaves an unfinished restore to the computer that began it', async () => {
+    const { dir, day, all, now } = await crashed('computer-a');
+    const half = await all();
+    const dirB = path.join(tmpRoot, 'computer-b');
+    await fs.cp(dir, dirB, { recursive: true }); // .alexandria too, as a sync tool that takes everything does
+    await removeFromTrash(dirB, '.staging-');
+    const { hostname } = os;
+    os.hostname = () => 'the-other-computer';
+    try {
+      const srv = await startServer({ archiveDir: dirB, port: 0 });
+      await srv.close();
+      assert.equal(await all(dirB), half);
+      const status = await getHistoryRestoreStatus(dirB);
+      assert.equal(status.pendingRecovery, false);
+      assert.deepEqual(status.elsewhere.map((x) => x.phase), ['swapping']);
+      await assert.rejects(restoreArchiveToDaySafe(dirB, day.id), { statusCode: 409 });
+      assert.equal((await recoverInterruptedHistoryRestore(dirB, { here: true })).endedIn, 'old', 'Unless you ask it to');
+      assert.equal(await all(dirB), now);
+    } finally {
+      os.hostname = hostname;
+    }
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    await srv.close();
+    assert.equal(await all(), now);
+    assert.equal((await getHistoryRestoreStatus(dir)).lastReport.endedIn, 'old');
+  });
+
+  await check('recovery needs neither the staged files nor the copies put aside', async () => {
+    const { dir, all, now } = await crashed('no-copies');
+    await removeFromTrash(dir, '.staging-');
+    await removeFromTrash(dir, 'pre-history-restore-');
+    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    assert.equal(await all(), now);
+  });
+
+  await check('a file that cannot be put back is said, the others are put back, and it can be tried again', async () => {
+    const { dir, all, now } = await crashed('cannot');
+    const swapped = (await all()).split('\n').filter((l) => l.startsWith('day')).map((l) => l.slice(4));
+    const lost = swapped[0];
+    const journal = JSON.parse(await fs.readFile(await historyRestoreJournalPath(dir), 'utf8'));
+    await removeFromTrash(dir, 'pre-history-restore-');
+    const cp = JSON.parse(await read(dir, `history/days/${journal.checkpointId}.json`));
+    const object = `history/objects/${cp.files.find((f) => f.path === note(lost)).obj}`;
+    await fs.rename(abs(dir, object), abs(dir, 'aside'));
+    const first = await recoverInterruptedHistoryRestore(dir);
+    assert.deepEqual([first.ok, first.endedIn, first.notPutBack], [false, null, [note(lost)]]);
+    assert.equal(await all(), now.replace(`now ${lost}`, `day ${lost}`));
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingRecovery, true);
+    await fs.rename(abs(dir, 'aside'), abs(dir, object));
+    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    assert.equal(await all(), now);
+  });
+
+  await check('a write that fails, and fails again on the way back, says so and leaves the rest as it was', async () => {
+    const dir = await archive('fails-twice', { [note('1')]: 'day 1\n', [note('2')]: 'day 2\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, note('1'), 'now 1\n');
+    await write(dir, note('2'), 'now 2\n');
+    let writes = 0;
+    setAtomicFsHooks({
+      sleep: async () => {},
+      rename: async (src, dst) => {
+        const stop = () => Promise.reject(Object.assign(new Error('held'), { code: 'EBUSY' }));
+        if (dst === abs(dir, note('2'))) {
+          while (writes === 0) await new Promise((r) => setTimeout(r, 5));
+          return stop();
+        }
+        if (dst === abs(dir, note('1')) && writes++ > 0) return stop();
+        return fs.rename(src, dst);
+      },
+    });
+    await assert.rejects(restoreArchiveToDaySafe(dir, day.id), (err) => err.statusCode === 500 && err.message.includes(note('1')));
+    resetAtomicFsHooks();
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingRecovery, true);
+    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    assert.equal(await read(dir, note('1')), 'now 1\n');
+    assert.equal(await read(dir, note('2')), 'now 2\n');
+  });
+
+  await check('a restore that fails before it changes anything leaves nothing behind', async () => {
+    const dir = await archive('no-staging', { [note('1')]: 'day 1\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, note('1'), 'now 1\n');
+    setAtomicFsHooks({
+      rename: (src, dst) =>
+        dst.includes('.staging-') ? Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' })) : fs.rename(src, dst),
+    });
+    await assert.rejects(restoreArchiveToDaySafe(dir, day.id), { statusCode: 507 });
+    assert.deepEqual((await trashNames(dir)).filter((n) => /history-restore/.test(n)), []);
+    assert.equal(await read(dir, note('1')), 'now 1\n');
+  });
+
+  await check('a book deleted since stays whole in the trash and comes back to its margin notes', async () => {
+    const dir = await archive('book', {
+      'books/w-tides/meta.json': '{"id":"w-tides","title":"Tides"}\n',
+      'books/w-tides/source.txt': 'The sea.\n',
+      'notes/w-tides.jsonl': '{"id":"a-1","workId":"w-tides","text":"Mine"}\n',
+      [note('1')]: 'day 1\n',
+    });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    const { id } = await trashWork(dir, 'w-tides');
+    await write(dir, note('1'), 'now 1\n');
+    await write(dir, 'books/w-later/meta.json', '{"id":"w-later","title":"Later"}\n');
+    await write(dir, 'books/w-later/source.txt', 'Later.\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id, { keepNewerFiles: false });
+    assert.equal(await read(dir, note('1')), 'day 1\n');
+    assert.deepEqual(there.booksNotBroughtBack, [{ id: 'w-tides', title: 'Tides' }]);
+    assert.deepEqual(await fs.readdir(path.join(dir, 'books')), ['w-later']);
+    assert.match(await read(dir, 'books/w-later/meta.json'), /Later/, 'A newer book is never taken apart');
+    await restoreArchiveToDaySafe(dir, there.checkpointId);
+    assert.equal((await restoreWork(dir, id)).work.id, 'w-tides');
+    assert.equal(await read(dir, 'books/w-tides/source.txt'), 'The sea.\n');
+    assert.match(await read(dir, 'notes/w-tides.jsonl'), /Mine/);
+  });
+
+  await check('a note renamed only in upper and lower case is not taken away', async () => {
+    const dir = await archive('case', { [note('ideas')]: 'day\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await fs.rename(abs(dir, note('ideas')), abs(dir, note('Ideas')));
+    await restoreArchiveToDaySafe(dir, day.id, { keepNewerFiles: false });
+    assert.equal(await read(dir, note('ideas')), 'day\n');
+  });
+} finally {
+  closeAllNoteIndexes();
+  await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+}
+
+if (failed > 0) {
+  console.error(`\n${failed} check(s) failed.`);
+  process.exit(1);
+}
+console.log('\nAll data-history-restore-safety checks passed.');
