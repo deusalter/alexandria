@@ -59,6 +59,24 @@ try {
     must(has('Garden/Seen.md'), 'the file lost its name');
   });
 
+  await runner.check('the name on the page is the one its file has', async () => {
+    put('Garden/Low.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Low.md');
+    const says = name => page.waitForFunction(n => document.querySelector('textarea.ns-title').value === n, name);
+    const call = async name => {
+      await page.fill('textarea.ns-title', name);
+      await page.keyboard.press('Enter');
+    };
+    await call('Low: water?');
+    await says('Low water');
+    must(has('Garden/Low water.md'), 'the file has another name');
+    await call('Low water??'); // nothing to rename
+    await says('Low water');
+    await call('???');
+    await says('Low water');
+  });
+
   let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');

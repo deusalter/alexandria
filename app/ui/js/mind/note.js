@@ -287,7 +287,8 @@ export async function note(P, at) {
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     saved = text;
-    untitled = !title.value.trim();
+    untitled = !fileName(title.value);
+    sayName();
     learn(made.note);
     aside.say(made.note);
     forget(P.folder);
@@ -318,12 +319,18 @@ export async function note(P, at) {
     name = fileName(name);
     return !name || name === stem(P.path) ? null : [P.folder, name + /\.[a-z]+$/i.exec(P.path)[0]].filter(Boolean).join('/');
   }
+  /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours. */
+  function sayName() {
+    if (!P.path || document.activeElement === title) return;
+    title.value = untitled ? '' : stem(P.path);
+    fit();
+  }
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
     const to = P.path && newPath();
     if (!to) {
-      if (P.path && !untitled && !title.value.trim()) title.value = stem(P.path); // a note keeps the name it had
+      sayName();
       return fit();
     }
     let refused = false;
@@ -331,6 +338,7 @@ export async function note(P, at) {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       P.path = to;
       untitled = false;
+      sayName();
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
