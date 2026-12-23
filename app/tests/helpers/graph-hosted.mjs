@@ -302,6 +302,7 @@ async function letsGo() {
       chooseLink: nothing,
       light: set => (lit = set && [...set]),
       bring: nothing,
+      face: nothing,
       at: () => [0, 0],
       view: () => 0,
       giveBack: nothing,
