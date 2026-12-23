@@ -801,12 +801,13 @@ try {
     await page.keyboard.press('Escape');
 
     // Kept in the light you chose, a view comes back in that light, and still says what the agent did.
-    await page.keyboard.press('d');
+    const pressD = () => page.waitForTimeout(760).then(() => page.keyboard.press('d')); // a letter straight after another is taken for typing
+    await pressD();
     await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
     await page.locator('#stamp .st-keep').click();
     await page.evaluate(() => window.alexandria.revert());
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
-    await page.keyboard.press('d');
+    await pressD();
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.evaluate(async () => (await import('/ui/js/hand.js')).hand.applyView(window.alexandria.views().at(-1).name));
     const ofYours = await page.evaluate(() => ({
@@ -818,7 +819,7 @@ try {
       throw new Error(`A view kept in your light must come back in it, got ${JSON.stringify(ofYours)}`);
     }
     await page.evaluate(() => window.alexandria.revert());
-    await page.keyboard.press('d');
+    await pressD();
     await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
 
     // When light follows the computer and OS switches to dark while on an agent theme, Step back must show dark too (matching reload).
