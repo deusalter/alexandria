@@ -434,9 +434,10 @@ try {
 
   await runner.check('an answer that was coming when the app was closed can be asked for again another day', async () => {
     const id = asked.at(-1).threadId, c = kept(id);
+    await page.reload();
+    await page.locator('.margin.left .gloss button').waitFor(); // the page's list has an older answer in this place
     Object.assign(c.turns.at(-1), { status: 'streaming', text: '' });
     fs.writeFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), JSON.stringify(c));
-    await page.reload();
     await card();
     next = { text: 'Here it is after all.' };
     await page.click('.dl-again button');

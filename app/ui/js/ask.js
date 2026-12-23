@@ -421,6 +421,7 @@ function openThread(s, el) {
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   o.letGoBy = s.letGoBy; // stopped a moment ago, it may still be ending
+  o.saw = !!s.turns?.length; // you saw it here. What only the archive's list said may be older than the conversation itself
   findWho(o);
   o.view.focus(draft);
   if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
@@ -432,7 +433,7 @@ async function whole(o, times = 10) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
-    const late = behind(c.turns, o.turns), coming = !late && c.turns.some(t => t.status === 'streaming');
+    const late = o.saw && behind(c.turns, o.turns), coming = !late && c.turns.some(t => t.status === 'streaming');
     if (coming || (late && times)) setTimeout(() => open === o && whole(o, coming ? times : times - 1), 1000); // until it has all come
     if (late) return;
     if (seen(c) === had) return; // it stands as you left it, and its buttons are about these very turns
