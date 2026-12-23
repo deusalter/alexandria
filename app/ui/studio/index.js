@@ -75,7 +75,7 @@ export function mount(host, route, ctx) {
     if (telling) return; telling = setTimeout(() => {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const m = draft.meta, t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [];
       if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } if (m.dayTarget) bits.push(`${num(Math.max(0, today()))} of ${num(m.dayTarget)} today`); else today();
-      place.replaceChildren(h('span', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
+      place.replaceChildren(h('bdi', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }

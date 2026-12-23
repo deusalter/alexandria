@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { direct, directionOf } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
@@ -85,18 +86,20 @@ async function beside(k) {
 }
 
 let fresh = null; // today before it has a file: { date, text, making, timer, late }
+let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
-  const text = f.text;
+  const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
     if (f.text !== text) write(f.id, f.text);
-    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
+    f.arriving = true;
+    refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {}).finally(() => (f.arriving = false));
   } catch (e) {
     if (!f.late) toast('Not saved yet. Trying again.');
     f.late = true;
@@ -183,11 +186,19 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
+  // What you are writing today, and the empty box that has the cursor, keep today's place: what came from
+  // elsewhere meanwhile, a quick note for one, goes under it.
+  const address = location.hash,
+    held = cursor === address,
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
   const writing = !book && only !== 'notes',
-    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)));
+    own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
   if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  // Your words on their way: what the server may already have of them is not set beside them.
+  const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
+    coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   for (const x of days) {
-    if (own && x.id === own.id) continue;
+    if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
     else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
   }
@@ -210,6 +221,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
@@ -221,6 +233,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       row.classList.add('found');
     }
   }
+  if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
   addEventListener('focus', turn);
@@ -228,9 +241,12 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Redraw when an entry is added outside this page (for instance from the quick-note slip),
   // without interrupting anything currently being typed here.
   let stale = false;
+  // Empty, and never written in since it was drawn: a box you emptied still has your words to undo.
+  const emptyBox = () => (document.activeElement?.matches('.db-write:not([data-typed])') && !document.activeElement.value ? document.activeElement : null);
   const editingHere = () =>
     Boolean(
       P.leaf.contains(document.activeElement) &&
+      !emptyBox() &&
       document.activeElement?.closest?.('textarea, input, [contenteditable="true"], .sheet-edit')
     );
   const offArchive = on('archive:changed', e => {
@@ -254,6 +270,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   P.leaf.addEventListener('focusout', onFocusOut);
   P.stop.push(() => {
+    const box = emptyBox();
+    if (box && P.leaf.contains(box)) {
+      cursor = address;
+      queueMicrotask(() => (cursor = null)); // only for the drawing that follows at once
+    }
     removeEventListener('focus', turn);
     offArchive();
     P.leaf.removeEventListener('focusout', onFocusOut);
@@ -304,8 +325,9 @@ function yours(P, m) {
       el.classList.add('md-block');
       return el;
     }),
-    h('div', { class: 'sheet-end' }),
   );
+  direct(still.children);
+  still.append(h('div', { class: 'sheet-end' }));
   const open = async (at, box = -1) => {
     let k;
     try {
@@ -389,7 +411,7 @@ function inBook(a, alone) {
     .join(' · ');
   const row = h(
     'div',
-    { class: 'db-note' },
+    { class: 'db-note', dir: directionOf(a.note || quote || '') },
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
@@ -416,6 +438,7 @@ function writeToday(P, has) {
     box.style.height = box.scrollHeight + 'px';
   };
   box.addEventListener('input', () => {
+    box.dataset.typed = '';
     fit();
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);
@@ -455,7 +478,17 @@ function foreEdge(P, scroll, at) {
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
         months = new Set(at.map(x => x.date.slice(0, 7))).size,
         named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
-        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        jump = (cls, say, row) =>
+          h('button', {
+            type: 'button',
+            class: cls,
+            onclick: e => {
+              scroll.scrollTop = row.offsetTop - 60;
+              if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
+              const to = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              to.focus({ preventScroll: true });
+            },
+          }, say),
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';

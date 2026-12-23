@@ -20,7 +20,7 @@ export function mount(main, r, ctx) {
     path = rest.map(decodeURIComponent).join('/');
   const col = h('nav', { class: 'nt-col', 'aria-label': 'Folders' }),
     leaf = h('article', { class: 'nt-leaf' }),
-    side = h('aside', { class: 'nt-side' }),
+    side = h('aside', { class: 'nt-side', 'aria-label': kind === 'n' ? 'Related' : 'Days' }),
     page = h('div', { class: 'page mind nts even' }, col, leaf, side);
   main.append(page);
   if (kind === 'movein') {
