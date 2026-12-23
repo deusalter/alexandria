@@ -11,7 +11,9 @@ import {
   atomicWriteJson,
   readJsonIfExists,
   slugify,
+  stillHolds,
   todayIso,
+  untilKept,
 } from '../fs-atomic.mjs';
 import {
   httpError,
@@ -1662,6 +1664,19 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
+/** Adds these marks to the files of their books, after every line that is there. */
+async function addMarks(archiveDir, byWork) {
+  await ensureDir(safeResolve(archiveDir, 'notes'));
+  for (const [workId, marks] of byWork) {
+    const file = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
+    await untilKept(async () => {
+      const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
+      await atomicWriteFile(file, [...lines, ...marks.map((mark) => JSON.stringify(mark))].join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+    });
+  }
+}
+
 async function readJsonlFile(filePath) {
   let raw = '';
   try {
@@ -2011,14 +2026,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
 
     // Write newly placed highlights atomically per workId
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [workId, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     // Write newly waiting highlights atomically
@@ -2283,14 +2291,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     }
 
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [wid, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${wid}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     if (changed) {
