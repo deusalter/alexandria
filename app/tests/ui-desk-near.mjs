@@ -2,7 +2,7 @@
 // is asked only after your yes. The answers here have the shape the server gives them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { around, cutTo, freeAt, names, samePlace } from '../ui/desk/near.js';
+import { around, cutTo, freeAt, names, samePlace, standsAt } from '../ui/desk/near.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { startServer } from '../server/index.mjs';
 import { authenticateContext } from './ui-harness.mjs';
@@ -163,6 +163,13 @@ const checks = [
   () => check('a note of your own opens where it is kept; what an agent says against it is signed, on the far side', async () => {
     const { p } = await open({ answer: (b, n) => [n === 1 ? { ...ONE, relation: 'contradicts', judged: true, agent: 'codex' } : { ...NOTE, relation: 'earlier' }] }); await put(p, FIRST); await p.keyboard.type(' alone'); await p.waitForSelector('.near.there.against.signed'); equal(await p.textContent('.near-by b'), 'Codex', 'signed'); await put(p, 'I think'); await p.keyboard.type(' so'); await p.waitForSelector('.near.there:not(.signed)'); equal(await p.textContent('.near-by'), 'You have written this already, On Ink', 'yours'); await p.keyboard.press('Alt+w'); equal(await p.locator('.near-acts button').allTextContents(), ['Open', 'Not this'], 'no quoting yourself'); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#human-memory/notes'));
     const two = await open({ answer: () => [NOTE] }); await put(two.p, FIRST); await two.p.keyboard.type(' alone'); await two.p.waitForSelector(slip); equal(await two.p.textContent('.near-by'), 'You, On Ink', 'many of the same words are not the same thing said');
+  }),
+  () => check('a sentence turned round is no longer signed; as it was, or with more written after it, it is', async () => {
+    const was = 'One thing first. The shelf remembers for them. Nobody minds.', mine = 'The shelf remembers for them.', stands = (now) => standsAt(mine, was, was.indexOf(mine), now) >= 0;
+    equal([was, was + ' More.', 'So: ' + was, was.replace('them. ', 'them. Never. '), was.replace('shelf', 'shelf never'), was.replace('The shelf', 'Hardly ever: The shelf'), was.replace('them.', 'them?')].map(stands), [true, true, true, true, false, false, false], 'the same sentence'); equal([standsAt('as it is', 'so be it as it is', 9, 'so be it as it is not'), standsAt('as it is', 'so be it as it is', 9, 'so be it as it is')], [-1, 9], 'without a full stop');
+    const text = 'Everyone owns more books than they have read. ' + mine + ' Nobody minds that.', { p, asked } = await open({ text, answer: (b) => { const start = b.paragraph.indexOf(mine); return [{ ...ONE, relation: 'contradicts', judged: true, agent: 'codex', sentence: { start, end: start + mine.length } }]; } }), signed = () => p.waitForSelector('.near.there.against.signed'), bare = () => p.waitForSelector('.near.there:not(.signed):not(.against)');
+    await put(p, 'Nobody minds that.'); await p.keyboard.type(' No.'); await signed(); await p.keyboard.type(' And more.'); await p.waitForTimeout(400); await signed(); await put(p, 'The shelf'); await p.keyboard.type(' hardly ever'); await bare(); equal([await p.textContent('.near-by'), await p.textContent('.near-words')], ['Ada Quill, On Ink', QUOTE], 'the passage stays, without a name for what it says of you');
+    for (let i = 0; i < ' hardly ever'.length; i++) await p.keyboard.press('Backspace'); await signed(); equal(await p.textContent('.near-by b'), 'Codex', 'signed again'); await p.keyboard.type(' never'); await bare(); await p.keyboard.press('Alt+w'); await p.waitForSelector('.near.whole'); equal(await p.locator('.near.signed, .near-said').count(), 0, 'nor when it is open'); equal(asked.length, 1, 'nothing more was asked');
   }),
   () => check('the switch under Type turns it off and on', async () => {
     const { p, asked } = await open(); await put(p, FIRST); await p.keyboard.type(' alone'); await p.waitForSelector(slip); await p.keyboard.press('Alt+y'); await p.click('.type-line [data-k=near]'); await none(p); await p.keyboard.press('Escape'); await put(p, 'I think'); await p.keyboard.type(' so'); await p.waitForTimeout(600); equal(asked.length, 1, 'off'); await p.keyboard.press('Alt+y'); await p.click('.type-line [data-k=near]'); await p.keyboard.press('Escape'); await put(p, 'I think so'); await p.keyboard.type(' too'); await p.waitForSelector(slip);
