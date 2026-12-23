@@ -83,8 +83,9 @@ export function go(hash, opts = {}) {
   arrive();
 }
 
-/** Draws the open place again, where you are in it. */
-export const redraw = ({ keepScroll = true } = {}) => emit('route', { keepScroll });
+/** Draws the open place again, where you are in it. waits: you did not ask for it yourself (an agent did, or something came), so it is
+    not drawn again under a field you are writing in, but once you have left that. */
+export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route', { keepScroll, waits });
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
