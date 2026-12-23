@@ -202,7 +202,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       step(-1);
     } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
-      step(1);
+      if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
       // joins this block to the one above it
       const i = blocks.findLastIndex(b => b.end <= open.start);
@@ -394,10 +394,31 @@ export function sheet({ text, ctx, onChange, complete }) {
     return false;
   }
 
+  /** Opens the page for writing at a place in its source. */
+  function write(at) {
+    const i = blocks.findLastIndex(b => b.start <= at),
+      b = blocks[i];
+    if (b && at <= b.end) return edit(b, at - b.start, el.children[i]);
+    if (b && !src.slice(b.end, at).includes('\n')) return edit({ ...b, end: at }, at - b.start, el.children[i]);
+    const room = h('div'); // a place of its own, between two blocks
+    el.insertBefore(room, el.children[i + 1] || null);
+    edit({ start: at, end: at, kind: 'text' }, 0, room);
+  }
+
   paint();
   return {
     el,
     close,
+    /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere. */
+    fill(t, at) {
+      close();
+      remember();
+      src = plain(t);
+      crlf = ends(t);
+      paint();
+      change();
+      if (at != null) write(plain(t.slice(0, at)).length);
+    },
     isOpen: () => !!open,
     text: words,
     start() {

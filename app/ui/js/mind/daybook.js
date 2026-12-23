@@ -11,6 +11,8 @@ import { direct, directionOf } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
+import { openMenu } from '../menu.js';
+import { offer, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -173,16 +175,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days',
-      onclick: async e => { // what you have just written goes first
-        const k = kept.get(yoursId);
-        if (!k || !(unsaved(k) || k.busy) || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        e.preventDefault();
-        await send(k);
-        for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
-        if (unsaved(k)) await send(k);
-        go(daysHref(k.id));
-      } }, 'Earlier'));
+    if (yoursId) dayMenu(row, yoursId, DAYS[d.getDay()]);
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -421,6 +414,32 @@ function inBook(a, alone) {
   return row;
 }
 
+/** What can be done with a day of yours: its weekday is the button. A second entry of a day has no weekday, and
+    shows a mark when you are on it. */
+function dayMenu(row, id, weekday) {
+  const copy = () =>
+    opened(id).then(
+      k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
+      e => toast(e.message),
+    );
+  const earlier = async () => { // what you have just written goes first
+    const k = kept.get(id);
+    if (!k || !(unsaved(k) || k.busy)) return go(daysHref(id));
+    await send(k);
+    for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
+    if (unsaved(k)) await send(k);
+    go(daysHref(k.id));
+  };
+  const items = [
+    { label: 'Earlier days', act: earlier },
+    { label: 'Use as a template', act: copy },
+  ];
+  const said = row.querySelector('.db-date > span'),
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : '▾');
+  if (said) said.replaceChildren(button);
+  else row.firstChild.append(button);
+}
+
 /** Today is always open to be written on. Its file is made with the first words. */
 function writeToday(P, has) {
   const today = iso();
@@ -431,15 +450,43 @@ function writeToday(P, has) {
   if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
   fresh ||= { date: today, text: '' };
   const f = fresh;
-  const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
-  box.value = f.text;
+  const box = h('textarea', { class: 'mk-you db-write', rows: 1, placeholder: 'Write', 'aria-label': 'Today', 'data-kept': 'yes', spellcheck: 'true' });
+  box.value = f.text || f.given || ''; // given: what a template wrote, kept in a file once you write on it
   const fit = () => {
     box.style.height = 'auto';
     box.style.height = box.scrollHeight + 'px';
   };
+  const names = offer('day', {
+    start: !made && !box.value && !f.cleared, // what you took out stays out
+    empty: () => !box.value.trim(),
+    vars: () => ({ date: today }),
+    give: (text, at, own) => {
+      hold();
+      f.given = box.value = text;
+      fit();
+      names.sync();
+      box.setSelectionRange(at, at);
+      if (!own) box.focus({ preventScroll: true });
+    },
+    back: () => box.focus(),
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && box.value && box.value === f.given) {
+      e.preventDefault();
+      box.value = '';
+      box.dispatchEvent(new Event('input'));
+    }
+  });
+  /* The days below do not move up when the names go. */
+  const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
   box.addEventListener('input', () => {
     box.dataset.typed = '';
+    hold();
     fit();
+    names.sync();
+    if (!box.value) (f.cleared = true), (f.given = null);
+    if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
     if (kept.has(f.id)) return write(f.id, f.text);
     if (f.id)
@@ -453,7 +500,7 @@ function writeToday(P, has) {
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
-  return box;
+  return h('div', { class: 'db-new' }, box, names);
 }
 /** Puts the cursor where today is written. */
 export function toToday(P) {
