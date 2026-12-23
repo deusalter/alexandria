@@ -54,17 +54,17 @@ function restsOn(evidence) {
 function edges(e, { lit = new Set() } = {}) {
   return h(
     'div',
-    { class: e.books.length > 6 ? 'eg long' : 'eg', 'data-agent': e.agent },
+    { class: e.books.length > 6 ? 'lvs long' : 'lvs', 'data-agent': e.agent },
     e.books.map(book => {
       const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
       const now = e.reading?.workId === book.id ? e.reading.chapter : 0;
       return h(
         'div',
-        { class: 'eg-book', style: { '--n': states.length } },
-        h('span', { class: 'eg-name', 'aria-hidden': 'true' }, nameOf(book)),
+        { class: 'lvs-book', style: { '--n': states.length } },
+        h('span', { class: 'lvs-name', 'aria-hidden': 'true' }, nameOf(book)),
         h(
           'span',
-          { class: 'eg-leaves', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+          { class: 'lvs-all', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
           states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
         ),
       );
@@ -391,6 +391,7 @@ function compose(page) {
     q.style.height = 'auto';
     q.style.height = q.scrollHeight + 1 + 'px'; // and the line under it
   };
+  q.addEventListener('scroll', () => q.classList.toggle('cut', q.scrollTop > 4));
   q.addEventListener('input', () => {
     carried.question = q.value;
     grow();

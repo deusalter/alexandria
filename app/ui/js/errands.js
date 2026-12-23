@@ -92,7 +92,7 @@ export function terms({ ask, ready }) {
           ),
       },
       `${ceiling} at most`,
-      ' ', arrow(),
+      arrow(),
     );
   async function read(mine) {
     const { agent, works } = ask();

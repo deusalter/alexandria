@@ -518,7 +518,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
-.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; } .fd-look > a { margin-right: var(--s-4); }
+.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; } .fd-look > a { margin-right: var(--s-4); } .fd-look > a > .n:not(:empty) { margin-inline-start: calc(5 * var(--u)); }
 .fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
 /* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
 @media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }

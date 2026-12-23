@@ -111,7 +111,8 @@ try {
     id = (await errandsNow())[0].id;
     equal(await text('.eo-q'), 'Who put the lamp out?', 'The question');
     equal(await said(), ['The keeper put the lamp out on night 2.', 'The keeper put the lamp out on night 1.'], 'Found so far, the newest first');
-    equal(await page.locator('.eg i').evaluateAll(all => all.map(x => x.className)), ['read', 'read lit', 'todo now', 'todo'], 'Its chapters');
+    equal(await page.locator('.lvs i').evaluateAll(all => all.map(x => x.className)), ['read', 'read lit', 'todo now', 'todo'], 'Its chapters');
+    equal(await page.locator('.lvs-name, .lvs i').evaluateAll(all => all.filter(x => x.getBoundingClientRect().width < 2 || !x.checkVisibility()).length), 0, 'Its strokes and its name that cannot be seen');
     equal(await page.locator('.ec-acts .mbt').count(), 0, 'What it noted is not to be taken yet');
   });
 
@@ -130,7 +131,7 @@ try {
     await page.locator('.leaf .lf-words', { hasText: 'On night 1 the lamp was put out by the keeper’s own hand' }).waitFor();
     ok(await page.locator('.eo .threads path').count() === 1, 'No thread runs from the claim to its words');
     equal(await page.evaluate(() => { const c = document.querySelector('.ec.on .ec-say'); return document.getElementById(c.getAttribute('aria-describedby')).textContent; }), 'Rests on The Harbour, chapters 1 and 2. Passage 1 of 2, The Harbour, Night 1.', 'What the claim says of its passages');
-    equal(await page.locator('.eg-leaves').getAttribute('aria-label'), 'The Harbour, 4 of 4 chapters read', 'What the strokes say');
+    equal(await page.locator('.lvs-all').getAttribute('aria-label'), 'The Harbour, 4 of 4 chapters read', 'What the strokes say');
     equal(await text('.eo-book .eo-turn'), '← 1 of 2 →', 'At the foot of the page');
     await page.getByRole('button', { name: 'Next passage' }).press('Enter');
     await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
@@ -282,7 +283,9 @@ try {
     equal(res.status, 202, 'Sent');
     await waitForCondition(async () => (await errandsNow()).some(e => e.isNew), 'it does not come back');
     await open('#discovery');
-    await page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]').click();
+    const way = page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]');
+    ok(await way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word');
+    await way.click();
     await page.locator('.ea-row').first().waitFor();
     equal(await page.locator('.ea-row').evaluateAll(all => all.map(r => [r.querySelector('.ea-q').textContent, r.classList.contains('new')])), [['Was anybody told?', true], ['And who saw it?', false], ['Who put the lamp out?', false]], 'The list');
     await page.locator('.ea-q').first().click();
