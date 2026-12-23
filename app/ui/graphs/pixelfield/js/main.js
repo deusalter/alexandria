@@ -879,8 +879,8 @@ function drawOverlay(v, sem, now) {
         || off(2, around) || off(2, around, Infinity) || least();   // over a red trace rather than over its own shape
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
-    for (const { c, placed, bx, by, rr } of laid) {
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3] });
+    for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
+      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
@@ -3143,7 +3143,7 @@ window.__pf = { R, frame: 0, aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
-  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
+  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
 resize();
