@@ -1193,14 +1193,38 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       return `<img src="${escapeHtmlAttr(absUrl)}"${alt ? ` alt="${escapeHtmlAttr(alt)}"` : ''} />`;
     }
 
-    // Unwrap 1990s/2000s layout tables (no <th>, either single-column prose OR multi-column layout with
-    // nested tables / long prose cells) so classic essays (e.g. nav | spacer | essay with inline links
-    // and <br><br> paragraphs) extract as paragraphs instead of being skipped as link-grid tables.
+    // Unwrap 1990s/2000s layout tables (no <th>, either single-column prose OR 1-2 row multi-column page-layout
+    // frames holding a nested table or a long prose cell with paragraphs/<br><br>) so classic essays extract as
+    // paragraphs instead of being skipped as link-grid tables, while keeping multi-row data tables intact.
     if (t === 'table') {
       let hasTh = false;
       let maxCols = 0;
+      let rowCount = 0;
       let hasNestedTable = false;
-      let maxCellTextLen = 0;
+      let hasLongProseCell = false;
+      const cellHasProseBreaks = (cell) => {
+        if (findFirstTag(cell, 'p') || findFirstTag(cell, 'div') || findFirstTag(cell, 'h1') || findFirstTag(cell, 'h2')) {
+          return true;
+        }
+        let brCount = 0;
+        const scanBr = (n) => {
+          if (!n || brCount >= 2) return;
+          if (isElement(n) && tagName(n) === 'br') brCount += 1;
+          if (n.children) for (const c of n.children) scanBr(c);
+        };
+        scanBr(cell);
+        return brCount >= 2;
+      };
+      const countLinks = (n) => {
+        let count = 0;
+        const scan = (x) => {
+          if (!x) return;
+          if (isElement(x) && tagName(x) === 'a') count += 1;
+          if (x.children) for (const c of x.children) scan(c);
+        };
+        scan(n);
+        return count;
+      };
       const walkTable = (n) => {
         if (!n || !n.children) return;
         for (const ch of n.children) {
@@ -1209,11 +1233,12 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
           if (ct === 'th') hasTh = true;
           else if (ct === 'tr') {
             const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
+            if (cells.length > 0) rowCount += 1;
             if (cells.length > maxCols) maxCols = cells.length;
             for (const c of cells) {
               if (tagName(c) === 'th') hasTh = true;
               const txtLen = collapseProseWhitespace(extractPlainTextSimple(c)).length;
-              if (txtLen > maxCellTextLen) maxCellTextLen = txtLen;
+              if (txtLen > 500 && cellHasProseBreaks(c)) hasLongProseCell = true;
               if (findFirstTag(c, 'table')) hasNestedTable = true;
             }
           } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
@@ -1222,8 +1247,8 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
         }
       };
       walkTable(node);
-      const isSingleColProseTable = !hasTh && maxCols <= 1 && maxCellTextLen > 300;
-      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && (hasNestedTable || maxCellTextLen > 500);
+      const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
+      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || hasLongProseCell);
       if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
@@ -1236,7 +1261,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
                 const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
                 const nonLink = st.totalChars - st.linkChars;
                 if (st.totalChars === 0 && !findFirstTag(ch, 'img')) continue;
-                if (st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
+                if (countLinks(ch) >= 3 && st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
               }
               let cellHtml = '';
               for (const c of ch.children || []) cellHtml += walk(c, false, insideArticle, inCode);
@@ -1467,13 +1492,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     throw httpError(422, 'This page appears to require signing in or a subscription to read.');
   }
 
-  // Script shell with an empty SPA mount (#root/#app) and <noscript> warning (even if short legal/footer prose exists)
-  if (
-    meta.signals.noscriptJsRequired &&
-    meta.signals.hasEmptyAppRoot &&
-    !meta.signals.hasSemanticArticleProse &&
-    proseWords < 500
-  ) {
+  // Script shell with an empty SPA mount (#root/#app) and <noscript> warning (even if legal/footer prose exists)
+  if (meta.signals.noscriptJsRequired && meta.signals.hasEmptyAppRoot && !meta.signals.hasSemanticArticleProse) {
     throw httpError(422, 'This page needs scripts to load its text and could not be saved.');
   }
 

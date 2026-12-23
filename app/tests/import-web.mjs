@@ -878,22 +878,44 @@ async function main() {
       assert.ok(txtPg.includes('Paragraph 1:') && txtPg.includes('Paragraph 20:'), 'All essay paragraphs must be preserved');
       assert.ok(!txtPg.includes('SIDENAVLINK'), 'Pure navigation sidebar cell in layout table should be dropped');
 
-      // 15. Long essay without <article>/<main> that happens to include a comment widget #app + <noscript> still saves,
-      //     and real compact data tables inside articles are NOT unwrapped
-      const longWithWidgetHtml = `<!doctype html><html><head><title>Long Plain Essay</title></head><body>
-        <div>
-          ${repeatP(25)}
-          <table><tr><td>Alpha</td><td>10.5</td></tr><tr><td>Beta</td><td>22.0</td></tr></table>
-        </div>
-        <div id="app"></div>
-        <noscript>Please enable JavaScript to view comments.</noscript>
-      </body></html>`;
-      const rWidget = await importWebPage(dir, 'https://example.org/long-plain-widget', {
-        _prefetchedHtmlBuffer: Buffer.from(longWithWidgetHtml, 'utf8'),
-        _prefetchedFinalUrl: 'https://example.org/long-plain-widget',
+      // 15. One-column short-row tables (with or without links) keep all paragraphs; multi-row data tables with one
+      //     long cell and linked names stay real table blocks; script shells with 520+ words of legal text are still refused
+      const oneColRows = (withLinks) =>
+        Array.from({ length: 20 }, (_, i) => `<tr><td>Sentence ${i} is ordinary prose about how a reader, a writer, and a friend spend an afternoon with books and notes.${withLinks ? ` <a href="#n${i}">note</a>` : ''}</td></tr>`).join('');
+      for (const [slug, withLinks] of [['one-col-plain', false], ['one-col-links', true]]) {
+        const html = `<html><head><title>One Col ${slug}</title></head><body><table>${oneColRows(withLinks)}</table></body></html>`;
+        const r = await importWebPage(dir, `https://example.org/${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        assert.ok(ch.blocks.length >= 20, `${slug}: expected >= 20 paragraphs, got ${ch.blocks.length}`);
+      }
+
+      const dataTableHtml = `<html><head><title>Comparison</title></head><body><article>
+        ${repeatP(10)}
+        <table>${['Alphaname', 'Betaname', 'Gammaname', 'Deltaname'].map((name, i) => `<tr><td><a href="/${i}">${name}</a></td><td>${i ? 'Short note' : Array(6).fill(p30).join(' ')}</td></tr>`).join('')}</table>
+      </article></body></html>`;
+      const rTbl = await importWebPage(dir, 'https://example.org/data-table', {
+        _prefetchedHtmlBuffer: Buffer.from(dataTableHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/data-table',
       });
-      const chWidget = JSON.parse(await fs.readFile(path.join(dir, 'books', rWidget.work.id, 'text', '001.json'), 'utf8'));
-      assert.ok(chWidget.blocks.some((b) => b.type === 'table'), 'Compact multi-column data table must stay a table block');
+      const chTbl = JSON.parse(await fs.readFile(path.join(dir, 'books', rTbl.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chTbl.blocks.some((b) => b.type === 'table'), 'Multi-row data table with a long cell must stay a table block');
+      assert.ok(JSON.stringify(chTbl.blocks).includes('Alphaname') && JSON.stringify(chTbl.blocks).includes('Deltaname'), 'Linked names in data table must be preserved');
+
+      const shell520Html = `<html><head><title>App</title></head><body>
+        <div id="root"></div>
+        <noscript>You need to enable JavaScript to run this app.</noscript>
+        <div>${Array.from({ length: 26 }, (_, i) => `<p>Legal ${i}: we and our partners use cookies and similar technology to process data about your visit to this service today.</p>`).join('')}</div>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/shell-520', {
+          _prefetchedHtmlBuffer: Buffer.from(shell520Html, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/shell-520',
+        }),
+        /scripts/i
+      );
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));
