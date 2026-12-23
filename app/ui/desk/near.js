@@ -89,7 +89,8 @@ export function makeNear(room) {
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1; drop(); stand = { p: q, went: mine.went };
-    it = question ? { asks } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; draw(); settle(true); wait(room.view().state);
+    it = question ? { asks } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
+    wait(room.view().state);
   }
 
   // ---- how it stands ----
@@ -132,7 +133,7 @@ export function makeNear(room) {
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); drop(); };
-  function later() { quiet = true; halt(); drop(); }
+  function later() { sitting.asked = true; quiet = true; halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); quiet = true; back(); }
