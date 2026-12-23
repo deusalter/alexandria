@@ -21,7 +21,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
-import { copyOfNote } from '../sync/pages.mjs';
+import { copyOfNote, besideWhichKept, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -1880,9 +1880,12 @@ export async function importObsidianVault(
       // across all chapters using a collision-free two-phase rename so saving ANY chapter in Studio
       // (including non-Latin or duplicate titles that share a slug) can NEVER overwrite another chapter.
       const diskFilesNow = new Set();
+      const keptHere = [];
+      const listedFiles = new Set(chapterMetaEntries.map((c) => String(c.file || '').toLowerCase()));
       try {
         for (const name of await fsp.readdir(msDir)) {
           if (name.toLowerCase().endsWith('.md')) diskFilesNow.add(name.toLowerCase());
+          if (isKeptFromObsidian(name) && !listedFiles.has(name.toLowerCase())) keptHere.push(name);
         }
       } catch {}
 
@@ -1940,6 +1943,32 @@ export async function importObsidianVault(
           const tmpFile = `.reorg-${process.pid}-${idx}-${crypto.randomBytes(4).toString('hex')}.md.tmp`;
           plannedRenames.push({ entryObj, oldFile: curFile, newFile: targetFile, tmpFile });
         }
+      }
+
+      // What was kept beside a chapter goes where that chapter goes: many chapters may share a title, or have a
+      // file name without one, and then only the number says which of them it belongs to.
+      const keptMoves = [];
+      const key = (name) => name.normalize('NFC').toLowerCase();
+      for (const name of keptHere) {
+        const beside = besideWhichKept(name);
+        const r = plannedRenames.find((p) => key(p.oldFile) === key(beside));
+        if (r) keptMoves.push({ oldFile: name, newFile: keptBeside(r.newFile, name) });
+        // Its chapter is gone, and another one gets that name now: it stays a chapter of its own.
+        else if (!diskFilesNow.has(beside.toLowerCase()) && claimedFinalNames.has(beside.toLowerCase())) {
+          keptMoves.push({ oldFile: name, newFile: keptBeside(beside.replace(/\.md$/i, '-apart.md'), name) });
+        }
+      }
+      const keptLeaving = new Set(keptMoves.map((k) => k.oldFile.toLowerCase()));
+      for (const [i, k] of keptMoves.entries()) {
+        const taken = (name) =>
+          claimedFinalNames.has(name.toLowerCase()) ||
+          (diskFilesNow.has(name.toLowerCase()) && !keptLeaving.has(name.toLowerCase()));
+        const wanted = k.newFile;
+        for (let n = 2; taken(k.newFile); n += 1) k.newFile = wanted.replace(/(?:, \d+)?\)( \d+)?(\.md)$/i, `, ${n})$2`);
+        claimedFinalNames.add(k.newFile.toLowerCase());
+        plannedRenames.push({ entryObj: {}, ...k, tmpFile: `.reorg-${process.pid}-kept-${i}-${crypto.randomBytes(4).toString('hex')}.md.tmp` });
+        const said = conflicts.find((c) => c.kept === `manuscripts/${msId}/${k.oldFile}`);
+        if (said) said.movesTo = `manuscripts/${msId}/${k.newFile}`;
       }
 
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
@@ -2029,6 +2058,10 @@ export async function importObsidianVault(
             await renameWithRetry(safeResolve(msDir, r.tmpFile), newAbs);
           }
           r.entryObj.file = r.newFile;
+        }
+        for (const c of conflicts) {
+          if (c.movesTo) c.kept = c.movesTo;
+          delete c.movesTo;
         }
         // Mark file moves complete so recovery never replays renames if interrupted before manuscript.json
         await atomicWriteJson(reorgPlanPath, {

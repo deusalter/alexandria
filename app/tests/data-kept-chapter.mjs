@@ -121,10 +121,82 @@ try {
     assert.ok(after.some(([title, text]) => title === 'The Gale' && text === 'It broke at noon.\n'), 'And yours is as it was');
   });
 
+  // Chapters whose files have no title in their names, or the same one, are only told apart by their numbers.
+  const other = async (folder, chapters) => {
+    const own = await fs.mkdtemp(path.join(root, 'vault-'));
+    const put = async (name, text) => {
+      await fs.mkdir(path.join(own, folder), { recursive: true });
+      await fs.writeFile(path.join(own, folder, `${name}.md`), text);
+    };
+    const move = async () =>
+      (await ask('POST', '/api/notes/import/obsidian/run', { vaultPath: own, folders: [{ path: folder, action: 'manuscript' }] })).report;
+    const before = new Set(await fs.readdir(path.join(dir, 'manuscripts')));
+    for (const [name, text] of chapters) await put(name, text);
+    await move();
+    const id = (await fs.readdir(path.join(dir, 'manuscripts'))).find((n) => !before.has(n));
+    const get = () => ask('GET', `/api/manuscripts/${id}/draft`);
+    const save = async (change) => {
+      const d = await get();
+      const order = d.manuscript.chapters.map((c) => ({ n: c.n, title: c.title }));
+      await ask('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d.texts).map(([k, t]) => [k, t.rev])), order, texts: {}, ...change(d, order) });
+    };
+    const pairs = async () => {
+      const out = [];
+      for (const c of (await versions()).filter((v) => v.relPath.startsWith(`manuscripts/${id}/`))) {
+        const { conflict } = await ask('GET', `/api/sync/conflicts/${c.id}`);
+        out.push([conflict.current.text, conflict.other.text, c.openRoute]);
+      }
+      return out.sort();
+    };
+    const texts = async () => { const d = await get(); return d.manuscript.chapters.map((c) => d.texts[String(c.n).padStart(2, '0')]?.text); };
+    const drop = (name) => fs.unlink(path.join(own, folder, `${name}.md`));
+    return { put, drop, move, save, pairs, texts, id };
+  };
+
+  for (const [what, folder, one, two, three] of [
+    ['titles without Latin letters', 'Роман', 'Война', 'Мир', 'Дом'],
+    ['the same title', 'Interludes', 'Interlude', 'Interlude', 'Interlude'],
+  ]) {
+    await check(`it stays with its own chapter among chapters with ${what}`, async () => {
+      const m = await other(folder, [[`01 ${one}`, 'One.\n'], [`02 ${two}`, 'Two.\n'], [`03 ${three}`, 'Three.\n']]);
+      await m.save(() => ({ texts: { '02': 'Two, mine.\n', '03': 'Three, mine.\n' } }));
+      await m.put(`02 ${two}`, 'Two, theirs.\n');
+      await m.put(`03 ${three}`, 'Three, theirs.\n');
+      assert.equal((await m.move()).conflicts.length, 2);
+      await m.put(`00 ${one}`, 'Before.\n');
+      // The same move renumbers the chapters and keeps one more: its result says where that one is now.
+      await m.put(`02 ${two}`, 'Two, theirs again.\n');
+      const { conflicts } = await m.move();
+      assert.deepEqual(conflicts.map((c) => /\/(\d+)-/.exec(c.kept)?.[1]), ['03']);
+      await fs.access(path.join(dir, ...conflicts[0].kept.split('/')));
+      assert.deepEqual(await m.pairs(), [
+        ['Three, mine.\n', 'Three, theirs.\n', `#studio/${m.id}/04`],
+        ['Two, mine.\n', 'Two, theirs again.\n', `#studio/${m.id}/03`],
+        ['Two, mine.\n', 'Two, theirs.\n', `#studio/${m.id}/03`],
+      ]);
+      assert.deepEqual(await m.texts(), ['Before.\n', 'One.\n', 'Two, mine.\n', 'Three, mine.\n']);
+    });
+  }
+
+  await check('when its chapter was removed, it is never laid beside the one that gets its name', async () => {
+    const m = await other('Повесть', [['01 Лес', 'One.\n'], ['02 Река', 'Two.\n'], ['03 Поле', 'Three.\n']]);
+    await m.save(() => ({ texts: { '02': 'Two, mine.\n' } }));
+    await m.put('02 Река', 'Two, theirs.\n');
+    await m.move();
+    await m.save((d, order) => ({ order: order.filter((c) => c.n !== 2) }));
+    assert.deepEqual(await m.pairs(), []);
+    await m.drop('02 Река');
+    await m.put('04 Дом', 'Four.\n');
+    await m.move();
+    assert.deepEqual(await m.pairs(), []);
+    const all = await m.texts();
+    for (const t of ['One.\n', 'Two, theirs.\n', 'Three.\n', 'Four.\n']) assert.ok(all.includes(t), JSON.stringify([t, all]));
+  });
+
   await check('one from an earlier version, whose name ends in 2, is shown too', async () => {
     const file = (await files()).find((n) => /arrival/.test(n));
     await fs.writeFile(path.join(dir, 'manuscripts', ms, file.replace('.md', ' (from Obsidian 2025-06-01) 2.md')), 'The ship did not come.\n');
-    const two = await versions();
+    const two = (await versions()).filter((c) => c.relPath.startsWith(`manuscripts/${ms}/`));
     assert.deepEqual(two.map((c) => [c.provider, path.posix.basename(c.relPath)]), [['obsidian', file]]);
   });
 } finally {

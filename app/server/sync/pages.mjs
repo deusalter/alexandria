@@ -116,6 +116,10 @@ export function originalsOfNote(rel) {
 const FROM_OBSIDIAN_RE = /^(.+) \((from Obsidian \d{4}-\d{2}-\d{2})(?:, \d+)?\)(?: \d+)?(\.md)$/i;
 export const isKeptFromObsidian = (name) => FROM_OBSIDIAN_RE.test(name);
 
+/** The file beside which a chapter was kept, by its name; and the name it has beside another file. */
+export const besideWhichKept = (name) => name.replace(FROM_OBSIDIAN_RE, '$1$3');
+export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slice(besideWhichKept(name).length - '.md'.length);
+
 /**
  * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours: of the one
  * with its name, else of the only one with its title, since a new place in the order changes the number. Of no
