@@ -685,8 +685,11 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
-export function isPartHeading(line) {
+// A line is read as a part by how short and title-like it is. Where the file already says it
+// is a heading over chapters (`asHeading`), "Part II:" may be followed by any title.
+export function isPartHeading(line, { asHeading = false } = {}) {
   const trimmed = String(line || '').trim();
+  if (asHeading) return trimmed.length <= 200 && PART_HEADING_RE.test(trimmed);
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
   const m = PART_HEADING_RE.exec(trimmed);
@@ -1543,7 +1546,7 @@ function findPartH1IndicesInDocx(bodyParas) {
   const partIndices = new Set();
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
-    if (p.headingLevel !== 1 || !isPartHeading(p.plainText)) continue;
+    if (p.headingLevel !== 1 || !isPartHeading(p.plainText, { asHeading: true })) continue;
     // Check if there is at least one Heading 2 before the next Heading 1.
     for (let j = i + 1; j < bodyParas.length; j++) {
       if (bodyParas[j].headingLevel === 1) break;
@@ -1805,7 +1808,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
         .slice(i + 1)
         .some((q, off) => partH1Indices.has(i + 1 + off) || isSplitHeading(q, i + 1 + off, inPartWithH2));
 
-      if (p.headingLevel !== 2 && isPartHeading(p.plainText) && nextIsSplit) {
+      // A heading with nothing under it but the next heading names a part, however long it is.
+      const overNext = p.headingLevel === 1 && bodyParas[i + 1] && isSplitHeading(bodyParas[i + 1], i + 1, inPartWithH2);
+      if (p.headingLevel !== 2 && nextIsSplit && isPartHeading(p.plainText, { asHeading: Boolean(overNext) })) {
         flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
         parts.push({ n: partNum, title: p.plainText });
@@ -2371,7 +2376,7 @@ function findPartLinesInMarkdown(headings, partLevel = 1) {
   const partLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level !== partLevel || !isPartHeading(h.title)) continue;
+    if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
       if (headings[j].level === chapterLevel) {
