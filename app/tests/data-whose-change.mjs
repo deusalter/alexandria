@@ -68,8 +68,8 @@ async function whileItAnswers(meanwhile) {
   const { open, wait } = gate();
   const begun = gate();
   setConversationRunner(async () => { begun.open(); await wait; return '{"none":true}'; });
-  const answer = ask('POST', `/api/manuscripts/${one.id}/suggestions/ask`, 'window-a', { agent: 'claude' }).then((r) => r.text());
-  await begun.wait;
+  const answer = ask('POST', `/api/manuscripts/${one.id}/suggestions/ask`, 'window-a', { agent: 'claude', ask: 'Tighten it.' }).then((r) => r.text());
+  await Promise.race([begun.wait, answer.then((said) => { throw new Error(said); })]);
   await new Promise((r) => setTimeout(r, 2200));
   try {
     await meanwhile();
