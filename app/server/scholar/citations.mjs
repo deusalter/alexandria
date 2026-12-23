@@ -516,9 +516,9 @@ export function orderClustersInReadingOrder(markdown, clusters) {
   });
   ordered.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
   // The number each note has in the chapter where citations print as notes: your own footnotes count with them.
-  const places = [...new Set(defRanges.map((d) => d.label))]
-    .filter((label) => firstRefOffset.has(label))
-    .map((label) => ({ pos: firstRefOffset.get(label), label }));
+  const places = [...firstRefOffset]
+    .filter(([, pos]) => !findContainingFootnoteDef(pos, defRanges))
+    .map(([label, pos]) => ({ pos, label }));
   for (const entry of ordered) if (!entry.inFootnote) places.push({ pos: entry.readingPos, entry });
   places.sort((a, b) => a.pos - b.pos);
   const ofLabel = new Map();
