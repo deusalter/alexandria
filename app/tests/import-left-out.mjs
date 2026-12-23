@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { closeArchiveIndex, getArchiveIndex } from '../server/archive.mjs';
+import { closeArchiveIndex, getWorkTexts, loadArchive } from '../server/archive.mjs';
 import { bringLeftOut, getCheck, runCheck, stopCheckScheduler } from '../server/check/index.mjs';
 import { importBuffer } from '../server/import/index.mjs';
 import { askAgain, lookForLeftOut, takeLeftOut } from '../server/import/left-out.mjs';
@@ -24,7 +24,7 @@ async function filesOf(dir, under = '') {
   for (const e of await fs.readdir(path.join(dir, under), { withFileTypes: true })) { const rel = path.posix.join(under, e.name); if (e.isDirectory()) { if (!/^\.(alexandria|trash)$/.test(e.name)) Object.assign(out, await filesOf(dir, rel)); } else out[rel] = (await fs.readFile(path.join(dir, rel))).toString('base64'); }
   return out;
 }
-const said = async (dir) => Promise.all((await fs.readdir(path.join(dir, 'text'))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(async (f) => { const t = await json(dir, 'text', f); return [t.title, t.blocks.map((b) => b.text).filter(Boolean).join(' ')]; }));
+const said = async (dir) => Promise.all((await fs.readdir(path.join(dir, 'text'))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(async (f) => { const t = await json(dir, 'text', f); return [t.title, t.blocks.filter((b) => b.kind !== 'image').map((b) => b.text).filter(Boolean).join(' ')]; }));
 const BEFORE = [['For the valley', FOR], ['On Stones', ROAD], ['On Water', WATER]], AFTER = [BEFORE[0], ['Preface', WHY.join(' ')], ...BEFORE.slice(1)], META = 'books/w-the-hill/meta.json';
 
 await check('the preface comes in its place, and nothing that is there changes: no chapter, no number, no mark, no reading place', async (archive) => {
@@ -47,10 +47,9 @@ await check('the preface comes in its place, and nothing that is there changes: 
 await check('the app reads the book in that order, and the mark is where it was', async (archive) => {
   await hillAsBefore(archive); await fs.mkdir(path.join(archive, 'notes'), { recursive: true });
   await fs.writeFile(path.join(archive, 'notes', 'w-the-hill.jsonl'), JSON.stringify({ id: 'a-1', target: 't-the-hill-2:1', kind: 'highlight', quote: 'each family its own part', date: '2026-12-22' }) + '\n');
-  const index = await getArchiveIndex(archive); await index.sync({ force: true }); await bringLeftOut(archive); await index.sync({ force: true });
-  const list = index.db.prepare('SELECT id, title FROM texts WHERE work_id = ? ORDER BY seq').all('w-the-hill').map((r) => [r.id, r.title]);
-  assert.deepEqual(list, [['t-the-hill-1', 'For the valley'], ['t-the-hill-pre-1', 'Preface'], ['t-the-hill-2', 'On Stones'], ['t-the-hill-3', 'On Water']]);
-  assert.equal(index.db.prepare('SELECT text_id FROM annotations WHERE id = ?').get('a-1').text_id, 't-the-hill-2');
+  await loadArchive(archive, { forceSync: true }); await bringLeftOut(archive); const { annotations, works } = await loadArchive(archive, { forceSync: true });
+  assert.deepEqual((await getWorkTexts(archive, 'w-the-hill')).map((t) => [t.id, t.title]), [['t-the-hill-1', 'For the valley'], ['t-the-hill-pre-1', 'Preface'], ['t-the-hill-2', 'On Stones'], ['t-the-hill-3', 'On Water']]);
+  assert.deepEqual(works.map((w) => w.addedLater.texts.map((t) => t.title)), [['Preface']]); assert.equal(annotations.find((a) => a.id === 'a-1').textId, 't-the-hill-2');
 });
 
 await check('taken out it is in the trash, the book is as it was, and it is not brought a second time; taken back it is there again', async (archive) => {
