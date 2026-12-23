@@ -439,6 +439,8 @@ async function run() {
       });
 
       try {
+        // The checks before this one wrote agents down as connected without telling their programs.
+        await setExternalMcpConfig(archiveDir, { agents: { claude: null, codex: null, antigravity: null } });
         for (const agent of ['claude', 'codex', 'antigravity']) {
           const res = await authedFetch(srv, `${base}/api/mcp/external/connect`, {
             method: 'POST',
@@ -575,6 +577,33 @@ async function run() {
         assert.deepEqual((await getExternalMcpConfig(archiveDir)).agents, {});
       } finally {
         await disconnectExternalAgent(archiveDir, 'codex', { byHand: true });
+        await setExternalMcpConfig(archiveDir, { enabled: false });
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('entered by hand, each folder keeps its command until it has worked, whatever changes meanwhile', async () => {
+      const [a, b] = ['by-hand-a', 'by-hand-b'].map((name) => path.join(rootTmp, name)), deep = path.join(a, 'by-hand-b');
+      for (const dir of [b, deep]) await fs.mkdir(dir, { recursive: true });
+      setExternalMcpExecHook(async () => ({ code: 1, stdout: '', stderr: 'No.' }));
+      const to = (...projects) => connectExternalAgent(archiveDir, 'claude', { scope: projects.length ? 'projects' : 'all', projects, byHand: true });
+      const waits = async () => (await getExternalMcpStatus(archiveDir)).agents.find((x) => x.id === 'claude').toAdd.map((x) => x.folder);
+      /** The agent asks for something, started in this folder. */
+      const asks = async (cwd) => { const got = await createMcpDispatcher({ archiveDir, agent: 'claude', external: true, cwd }).handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'harbour' } } }); assert.ok(!got.result.isError, JSON.stringify(got)); await new Promise((r) => setTimeout(r, 2)); };
+      try {
+        await to(a); assert.deepEqual(await waits(), [a]);
+        await asks(a); assert.deepEqual(await waits(), []);
+        await to(a, b); assert.deepEqual(await waits(), [b], 'The command that has been run comes back');
+        // From the first folder, also from one within it that has the name of the second.
+        await asks(a); await asks(deep); assert.deepEqual(await waits(), [b], 'A call from another folder hides a command that was not run');
+        await asks(b); assert.deepEqual(await waits(), []);
+        await disconnectExternalAgent(archiveDir, 'claude', { byHand: true });
+        // Everywhere and back, without running any.
+        await to(a); await to(); assert.deepEqual(await waits(), [null]); await to(a); assert.deepEqual(await waits(), [a], 'A command that was never run is gone');
+        // Everywhere works then for the folders too.
+        await to(); await asks(b); assert.deepEqual(await waits(), []); await to(a, b); assert.deepEqual(await waits(), []);
+      } finally {
+        await disconnectExternalAgent(archiveDir, 'claude', { byHand: true });
         await setExternalMcpConfig(archiveDir, { enabled: false });
         resetExternalMcpExecHook();
       }
@@ -866,6 +895,9 @@ async function run() {
         // One off and one on, and the new one fails: only the wider part is undone.
         refused = 'add'; await assert.rejects(to(c, b), /No\./); await stands([c], [c]); assert.deepEqual([await may(a), await may(b), await may(c)], [false, false, true]);
         calls = []; await changeExternalLimits(archiveDir, { enabled: true }); assert.deepEqual(calls, [], 'The next start tells it again');
+        // The same folder once more, as Windows copies it, is no change: nothing is told, so nothing can fail.
+        refused = 'add'; await to(`"${c}"`, c + path.sep); assert.deepEqual(calls, []); await stands([c], [c]);
+        if (process.platform === 'win32') { await to(c.toUpperCase()); assert.deepEqual(calls, []); await stands([c], [c]); }
         // Entered by hand then, only the command for the new one is needed.
         await connectExternalAgent(archiveDir, 'claude', { scope: 'projects', projects: [c, b], byHand: true });
         const { toAdd } = (await getExternalMcpStatus(archiveDir)).agents.find((x) => x.id === 'claude'); assert.equal(toAdd.length, 1); assert.equal(toAdd[0].folder, b); assert.ok(toAdd[0].command.includes('folder-b'), toAdd[0].command);
@@ -936,9 +968,9 @@ async function run() {
           refuses = true;
           const failing = assert.rejects(connectExternalAgent(archiveDir, 'claude'), /No\./);
           await trying;
-          const { updatedAt } = await getExternalMcpConfig(archiveDir);
           const changing = changeExternalLimits(archiveDir, patch);
-          while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
+          // Not by the time it was written: two changes may come in the same thousandth of a second.
+          for (let now = {}; now.scope !== 'projects' || now.projects.length !== 1; await new Promise((r) => setTimeout(r, 5))) now = await getExternalMcpConfig(archiveDir);
           finish();
           await Promise.all([failing, changing]);
           refuses = false;
@@ -978,6 +1010,7 @@ async function run() {
           await trying;
           let narrower = null;
           if (name !== 'connect') {
+            await new Promise((r) => setTimeout(r, 2)); // so that the next change has a time of its own
             const { updatedAt } = await getExternalMcpConfig(archiveDir);
             narrower = changeExternalLimits(archiveDir, { projects: [allowedProject] });
             while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
@@ -1070,6 +1103,7 @@ async function run() {
           const connecting = connectExternalAgent(archiveDir, 'codex', { projects: [allowedProject] });
           const failed = assert.rejects(connecting, /No\./);
           await adding;
+          await new Promise((r) => setTimeout(r, 2)); // so that the next change has a time of its own
           const { updatedAt } = await getExternalMcpConfig(archiveDir);
           const changing = changeExternalLimits(archiveDir, patch);
           // The change is written before it waits for the connection.

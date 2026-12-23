@@ -157,12 +157,14 @@ function defaultExternalConfig() {
 /** Where an agent's CLI keeps an entry: Claude Code one for each folder, the others a single one (''). */
 const EVERYWHERE = '';
 const placesFor = (agent, scope, projects) => (agent === 'claude' && scope === 'projects' ? projects : [EVERYWHERE]);
+/** Two ways to write one folder: Windows does not tell capitals from small letters. */
+const sameFolder = (a, b) => a === b || (process.platform === 'win32' && a.toLowerCase() === b.toLowerCase());
 
 /**
  * What is known of one agent. `connected`: it may read, within scope and projects. `places`: where its CLI
  * has an entry of ours, written down before the CLI is told, so one that was cut off is not forgotten.
  * `byHand`: the person enters it with the command Settings shows, because the CLI could not be told from here,
- * and `enter` says in which of the places.
+ * and `enter` says in which of the places it is not known to have worked yet.
  */
 function sanitizeAgent(id, entry, fallbackScope) {
   const scope = VALID_SCOPES.has(entry.scope) ? entry.scope : fallbackScope;
@@ -706,7 +708,8 @@ function formatCopyableCommand(agent, args, platform = process.platform) {
 function commandByHand(agent, action, place, { launcherPath, archiveDir }) {
   const args = buildExternalCliArgs({ agent, action, launcherPath, archiveDir, scope: place === EVERYWHERE ? 'all' : 'projects' });
   const command = formatCopyableCommand(agent, args);
-  return place === EVERYWHERE ? command : `cd ${quoteShellArg(place)}\n${command}`;
+  // cd does not change the drive in the older of the two Windows terminals; pushd does in both.
+  return place === EVERYWHERE ? command : `${process.platform === 'win32' ? 'pushd' : 'cd'} ${quoteShellArg(place)}\n${command}`;
 }
 
 /**
@@ -812,9 +815,30 @@ async function connectedElsewhere(archiveDir, agent, scope, projects, launcherDi
     const other = (await readJsonIfExists(path.join(dir, name), null).catch(() => null))?.archive;
     if (typeof other !== 'string') continue;
     const reg = (await getExternalMcpConfig(other).catch(() => null))?.agents[agent];
-    if (reg && placesFor(agent, scope, projects).some((p) => reg.places.includes(p))) return true;
+    if (reg && placesFor(agent, scope, projects).some((p) => reg.places.some((q) => sameFolder(p, q)))) return true;
   }
   return false;
+}
+
+/**
+ * Which entry an agent in `cwd` came in by, while the person enters them: the nearest of the folders, or the one for
+ * everywhere (''). Written down with each call, it shows which of the commands have been run. Null when nobody waits for it.
+ */
+export function enteredBy(config, agent, cwd) {
+  const reg = config?.agents?.[agent];
+  if (!reg?.byHand || !reg.enter.length) return null;
+  return reg.places.filter((p) => p && isPathWithinProject(cwd, p)).sort((a, b) => b.length - a.length)[0] ?? EVERYWHERE;
+}
+
+/** The places that still wait for the person's command: not one from which the agent has asked for something since. */
+async function notEntered(archiveDir, agent, reg) {
+  if (!reg?.connected || !reg.byHand) return [];
+  const waits = [];
+  for (const place of reg.enter) {
+    const [last] = await listOutbound(archiveDir, { agent, source: 'external-mcp', folder: place, limit: 1 });
+    if (!(last?.at > reg.connectedAt)) waits.push(place);
+  }
+  return waits;
 }
 
 /**
@@ -832,6 +856,7 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   const own = current.agents[agent];
   // One that was entered by hand stays so until it is switched off: its CLI cannot be told from here.
   const hand = byHand ?? Boolean(own?.connected && own.byHand);
+  const asked = projects !== undefined;
   if (own && projects === undefined && (scope === undefined || scope === own.scope)) {
     // Connected once more without a word about limits, it keeps its own, also when the last try failed.
     scope = own.scope;
@@ -843,7 +868,9 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
     throw httpError(400, 'scope must be "projects" or "all".');
   }
   if (nextScope === 'projects') assertWholePaths(projects);
-  const nextProjects = projects !== undefined ? normalizeProjectPaths(projects) : current.projects;
+  // A folder it has already keeps the spelling it has.
+  const nextProjects = (projects !== undefined ? normalizeProjectPaths(projects) : current.projects)
+    .map((p) => [...(own?.projects || []), ...(own?.places || [])].find((q) => sameFolder(p, q)) ?? p);
   if (nextScope === 'projects') {
     if (nextProjects.length === 0) {
       throw httpError(400, 'Choose at least one project folder, or switch scope to all projects.');
@@ -879,8 +906,9 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   if (hand) {
     // An entry that is no longer needed stays written down: only the person can take it out.
     const all = [...places, ...(own?.places || []).filter((p) => !places.includes(p))];
-    // What the CLI took before stands in it already.
-    const enter = places.filter((p) => !(own?.connected && own.places.includes(p) && !own.enter?.includes(p)));
+    // What the CLI took before stands in it already, and so does what the person entered, once it has worked.
+    const waits = await notEntered(archiveDir, agent, own);
+    const enter = all.filter((p) => !(own?.connected && own.places.includes(p) && !waits.includes(p)));
     const config = await setExternalMcpConfig(archiveDir, {
       ...offered,
       agents: { [agent]: { connected: true, byHand: true, enter, ...limits, places: all, connectedAt: new Date().toISOString() } },
@@ -924,6 +952,9 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   // whatever comes of the rest. What was taken off the list is refused from this moment, and stays off also when
   // the rest fails. An entry that would not go is written down, and is tried again with the next change or start.
   const kept = places.filter((p) => own?.places.includes(p));
+  // The same folders, named once more: they work, and a CLI that is told again might refuse.
+  if (own?.connected && !own.byHand && asked && own.scope === 'projects' && nextScope === 'projects'
+    && JSON.stringify([own.projects, own.places]) === JSON.stringify([nextProjects, places])) return { config: await getExternalMcpConfig(archiveDir), launcher, warnings };
   if (own?.connected && !own.byHand && own.scope === 'projects' && nextScope === 'projects' && kept.length
     && (JSON.stringify(own.projects) !== JSON.stringify(nextProjects) || JSON.stringify(own.places) !== JSON.stringify(places))) {
     // Allowed before and entered: `projects` and `places` say the same at every moment, so no start tells it anew.
@@ -1079,16 +1110,8 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
     listAgents(archiveDir).catch(() => VALID_AGENTS.map((id) => ({ id, installed: false, version: null }))),
   ]);
   const launcherPath = getStableLauncherPath({ launcherDir });
-  // Entered by hand, it is known to have worked once the agent has asked for something.
-  const used = {};
-  for (const id of VALID_AGENTS) {
-    const reg = config.agents[id];
-    if (!reg?.connected || !reg.byHand) continue;
-    const since = (await listOutbound(archiveDir, { agent: id, source: 'external-mcp', limit: 100 })).filter((x) => x.at > reg.connectedAt);
-    // A call says the name of its folder. Where other entries work already, it has to come from one of these.
-    const theirs = reg.enter.length === placesFor(id, reg.scope, reg.projects).length ? null : reg.enter.map((p) => path.basename(p));
-    used[id] = since.some((x) => !theirs || theirs.includes(x.project));
-  }
+  const waits = {};
+  for (const id of VALID_AGENTS) waits[id] = await notEntered(archiveDir, id, config.agents[id]);
 
   const agents = VALID_AGENTS.map((id) => {
     const info = detected.find((a) => a.id === id) || { id, installed: false, version: null };
@@ -1118,8 +1141,8 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
       busy: telling.get(`${archiveKey(archiveDir)}::${id}`) || null,
       byHand: Boolean(reg?.byHand),
       // What the person has to run themselves, where a CLI cannot be told: until it has worked, and until it is gone.
-      // folder: the one it is for; null when one entry serves them all.
-      toAdd: connected && reg.byHand && !used[id] ? placesFor(id, reg.scope, reg.projects).filter((p) => reg.enter.includes(p)).map((p) => ({ folder: p || null, command: byHand('add', p) })) : [],
+      // folder: the one it is for; null when one entry serves them all. An entry for everywhere that works serves them too.
+      toAdd: connected && !(reg.places.includes(EVERYWHERE) && !waits[id].includes(EVERYWHERE)) ? placesFor(id, reg.scope, reg.projects).filter((p) => waits[id].includes(p)).map((p) => ({ folder: p || null, command: byHand('add', p) })) : [],
       toRemove: connected ? [] : (reg?.places || []).map((p) => byHand('remove', p)),
       problem: reg?.problem || null,
       scope: reg?.scope || config.scope,

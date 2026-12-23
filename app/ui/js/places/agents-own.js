@@ -58,11 +58,12 @@ function row(id, el) {
   const busy = () => going.get(id) || (now.busy ? { to: now.busy.to, folders: now.busy.projects } : null);
 
   function take(got) {
-    const late = after.get(id); hear(got); going.get(id)?.done.then(settle); draw();
+    const late = after.get(id); hear(got); going.get(id)?.done.then(result => { if (el.isConnected) settle(result); }); draw();
     if (late && !going.has(id)) settle({ ...late, fresh: false, got: { ...got, warnings: late.got?.warnings } });
   }
   function choose(to) {
     if (!now || busy()) return;
+    typed = '';
     const stands = () => (now.connected ? now.scope : 'off');
     if (to === 'off' && (now.connected || now.leftBehind)) { off(); return; }
     // It stands there already, as far as this page knows: another window may have changed it since.
@@ -75,7 +76,7 @@ function row(id, el) {
   function run(way, to, list, more = {}) {
     asking = false; wrong = ''; notes = []; fresh = false; failed = null; const before = now.connected ? now : { projects: [] };
     const done = api('POST', '/api/mcp/external/' + way, { agent: id, ...(way === 'connect' ? { scope: to, projects: list } : {}), ...more })
-      .then(got => ({ got, fresh: way === 'connect' && (!before.connected || list.some(p => !before.projects.includes(p))) }), async e => ({ wrong: e.message, failed: way === 'connect' && e.status > 500 ? { scope: to, projects: list } : null, got: await standing().catch(() => null) }))
+      .then(got => ({ got, fresh: way === 'connect' && (!before.connected || got.agents.find(a => a.id === id).projects.some(p => !before.projects.includes(p))) }), async e => ({ wrong: e.message, failed: way === 'connect' && e.status > 500 ? { scope: to, projects: list } : null, got: await standing().catch(() => null) }))
       .finally(() => going.delete(id));
     going.set(id, { to, folders: list, done }); draw(); done.then(result => { if (el.isConnected) settle(result); else after.set(id, result); });
   }
@@ -91,13 +92,14 @@ function row(id, el) {
     const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
     if (chooser) chooser(folders().at(-1) || '').then(path => path && add(path)); else { asking = true; typed = ''; draw(); under.querySelector('input').focus(); }
   }
-  const add = path => { const list = folders(); if (list.includes(path)) { asking = false; draw(); } else connect('projects', [...list, path]); };
-  const drop = path => { const rest = now.projects.filter(p => p !== path); had.set(id, rest); if (rest.length) connect('projects', rest); else off(); };
+  // Another window may have changed them since.
+  const add = path => look().then(() => { if (!busy()) connect('projects', [...folders(), path]); });
+  const drop = path => look().then(() => { if (busy()) return; const rest = now.projects.filter(p => p !== path); had.set(id, rest); if (rest.length) connect('projects', rest); else off(); });
   const focus = () => pick.querySelector('[aria-checked=true]').focus({ preventScroll: true });
   function field() {
     const box = h('input', { class: 'see-find', value: typed, placeholder: AS, 'aria-label': 'Folder for ' + name, spellcheck: 'false', autocomplete: 'off' });
     return h('form', { class: 'see-row own-ask', onsubmit: e => { e.preventDefault(); const path = box.value.trim(); if (path) { typed = path; add(path); } else box.focus(); },
-      onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); asking = false; draw(); } } }, box, word('Add', null, { type: 'submit' }));
+      onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); asking = false; typed = ''; draw(); } } }, box, word('Add', null, { type: 'submit' }));
   }
 
   function draw() {
