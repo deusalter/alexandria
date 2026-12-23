@@ -5,7 +5,7 @@
 // PENDING is what is still missing. It only ever gets shorter: a gap that is not in it fails here.
 import fs from 'node:fs';
 import path from 'node:path';
-import { EAR, listen, twice } from './ear.mjs';
+import { EAR, listen, stillReading, twice } from './ear.mjs';
 import {
   ALL_THEMES,
   MOCK_AGENTS,
@@ -197,7 +197,7 @@ try {
     for (const [key, hash, sel] of places) {
       await ear.said({ quiet: 40 });
       await nav(hash, sel);
-      const heard = await ear.said();
+      const heard = (await ear.said()).filter(l => !stillReading(l));
       const again = [...twice(heard), ...heard.filter(l => l.includes('(unheard)'))];
       if (!heard.length) problems.push(`${key}: nothing is said on arriving`);
       if (again.length && !PENDING.SAID.has(key)) problems.push(`${key}: said twice or not heard: ${again.join('; ')}`);

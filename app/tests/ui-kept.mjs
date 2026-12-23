@@ -18,6 +18,19 @@ try {
     await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
   });
 
+  await runner.check('a book opens, also when the archive is read again while its chapters are on their way', async () => {
+    const work = await page.evaluate(() => window.ALEXANDRIA.works[0].id), texts = '**/api/works/*/texts*';
+    for (const address of ['#reader/' + work, '#reader']) {
+      let asked = 0;
+      const between = async r => { if (!asked++) await page.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); }); await r.continue(); };
+      await page.route(texts, between);
+      await at(address);
+      await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
+      await page.unroute(texts, between);
+      if (!asked) throw new Error(address + ': its chapters were not asked for');
+    }
+  });
+
   await runner.check('a theme and a light you choose outlast the ones named in the address', async () => {
     await at('?theme=mordant&light=day#library');
     await page.waitForSelector('.page.library');
