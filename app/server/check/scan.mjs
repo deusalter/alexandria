@@ -11,6 +11,7 @@ import { backupsHere, findFilesInBackups, findInBackups } from './backups.mjs';
 import { isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone, readPast } from './gone.mjs';
+import { readOlderLetters } from './letters.mjs';
 import { hasWords, mend } from './mend.mjs';
 import { dayName, nameFor } from './names.mjs';
 import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
@@ -184,7 +185,11 @@ async function offerEarlier(base, found, inCloud) {
     if (item.was) { now.set(item.file, { item, lines: Boolean(item.ids), exact: item.was }); continue; }
     if (!['unreadable', 'part', 'empty', 'blank'].includes(item.code)) continue;
     const buf = await fs.readFile(path.join(base, item.file)).catch(() => null);
-    if (!buf || (TEXT.has(path.posix.extname(item.file).toLowerCase()) && hasWords(buf))) continue;
+    if (!buf) continue;
+    if (TEXT.has(path.posix.extname(item.file).toLowerCase()) && hasWords(buf)) {
+      if (item.code === 'unreadable' && readOlderLetters(buf) !== null) Object.assign(item, { problem: 'Some of its letters cannot be read.', head: 'Letters that cannot be read', fix: { kind: 'letters', label: 'Mend them' }, detail: undefined });
+      continue;
+    }
     const lines = item.code === 'part' && mend(buf, Buffer.alloc(0)).whole > 0;
     now.set(item.file, { item, buf, lines });
   }

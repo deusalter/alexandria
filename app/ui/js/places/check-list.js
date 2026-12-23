@@ -60,8 +60,8 @@ export function checkList(host) {
     it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
     [said || it.code === 'book' ? it.problem : null, it.lost].filter(Boolean).join(' ') || null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
-  const all = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
-    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
+  const all = group => (group.every(it => ['bring', 'restore', 'book', 'letters'].includes(it.fix.kind))
+    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend || it.fix.kind === 'letters') ? 'Mend all' : 'Bring all back')
     : null);
 
   function rows() {

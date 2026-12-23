@@ -167,6 +167,32 @@ await check('a file that holds no record cannot be read, whatever else it holds'
   await close(dir);
 });
 
+await check('a page saved in an older lettering keeps every word, and one that cannot be told is left alone', async () => {
+  const dir = await archive('letters');
+  const rel = 'manuscripts/ms-door/02-two.md';
+  const words = 'The café by the sea, “naïve” as ever — and closed.\n';
+  const older = Buffer.from(words.replace('“', '\x93').replace('”', '\x94').replace('—', '\x97'), 'latin1');
+  for (const [name, bytes] of [['Windows', older], ['UTF-16', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(words, 'utf16le')])]]) {
+    await put(dir, rel, bytes);
+    const [item, ...rest] = await run(dir);
+    assert.deepEqual([rest.length, item.problem, item.fix.kind, item.fix.label], [0, 'Some of its letters cannot be read.', 'letters', 'Mend them'], name);
+    const done = await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, rel), words, name);
+    assert.deepEqual(await run(dir), []);
+    await resolveCheck(dir, { undo: done.undo });
+    assert.deepEqual(await fs.readFile(path.join(dir, rel)), bytes, 'taken back');
+  }
+  const broken = Buffer.from('The café and the sea, naïve.\n');
+  broken[broken.indexOf(0xc3)] = 0x20; // damage in a page of today's lettering
+  const cyrillic = Buffer.from([0xcc, 0xee, 0xf0, 0xe5, 0x20, 0xe1, 0xfb, 0xeb, 0xee, 0x20, 0xf2, 0xe8, 0xf5, 0xee, 0x2e, 0x0a]);
+  for (const bytes of [broken, cyrillic]) {
+    await put(dir, rel, bytes);
+    const [item] = await run(dir);
+    assert.deepEqual([item.code, item.fix.kind, item.leave], ['unreadable', 'open', 'Leave it']);
+  }
+  await close(dir);
+});
+
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
