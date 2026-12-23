@@ -3,6 +3,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1411,7 +1412,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       }
     }
     for (const r of entries) {
-      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content || '') : [r.content || ''];
+      // Agents ask here: a note to yourself in a draft is not among what they find.
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(closed(struck(r.content || '', NOTES))) : [r.content || ''];
       const from = pieces.length;
       for (const p of paragraphs) add(r, r.entity_id, p);
       if (pieces.length === from) add(r, r.entity_id, r.title);

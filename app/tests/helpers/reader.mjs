@@ -17,9 +17,9 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
-    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk' } = {}) {
+    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      await authenticateContext(c, srv); if (aside) await c.route('**/api/state', (r) => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.fallback()); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.route('**/api/state', (r) => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.fallback()); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
