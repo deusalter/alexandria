@@ -11,15 +11,8 @@ export function makeReturns(o) {
   let timer = 0, dead = false; const waits = new Map();
   const seen = new IntersectionObserver((l) => { for (const e of l) { clearTimeout(waits.get(e.target)); waits.delete(e.target); if (e.isIntersecting && !e.target._seen) waits.set(e.target, setTimeout(() => shown(e.target), SEEN)); } }, { threshold: .8 });
 
-  // The place in this chapter that the mark speaks to: the paragraph with most of the words the two share, at the first of them.
-  function placeIn(P, words) {
-    const stems = words.map((w) => w.toLowerCase()).map((w) => w.slice(0, Math.max(4, w.length - 3))); let best = null;
-    for (const [id, { el }] of P.blocks) {
-      const t = el._text; if (!t) continue; const at = stems.map((s) => new RegExp(`(?<![\\p{L}\\p{M}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\p{L}\\p{M}’']*`, 'iu').exec(t)).filter(Boolean);
-      if (at.length && (!best || at.length > best.at.length)) best = { id, el, at: at.sort((a, b) => a.index - b.index).map((m) => [m.index, m.index + m[0].length]) };
-    }
-    return best;
-  }
+  // The words in this chapter that answer the mark, as the archive found them; a paragraph you linked yourself is meant as a whole.
+  function placeIn(P, at) { const b = at && P.blocks.get(at.blockId); return b && { id: at.blockId, el: b.el, at: at.words?.length ? at.words : [], whole: [at.start, at.end] }; }
   function shown(el) { el._seen = true; seen.unobserve(el); const x = el._item; ctx.api('POST', '/api/scholar/returns/shown', { surface: 'chapter', contextRef: el._in, items: [{ annotationId: x.annotationId, workId: x.work.id, lead: false, reasonKind: x.reason.kind }] }).catch(() => { el._seen = false; }); }
   const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const r = rangeOf(place.el, a, b); if (r) lit.add(r); } };
 
@@ -34,7 +27,7 @@ export function makeReturns(o) {
   }
   async function bring(P) {
     if (done.has(P.id)) return; done.set(P.id, true); let r; try { r = await ctx.api('GET', `/api/scholar/returns?for=chapter&limit=${MOST}&textId=${encodeURIComponent(P.id)}`); } catch { done.delete(P.id); return; }
-    if (dead || !P.page.isConnected || !r.items?.length) return; const mine = r.items.map((x) => [x, placeIn(P, x.reason.sharedWords || [])]).filter(([, p]) => p); if (!mine.length) return;
+    if (dead || !P.page.isConnected || !r.items?.length) return; const mine = r.items.map((x) => [x, placeIn(P, x.at)]).filter(([, p]) => p); if (!mine.length) return;
     flow().stay(() => { for (const [x, p] of mine) { const it = item(P, x, p); flow().add(P, 'right', it); seen.observe(it.el); } flow().settle(P); });
   }
   async function letGo(P, it, x) {
