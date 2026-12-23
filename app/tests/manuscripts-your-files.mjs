@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// A file of yours among the chapters stays where it is, with its words, whatever chapter comes back or is saved.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { getDraft, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
+import { createNamedVersion } from '../server/manuscripts/versions.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim().slice(0, 400)}`);
+  }
+}
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-your-files-'));
+const YOURS = 'My own notes.\n';
+let made = 0;
+/** A draft with two chapters, and a version of it from the time when the second one was in the file `second`. */
+async function draft({ second = '02-toll.md', titled = 'Toll House' } = {}) {
+  const dir = path.join(root, String((made += 1)));
+  await ensureArchiveLayout(dir);
+  const { manuscript: { id } } = await createManuscript(dir, { title: 'Roads' });
+  const at = path.join(dir, 'manuscripts', id);
+  const d = {
+    dir, id,
+    read: (file) => fs.readFile(path.join(at, file), 'utf8').catch(() => null),
+    put: (file, text) => fs.writeFile(path.join(at, file), text),
+    remove: (file) => fs.unlink(path.join(at, file)),
+    files: async () => (await fs.readdir(at)).filter((f) => f.endsWith('.md')).sort(),
+    async save(order, texts = {}) {
+      const { texts: seen } = await getDraft(dir, id);
+      return saveDraft(dir, id, {
+        base: Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.rev])),
+        order: order.map(([n, title]) => ({ n, title })),
+        texts: Object.fromEntries(Object.entries(texts).map(([n, t]) => [`0${n}`, t])),
+      });
+    },
+    chapter: async (n) => {
+      const c = JSON.parse(await d.read('manuscript.json')).chapters.find((x) => x.n === n);
+      return { file: c.file, text: await d.read(c.file) };
+    },
+  };
+  await d.save([[1, 'One'], [2, 'Toll']], { 1: 'First.\n', 2: 'The toll.\n' });
+  // The title says one name and the file has another, as with a file from elsewhere.
+  const meta = JSON.parse(await d.read('manuscript.json'));
+  await fs.rename(path.join(at, '02-toll.md'), path.join(at, second));
+  Object.assign(meta.chapters[1], { file: second, title: titled });
+  await d.put('manuscript.json', JSON.stringify(meta));
+  d.version = (await createNamedVersion(dir, id, { name: 'Kept' })).version.id;
+  return d;
+}
+
+try {
+  await check('a removed chapter comes back from a version beside a file of yours that has the name its title gives', async () => {
+    for (const second of ['02-toll.md', 'Epilogue.md']) {
+      for (const body of [{ n: 2 }, {}]) {
+        const d = await draft({ second });
+        await d.save([[1, 'One']]);
+        await d.put('02-toll-house.md', YOURS);
+        await restoreVersion(d.dir, d.id, d.version, body);
+        assert.equal(await d.read('02-toll-house.md'), YOURS, `${second} ${JSON.stringify(body)}`);
+        assert.deepEqual(await d.chapter(2), { file: second, text: 'The toll.\n' });
+      }
+    }
+  });
+
+  await check('also when the name it had then is taken as well', async () => {
+    const d = await draft({ second: 'Epilogue.md' });
+    await d.save([[1, 'One']]);
+    await d.put('02-toll-house.md', YOURS);
+    await d.put('Epilogue.md', 'Mine too.\n');
+    await restoreVersion(d.dir, d.id, d.version, { n: 2 });
+    assert.deepEqual([await d.read('02-toll-house.md'), await d.read('Epilogue.md')], [YOURS, 'Mine too.\n']);
+    assert.equal((await d.chapter(2)).text, 'The toll.\n');
+  });
+
+  await check('a chapter whose file is gone, and yours has the name its title gives', async () => {
+    const d = await draft();
+    await d.remove('02-toll.md');
+    await d.put('02-toll-house.md', YOURS);
+    await restoreVersion(d.dir, d.id, d.version, { n: 2 });
+    assert.equal(await d.read('02-toll-house.md'), YOURS);
+    assert.deepEqual(await d.chapter(2), { file: '02-toll.md', text: 'The toll.\n' });
+  });
+
+  await check('a program that saves a chapter without saying which words it began from takes no file of yours', async () => {
+    const d = await draft({ second: 'Epilogue.md' });
+    await d.put('02-toll-house.md', YOURS);
+    await saveManuscriptChapter(d.dir, d.id, 2, { text: 'Written by a program.\n' });
+    assert.equal(await d.read('02-toll-house.md'), YOURS);
+    assert.deepEqual(await d.chapter(2), { file: 'Epilogue.md', text: 'Written by a program.\n' });
+  });
+
+  await check('where nothing is in the way the name is what the title says, and what a save has left behind is no file of yours', async () => {
+    const d = await draft();
+    await d.save([[1, 'One']]);
+    await restoreVersion(d.dir, d.id, d.version, { n: 2 });
+    assert.deepEqual(await d.files(), ['01-one.md', '02-toll-house.md']);
+    const e = await draft();
+    await e.save([[1, 'One']]);
+    await e.put('02-toll-house.md', 'The toll.\n'); // the restore wrote it and was interrupted
+    await restoreVersion(e.dir, e.id, e.version, { n: 2 });
+    assert.deepEqual(await e.files(), ['01-one.md', '02-toll-house.md']);
+  });
+} finally {
+  await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+}
+console.log(`failed: ${failed}`);
+if (failed) process.exit(1);
