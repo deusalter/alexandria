@@ -911,13 +911,15 @@ function findCodeSpanEnd(line, pos) {
 
 /**
  * Scan `line` starting at `startIdx` for the matching `-->` that brings comment nesting depth to 0,
- * skipping inline code spans. When `requireLineEnd` is true (line-starting multi-line block comments),
- * the outermost `-->` that brings depth to 0 must end the line (trailing whitespace allowed),
- * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
- * Returns `{ end, depth }` where `end` is the index of the closing `-->` (or -1 if still inside a comment).
+ * skipping inline code spans. When `isBlockComment` is true and a nested `<!--` was encountered
+ * (`sawNested`), the outermost `-->` that brings depth to 0 must end the line (trailing whitespace
+ * allowed), so a stray line-start `<!--` followed by a real comment and an ordinary `A --> B` arrow
+ * never swallows the prose between them, while non-nested multi-line comments can still close mid-line.
+ * Returns `{ end, depth, sawNested }` where `end` is the index of the closing `-->` (or -1 if still open).
  */
-function findCommentCloseOnLine(line, startIdx, initialDepth = 1, requireLineEnd = false) {
+function findCommentCloseOnLine(line, startIdx, initialDepth = 1, isBlockComment = false, initialSawNested = false) {
   let depth = initialDepth;
+  let sawNested = initialSawNested;
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
@@ -926,15 +928,16 @@ function findCommentCloseOnLine(line, startIdx, initialDepth = 1, requireLineEnd
     }
     if (line.startsWith('<!--', i)) {
       depth += 1;
+      sawNested = true;
       i += 4;
       continue;
     }
     if (line.startsWith('-->', i)) {
       if (depth === 1) {
-        if (!requireLineEnd || line.slice(i + 3).trim() === '') {
-          return { end: i, depth: 0 };
+        if (!(isBlockComment && sawNested) || line.slice(i + 3).trim() === '') {
+          return { end: i, depth: 0, sawNested };
         }
-        // Mid-line arrow `A --> B` cannot close a line-starting multi-line block comment.
+        // Mid-line arrow `A --> B` cannot close a nested line-starting multi-line block comment.
         i += 3;
         continue;
       }
@@ -944,7 +947,7 @@ function findCommentCloseOnLine(line, startIdx, initialDepth = 1, requireLineEnd
     }
     i++;
   }
-  return { end: -1, depth };
+  return { end: -1, depth, sawNested };
 }
 
 function isInlineCommentBoundary(line) {
@@ -962,11 +965,12 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDepth = 1) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDepth = 1, initialSawNested = false) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
   let depth = initialDepth;
+  let sawNested = initialSawNested;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (!isBlockComment && isInlineCommentBoundary(line)) return false;
@@ -984,9 +988,10 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
     if (inFence) continue;
 
     // Scan line using the exact same nested depth & block-end rule as the stripping loop.
-    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment);
+    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment, sawNested);
     if (res.end !== -1) return true;
     depth = res.depth;
+    sawNested = res.sawNested;
   }
   return false;
 }
@@ -994,8 +999,8 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
  * and inline code spans, including nested `<!-- ... -->` comments inside multi-line comments.
- * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
- *   at the end of a line (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * - A nested line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
+ *   at the end of a line (so a stray `<!--` + real comment + `A --> B` arrow never swallows prose).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
  *   `>`-only quote breaks, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
@@ -1008,6 +1013,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let fenceChar = '';
   let fenceLen = 0;
   let commentDepth = 0;
+  let commentSawNested = false;
   let inBlockComment = false;
   let keepCurrentComment = false;
 
@@ -1038,14 +1044,16 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let i = 0;
     while (i < line.length) {
       if (commentDepth > 0) {
-        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment);
+        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment, commentSawNested);
         if (closed.end === -1) {
           if (keepCurrentComment) res += line.slice(i);
           commentDepth = closed.depth;
+          commentSawNested = closed.sawNested;
           i = line.length;
         } else {
           if (keepCurrentComment) res += line.slice(i, closed.end + 3);
           commentDepth = 0;
+          commentSawNested = false;
           inBlockComment = false;
           keepCurrentComment = false;
           i = closed.end + 3;
@@ -1074,13 +1082,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLine = findCommentCloseOnLine(line, i + 4, 1);
+        const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLine.end !== -1) {
           if (isScholar) res += line.slice(i, sameLine.end + 3);
           i = sameLine.end + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth)) {
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
           commentDepth = sameLine.depth;
+          commentSawNested = sameLine.sawNested;
           inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);

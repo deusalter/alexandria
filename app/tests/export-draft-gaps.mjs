@@ -184,19 +184,37 @@ try {
     ].join('\n');
     assert.equal(stripHtmlComments(deepNested), 'Before.\nAfter.');
 
-    // A stray unclosed <!-- before a real comment and a later A --> B arrow must NOT swallow prose!
+    // A stray unclosed <!-- before a real comment and a later A --> B arrow must NOT swallow prose
     const strayBeforeRealAndArrow = [
-      '<!-- stray opener',
-      'Important prose that must stay.',
-      '<!-- real note -->',
-      'More prose before arrow.',
-      'A --> B',
+      'One.',
+      '',
+      '<!-- TODO',
+      '',
+      'Kept paragraph.',
+      '',
+      '<!-- private -->',
+      '',
+      'Middle prose.',
+      '',
+      'The road ran A --> B that day.',
+      '',
+      'End.',
     ].join('\n');
     const strippedStray = stripHtmlComments(strayBeforeRealAndArrow);
-    assert.ok(strippedStray.includes('Important prose that must stay.'), `Prose swallowed: ${strippedStray}`);
-    assert.ok(strippedStray.includes('More prose before arrow.'), `Prose before arrow swallowed: ${strippedStray}`);
-    assert.ok(strippedStray.includes('A --> B'), `Arrow line swallowed: ${strippedStray}`);
-    assert.ok(!strippedStray.includes('real note'), `Real comment not stripped: ${strippedStray}`);
+    assert.ok(strippedStray.includes('Kept paragraph.'), `Prose swallowed: ${strippedStray}`);
+    assert.ok(strippedStray.includes('Middle prose.'), `Middle prose swallowed: ${strippedStray}`);
+    assert.ok(strippedStray.includes('The road ran A --> B that day.'), `Arrow line swallowed: ${strippedStray}`);
+    assert.ok(!strippedStray.includes('private'), `Real comment not stripped: ${strippedStray}`);
+
+    // A non-nested multi-line block comment closing mid-line still strips the comment and keeps trailing text
+    const midLineClose = [
+      '<!-- Old opening, cut.',
+      '',
+      'SECRET second old paragraph. --> The sentence that stays.',
+    ].join('\n');
+    const strippedMid = stripHtmlComments(midLineClose);
+    assert.ok(!strippedMid.includes('Old opening') && !strippedMid.includes('SECRET'), `Mid-line closing block comment leaked: ${strippedMid}`);
+    assert.ok(strippedMid.includes('The sentence that stays.'), `Trailing text lost: ${strippedMid}`);
   });
 } finally {
   await server?.close?.();
