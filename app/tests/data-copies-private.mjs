@@ -732,6 +732,41 @@ try {
     await it.are({ M: false, B: true }, 'The first one opened');
   });
 
+  await check('a private entry that has its id only from the name of its file stays private when it is copied or renamed', async () => {
+    const day = '2025-11-02';
+    const text = (what) => `---\ndate: ${day}\n---\n\nThe ferry of ${what}.\n`;
+    const are = async (wanted, what) => {
+      const end = Date.now() + 8000;
+      for (;;) {
+        const ids = await entries();
+        const told = Object.fromEntries(await Promise.all(Object.keys(wanted).map(async (n) => [n, ids[n] ? await isExcluded(dir, ids[n]) : 'not there'])));
+        try {
+          assert.deepEqual(told, wanted, what);
+          return;
+        } catch (err) {
+          if (Date.now() > end) throw err;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    const open = async (n) => ask('DELETE', `/api/privacy/exclusions?ref=${(await entries())[n]}`);
+    const first = `h-${day}`;
+    await put(yours(first), text('one'));
+    await put(yours('h-ferry'), text('two'));
+    await are({ [first]: false, 'h-ferry': false }, 'New');
+    await shut(first);
+    await shut('h-ferry');
+    await put(yours('Alder ferry'), text('one'));
+    await put(yours('Birch ferry'), text('two'));
+    await are({ [first]: true, 'h-ferry': true, 'Alder ferry': true, 'Birch ferry': true }, 'Copied');
+    await open('Alder ferry');
+    await are({ [first]: true, 'Alder ferry': false }, 'The copy opened');
+    await fs.rm(at(yours('Alder ferry')));
+    await are({ [first]: true }, 'The copy gone');
+    await fs.rename(at(yours('h-ferry')), at(yours('Zeta ferry')));
+    await are({ [first]: true, 'Zeta ferry': true, 'Birch ferry': true }, 'Renamed');
+  });
+
   await check('rules that cannot be read keep nobody from writing', async () => {
     const file = at('privacy/exclusions.json');
     const kept = await fs.readFile(file, 'utf8');
