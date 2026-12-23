@@ -204,6 +204,8 @@ async function run() {
       const accent = (await find('cafe')).find((n) => n.title === 'One');
       assert.equal(quoted(accent), 'café', 'as it was written');
       for (const n of await find('l b')) assert.ok(n.match.text.length < 260, 'only what stands around it');
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Four', content: 'In one language.\n\nثم بيتان من الشعر هنا.' });
+      assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });
 
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {

@@ -1779,8 +1779,8 @@ function level(text) {
 const AROUND = 160; // letters of a note that are shown
 
 /** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
-function saidAround(whole, rawQuery) {
-  const said = whole.slice(0, 200_000), same = bare(said) === said ? level(said) : null;
+function saidAround(all, rawQuery) {
+  const said = all.slice(0, 200_000), same = bare(said) === said ? level(said) : null;
   const { text, at, end } = same === null ? bareWithPlaces(said) : { text: same };
   const asked = [...bareWithPlaces(rawQuery).text.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}]+/gu)).filter(Boolean);
   const where = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'gu');
@@ -1799,9 +1799,11 @@ function saidAround(whole, rawQuery) {
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
   const last = first.index + first[0].length - 1, from = at ? at[first.index] : first.index, to = end ? end[last] : last + 1;
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
-  if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
+  // Not from the paragraph before: it may be in another language, and read the other way.
+  const begins = a + (/^[^]*\n[^\S\n]*\n\s*/.exec(said.slice(a, from))?.[0].length || 0), whole = begins > a;
+  if (whole) a = begins; else if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
-  const lead = a ? '…' : '';
+  const lead = a && !whole ? '…' : '';
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
