@@ -241,7 +241,7 @@ try {
         });
       }, { words, picture, at: `${width} at ${text}` })); await p.close();
     }
-    ok(told.length === 30, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < 5.5);
+    ok(told.length === 30, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < 6.5);
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
