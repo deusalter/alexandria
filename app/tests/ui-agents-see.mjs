@@ -67,17 +67,17 @@ try {
 
   await check('while you write: unanswered at first, a yes with its own number a day, and a no', async () => {
     const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.set-line').filter({ has: page.locator('.see-writing') });
-    await start(); await line.waitFor(); ok(/the paragraph you write and up to 40 short passages .* Not from private ones\./.test(await line.innerText()), 'it does not say what goes out');
+    await start(); await line.waitFor(); ok(/may Claude Code read your paragraph and up to 40 short passages .*\? Never private ones\./.test(await line.innerText()), 'it does not say what goes out');
     equal(await line.locator('[aria-checked=true]').count(), 0, 'Answered for you'); equal(await line.locator('.see-day').count(), 0, 'A number before a yes');
     await line.getByRole('radio', { name: 'No' }).focus(); await page.keyboard.press('ArrowDown'); await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the arrow does not move along it');
     await page.waitForTimeout(200); equal((await kept()).allowed, null, 'An arrow answered'); await page.keyboard.press('Enter');
-    await line.locator('.see-day', { hasText: '0 today' }).waitFor(); equal((await kept()).allowed, true, 'Kept');
+    await line.locator('.see-day', { hasText: '0 today' }).waitFor(); equal((await kept()).allowed, true, 'Kept'); ok((await line.innerText()).includes('Claude Code may read the paragraph you write and up to 40 short passages from your books and notes. Never private ones.'), 'what your yes allows');
     await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the keyboard is gone from it');
     await reserveUsageSlot(dir, { agent: 'claude', purpose: 'while-writing' });
     await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
     await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
     await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
-    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
     equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
   });
 
