@@ -1,0 +1,69 @@
+// A picture in a book, brought nearer. It leaves its place on the page and stands alone on the paper; pressed again it is
+// larger still, and follows the hand. What brought it takes it back: Escape, a press beside it, or Close.
+import { h } from './set.js';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28, LOOK = ['filter', 'mix-blend-mode'];
+/** The picture at this place on the page, when there is more of it to see than the page shows (set.js says which). */
+export const plateAt = (el) => el?.closest?.('.plate img[role=button]') || null;
+
+// o: { host, scale(), onClose(from) }
+export function makePlate(o) {
+  let own = null, room = null, w = 0, tall = 0, k = 1, x = 0, y = 0, closer = 2, most = 4, hand = null, turn = 0;   // own: the picture on the page; k: how many times as large as the whole
+  const pic = h('img', { class: 'near-pic', alt: '', draggable: 'false' }), stage = h('div', { class: 'near-stage' }, pic), name = h('p', { class: 'near-name', dir: 'auto' });
+  const size = h('button', { type: 'button', title: 'Enlarge (Z)', onclick: () => look() }, 'Enlarge'), shut = h('button', { type: 'button', title: 'Close (Esc)', onclick: () => close() }, 'Close');
+  const el = h('section', { class: 'near-plate even', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', hidden: true }, stage, h('div', { class: 'near-foot' }, size, name, shut)); o.host.append(el);
+
+  // The whole of it with air around, and at most half as large again as it was drawn.
+  function measure() {
+    const r = stage.getBoundingClientRect(), air = AIR * o.scale(), drawn = 'drawn' in own.dataset, box = own.getBoundingClientRect(), nw = (!drawn && own.naturalWidth) || box.width || 300, nh = (!drawn && own.naturalHeight) || box.height || 150;
+    const s = Math.min((r.width - 2 * air) / nw, (r.height - 2 * air) / nh, drawn ? Infinity : 1.5); room = { w: r.width, h: r.height, left: r.left, top: r.top, air }; w = nw * s; tall = nh * s; closer = drawn ? 2.5 : clamp(1 / s, 2, 4); most = drawn ? 8 : Math.max(4, 2 / s);
+    pic.style.width = w + 'px'; pic.style.height = tall + 'px';
+  }
+  const lay = (x, y, k) => { pic.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
+  function put(still) {
+    const over = (len, all, at) => len <= all ? (all - len) / 2 : clamp(at, all - room.air - len, room.air); x = over(w * k, room.w, x); y = over(tall * k, room.h, y);
+    pic.classList.toggle('still', !!still); lay(x, y, k); const near = k > 1.01; el.classList.toggle('closer', near); size.textContent = near ? 'Whole' : 'Enlarge';
+  }
+  // What is under the hand stays under it.
+  function to(next, px = room.w / 2, py = room.h / 2, still = false) { next = clamp(next, 1, most); x = px - (px - x) * next / k; y = py - (py - y) * next / k; k = next; put(still); }
+  const look = (px, py) => to(k > 1.01 ? 1 : closer, px, py);
+  const home = () => { const r = own.isConnected && own.getBoundingClientRect(); return r && r.width && r.bottom > room.top && r.top < room.top + room.h && r.right > room.left && r.left < room.left + room.w ? r : null; };   // where it stands on the page, when that is in sight
+  const fly = (r) => lay(r.left - room.left, r.top - room.top, r.width / w);
+
+  let from = null;
+  function show(img) {
+    if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn, kin = img.closest('.plate'), said = kin?.querySelector('figcaption')?.textContent || '', look = getComputedStyle(img);
+    pic.src = img.currentSrc || img.src; pic.alt = img.alt; for (const p of LOOK) pic.style.setProperty(p, look.getPropertyValue(p)); el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = img.closest('[lang]')?.lang || '';
+    el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
+    img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
+  }
+  // at once: something else is coming in its place.
+  function close(once = false) {
+    if (!own) return; const img = own, back = from, had = !once && el.contains(document.activeElement), r = !once && home(), mine = ++turn; hand = null; el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
+    const done = () => { img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
+    if (had) o.onClose(back === document.body ? img : back);
+  }
+
+  stage.addEventListener('pointerdown', (e) => { if (!own || e.button) return; e.preventDefault(); el.focus({ preventScroll: true }); hand = { x: e.clientX, y: e.clientY, far: 0 }; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener('pointermove', (e) => { if (!hand) return; const dx = e.clientX - hand.x, dy = e.clientY - hand.y; hand.x = e.clientX; hand.y = e.clientY; hand.far += Math.abs(dx) + Math.abs(dy); if (k > 1.01 && hand.far > 5) { stage.classList.add('held'); x += dx; y += dy; put(true); } });
+  const drop = () => { hand = null; stage.classList.remove('held'); }; stage.addEventListener('pointercancel', drop);
+  stage.addEventListener('pointerup', (e) => { if (!hand) return; const { far } = hand; drop(); if (far > 5) return; const px = e.clientX - room.left, py = e.clientY - room.top; if (px >= x && px <= x + w * k && py >= y && py <= y + tall * k) look(px, py); else close(); });
+  stage.addEventListener('wheel', (e) => { if (!own) return; e.preventDefault(); if (e.ctrlKey) return to(k * Math.exp(-e.deltaY * .01), e.clientX - room.left, e.clientY - room.top, true); if (k > 1.01) { x -= e.deltaX; y -= e.deltaY; put(true); } }, { passive: false });
+  const ro = new ResizeObserver(() => { if (own && el.classList.contains('here')) { measure(); put(true); } }); ro.observe(stage);
+
+  const STEP = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+  /** True when the key was the picture's. While it is here, no key turns the page behind it. */
+  function key(e) {
+    if (!own) return false; const near = k > 1.01, by = STEP[e.key], on = document.activeElement?.closest?.('button');
+    if (e.key === 'Tab') { ([size, shut][on === size ? 1 : on === shut ? 0 : e.shiftKey ? 1 : 0]).focus(); return true; }
+    if (e.key === 'Escape') { if (near) to(1); else close(); } else if (by) { if (near) { x += by[0] * 90; y += by[1] * 90; put(); } } else if (on && (e.key === 'Enter' || e.key === ' ')) return false;
+    else if (/^z$/i.test(e.key) || e.key === 'Enter' || e.key === ' ') look(); else if (e.key === '+' || e.key === '=') to(k * 1.4); else if (e.key === '-') to(k / 1.4); else return /^(Page|Home|End)/.test(e.key);
+    return true;
+  }
+  /** The picture nearest to the middle of what is in sight. */
+  function inSight(scroller) {
+    const s = scroller.getBoundingClientRect(), far = (r) => Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2);
+    return [...scroller.querySelectorAll('.plate img[role=button]')].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
+  }
+  return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); el.remove(); } };
+}
