@@ -91,6 +91,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
       pen.globalAlpha = 1;
     },
     names(pen, shade) {
+      S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;
       const px = Math.round(21 * S.uiScale); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       arcs.forEach((a, f) => {
@@ -108,6 +109,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
+        if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f);
           if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = 4; pen.strokeText(c, -w / 2, drop); }

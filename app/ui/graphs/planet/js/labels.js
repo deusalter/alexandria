@@ -169,7 +169,7 @@ export function createLabels(host, S) {
     const f = S.free;
     const X0 = (f ? Math.max(S.vl, f.x) : S.vl) + padB, Y0 = (f ? Math.max(S.vt, f.y) : S.vt) + padB;
     const X1 = (f ? Math.min(S.vr, f.x + f.w) : S.vr) - padB, Y1 = (f ? Math.min(S.vb, f.y + f.h) : S.vb) - padB;
-    const occ = [];
+    const occ = [...(S.ringed || [])]; // your folders' names go round in front of the land
     const CELL = 24, gw = Math.ceil(S.W / CELL) + 2, lg = new Map();
     for (let k = 0; k < linePts.length; k += 2) { const key = Math.floor(linePts[k] / CELL) + 1 + gw * (Math.floor(linePts[k + 1] / CELL) + 1); let a = lg.get(key); if (!a) lg.set(key, (a = [])); a.push(linePts[k], linePts[k + 1]); }
     const lineHits = (r) => { let n = 0; for (let cy = Math.floor(r[1] / CELL) + 1; cy <= Math.floor(r[3] / CELL) + 1; cy++) for (let cx = Math.floor(r[0] / CELL) + 1; cx <= Math.floor(r[2] / CELL) + 1; cx++) { const a = lg.get(cx + gw * cy); if (!a) continue; for (let q = 0; q < a.length; q += 2) if (a[q] > r[0] && a[q] < r[2] && a[q + 1] > r[1] && a[q + 1] < r[3]) n++; } return n; };
