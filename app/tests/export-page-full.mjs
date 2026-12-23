@@ -38,6 +38,11 @@ try {
     assert.equal(res.overflowSheets, 0);
     const all = pages.map(([t]) => t).join(' '); for (let i = 1; i <= 16; i++) assert.ok(all.includes(`ends${i}x`), `chapter ${i}`);
   });
+  await check('a heading is not left alone at the foot of a page', async () => {
+    const { manuscript } = await createManuscript(dir, { title: 'Headings', kind: 'novel' }); let n = 0;
+    for (const words of [230, 26]) for (const quoted of [1, 2, 3, 4, 5, 6]) for (const lines of [12, 13, 14, 15]) await saveManuscriptChapter(dir, manuscript.id, ++n, { title: `Part ${n}`, text: [Array(quoted).fill('> Short.').join('\n>\n'), '', ...Array(lines).fill('One line.\n'), '## Inside', '', 'and some more words '.repeat(words) + 'end.', ''].join('\n') });
+    const last = (await pagesOf((await exportManuscriptPdf(dir, manuscript.id)).buffer)).map(([t]) => t.trim()); assert.ok(last.filter((t) => /Inside/.test(t)).length >= n); assert.deepEqual(last.filter((t) => /Inside$/.test(t)), []);
+  });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
 console.log('failed: ' + failed);
 process.exit(failed ? 1 : 0);
