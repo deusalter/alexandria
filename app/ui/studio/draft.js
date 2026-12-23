@@ -58,7 +58,9 @@ async function load(id, o, free) {
     const out = []; for (const s of sections(state)) { if (s.kind !== 'chapter') continue; const key = nn(s.n), was = had.get(key); if (was && !touched.has(s.n)) continue; const body = bodyOf(state, s); if (!was || was.body !== body) out.push([key, body, was?.end || '\n', was?.tail || '']); }
     return out;
   }
-  const sent = (state) => structure(state, more), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
+  // A chapter made here is told in full, as the archive tells it: then it is the same structure when it comes back.
+  const known = (state) => { for (const s of sections(state)) if (s.kind === 'chapter' && !more.has(s.n)) more.set(s.n, { summary: '', target: null }); return more; };
+  const sent = (state) => structure(state, known(state)), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
@@ -90,7 +92,7 @@ async function load(id, o, free) {
     const whole = came;
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
-      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; denied = false; say(null);
+      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; saves++; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       meta = r.manuscript; o.onMeta?.(meta); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
@@ -127,15 +129,21 @@ async function load(id, o, free) {
     if (!them.every((x) => versioned.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) versioned.add(x); }
     o.onOutside?.({ chapters: chapters.map(Number) });
   }
-  let looked = 0; const patching = new Set();   // the title and the numbers, on their way
+  let looked = 0, saves = 0; const patching = new Set();   // patching: the title and the numbers, on their way
   async function check(now) {
-    if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
+    if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); const before = saves; let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
     if (dead || busy || !settled(st)) return;        // what is being written now meets the other text when it is saved
+    if (before !== saves) return check(true);        // the answer is older than what was saved meanwhile: it is asked again
     const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript);
     if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
     meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
   }
+
+  /** Told that it changed. While words are on their way it is looked at after them. own: the server took the change for
+      this window's own save. Another program may have written right after it, so it is looked at too, once you pause. */
+  let after = 0;
+  const follow = (own) => { clearTimeout(after); if (own) after = setTimeout(follow, PAUSE); else if (busy) elsewhere = true; else check(true); };
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
   const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
@@ -143,16 +151,16 @@ async function load(id, o, free) {
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
-    async patch(what) { const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
+    async patch(what) { saves++; const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); saves++; } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
     // done: whether the words were saved, when that has just been tried.
-    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
+    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(after); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }
