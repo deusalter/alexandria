@@ -26,6 +26,7 @@ import {
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { bringingBack } from '../sync/removed.mjs';
 
 const JOURNAL_RE = /^\.history-restore-in-progress-[0-9a-f]{12}\.json$/;
 export const HISTORY_RESTORE_REPORT_REL = '.alexandria/last-history-restore.json';
@@ -530,6 +531,7 @@ export async function restoreArchiveToDay(
 
         // No note is written before the rule that keeps it private.
         await keepNotesPrivate(base, madePrivate);
+        await bringingBack(base);
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);

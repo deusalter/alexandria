@@ -35,6 +35,7 @@ import {
   mergeStateJson,
   splitMark,
 } from './merge.mjs';
+import { removedFrom } from './removed.mjs';
 
 const PEER_HEARTBEAT_MS = 20_000;
 const PEER_STALE_MS = 90_000;
@@ -729,7 +730,7 @@ export async function reconcileSyncArchive(
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
           const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
           const conflictRaw = conflictInfo.text || '';
-          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain });
+          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
               if (res.changed || !primaryExists) {
@@ -814,7 +815,7 @@ export async function reconcileSyncArchive(
         if (info.status === 'git-markers') {
           const cls = classifyArchiveFile(relPath);
           if (cls.isAppendOnlyJsonl && autoMerge) {
-            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain });
+            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain, removed: await removedFrom(base, relPath) });
             if (res && res.recordConflicts.length === 0) {
               await copyToTrash(base, fullPath).catch(() => {});
               await atomicWriteFile(fullPath, res.mergedText, 'utf8');
@@ -1036,7 +1037,7 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
   let recordConflicts = null;
   const cls = classifyArchiveFile(item.relPath);
   if (item.kind === 'jsonl-record' || (item.kind === 'git-markers' && cls.isAppendOnlyJsonl)) {
-    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain });
+    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain, removed: await removedFrom(base, item.relPath) });
     recordConflicts = merged.recordConflicts;
   }
 
@@ -1199,10 +1200,11 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
       await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     } else {
-      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
+      const removed = await removedFrom(base, detail.relPath);
+      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain, removed });
       let finalText = merged.mergedText;
       if (choice === 'keep-other') {
-        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
+        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain, removed });
         finalText = rev.mergedText;
       } else if (choice === 'keep-both') {
         // Keep current's records + all non-conflicting records from both sides, AND append each

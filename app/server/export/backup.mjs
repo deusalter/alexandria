@@ -17,6 +17,7 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { bringingBack } from '../sync/removed.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -2382,6 +2383,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       });
 
       // 4. Move staged contents into archiveDir without clobbering concurrent writes, then ensure layout.
+      await bringingBack(base).catch(() => {});
       const movedIntoArchive = new Set();
       let preservedConcurrent = false;
       try {
