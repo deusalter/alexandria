@@ -320,7 +320,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
   }
 
   // Pass 2: render chapters sequentially carrying priorClusters for Ibid. / subsequent-note state,
-  // while resetting note numbers to 1 at the start of each chapter.
+  // while resetting note numbers to 1 at the start of each chapter, unless the notes are numbered through.
   const priorClusters = [];
   const chapterPlans = new Map();
   let styleMeta = null;
@@ -333,7 +333,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
       sources,
       styleId,
       styleXml,
-      firstNote: 1,
+      firstNote: options.notesThrough ? 1 + priorClusters.filter((c) => !c.inFootnote).length : 1,
       priorClusters,
       allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
     });

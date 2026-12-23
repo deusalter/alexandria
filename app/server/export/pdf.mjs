@@ -163,12 +163,12 @@ function toRoman(num) {
   return out;
 }
 
-function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {} }) {
+function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {}, notesBefore = 0 }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
   let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
-    const num = footnotes.length + 1;
+    const num = notesBefore + footnotes.length + 1;
     const id = `fn-${num}`;
     const html = renderBlocksFn(blocks, false);
     footnotes.push({ id, num, html });
@@ -1346,6 +1346,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
   }
 
+  // The parts of an essay begin where their titles stand.
+  for (const el of output.querySelectorAll('.section-title')) {
+    const sh = el.closest('.book-sheet'), page = Number(sh.dataset.page), last = chapterStarts[chapterStarts.length - 1];
+    if (last && last.physicalPage < page) chapterStarts.push({ title: el.textContent.replace(/\\u00AD/g, ''), physicalPage: page, folio: last.folio + page - last.physicalPage, side: sh.dataset.side });
+  }
   source.remove();
   let overflowSheets = 0;
   let footnoteOverlaps = 0;
@@ -1771,6 +1776,26 @@ html, body {
   margin: 13pt auto 0 auto;
 }
 
+.essay-opener {
+  padding-top: ${(heightIn * 0.075).toFixed(3)}in;
+}
+.essay-opener h1 {
+  font-size: ${(fontSizePt * 1.9).toFixed(2)}pt;
+}
+.essay-opener .es-subtitle {
+  margin: 6pt 0 0 0;
+  font-size: ${(fontSizePt * 1.1).toFixed(2)}pt;
+  font-style: italic;
+}
+.essay-opener .es-author {
+  margin: 11pt 0 0 0;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.06em;
+}
+.essay-opener .front-epigraph {
+  margin: ${(fontSizePt * 1.6).toFixed(1)}pt 2.4em 0;
+}
+
 /* Prose body */
 p.body-para {
   margin: 0;
@@ -1819,6 +1844,14 @@ h2.flow-heading {
   margin: ${(fontSizePt * 1.6).toFixed(1)}pt 0 ${(fontSizePt * 0.65).toFixed(1)}pt 0;
   text-align: start;
   text-indent: 0;
+}
+h2.section-title {
+  font-size: ${(fontSizePt * 1.24).toFixed(2)}pt;
+  font-variant-caps: normal;
+  font-feature-settings: "kern" 1, "liga" 1;
+  letter-spacing: 0.01em;
+  text-align: center;
+  margin: ${(fontSizePt * 2.4).toFixed(1)}pt 0 ${(fontSizePt * 1).toFixed(1)}pt 0;
 }
 h3.flow-heading {
   font-size: ${(fontSizePt * 1.04).toFixed(2)}pt;
@@ -2434,6 +2467,7 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, sig
   }
 }
 
+const ESSAY_WORDS = 20000;
 /**
  * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
  * from it, and the preview shows it, so that what is seen before saving is what is saved.
@@ -2445,9 +2479,12 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const smartTypography = options.smartTypography !== false;
   const hyphenate = options.hyphenate !== false;
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
-  const includeHalfTitle = options.includeHalfTitle !== false;
+  // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
+  // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
+  const runsOn = ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0 && options.rectoChapters !== true;
+  const includeHalfTitle = runsOn ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
 
   const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
@@ -2493,6 +2530,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
 
   let currentPartKey = null;
   let totalFootnotes = 0;
+  const essay = { flow: [], notes: [] };
 
   ms.chapters.forEach((ch, idx) => {
     const chOrder = ch.order || idx + 1;
@@ -2526,11 +2564,12 @@ export async function buildBook(archiveDir, msId, options = {}) {
       space: { wide: trim.widthIn - trim.margin.inner - trim.margin.outer, high: (trim.heightIn - trim.margin.top - trim.margin.bottom) * 0.72 },
       chapterCitations: chPlan ? chPlan.citationMap : null,
       book,
+      notesBefore: runsOn ? totalFootnotes : 0,
     });
     const h1Html = headingInlines
       ? renderInlines(headingInlines, ctx, chapterFootnotes, true, (b, af) => renderChapterBlocks(b, ctx, chapterFootnotes, { smallCapsLeadIn: false }), false)
       : escapeXml(chDisplayTitle || untitledLabel);
-    const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
+    const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn: smallCapsLeadIn && !(runsOn && idx > 0) });
     totalFootnotes += ctx.footnotes.length;
 
     if (chapterFootnotes && chapterFootnotes.size > 0) {
@@ -2563,6 +2602,15 @@ export async function buildBook(archiveDir, msId, options = {}) {
       })
       .join('\n');
 
+    if (runsOn) {
+      const own = chDisplayTitle && (ms.chapters.length > 1 || headingInlines?.some((n) => n.type !== 'text') || chDisplayTitle.toLowerCase() !== displayTitle.toLowerCase());
+      if (own) essay.flow.push(`<h2 class="flow-block flow-heading section-title"${line(chDisplayTitle)}>${h1Html}</h2>`);
+      else if (idx > 0) essay.flow.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
+      essay.flow.push(flowHtml);
+      essay.notes.push(fnTemplates);
+      return;
+    }
+
     sections.push(
       `<section data-kind="chapter" data-running-head="${escapeXml(runningLabel)}">` +
       `<header class="chapter-opener">${numLine}${titleLine}<div class="ch-rule"></div></header>` +
@@ -2589,10 +2637,24 @@ export async function buildBook(archiveDir, msId, options = {}) {
         return `<p class="flow-block bib-entry"${line(inlines.map((n) => n.text || (n.children || []).map((c) => c.text || '').join('')).join(''))}>${renderInlines(inlines, bibCtx, null, false, () => '', false)}</p>`;
       })
       .join('\n');
-    sections.push(
+    if (runsOn) essay.flow.push(`<h2 class="flow-block flow-heading section-title">${escapeXml(bibHeading)}</h2>`, bibParas);
+    else sections.push(
       `<section data-kind="bibliography" data-running-head="${escapeXml(bibHeading)}">` +
       `<header class="chapter-opener"><h1>${escapeXml(bibHeading)}</h1><div class="ch-rule"></div></header>` +
       `<div class="flow-content">${bibParas}</div></section>`
+    );
+  }
+
+  if (runsOn) {
+    const words = ms.epigraph ? (typeof ms.epigraph === 'string' ? ms.epigraph : ms.epigraph.text) : '', from = ms.epigraph?.source || ms.epigraph?.attribution || '', smart = (t) => (smartTypography ? smartenText(t) : t);
+    sections.push(
+      `<section data-kind="chapter" data-running-head="${escapeXml(bookRunningHead)}">` +
+      `<header class="chapter-opener essay-opener"><h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1>` +
+      (displaySubtitle ? `<p class="es-subtitle"${line(displaySubtitle)}>${escapeXml(displaySubtitle)}</p>` : '') +
+      (displayAuthor ? `<p class="es-author"${line(displayAuthor)}>${escapeXml(displayAuthor)}</p>` : '') +
+      `<div class="ch-rule"></div>` +
+      (words && !includeHalfTitle ? `<div class="front-epigraph"><p${line(words)}>${escapeXml(smart(words))}</p>${from ? `<p class="epi-src"${line(from)}>\u2014 ${escapeXml(smart(from))}</p>` : ''}</div>` : '') +
+      `</header><div class="flow-content">${essay.flow.join('\n') || '<p class="flow-block body-para first-para">&#160;</p>'}</div>${essay.notes.join('\n')}</section>`
     );
   }
 
@@ -2601,7 +2663,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     fontCss,
     trim,
     sectionsHtml: sections.join('\n'),
-    bookRunningHead,
+    bookRunningHead: runsOn && displayAuthor ? displayAuthor : bookRunningHead, // at the left the author, at the right the essay
     includeHalfTitle,
     book,
   });
