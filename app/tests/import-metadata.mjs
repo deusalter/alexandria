@@ -464,6 +464,37 @@ async function run() {
       const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
       assert.equal(A.works.filter((w) => w.id.startsWith(work1Id)).length, 1);
       assert.ok(A.annotations.some((a) => a.id === annotationId && a.workId === work1Id));
+
+      // (c) Active re-imported copy has strictly more recognised OCR pages (meta.ocr.done) ->
+      //     active copy's recognised chapters and OCR state stay while trashed copy's details are restored
+      const delBeforeOcr = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
+      assert.equal(delBeforeOcr.status, 200);
+      const reimpForOcr = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
+      assert.equal(reimpForOcr.work.id, work1Id);
+
+      const activeMetaOcr = JSON.parse(await fs.readFile(work1MetaPath, 'utf8'));
+      activeMetaOcr.ocr = { status: 'done', done: 5, total: 5, lang: 'en' };
+      activeMetaOcr.ocrProgress = { ...activeMetaOcr.ocr };
+      await fs.writeFile(work1MetaPath, JSON.stringify(activeMetaOcr, null, 2) + '\n', 'utf8');
+
+      const activeChOcr = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      const activeOcrBlockId = `${activeChOcr.id}:200`;
+      activeChOcr.blocks.push({ id: activeOcrBlockId, n: 200, kind: 'p', type: 'para', text: 'Newly recognised active OCR text.' });
+      await fs.writeFile(ch1Path, JSON.stringify(activeChOcr, null, 2) + '\n', 'utf8');
+
+      const resKeepActive = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(delBeforeOcr.json.id)}/restore`);
+      assert.equal(resKeepActive.status, 200);
+      assert.equal(resKeepActive.json?.merged, true);
+      assert.equal(resKeepActive.json?.work?.id, work1Id);
+      assert.equal(resKeepActive.json.work.title, 'My Own Title', 'Trashed details must still be restored when keeping active OCR chapters');
+      assert.equal(resKeepActive.json.work.status, 'finished');
+      assert.equal(resKeepActive.json.work.ocr?.done, 5, 'Active OCR progress must be preserved');
+      assert.equal(resKeepActive.json.work.coverCustom, true, 'Trashed custom cover must be carried over');
+      const chAfterKeepActive = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      assert.ok(
+        chAfterKeepActive.blocks.some((b) => b.id === activeOcrBlockId && b.text.includes('Newly recognised active OCR text.')),
+        'Active copy recognised chapter text must not be discarded when meta.ocr.done is higher'
+      );
     });
 
     // 6b. Conflict restore assigns -restored-1 id when a DIFFERENT book occupies originalId

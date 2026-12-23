@@ -707,6 +707,14 @@ function mergeUniqueStringLists(primary, secondary) {
   return out;
 }
 
+function ocrDonePages(meta) {
+  const ocr = meta?.ocr || meta?.ocrProgress || null;
+  if (!ocr || typeof ocr !== 'object') return 0;
+  const raw = ocr.done ?? ocr.pagesDone ?? (Array.isArray(ocr.completedPages) ? ocr.completedPages.length : 0);
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 const READING_STATUS_RANK = { unread: 0, reading: 1, finished: 2 };
 
 async function copyCustomCoverFromDir(archiveDir, srcDir, srcMeta, destDir, destWorkId, destExistingCover) {
@@ -755,8 +763,8 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
 
   // Keep the trashed folder (its chapter text, OCR pages, details, and reading state match the person's
   // existing marks), unless the re-imported active copy has strictly more recognised OCR pages.
-  const activeOcrPages = Number(activeMeta.ocr?.pagesDone) || 0;
-  const trashedOcrPages = Number(trashedMeta.ocr?.pagesDone) || 0;
+  const activeOcrPages = ocrDonePages(activeMeta);
+  const trashedOcrPages = ocrDonePages(trashedMeta);
   const keepActiveFiles = activeOcrPages > trashedOcrPages;
 
   // Prepare the merged metadata in memory first so no file is modified before trash/replaced/ is ready.
