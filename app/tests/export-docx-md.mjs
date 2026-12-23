@@ -1089,6 +1089,27 @@ try {
     }
   });
 
+  await check('Note marks go after the stop and the closing quote, and take nothing of yours apart', async () => {
+    const { prepareManuscriptCitations } = await import('../server/export/scholar-citations.mjs');
+    await fs.mkdir(safeResolve(tmpDir, 'scholar', 'sources'), { recursive: true });
+    await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato-phaedrus.json'), { id: 'plato-phaedrus', type: 'book', title: 'Phaedrus', author: [{ family: 'Plato' }] });
+    for (const [text, set] of [
+      ['As @plato-phaedrus [275a]. Next.', 'As Plato.# Next.'],
+      ['It ends.\n[@plato-phaedrus]: and more.', 'It ends.#: and more.'],
+      ['A line\n[@plato-phaedrus]: and more.', 'A line:# and more.'],
+      ['Heading\n===\n[@plato-phaedrus] starts.', 'Heading\n===\n# starts.'],
+      ['Sub\n---\n[@plato-phaedrus] starts.', 'Sub\n---\n# starts.'],
+      ['See [@plato-phaedrus]![a map](m.png).', 'See#![a map](m.png).'],
+      ['It is "a drug [@plato-phaedrus]". Then.', 'It is "a drug".# Then.'],
+      ["It is 'a drug [@plato-phaedrus]' and more.", "It is 'a drug'# and more."],
+    ]) {
+      const ms = { chapters: [{ n: 1, rawText: text }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const out = plan.chapterPlans.get(ms.chapters[0]).splicedMarkdown.replace(/\uE000AXCITE:\d+\uE001/g, '#');
+      assert.equal(out, set, JSON.stringify(text));
+    }
+  });
+
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

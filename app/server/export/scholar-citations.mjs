@@ -163,6 +163,10 @@ function captionEnd(text, pos) {
   return picture ? from + quoted + picture.b : Infinity;
 }
 
+// What a note mark goes after: a closing quote, then stops, with whatever closes behind them.
+// The "!" that opens a picture is not one of them.
+const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
+
 /**
  * Splice private-use citation tokens (`\uE000AXCITE:<index>\uE001`) into a chapter's raw Markdown.
  * - For note styles in body text (`!inFootnote && !inText`), applies Pandoc-style note-mark
@@ -199,6 +203,7 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
       // (including matching blockquote `>` prefixes) onto the previous prose line so
       // `> Long words\n> [@plato, 3]` attaches the note mark directly without a space.
       let leftEnd = c.start;
+      let joinedUp = false;
       let scan = leftEnd;
       while (scan > 0 && (out[scan - 1] === ' ' || out[scan - 1] === '\t')) {
         scan--;
@@ -223,26 +228,31 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
           !/^#{1,6}\s/.test(prevBody) &&
           !/^(`{3,}|~{3,})/.test(prevBody) &&
           !/^\s*(\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_)\s*$/.test(prevBody) &&
+          !/^\s*(=+|-+)\s*$/.test(prevBody) &&
           !/\\$|  $/.test(prevBody)
         ) {
           leftEnd = prevLineStart + prevLine.replace(/[ \t]+$/, '').length;
+          joinedUp = true;
         }
       }
 
-      // Move note mark after immediately following closing punctuation (looking past any
+      // Move note mark after immediately following closing quotes and punctuation (looking past any
       // inline HTML comment such as `<!-- ax-quote ... -->` placed right after the citation).
       const after = out.slice(c.end);
       const commentPrefixMatch = /^((?:<!--[\s\S]*?-->)+)/.exec(after);
       const commentPrefix = commentPrefixMatch ? commentPrefixMatch[1] : '';
       const afterComments = after.slice(commentPrefix.length);
-      const punctMatch = /^([.,;:!?]+(?:["'\u201D\u2019)\]]*)?)/.exec(afterComments);
+      const punctMatch = NOTE_AFTER.exec(afterComments);
       // In a picture's caption the mark stays inside it: the bracket after the caption is the picture's own.
-      const punct = (punctMatch ? punctMatch[1] : '').slice(0, Math.max(0, captionEnd(out, c.start) - c.end - commentPrefix.length));
+      // A sentence already ended on the line above takes no second stop.
+      const stays = joinedUp && /[.;:!?]["'\u201D\u2019)\]]*$/.test(out.slice(0, leftEnd));
+      const punct = (stays ? '' : punctMatch[0]).slice(0, Math.max(0, captionEnd(out, c.start) - c.end - commentPrefix.length));
       out = out.slice(0, leftEnd) + punct + token + commentPrefix + afterComments.slice(punct.length);
     } else if (isNoteStyle && !c.inFootnote && c.inText) {
       // Narrative note citation (e.g. `@plato-phaedrus [275a]` -> `Plato¹`)
       const authorPrefix = String(c.label || '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '');
-      out = out.slice(0, c.start) + authorPrefix + token + out.slice(c.end);
+      const punct = NOTE_AFTER.exec(out.slice(c.end))[0];
+      out = out.slice(0, c.start) + authorPrefix + punct + token + out.slice(c.end + punct.length);
     } else {
       // In-text style or citation inside a user footnote: keep exact position & space.
       // Trim a note style's trailing period when followed by punctuation or mid-sentence words.
