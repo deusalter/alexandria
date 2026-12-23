@@ -71,7 +71,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   await authenticateContext(context, srv);
   await context.addInitScript(watchFrame);
   const page = await context.newPage(), sent = [], errors = [];
-  let asked = performance.now();
+  let asked = performance.now(), cdp = null;
   const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
   const done = (r) => { asked = performance.now(); open.delete(r); };
   page.on('request', (r) => {
@@ -86,20 +86,28 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /** Waits until nothing goes on, or says what does. Gives back what is still to come: timers that have not run. */
-  async function quiet(what, { within = 12000 } = {}) {
+  async function quiet(what, { within = 12000, rest = REST, moving = false } = {}) {
     const until = performance.now() + patient(within);
     for (;;) {
       const now = await page.evaluate(look), since = performance.now() - asked;
-      if (now.rested > REST && since > REST && !open.size && !now.moving.length) return now;
+      if (now.rested > rest && since > rest && !open.size && (moving || !now.moving.length)) return now;
       if (performance.now() > until) {
-        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= rest && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= rest && `asks: ${tally(sent.slice(-10)).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
-      await wait(150);
+      await wait(Math.min(150, rest / 2));
     }
   }
+  /** What the window holds when what nobody needs any more is gone. */
+  async function held() {
+    cdp ||= await context.newCDPSession(page);
+    for (let i = 0; i < 2; i++) await cdp.send('HeapProfiler.collectGarbage');
+    const { nodes, documents, jsEventListeners: listeners } = await cdp.send('Memory.getDOMCounters');
+    const { usedSize } = await cdp.send('Runtime.getHeapUsage');
+    return { nodes, listeners, documents, kB: Math.round(usedSize / 1024) };
+  }
   return {
-    page, context, sent, errors, quiet,
+    page, context, sent, errors, quiet, held,
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
