@@ -271,8 +271,10 @@ try {
     must(/^Off/.test(await menu.innerText()), 'it says it is on, and nothing is sent');
     await pick('A few a day');
     await page.waitForSelector('.asking');
+    const saved = page.waitForResponse(res => res.request().method() === 'PUT' && res.url().endsWith('/api/discoveries/settings'));
     await pick('Off');
     await page.waitForSelector('.join:not(.asking) .th-title');
+    await saved;
     must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'Off was not kept');
     await pick('A few a day');
     await page.click('.asking >> text=Yes');
