@@ -490,6 +490,9 @@ export const routes = [
           returnBuffer: false,
           timestamped: Boolean(body.timestamped),
         });
+        if (settings.folder && path.resolve(targetDir) === path.resolve(settings.folder)) {
+          await updateBackupSettings(archiveDir, { lastBackupAt: new Date().toISOString(), lastBackupFile: created.filename });
+        }
         let thinned = null;
         if (body.thin === true) {
           thinned = await thinBackups(targetDir, {
@@ -561,7 +564,9 @@ export const routes = [
       } catch {
         interruptedRestore = false;
       }
-      sendJson(res, 200, { settings, interruptedRestore });
+      // A daily backup that could not be made, unless one was made since.
+      const failed = activeSchedulers.get(path.resolve(archiveDir))?.handle.failed;
+      sendJson(res, 200, { settings, interruptedRestore, ...(failed && settings.enabled && !(settings.lastBackupAt > failed.at) ? { failed } : {}) });
     },
   },
   {
@@ -599,7 +604,8 @@ export const routes = [
       assertLocalFolderParam(folder, 'Backup folder', httpError);
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
-      sendJson(res, 200, { folder, backups });
+      const missing = !backups.length && !(await fs.stat(folder).catch((err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
+      sendJson(res, 200, { folder, backups, ...(missing ? { missing } : {}) });
     },
   },
   {

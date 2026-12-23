@@ -2,7 +2,7 @@
      #agent-memory                  the three voices, side by side
      #agent-memory/codex            the same, with one of them forward
      #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
@@ -203,6 +203,7 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
       () => {
         page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
@@ -247,6 +248,28 @@ function bring(agent) {
   const to = agent ? `${HOME}/${agent}` : HOME;
   if (location.hash === to) redraw({ keepScroll: false });
   else go(to, { replace: true });
+}
+
+/** Where it has it from: a link if that is in your archive, otherwise only its name. */
+function from(s) {
+  const p = h('p', { class: 'cm-from' }),
+    words = [s.title, s.author, s.year].filter(Boolean).join(', ') || s.ref || '',
+    chapter = s.ref && (isChapter(s.ref) ? s.ref : chapterOf(s.ref)),
+    note = s.ref && s.ref.startsWith('note:') && s.ref.slice(5),
+    href = s.ref && !note && !/^t-/.test(s.ref) && hrefFor(s.ref);
+  if (s.ref && (A.get(s.ref) || (chapter && A.get(chapter)))) p.append(linkTo(s.ref));
+  else p.append(href ? h('a', { href }, words) : words);
+  if (chapter && !A.get(chapter))
+    openChapter(chapter).then(
+      () => p.replaceChildren(linkTo(s.ref)), // it is there, and nothing was known of it yet
+      () => {},
+    );
+  if (note)
+    api('GET', '/api/notes/file?path=' + encodeURIComponent(note)).then(
+      () => p.replaceChildren(h('a', { href: hrefFor(s.ref) }, words)), // you may have moved it, or thrown it away
+      () => {},
+    );
+  return p;
 }
 
 /** The three agents, each saying what it takes you to be. */
@@ -466,19 +489,7 @@ function one(page, c, ctx) {
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
           (c.findings || []).map(f => h('p', { class: 'cm-found' }, typeof f === 'object' ? [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ') : f)),
-          (c.sources || []).map(s =>
-            h(
-              'p',
-              { class: 'cm-from' },
-              s.ref && A.typeOf(s.ref)
-                ? linkTo(s.ref)
-                : h(
-                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
-                    { href: s.ref && hrefFor(s.ref) },
-                    [s.title, s.author, s.year].filter(Boolean).join(', '),
-                  ),
-            ),
-          ),
+          (c.sources || []).map(from),
         )
       : null,
     said,

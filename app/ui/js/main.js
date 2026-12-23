@@ -14,11 +14,15 @@ import { announce } from './check.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
 import { start } from './shell.js';
+import { remind } from './no-backup.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { go, redraw } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
+
+// A file let go where nothing takes it: the browser would leave the app to show it.
+for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
 
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
 window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
@@ -29,4 +33,5 @@ window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
 
 start();
 listen();
-setTimeout(announce, 6000); // what the check found before this window was here
+setTimeout(async () => { if (!(await announce())) remind(); }, 6000); // what the check found before this window was here, or else that there is no backup
+setInterval(remind, 6 * 36e5);

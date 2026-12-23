@@ -560,6 +560,8 @@ try {
         server.close();
       }
     });
+  } else {
+    console.log('SKIP updates live: needs Electron and a screen (windows-desktop.yml runs it)');
   }
 
   await runner.check('recovery: preserves original baseHash if external disk edit happens while draft is active', async () => {
