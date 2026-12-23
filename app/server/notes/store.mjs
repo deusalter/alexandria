@@ -812,8 +812,11 @@ export async function listNotes(
  * Open any note instantly: reads the exact bytes directly from disk without
  * walking the full archive, parses Markdown metadata on demand, and attaches
  * cached backlinks + outgoing link resolutions + agent privacy state.
+ *
+ * written: { content, mtimeMs } answers a save. Another editor may have written just after it. The sender is told of
+ * the version it wrote, never of theirs as its own, or its next save would take their words away without a conflict.
  */
-export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {}) {
+export async function getNote(archiveDir, relPath, { alreadyQueued = false, written = null } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
@@ -833,8 +836,16 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   const ext = path.posix.extname(name).toLowerCase();
   const stem = ext ? name.slice(0, -ext.length) : name;
   const kind = classifyExtension(ext);
-  const mtimeMs = Math.round(st.mtimeMs);
-  const size = st.size;
+  let mtimeMs = Math.round(st.mtimeMs);
+  let size = st.size;
+  const readBytes = async () => {
+    const there = await fsp.readFile(absPath);
+    if (!written || contentRevision(there) === contentRevision(written.content)) return there;
+    const mine = Buffer.from(written.content, 'utf8');
+    mtimeMs = written.mtimeMs;
+    size = mine.length;
+    return mine;
+  };
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
@@ -848,7 +859,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
-    const rawBuf = await fsp.readFile(absPath);
+    const rawBuf = await readBytes();
     const decoded = decodeStrictUtf8(rawBuf);
     if (!decoded.ok) {
       return {
@@ -950,7 +961,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   }
 
   if (kind === 'text' || kind === 'table' || kind === 'canvas') {
-    const rawBuf = await fsp.readFile(absPath);
+    const rawBuf = await readBytes();
     const decoded = decodeStrictUtf8(rawBuf);
     if (!decoded.ok) {
       return {
@@ -1054,13 +1065,6 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   };
 }
 
-/** Another editor may have written just after this did. The sender is told of the version it wrote, never of theirs as
-    its own, or its next save would take their words away without a conflict. */
-function asWritten(note, content, mtimeMs) {
-  const rev = contentRevision(content);
-  return note.rev === rev ? note : { ...note, content, rev, mtimeMs };
-}
-
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1123,7 +1127,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
-    return asWritten(await getNote(archiveDir, relPath, { alreadyQueued: true }), content, writtenMs);
+    return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
   });
 }
 
@@ -1237,7 +1241,7 @@ export async function saveNote(
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return asWritten(await getNote(archiveDir, normPath, { alreadyQueued: true }), content, writtenMs);
+    return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
   });
 }
 
