@@ -488,11 +488,20 @@ async function main() {
       assert.equal(stMid.ocr.done, 1, 'Failed page 2 must not be counted as completed');
       assert.match(stMid.ocr.error || '', /Book files could not be found/i);
 
-      // 2. Missing 001.json at start time: rejected cleanly with 404 before starting any running job
+      // 2. Missing 001.json at start time with a stale 'running' ocr-state.json:
+      //    refused cleanly with 404 AND clears stale 'running' state to 'failed'
+      const statePath = path.join(dir, 'books', imp.work.id, 'ocr-state.json');
+      await fs.writeFile(
+        statePath,
+        JSON.stringify({ workId: imp.work.id, status: 'running', done: 1, total: 2, completedPages: [1], error: null }),
+        'utf8'
+      );
       await assert.rejects(
         () => startWorkOcr(dir, imp.work.id, { force: true, _provider: dmgProvider }),
         (err) => err && err.statusCode === 404 && /Book files could not be found/i.test(err.message)
       );
+      const stAfterStale = await getWorkOcrStatus(dir, imp.work.id);
+      assert.equal(stAfterStale.ocr.status, 'failed', 'Stale running state must become failed when start refuses damaged book');
 
       // 3. Corrupt 001.json at start time: rejected cleanly with 422 instead of crashing
       await fs.writeFile(chPath, '{not valid json', 'utf8');

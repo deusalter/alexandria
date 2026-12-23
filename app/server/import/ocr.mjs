@@ -1227,13 +1227,25 @@ export function startWorkOcr(
     }
 
     const textId = (Array.isArray(meta.textIds) && meta.textIds[0]) || meta.startTextId || `t-${workId.replace(/^w-/, '')}-1`;
+    const failStaleRunningState = async (message) => {
+      const existingState = prevState || (await readJsonIfExists(statePath, null));
+      if (existingState && existingState.status === 'running') {
+        await writeStateIfBookExists(bookDir, statePath, {
+          ...existingState,
+          status: 'failed',
+          error: message,
+        }).catch(() => {});
+      }
+    };
     let chExisting = null;
     try {
       chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
     } catch {
+      await failStaleRunningState('Book files could not be read.');
       throw httpError(422, 'Book files could not be read.');
     }
     if (!chExisting || !Array.isArray(chExisting.blocks)) {
+      await failStaleRunningState('Book files could not be found.');
       throw httpError(404, 'Book files could not be found.');
     }
     const pageLabels = new Map();
@@ -1339,8 +1351,10 @@ export function startWorkOcr(
           };
           await applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, snap);
           job.completedSet.add(pageNum);
-          job.status = nextStatus;
-          emitter.emit('progress', snap);
+          if (!job.stopped) {
+            job.status = nextStatus;
+            emitter.emit('progress', snap);
+          }
         }
 
         if (!job.stopped && job.completedSet.size >= totalPages) {

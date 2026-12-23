@@ -33,7 +33,9 @@ try {
   });
   await runner.check('a folder is a collection, folders inside it included, and other files are left alone', async () => {
     put('Sea books/One Sea.md', words('One Sea')); put('Sea books/more/Two Seas.txt', 'Two seas met there.\n\nNobody could say where the one ended.'); put('Sea books/cover.png', 'x'); put('Sea books/.hidden.md', words('Hidden')); put('Sea books/.obsidian/Notes.md', words('Kept by a program')); put('Sea books/node_modules/pkg/README.md', words('Read me'));
-    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(7); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 2, mine.map((w) => w.title).join());
+    put('Sea books/Harbour Article.html', '<!doctype html><html><head><title>Harbour Article</title></head><body><h1>Harbour Article</h1><p>A saved web page about tides and breakwaters.</p></body></html>');
+    put('Sea books/Harbour Article_files/ad-frame.html', '<!doctype html><html><head><title>Ad Frame</title></head><body><p>Tracker subframe that must not become a book.</p></body></html>');
+    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(8); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 3 && !mine.some((w) => /Ad Frame/i.test(w.title)), mine.map((w) => w.title).join());
     await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
   });
   await runner.check('Stop stops, and what was added stays', async () => {

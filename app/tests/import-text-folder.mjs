@@ -61,6 +61,13 @@ async function main() {
         'utf8'
       );
 
+      // A real non-HTML book placed inside a companion _files/ folder must NOT be silently dropped
+      await fs.writeFile(
+        path.join(savedDir, 'Harbour Essay_files', 'Companion Notes.txt'),
+        'Companion Notes\n\nReal notes placed beside the saved page assets.\n',
+        'utf8'
+      );
+
       // Unrelated folder ending in _files with NO sibling HTML file must STILL be imported!
       await fs.mkdir(path.join(savedDir, 'study_files'), { recursive: true });
       await fs.writeFile(
@@ -73,8 +80,8 @@ async function main() {
       const names = res.imported.map((x) => x.filename).sort();
       assert.deepEqual(
         names,
-        ['Bericht.htm', 'Harbour Essay.html', 'study_files/notes.txt'],
-        `Expected saved-page asset subframes skipped and unrelated study_files kept, got ${JSON.stringify(names)}`
+        ['Bericht.htm', 'Harbour Essay.html', 'Harbour Essay_files/Companion Notes.txt', 'study_files/notes.txt'],
+        `Expected saved-page HTML subframes skipped and real books kept, got ${JSON.stringify(names)}`
       );
       assert.equal(res.failed.length, 0);
 
@@ -84,8 +91,8 @@ async function main() {
       const qNames = enq.items.map((x) => x.filename).sort();
       assert.deepEqual(
         qNames,
-        ['Bericht.htm', 'Harbour Essay.html', 'notes.txt'],
-        `Queued folder import must also skip saved-page asset folders, got ${JSON.stringify(qNames)}`
+        ['Bericht.htm', 'Companion Notes.txt', 'Harbour Essay.html', 'notes.txt'],
+        `Queued folder import must also skip saved-page HTML subframes, got ${JSON.stringify(qNames)}`
       );
       closeImportQueue(queueArchiveDir);
     });
@@ -158,6 +165,55 @@ async function main() {
       assert.ok(freeVerse, 'Missing lowercase free verse stanza');
       assert.equal(freeVerse.kind, 'verse', `Expected variable-length lowercase free verse to stay kind=verse, got ${freeVerse.kind}`);
       assert.equal(freeVerse.lines.length, 4);
+    });
+
+    await check('lowercase poems, songs, and doubtful 4-line stanzas keep their line breaks as verse', async () => {
+      const songsTxt = [
+        'My Songs',
+        '',
+        'you are my sunshine my only sunshine',
+        'you make me happy when skies are grey',
+        'you never know dear how much i love you',
+        "please don't take my sunshine away",
+        '',
+        'the rain came down on the tin roof',
+        'and nobody in the house would say',
+        'what we had all been waiting for',
+        'so the kettle went on again',
+        '',
+        'the king sits in his hall tonight,',
+        'and drinks the blood-red wine,',
+        'where shall i find a sailor bold',
+        'to sail this ship of mine?',
+        '',
+        'i carry the morning in my hands',
+        'like water from a shallow well',
+        'and walk it slowly to your door',
+        'before the heat can drink it all',
+        '',
+        'there is a house beside the water',
+        'where my mother kept the keys.',
+        'nobody lives there now but swallows',
+        'and the smell of winter apples',
+        '',
+        'The rain came down on the tin roof',
+        'and nobody in the house would say',
+        'what we had all been waiting for,',
+        'so the kettle went on again.',
+        '',
+      ].join('\n');
+
+      const res = await importTextBuffer(archiveDir, Buffer.from(songsTxt, 'utf8'), 'songs.txt');
+      const ch = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      const stanzas = ch.blocks.filter((b) => b.kind === 'verse');
+      assert.equal(
+        stanzas.length,
+        6,
+        `Expected all 6 poem/song stanzas to remain kind=verse, got kinds=${JSON.stringify(ch.blocks.map((b) => [b.kind, b.text.slice(0, 24)]))}`
+      );
+      for (const st of stanzas) {
+        assert.equal(st.lines.length, 4, `Expected 4 lines preserved in stanza: ${st.text}`);
+      }
     });
   } finally {
     closeImportQueue(queueArchiveDir);

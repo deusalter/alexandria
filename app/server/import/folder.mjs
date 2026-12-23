@@ -110,7 +110,7 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   };
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -164,8 +164,8 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
     for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (isSavedPageAssetsDir(name, siblingHtmlStems)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
 
@@ -174,6 +174,9 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
 
       const ext = path.extname(lower);
       if (!allowedExts.has(ext)) continue;
+      // Inside a browser saved-page companion `*_files/` folder, skip HTML subframes
+      // without silently dropping any real book (e.g. EPUB/PDF/DOCX) placed there.
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
 
       discovered.push({ fullPath, relPath, filename: name, ext });
     }

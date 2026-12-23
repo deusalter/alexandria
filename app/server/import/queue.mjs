@@ -119,7 +119,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   const discovered = [];
   const visitedDirs = new Set();
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -173,8 +173,8 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
     for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (isSavedPageAssetsDir(name, siblingHtmlStems)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
       if (!isFile) continue;
@@ -182,6 +182,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
 
       const ext = path.extname(lower);
       if (!SUPPORTED_EXT_SET.has(ext)) continue;
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
