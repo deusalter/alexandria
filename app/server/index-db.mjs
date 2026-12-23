@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { askedBy, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -1168,7 +1169,8 @@ export class ArchiveIndex extends EventEmitter {
     this._diskTextFileMap = new Map();
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
-    this._activeMutationClientIds = [];
+    this._gone = new Map(); // files the scan at work does not find any more -> as they were
+    this._foundBy = new Set(); // who wrote the files it found changed
     this._stmts = null;
   }
 
@@ -1486,6 +1488,19 @@ export class ArchiveIndex extends EventEmitter {
       `),
       allNonExternalNoteLinks: db.prepare("SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE status != 'external'"),
       updateNoteLinkResolution: db.prepare('UPDATE note_links SET target_id = ?, status = ? WHERE id = ?'),
+    };
+
+    // Files are written down through these alone, so that a scan knows which it found changed.
+    const { upsertFile, deleteFile, deleteFilesByPrefix } = this._stmts;
+    this._stmts.upsertFile = {
+      run: (rel, kind, id, mtime, size) => { this._found(rel, `${mtime} ${size}`); return upsertFile.run(rel, kind, id, mtime, size); },
+    };
+    this._stmts.deleteFile = { run: (rel) => { this._found(rel, null); return deleteFile.run(rel); } };
+    this._stmts.deleteFilesByPrefix = {
+      run: (folder) => {
+        for (const row of this._stmts.filesOfBook.all(folder, `${folder.slice(0, -1)}0`)) this._found(row.rel_path, null);
+        return deleteFilesByPrefix.run(folder, folder);
+      },
     };
   }
 
@@ -2344,7 +2359,7 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation(dirtyPaths = null, { clientId = null } = {}) {
+  beginMutation(dirtyPaths = null) {
     if (dirtyPaths && dirtyPaths.length > 0) {
       for (const p of dirtyPaths) {
         const key = toPosixRel(p);
@@ -2353,15 +2368,6 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
-    if (clientId && typeof clientId === 'string') {
-      this._activeMutationClientIds.push(clientId);
-    }
-  }
-
-  _getActiveMutationClientId() {
-    return this._activeMutationClientIds.length > 0
-      ? this._activeMutationClientIds[this._activeMutationClientIds.length - 1]
-      : null;
   }
 
   async flushWatchChanges() {
@@ -2389,10 +2395,6 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
     }
-    if (clientId && typeof clientId === 'string') {
-      const idx = this._activeMutationClientIds.lastIndexOf(clientId);
-      if (idx !== -1) this._activeMutationClientIds.splice(idx, 1);
-    }
 
     let result;
     if (normalizedPaths) {
@@ -2411,8 +2413,7 @@ export class ArchiveIndex extends EventEmitter {
           clearedPaths.push(wp);
         }
       }
-      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
-      // are never merged into or tagged with this client's id.
+      // Sync ONLY this mutation's own scope, so that unrelated hand edits in _watchDirtyPaths are never merged into it.
       try {
         result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
       } catch (err) {
@@ -2440,6 +2441,8 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   async _doSync(opts = {}) {
+    this._gone.clear();
+    this._foundBy.clear();
     if (this.closed) {
       return { changed: false, revision: 0, changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, ms: 0 };
     }
@@ -2513,7 +2516,7 @@ export class ArchiveIndex extends EventEmitter {
         clientId
       );
     }
-    return this._doFullStatSync(t0, clientId);
+    return this._doFullStatSync(t0);
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
@@ -2677,7 +2680,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      return this._doFullStatSync(t0, clientId);
+      return this._doFullStatSync(t0);
     }
 
     const changes = [...syncChanges];
@@ -2856,7 +2859,7 @@ export class ArchiveIndex extends EventEmitter {
       changed,
       revision,
       changes,
-      ...(clientId ? { clientId } : {}),
+      ...(changed && this._whose()),
       filesScanned,
       filesUpdated,
       filesRemoved,
@@ -2986,7 +2989,7 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  async _doFullStatSync(t0, clientId = null) {
+  async _doFullStatSync(t0) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
@@ -3196,7 +3199,7 @@ export class ArchiveIndex extends EventEmitter {
       changed,
       revision,
       changes,
-      ...(clientId ? { clientId } : {}),
+      ...(changed && this._whose()),
       filesScanned,
       filesUpdated,
       filesRemoved,
@@ -3233,6 +3236,25 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  /** Each file a scan writes down passes here: `now` is how it found it, null when it is gone. */
+  _found(rel, now) {
+    const row = this._gone.has(rel) ? null : this._stmts.fileByPath.get(rel);
+    const was = row ? `${row.mtime_ms} ${row.size}` : this._gone.get(rel) ?? null;
+    if (now === null) {
+      if (was) this._gone.set(rel, was);
+      return;
+    }
+    this._gone.delete(rel);
+    if (now !== was) this._foundBy.add(takeWriter(path.join(this.archiveDir, rel)));
+  }
+
+  /** The window's name a change may bear: that of the one window everything in it was written for. */
+  _whose() {
+    for (const rel of this._gone.keys()) this._foundBy.add(takeWriter(path.join(this.archiveDir, rel)));
+    const [clientId] = this._foundBy;
+    return this._foundBy.size === 1 && clientId ? { clientId } : {};
+  }
+
   _deleteBookFromDb(dirName) {
     const changes = [];
     let removed = 0;
@@ -3255,7 +3277,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const bookPrefix = `books/${dirName}/`;
-    this._stmts.deleteFilesByPrefix.run(bookPrefix, bookPrefix);
+    this._stmts.deleteFilesByPrefix.run(bookPrefix);
     return { removed, changes };
   }
 
@@ -3287,7 +3309,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
-      this._stmts.deleteFilesByPrefix.run(filePrefix, filePrefix);
+      this._stmts.deleteFilesByPrefix.run(filePrefix);
     });
     return { removed: 1, changes };
   }
@@ -4190,7 +4212,7 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
-      this._stmts.deleteFilesByPrefix.run(msFilePrefix, msFilePrefix);
+      this._stmts.deleteFilesByPrefix.run(msFilePrefix);
 
       this._stmts.upsertManuscript.run(
         sqlStr(dirName),
@@ -4484,7 +4506,7 @@ export class ArchiveIndex extends EventEmitter {
     this._runTx(() => {
       this._stmts.deleteSearchByPrefix.run(agentSearchPrefix, agentSearchPrefix);
       this._stmts.deleteAgentMemoryByAgent.run(agentId);
-      this._stmts.deleteFilesByPrefix.run(agentFilePrefix, agentFilePrefix);
+      this._stmts.deleteFilesByPrefix.run(agentFilePrefix);
 
       for (const { bucket, fileName, seq, norm } of entries) {
         const dt = sqlStr(norm.date || norm.updated || norm.created, '');
@@ -5851,9 +5873,9 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation(dirtyRelPaths, opts);
+  if (idx) idx.beginMutation(dirtyRelPaths);
 }
 
 export async function flushArchiveWatchChanges(archiveDir) {
@@ -5871,7 +5893,7 @@ export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts 
 export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
-  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
+  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : askedBy();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
     return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
   }
