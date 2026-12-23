@@ -373,7 +373,10 @@ try {
     await page.waitForFunction(() => /Wait for this\?/.test(document.querySelector('.margin.left .dl-said')?.innerText || ''));
     await page.waitForSelector('.dl-foot >> text=Stop');
     finishLive();
-    const says = words => page.waitForFunction(w => document.querySelector('.margin.left .dl-said')?.innerText.includes(w), words);
+    const says = (words, does = true) =>
+      page.waitForFunction(([w, does]) => document.querySelector('.margin.left .dl-said')?.innerText.includes(w) === does, [words, does]).catch(async () => {
+        must(false, `“${words}” ${does ? 'does not come' : 'is still there'}: ${await page.locator('.dlg').allInnerTexts()} ${JSON.stringify(asked.at(-1)).slice(0, 300)}`);
+      });
     await says('Still coming from the server.'); // it comes where you opened it again
     await rests();
 
@@ -433,7 +436,7 @@ try {
     await slip.waitFor();
 
     // 6. What you stopped can be asked for again, once the archive has said what was asked in it.
-    await page.waitForFunction(() => !/Asked elsewhere/.test(document.querySelector('.margin.left .dl-said')?.innerText ?? 'Asked elsewhere'));
+    await says('Asked elsewhere?', false);
     next = { text: 'This time it comes to its end.' };
     await page.click('.dl-again');
     await says('This time it comes to its end.');
