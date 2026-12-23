@@ -10,7 +10,7 @@
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
-import { daybook, toToday } from '../mind/daybook.js';
+import { daybook } from '../mind/daybook.js';
 import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { backOut, moveIn } from '../mind/movein.js';
 import { note } from '../mind/note.js';
@@ -46,12 +46,7 @@ export function mount(main, r, ctx) {
       order: asked.order,
     });
   }
-  ctx.onKey(['n', 'N'], () => {
-    if (P.days) {
-      if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory');
-      toToday(nowOpen() || P);
-    } else newNote(P);
-  });
+  ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
   const turn = by => {
     const all = [...col.querySelectorAll('.nc-list > .nc-note')],

@@ -7,9 +7,9 @@ import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, isNote, stem, toNote } from './mind/folders.js';
+import { asRead, fileName, forget, isNote, stem, toNote } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
-import { choice } from './pieces.js';
+import { choice, toast } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -107,7 +107,7 @@ function askFor(words) {
       if (inflight === ctrl) inflight = null;
     }
     if (ctrl.signal.aborted || !asked.has(words)) return;
-    asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
+    asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted && rows[chosen]?.group !== 'New note') open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
   }, delay);
   return askFor(words);
@@ -145,8 +145,18 @@ function find(typed) {
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
   for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
-  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
+  const { chapters, notes, words: all, total: every, why } = askFor(typed);
+  // A book found by its title stands under Books, once: not again among the words in it.
+  const words = all.filter(x => x.chapter.id || !hits.books.some(b => b.work === x.work)), total = every - (all.length - words.length);
+  hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
+}
+/** A note of the name you typed, made and opened. One that is there already is opened. */
+async function makeNote(name) {
+  let path = name + '.md';
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; }
+  catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
+  forget(); emit('notes:changed'); go(toNote(path));
 }
 /** Before anything is typed: where you have been, and what you can do. */
 function lately() {
@@ -174,9 +184,12 @@ function look(afresh = true) {
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => { const all = found.hits[id]; return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }]; });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
+  const none = !rows.length && asked.get(typed) !== null, name = none && terms.length && !found.why ? fileName(typed) : '';
+  if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(drawn, false); list.scrollTop = at;
-  if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
+  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null));
+  if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
+  more(drawn, false); list.scrollTop = at;
   mark(afresh);
 }
 /** Draws the next rows, as far as they are wanted. */

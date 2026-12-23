@@ -374,6 +374,13 @@ function nameIt(P, was, done) {
 }
 
 /** An empty page. It has no file until something is written on it. */
+/** What you typed, as it can name a file. */
+export const fileName = s =>
+  s
+    .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|[. ]+$/g, '');
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {
   const here = openPage;
