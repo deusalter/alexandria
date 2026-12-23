@@ -435,8 +435,8 @@ function splitYamlInlineList(raw) {
         if (ch === quote) quote = null;
         cur += ch;
       }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
+    } else if ((ch === "'" || ch === '"') && !cur.trim()) {
+      quote = ch; // one inside an item is an apostrophe
       cur += ch;
     } else if (ch === ',') {
       const val = unquoteYaml(cur);
@@ -453,18 +453,22 @@ function splitYamlInlineList(raw) {
 
 /** Front matter in which a list in brackets that goes on over several lines is on one. (The server reads it the same way.) */
 function wholeLists(lines) {
-  // How many brackets are open, and which quote, after a piece of the list.
-  const read = (s, depth, quote) => {
+  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
+  const read = (s, [depth, quote, starts]) => {
     for (let i = 0; i < s.length; i++) {
       const c = s[i];
       if (quote) {
         if (quote === '"' && c === '\\') i++;
         else if (c === quote) quote = null;
-      } else if ((c === '"' || c === "'") && /[[,\s]/.test(s[i - 1] || ' ')) quote = c;
+        continue;
+      }
+      if (/\s/.test(c)) continue;
+      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
       else if (c === '[') depth++;
       else if (c === ']') depth--;
+      starts = c === '[' || c === ',';
     }
-    return [depth, quote];
+    return [depth, quote, starts];
   };
   const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
   const deep = s => s.length - s.trimStart().length;
@@ -479,16 +483,18 @@ function wholeLists(lines) {
     prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
     if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
       const first = bare(line);
-      let z = i, [depth, quote] = read(first.slice(first.indexOf('[', first.indexOf(':'))), 0, null);
-      const pieces = [first];
+      let z = i,
+        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
+      const pieces = [first],
+        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
       // As far as the next property, and never so far that a list that has no end costs time.
-      while (depth > 0 && z - i < 300 && z + 1 < lines.length && (quote || !/^[^\s#[\]'",:][^[\]'",:]*:([ \t]|$)/.test(lines[z + 1]))) {
-        const next = lines[++z].trim();
-        if (!next || next.startsWith('# ')) continue;
-        pieces.push(bare(next));
-        [depth, quote] = read(' ' + pieces.at(-1), depth, quote);
+      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
+        const more = lines[++z].trim();
+        if (!more || more.startsWith('# ')) continue;
+        pieces.push(bare(more));
+        at = read(pieces.at(-1), at);
       }
-      if (depth <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
+      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
     }
     out.push(line);
   }

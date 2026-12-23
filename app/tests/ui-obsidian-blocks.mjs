@@ -359,6 +359,8 @@ try {
         'words: |',
         '  as said: [not a list',
         '  but prose]',
+        "era: [the '90s]",
+        "music: [drum 'n bass, reels]",
         'broken: [never closed',
         'after: still here',
         '---',
@@ -382,7 +384,7 @@ try {
     is(await says('aliases'), 'Ebb, Flood');
     is(await page.locator('.md-prop-sub').allTextContents(), ['names: Ada, Bo', 'boats: Heron, Tern', 'hands: name: Cy, role: mate', 'port: Sund']);
     must((await says('words')).includes('as said: [not a list'), 'prose was read as a list: ' + (await says('words')));
-    is([await says('broken'), await says('after')], ['[never closed', 'still here']);
+    is([await says('era'), await says('music'), await says('broken'), await says('after')], ["the '90s", "drum 'n bass, reels", '[never closed', 'still here']);
     await page.locator('.md-fn-inline').click();
     is(await page.locator('.md-fn-inline-body').evaluate(el => el.innerText.replace(/\s+/g, ' ').trim()), 'see [b] and 1 too');
     const cells = await page.locator('.md-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)));
