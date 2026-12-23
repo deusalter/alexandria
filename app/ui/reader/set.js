@@ -2,7 +2,7 @@
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
 import { printed } from './printed.js';
-import { canRun, differing, directionOf } from '../js/script.js';
+import { canRun, capitals as legible, differing, directionOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -47,6 +47,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
+    if (text.includes(SHY) && on.some((x) => x.cls === 'sc')) entire(node, Infinity, true);
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     const d = spans.find((q) => q.holds && q.s === s); if (d) (over?.el || parent).append((held = { el: h(d.tag, { class: d.cls }), d }).el);
     (held?.el || over?.el || parent).append(node); if (held?.d.e === e) held = null; if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
@@ -115,7 +116,7 @@ export function setBlock(b, o = {}) {
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : '') }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -134,13 +135,15 @@ export function setBlock(b, o = {}) {
     put(el);
   } else if (kind === 'letter') {
     el = h('div', { class: 'blk letter' });
-    const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, as(t)));
-    // Its date, its greeting and its signature are among its lines, or beside them.
-    const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
-    beside('dateline'); beside('salutation');
+    // Its date, its greeting and its signature are among its lines, or beside them. The same words may stand in the letter
+    // itself: the first are its date and its greeting, the last its signature.
+    const said = text.split('\n'), lines = said.map((l) => l.trim()), known = new Map(), beside = { dateline: [], salutation: [], signature: [] };
+    for (const k in beside) for (const v of String(b[k] || '').split('\n').map((l) => l.trim()).filter(Boolean)) { const i = k === 'signature' ? lines.lastIndexOf(v) : lines.indexOf(v); if (i < 0) beside[k].push(v); else if (!known.has(i)) known.set(i, k); }
+    const side = (k) => el.append(...beside[k].map((v) => h('div', { class: k, 'data-x': '' }, as(k === 'salutation' ? v : v.replaceAll(SHY, '')))));
+    side('dateline'); side('salutation');
     let from = 0, begun = false;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line); el.append(line); from += p.length + 1; }
-    beside('signature');
+    for (const [i, p] of said.entries()) { const k = known.get(i), cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line, Infinity, text.includes(SHY)); el.append(line); from += p.length + 1; }
+    side('signature');
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
@@ -185,15 +188,15 @@ export function setOpening({ label, title, lang, way }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : '') }, title || label || ''));
+    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : ''), 'aria-level': 2, ...legible(title || label) }, title || label || ''));
 }
 
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
-// and in the date and the signature of a letter.
+// and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
 const LINE = 90;
-function entire(el, left = Infinity) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
+function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) if (!n.parentNode.hidden) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
+  for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
 export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); if (el.matches('p') && is.includes('first')) lead(el); }
 // Old books print the first words of a chapter in capitals (CERTAINLY that man was): after its first letter they stand in small ones,
@@ -211,7 +214,10 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  // What stands over it, a motto or a few verses, is not where it begins.
+  const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
+  if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
 }

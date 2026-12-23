@@ -5,7 +5,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { removedFrom, removedMarkName } from '../sync/removed.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
+import { marksIn } from './spoiled.mjs';
 
 const PAGE_RE = /\.(?:md|markdown|txt)$/i;
 const MOST_BYTES = 1024 * 1024;
@@ -53,6 +55,28 @@ function putThere(rel) {
   return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7] || 999}Z`);
 }
 
+/** Whether this is a copy of that file, made before it was written over, or the file itself. */
+const isCopyOf = (stampFor, t, rel) => t.startsWith('.trash/') && Boolean(t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : stampFor(t.slice(7), rel));
+
+/**
+ * What the trash knows of the marks of one book: `removed` are the prints of those you removed, letter for letter, and
+ * `copies` whatever lies there, a mark by itself or the whole file: [when, whether a mark is in it, whether it was removed].
+ */
+async function marksTrashed(base, trash, rel, inCloud) {
+  const { trashStampFor } = await import('../history/engine.mjs');
+  const { start, end } = removedMarkName(path.posix.basename(rel, '.jsonl'));
+  const copies = [];
+  for (const [t, when] of trash) {
+    const one = t.startsWith('.trash/') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
+    if (!one && !isCopyOf(trashStampFor, t, rel)) continue;
+    const alone = one && t.endsWith(end); // without that ending it may be the wording before a change
+    if (isOnlineOnly(await statOrNull(at(base, t)), inCloud)) { copies.push([when, () => true, alone]); continue; } // it is not fetched to be asked
+    const ids = new Set(marksIn(await fs.readFile(at(base, t)).catch(() => Buffer.alloc(0))).map((m) => m.id));
+    copies.push([when, (id) => ids.has(id), alone]);
+  }
+  return { copies, removed: await removedFrom(base, rel) };
+}
+
 /**
  * Whether the trash says that this file was put there: under its own name, after `after`, when it was last seen in its
  * place. A copy is also made there before a file is written over, and an earlier one of the same name may lie there.
@@ -70,8 +94,7 @@ async function trashKnows(base, trash, inCloud) {
       if (notes.some((e) => (own === e.path || own.startsWith(e.path + '/')) && !(e.at < after))) return true;
     }
     for (const [t, when] of trash) {
-      if (when < after || !t.startsWith('.trash/')) continue;
-      if (t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : trashStampFor(t.slice(7), rel)) return true;
+      if (!(when < after) && isCopyOf(trashStampFor, t, rel)) return true;
     }
     // A file by itself, or one in a folder that was put there: then the folder is one of its own.
     return kept.some(([[area, ...names], when]) => {
@@ -98,21 +121,50 @@ const idOf = (text) => /^---\r?\n[\s\S]*?^id:\s*["']?([^\s"']+)/m.exec(text.slic
 const half = (own, now) => { const shared = own.filter((l) => now.has(l)).length; return shared > 0 && shared * 2 >= own.length; };
 
 /**
+ * What the history last knew of each file (`last`), and what it knew of it since the archive was last read, newest first
+ * (`versions`): a day kept since then may already hold the damage. `on(at)` is one of those days, by path. `trash()`
+ * answers what the trash knows; it is read when first asked for.
+ */
+export async function readPast(base, { known = {}, settled = () => false, since = 0, inCloud }) {
+  const asked = Object.entries(known).filter(([rel]) => !settled(rel));
+  const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
+  const last = new Map();
+  const versions = new Map();
+  const complete = new Set(); // those whose version of the last reading is there
+  for (const day of days) {
+    const then = !(since > 0) || Date.parse(day.at) <= since;
+    for (const f of day.files) {
+      // The file a book came from is known by name only, and an empty file had nothing in it to lose.
+      if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size) continue;
+      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag };
+      if (!last.has(f.path)) last.set(f.path, was);
+      if (complete.has(f.path)) continue;
+      const its = versions.get(f.path) || [];
+      if (its.at(-1)?.sha !== was.sha) its.push({ ...was, mtimeMs: f.mtimeMs });
+      versions.set(f.path, its);
+      if (then) complete.add(f.path);
+    }
+  }
+  const byPath = new Map();
+  const on = (at) => {
+    if (!byPath.has(at)) byPath.set(at, new Map((days.find((d) => d.at === at)?.files || []).map((f) => [f?.path, f])));
+    return byPath.get(at);
+  };
+  let trash = null;
+  return { days, since, last, versions, on, trash: () => (trash ||= (async () => {
+    const files = await readTrash(base, inCloud);
+    return { files: new Map(files), knows: await trashKnows(base, files, inCloud), marks: (rel) => marksTrashed(base, files, rel, inCloud) };
+  })()) };
+}
+
+/**
  * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
  * before, `settled` which of that you left as it is, `wasRead` what the last reading opened. Answers with what is gone
  * now, by path: { sha, size, obj, at, seen, after }, the last for when it was still in its place.
  */
-export async function findGone(base, { files, unread, known = {}, settled = () => false, wasRead = () => false, since = 0, inCloud, now }) {
-  const asked = Object.entries(known).filter(([rel]) => !settled(rel));
-  const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
-  const last = new Map();
-  for (const day of days) {
-    for (const f of day.files) {
-      // The file a book came from is known by name only, and an empty file had nothing in it to lose.
-      if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size || last.has(f.path)) continue;
-      last.set(f.path, { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag });
-    }
-  }
+export async function findGone(base, { files, unread, past, known = {}, settled = () => false, wasRead = () => false, inCloud, now }) {
+  const { days, since } = past;
+  const last = new Map(past.last);
   for (const [rel, g] of Object.entries(known)) {
     const newer = last.get(rel);
     last.set(rel, { ...(newer || g), seen: g.seen, after: g.after });
@@ -131,9 +183,7 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
   if (inCloud) own = await (await import('../history/engine.mjs')).getMachineHistoryTag(base).catch(() => null);
 
   const { readHistoryObject } = await import('../history/engine.mjs');
-  const trash = await readTrash(base, inCloud);
-  const trashed = new Map(trash);
-  const inTrash = await trashKnows(base, trash, inCloud);
+  const { files: trashed, knows: inTrash } = await past.trash();
   const heldOn = new Map(days.map((d) => [d.at, new Set(d.files.map((f) => keyOf(String(f?.path))))]));
   const isNew = (rel, was) => !heldOn.get(was.at)?.has(keyOf(rel));
 
@@ -185,8 +235,8 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
     const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
-    const n = top === 'manuscripts' && /^\d+/.exec(path.posix.basename(rel))?.[0];
-    if (n && beside.some((f) => Number(/^\d+/.exec(path.posix.basename(f))?.[0]) === Number(n))) return true;
+    const numberOf = (f) => Number(/^\d{1,3}(?!\d)/.exec(path.posix.basename(f))?.[0]);   // more digits are a year or a date
+    if (top === 'manuscripts' && numberOf(rel) >= 0 && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
     if (!beside.length) return false;
     const words = await wordsOf(was);
     if (!words) return false;
