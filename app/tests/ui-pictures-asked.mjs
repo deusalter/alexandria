@@ -178,9 +178,10 @@ try {
         params: { list: [{ verb: 'light', target: { all: true }, params: { weather: 'rain' } }] },
       },
     ]);
-    await page.waitForFunction(() => window.alexandria.log.at(-1).status === 'applied');
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
+    must((await page.evaluate(() => window.alexandria.log.at(-1).status)) === 'applied', 'the graph refuses it');
     await choose('Murmuration');
-    await page.reload();
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`); // without “fresh”, which forgets
     await shows('Murmuration', 'murmuration');
     must(/Step back/.test(await choose('Cloisonné')), 'the look it gave has gone from its graph');
     await choose('Murmuration');
