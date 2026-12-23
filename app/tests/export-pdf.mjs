@@ -337,6 +337,18 @@ try {
       assert.ok(fRes.placedFootnoteWords >= 500, `Expected all footnote words placed at ${trimSize}, got ${fRes.placedFootnoteWords}`);
     }
 
+    // One line of code in a note, taller than a whole sheet when wrapped, is cut and carried over.
+    const lineId = 'ms-long-code-line';
+    const lineDir = safeResolve(tmpDir, 'manuscripts', lineId);
+    await fs.mkdir(lineDir, { recursive: true });
+    const oneLine = Array.from({ length: 900 }, (_, i) => `cx${String(i).padStart(4, '0')}`).join(' ');
+    await atomicWriteJson(safeResolve(lineDir, 'manuscript.json'), { id: lineId, title: 'Long Line', kind: 'essay', chapters: [{ n: 1, title: 'One', file: '01.md' }] });
+    await fs.writeFile(safeResolve(lineDir, '01.md'), `Said once.[^1]\n\n[^1]: The listing:\n\n    \`\`\`\n    ${oneLine}\n    \`\`\`\n`, 'utf8');
+    const lineRes = await exportManuscriptPdf(tmpDir, lineId, { trimSize: '5x8', includeHalfTitle: false, rectoChapters: false });
+    assert.equal(lineRes.overflowSheets, 0, 'a sheet is overfull');
+    assert.equal(lineRes.footnoteOverlaps, 0, 'the note runs out of its room');
+    assert.ok(lineRes.placedFootnoteWords >= 902, `words of the note are missing: ${lineRes.placedFootnoteWords}`);
+
     // Regression: long paragraphs with an oversized note at paragraph 5 (Case A), multiple mixed notes across pages (Case B),
     // and a tall nested list inside a footnote (Case C) must keep every body word and every footnote word without overflow.
     const S = 'Along the northern quay the lanterns burned through the mist while the harbour master compared the old charts with fresh soundings taken before dawn. ';
