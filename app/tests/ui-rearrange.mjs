@@ -495,6 +495,7 @@ try {
       }, lines.at(-1)),
       'what you opened is on another page',
     );
+    must(await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle === 'none' && /inset.*inset/.test(s.boxShadow); }), 'where the keyboard is would be cut at the edge of the page');
     // Another change by an agent leaves open what you opened.
     await direct('tokens.tune', { leading: 1.6 });
     must(
