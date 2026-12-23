@@ -209,21 +209,37 @@ for (const [how, close] of Object.entries({
   });
 }
 
-await check('an open entry that was found by its title, or read with the rest of your days, is still talked about', async (dir) => {
-  await fs.writeFile(at(dir, '2026-12-01-bread'), `---\nid: ${DAY}\ndate: 2026-12-01\ntitle: Sourdough\n---\n\n${LONG}\n`);
+await check('an open entry that was read with the rest of your days is still talked about', async (dir) => {
+  await put(dir, '2026-12-01-bread', LONG, DAY);
   await setExclusion(dir, 'all:memory');
   await setAllowance(dir, DAY);
   assert.match(LONG.slice(1199, 1201), /^\w\w$/, 'cut inside a word');
   const res = Object.assign(new EventEmitter(), { writeHead() {}, flushHeaders() {}, write() {}, end() { this.writableEnded = true; } });
   await handleAgentMemoryRead(null, res, dir, { agent: 'claude' }, { runner: async ({ onDelta }) => onDelta('{"claims":[]}') });
-  const { thread } = await say(dir, '', {
-    prompt: 'What do I do wrong?',
-    anchor: { ref: DAY, quote: BREAD },
-    runner: async ({ onDelta }) => { await searches(dir, 'sourdough'); onDelta(`You wrote: "${BREAD}"`); },
-  });
+  const { thread } = await say(dir, `You wrote: "${BREAD}"`, { prompt: 'What do I do wrong?', anchor: { ref: DAY, quote: BREAD } });
   const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
   assert.deepEqual([seen.allowed, seen.excluded], [true, []]);
 });
+
+for (const [title, file, query] of [['Sourdough', '2026-12-01-bread', 'sourdough'], ['', '2026-12-01-rye-loaf', 'loaf'], ['', '2026-12-01', '2026 12 01']]) {
+  for (const beside of [false, true]) {
+    if (beside && file.length === 10) continue; // beside another it never has the id of the day, and then the rule holds for both
+    const which = title ? 'by its title' : `by the name of its file (${file})`;
+    await check(`an open entry that was found ${which} is still talked about, when ${beside ? 'another of that day is private' : 'all your days are private'}`, async (dir) => {
+      await fs.writeFile(at(dir, file), `---\n${beside ? '' : `id: ${DAY}\n`}date: 2026-12-01\n${title && `title: ${title}\n`}---\n\nToo much salt again.\n`);
+      if (beside) await put(dir, '2026-12-01-zeal', FERRY);
+      await setExclusion(dir, beside ? await idOf(dir, '2026-12-01-zeal') : 'all:memory');
+      if (!beside) await setAllowance(dir, DAY);
+      const { thread } = await say(dir, '', {
+        prompt: 'What do I do wrong?',
+        anchor: { ref: await idOf(dir, file), quote: 'Too much salt again.' },
+        runner: async ({ onDelta }) => { await searches(dir, query); onDelta('You salt it too much.'); },
+      });
+      const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
+      assert.deepEqual([seen.allowed, seen.excluded], [true, []]);
+    });
+  }
+}
 
 await check('what was sent of a private entry that is gone is known by its words, however short they are or were cut', async (dir) => {
   await put(dir, '2026-12-01-ferry', 'Ferry secret.');

@@ -50,7 +50,7 @@ function withKept(wanted) {
 
 const WORDS_RE = new RegExp(`${UNSPACED_RE.source}|(?:(?!${UNSPACED_RE.source})[\\p{L}\\p{N}])+`, 'gu');
 const wordsOf = (text) => foldQuote(text).folded.toLowerCase().match(WORDS_RE) || [];
-const runsOf = (words, n) => words.slice(0, words.length - n + 1).map((_, i) => words.slice(i, i + n).join(' '));
+const runsOf = (words, n) => words.slice(0, Math.max(0, words.length - n + 1)).map((_, i) => words.slice(i, i + n).join(' '));
 
 /**
  * Tells of an excerpt whether most of it stands in `text`. It may have been cut anywhere, and the text written on since,

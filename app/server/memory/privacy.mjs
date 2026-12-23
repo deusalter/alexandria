@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
+  slugify,
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
@@ -910,8 +911,9 @@ function readEntry(dir, entry) {
     let read = null;
     try {
       const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
-      const named = path.basename(entry.file, '.md').replace(/^\d{4}-\d{2}-\d{2}-?/, '').replace(/-/g, ' ');
-      read = { title: String((typeof fm.title === 'string' && fm.title) || named), body, has: excerptsOf(body) };
+      const name = path.basename(entry.file, '.md');
+      const named = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(name)?.[1] || slugify(name, 'entry'); // as the index names one without a title
+      read = { title: (typeof fm.title === 'string' && fm.title) || named.replace(/-/g, ' '), body, has: excerptsOf(body) };
     } catch {}
     entriesRead.set(entry, read);
   }
@@ -946,7 +948,8 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   // A search may have found it by its title, and then that is all that was sent: under its day and its title.
   const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
   const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
-  const its = entry && (!sent ? locateQuote(entry.body, words) : byTitle ? plain(words) === plain(entry.title) : entry.has(words));
+  if (byTitle && entry && plain(words) === plain(entry.title)) return null;
+  const its = entry && !byTitle && (sent ? entry.has(words) : locateQuote(entry.body, words));
   // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
   if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
   return its && isLongEnoughToQuote(words) ? null : other;
