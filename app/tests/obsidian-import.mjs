@@ -7,6 +7,7 @@ import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
 import { saveManuscriptChapter } from '../server/writes.mjs';
+import { patchManuscript } from '../server/manuscripts/draft.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { readPrivacyDoc, evaluateAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
@@ -447,6 +448,7 @@ async function run() {
       const msId = report1.manuscripts[0].id;
       const msMeta = JSON.parse(await fsp.readFile(path.join(archiveDir, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
       assert.equal(msMeta.title, 'Salt Line');
+      assert.equal(msMeta.targetWords, null, 'nobody has said how long it is to be');
       assert.equal(msMeta.chapters.length, 3);
       assert.deepEqual(
         msMeta.chapters.map((c) => c.n),
@@ -835,11 +837,13 @@ async function run() {
       await saveManuscriptChapter(mArchive, msId, 3, { title: 'Attic', text: 'Written inside Alexandria Studio.\n' });
       // B2: retitle and revise chapter 1 in Alexandria Studio
       await saveManuscriptChapter(mArchive, msId, 1, { title: 'The Red Door', text: 'Revised door prose in Studio.\n' });
+      await patchManuscript(mArchive, msId, { targetWords: 90000 });
 
       // Re-import with vault unchanged (also tests Later #3: omitting folders reuses saved folderConfigs!)
       const r2 = await importObsidianVault(mArchive, { vaultPath: mVault });
       assert.equal(r2.conflicts.length, 0);
       const msMeta2 = JSON.parse(await fsp.readFile(path.join(mArchive, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+      assert.equal(msMeta2.targetWords, 90000, 'the length you set stays');
       assert.equal(msMeta2.chapters.length, 3, 'B1: Alexandria-written chapter 3 must be preserved');
       assert.ok(msMeta2.chapters.some((c) => c.title === 'Attic'), 'B1: Attic chapter kept in manuscript.json');
       const ch1Meta2 = msMeta2.chapters.find((c) => c.id === `${msId}/01`);

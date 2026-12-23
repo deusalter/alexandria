@@ -2086,7 +2086,7 @@ export async function importObsidianVault(
         status: existingMeta?.status || 'drafting',
         started: existingMeta?.started || today,
         words: msWords,
-        targetWords: existingMeta?.targetWords || 80000,
+        targetWords: existingMeta?.targetWords ?? null, // how long it is to be is yours to say
         premise: existingMeta?.premise || '',
         synopsis: Array.isArray(existingMeta?.synopsis) ? existingMeta.synopsis : [],
         parts: Array.isArray(existingMeta?.parts) ? existingMeta.parts : [],
