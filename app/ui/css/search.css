@@ -24,7 +24,8 @@
 .fi-line, .fi-under { white-space: nowrap; overflow: hidden; -webkit-mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); }
 .fi-under { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
 .fi-hit kbd { flex: none; margin-left: auto; font: inherit; font-size: var(--t-2); color: var(--ground-soft); }
-#finder mark { background: var(--find, color-mix(in srgb, var(--accent) 26%, transparent)); color: inherit; padding: 0 .06em; margin: 0 -.06em; }
+#finder mark:not(.hl) { background: var(--find, color-mix(in srgb, var(--accent) 26%, transparent)); color: inherit; padding: 0 .06em; margin: 0 -.06em; }
+.fi-text.fi-beside { padding-left: var(--s-4); margin-bottom: var(--s-4); border-left: 1px solid currentColor; }
 .fi-none { margin: 0; padding: var(--s-5) var(--s-3); font-size: var(--t-4); color: var(--ground-soft); }
 
 .fi-see { overflow: hidden auto; min-height: 0; margin-top: var(--s-3); padding: var(--s-4) 0 var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
@@ -34,5 +35,5 @@
 .fi-title { margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
 .fi-go { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
 .fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
-.fi-text.mk-you { font-family: var(--f-you); } blockquote.fi-text { padding-left: var(--s-4); margin-bottom: var(--s-4); border-left: 1px solid currentColor; color: var(--ground-soft); }
+.fi-text.mk-you { font-family: var(--f-you); } 
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
