@@ -35,6 +35,7 @@ import {
   querySearchNotes,
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
+import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -454,6 +455,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
       return;
     } catch (err) {
