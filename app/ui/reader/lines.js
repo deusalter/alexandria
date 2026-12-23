@@ -16,12 +16,14 @@ function placesIn(el, wide) {
   const out = [], chain = [el]; let x = 0, spaces = 0, fine = true, key = `${el.tagName}.${el.className.replace(/ (?:quoted|one)\b/g, '')} ${el.lang}`, words = false;
   const place = (kind, node, at, more) => out.push({ kind, node, at, x, spaces, after: x, gone: spaces, ...more });
   function text(n) {
-    const s = n.data, whole = chain.some((e) => e.classList.contains('dash')); let from = 0;
-    const piece = (to) => { if (to > from) { x += wide(key, chain, s.slice(from, to)); words = true; } from = to; };
+    const s = n.data, whole = chain.some((e) => e.classList.contains('dash')); let from = 0, last = '';
+    // Letters stand closer beside some than beside others, and to a space too: what two of them take away from each other.
+    const w = (t) => t ? wide(key, chain, t) : 0, near = (a, by, b) => w(a + by + b) - w(a) - w(b), next = (i) => /[ \u00A0\u00AD]/.test(s[i] || ' ') ? '' : s[i];
+    const piece = (to) => { if (to > from) { x += w(s.slice(from, to)) + (last ? near(last, '', s[from]) : 0); last = s[to - 1]; words = true; } from = to; };
     for (let i = 0; i < s.length; i++) {
       const c = s[i];
-      if (c === ' ' || c === HELD) { piece(i); const w = wide(key, chain, ' '); if (c === ' ' && words && !whole) place(' ', n, i, { after: x + w, gone: spaces + 1 }); x += w; spaces++; from = i + 1; }
-      else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + wide(key, chain, '-'), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
+      if (c === ' ' || c === HELD) { piece(i); const gap = near(last, ' ', next(i + 1)); if (c === ' ' && words && !whole) place(' ', n, i, { after: x + gap, gone: spaces + 1 }); x += gap; spaces++; last = ''; from = i + 1; }
+      else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + near(last, '-', ''), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
       else if (HARD.test(c) && !whole) { if (DASH.test(c) && i > from) { piece(i); place('-', n, i); } piece(i + 1); place('-', n, i + 1, { drawn: c === '-' }); }
       else if (c < ' ' || c > '\u2E7F') fine = false;
     }
@@ -78,7 +80,7 @@ export function makeLines() {
     const done = [];
     for (const { el, P, em, W, first, line } of jobs) {
       const ends = choose(P, W, first, em), take = []; if (!ends) continue; let a = 0;
-      for (const j of ends) { const room = W - (a ? 0 : first) + em * .4; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }   // a little more than would fit: set side by side, letters stand closer than one by one
+      for (const j of ends) { const room = W - (a ? 0 : first) + 1; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
       el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
       done.push([el, ends.length * line, line]);
     }
