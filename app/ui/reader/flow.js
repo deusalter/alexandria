@@ -1,8 +1,8 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, setBlock, setOpening, setNote, markOpening, opening } from './set.js';
+import { h, setBlock, setOpening, setNote, markOpening, opening, textOf } from './set.js';
 import { hyphenatorFor } from './hyphenate.js';
-import { fold, layoutMargins } from './margin.js';
+import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
@@ -72,6 +72,18 @@ export function makeFlow(scroller, o) {
 
   const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+  function syncColophon(P) {
+    const existing = P.col.querySelector(':scope > .book-colophon');
+    const text = P.id === order.at(-1) ? o.colophon?.(P) : '';
+    if (!text) { existing?.remove(); return; }
+    if (existing) {
+      if (existing.textContent !== text) existing.textContent = text;
+      if (P.col.lastElementChild !== existing) P.col.append(existing);
+    } else {
+      P.col.append(h('footer', { class: 'book-colophon', 'data-x': '' }, text));
+    }
+  }
+
   // ---- a chapter as a page ----
   function makePage(chapter, soften) {
     const page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, lang: chapter.lang || 'en', dir: chapter.dir });
@@ -99,7 +111,99 @@ export function makeFlow(scroller, o) {
       const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
     }
     markOpening(els); col.append(...els);
+    syncColophon(P);
     fillNotes(P); above.observe(page); return P;
+  }
+
+  function sameBlock(old, b, leaves) {
+    if (!old || old.b.kind !== b.kind || old.b.type !== b.type || old.b.page !== b.page) return false;
+    if (textOf(old.b) !== textOf(b)) return false;
+    if (Boolean(old.b.ocr?.uncertain) !== Boolean(b.ocr?.uncertain)) return false;
+    const os = old.b.ocr?.uncertainSpans || null, ns = b.ocr?.uncertainSpans || null;
+    if ((os?.length || 0) !== (ns?.length || 0)) return false;
+    if (os && ns && JSON.stringify(os) !== JSON.stringify(ns)) return false;
+    if ((old.leaves?.length || 0) !== leaves.length) return false;
+    for (let i = 0; i < leaves.length; i++) if (old.leaves[i].at !== leaves[i].at || old.leaves[i].page !== leaves[i].page) return false;
+    return true;
+  }
+
+  // Updates an open chapter's blocks in place (e.g. while OCR streams new pages) without disturbing blocks already read
+  // or jumping the reader's position.
+  function updateChapter(P, nextChapter, { fromScan = false } = {}) {
+    if (!P || dead) return;
+    const apply = () => {
+      P.chapter = nextChapter;
+      const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
+      const titleNorm = normHead(P.title);
+      const first = nextChapter.blocks[0];
+      const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+      let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+      const wanted = [];
+      const wantedIds = new Set();
+      for (let i = 0; i < nextChapter.blocks.length; i++) {
+        const b = nextChapter.blocks[i], bn = b.n ?? i + 1;
+        if (i === 0 && skipFirstHead) continue;
+        const leaves = b.kind === 'pdf-page' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+        wanted.push({ b, bn, leaves });
+        wantedIds.add(b.id);
+      }
+      for (const [id, old] of P.blocks) {
+        if (!wantedIds.has(id)) {
+          old.el.remove();
+          P.blocks.delete(id);
+        }
+      }
+      const head = P.col.querySelector(':scope > .text-head');
+      let anchor = head;
+      const nextMap = new Map();
+      const els = [];
+      for (const { b, bn, leaves } of wanted) {
+        const old = P.blocks.get(b.id);
+        let el;
+        if (old && sameBlock(old, b, leaves)) {
+          el = old.el;
+          old.b = b;
+          if (old.n !== bn) {
+            old.n = bn;
+            const pn = el.querySelector(':scope > .pn');
+            if (pn) pn.textContent = String(bn);
+          }
+        } else {
+          el = setBlock(b, { soften: P.soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves });
+          if (old) old.el.replaceWith(el);
+        }
+        if (anchor && el.previousElementSibling !== anchor) {
+          // Leave any inline .under margin notes attached right after anchor untouched
+          let afterNode = anchor;
+          while (afterNode.nextElementSibling?.classList.contains('under')) afterNode = afterNode.nextElementSibling;
+          if (afterNode.nextElementSibling !== el) afterNode.after(el);
+        } else if (!anchor && P.col.firstElementChild !== el) {
+          P.col.prepend(el);
+        }
+        anchor = el;
+        nextMap.set(b.id, { el, b, n: bn, leaves });
+        els.push(el);
+      }
+      P.blocks = nextMap;
+      if (fromScan || !P.col.querySelector('.first')) markOpening(els);
+      syncColophon(P);
+      // Recompute chapter lengths so progress stays accurate
+      const inf = info.get(P.id);
+      if (inf) {
+        const chars = nextChapter.blocks.reduce((n, b) => n + (b.kind === 'pdf-page' ? 0 : textOf(b).length), 0) || 1;
+        inf.chars = chars;
+        before.length = 0; total = 0;
+        for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
+      }
+      if (type.turned && P === active) P.sheets = count(P);
+      settle(P);
+    };
+    if (fromScan) {
+      apply();
+      if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; know(); }
+    } else {
+      stay(apply);
+    }
   }
   function fillNotes(P) {
     const refs = new Map(); for (const a of P.col.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);   // found once: a long chapter has hundreds
@@ -152,8 +256,8 @@ export function makeFlow(scroller, o) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
-        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; last.after(it.el); moved = true; } }
-        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); P[side].append(it.el); moved = true; }
+        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
+        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
     if (moved && type.turned && P === active) P.sheets = count(P);
@@ -362,6 +466,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, edge, place, rejoin, settle, stay, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, rejoin, settle, stay, setType, reflow, reveal, add, drop, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }
