@@ -6,7 +6,7 @@
 .set-nav a.on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
 .set-part { padding-bottom: var(--s-6); } .page.settings > .scroller { margin-right: calc(var(--s-5) * -1); padding-right: var(--s-5); } /* its bar stands in the margin of the page, clear of the words */
 .set-soft { color: var(--ground-soft); } .set-path { font-family: var(--f-mono); font-size: var(--t-2); overflow-wrap: anywhere; }
-.set-line { display: grid; grid-template-columns: calc(168 * var(--u)) minmax(0, 1fr); align-items: center; min-height: calc(52 * var(--u)); }
+.set-line { display: grid; grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); align-items: center; min-height: calc(52 * var(--u)); }
 .set-line + .set-line { border-top: 1px solid var(--rule); }
 .set-name { color: var(--ground-soft); } .set-what { display: flex; align-items: center; gap: var(--s-4); }
 .set-agent { min-height: calc(84 * var(--u)); } .set-agent .set-name { font-size: var(--t-4); }
