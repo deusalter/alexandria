@@ -10,8 +10,9 @@ const THEMES = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withF
 // In the order of index.html: the themes stand before the page, and win over it only by what they name.
 const KINDS = ['mark', 'note', 'crossref', 'objection', 'question'], KEPT = ['<div class="blk stanza"><span class="line">A verse</span></div>', '<blockquote class="blk blk-quote">A quotation</blockquote>', '<div class="blk letter">A letter</div>', '<figure class="blk plate">A picture</figure>'];
 const t = await openBare(['css/shell.css', 'css/scale.css', ...THEMES.map((name) => `themes/${name}/theme.css`), 'css/page.css', 'css/mind.css']);
-const p = await t.page({ reduced: false, body: `<div class="book"><p class="flash">A paragraph you came to.</p><p><mark class="hl flash">Marked words you came to</mark></p><aside class="margin left"><div class="gloss mk-agent" data-agent="claude"><div class="gx">A note</div><div class="gf label">Does he mean slowly, or on purpose?</div></div></aside><aside class="margin right"><div class="note flash">A note you came to</div></aside>${KINDS.map((k) => `<p><mark class="hl k-${k}" data-kind="${k}">Marked words</mark></p>`).join('')}${KEPT.join('')}</div>
-<div class="dk mind mk-agent" data-agent="claude"><div class="dk-pile" style="width: 200px"><article class="leaf r on"><a class="lf-head" href="#x" style="font: 12px/16px monospace"><span class="lf-book">Emerson, Essays</span><span class="lf-chapter">SELF-RELIANCE</span></a></article></div></div>` });
+const body = `<div class="book"><p class="flash">A paragraph you came to.</p><p><mark class="hl flash">Marked words you came to</mark></p><aside class="margin left"><div class="gloss mk-agent" data-agent="claude"><div class="gx">A note</div><div class="gf label">Does he mean slowly, or on purpose?</div></div></aside><aside class="margin right"><div class="note flash">A note you came to</div></aside>${KINDS.map((k) => `<p><mark class="hl k-${k}" data-kind="${k}">Marked words</mark></p>`).join('')}${KEPT.join('')}</div>
+<div class="dk mind mk-agent" data-agent="claude"><div class="dk-pile" style="width: 200px"><article class="leaf r on"><a class="lf-head" href="#x" style="font: 12px/16px monospace"><span class="lf-book">Emerson, Essays</span><span class="lf-chapter">SELF-RELIANCE</span></a></article></div></div>`;
+const p = await t.page({ reduced: false, body: body + '<p class="ec-say mk-agent on" data-agent="claude">A claim</p><p class="du-say mk-agent" data-agent="claude">A claim</p>' }), still = await t.page({ reduced: true, body });
 
 for (const theme of THEMES) await t.runner.check(theme, async () => {
   const [stays, glows, broken, rule, set] = await p.evaluate((theme) => {
@@ -27,6 +28,12 @@ for (const theme of THEMES) await t.runner.check(theme, async () => {
   equal(broken, [], 'Names in two pieces');
   equal(rule, 'none', 'Under the names');
   ok(set !== 'justify', 'The question is stretched');
+  equal(await p.evaluate(() => [...document.querySelectorAll('.ec-say, .du-say')].filter((el) => getComputedStyle(el).textAlign === 'justify').map((el) => el.className)), [], 'Claims that are stretched');
+  // Who wants no movement sees where they came to as well: the same light, that is there and then is not.
+  equal(await still.evaluate((theme) => {
+    Object.assign(document.documentElement.dataset, { theme, light: 'day' });
+    return [...document.querySelectorAll('.flash')].map((el) => { const [a] = el.getAnimations(), at = (ms) => { if (a) a.currentTime = ms; return getComputedStyle(el).backgroundColor; }; a?.pause(); const first = at(1), late = at(1300); a?.finish(); return first === late && first !== getComputedStyle(el).backgroundColor; });
+  }, theme), [true, true, true], 'The light without movement');
   for (const light of ['day', 'night']) {
     const [boxed, alike, tight] = await p.evaluate((light) => {
       document.documentElement.dataset.light = light;
