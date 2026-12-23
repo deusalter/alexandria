@@ -555,6 +555,11 @@ html[data-theme=tacet] .mk-agent.mk-inferred::after {
   border-left-width: 2.5px;
 }
 
+/* A claim's words stand under their heading, nearer than an answer's: its band and bracket are narrower, and keep clear of the first letter. */
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::before { width: 9px; }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent[data-agent=claude]::before { background-size: 9px calc(100% - 8px); }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::after { left: 11px; width: 2.5px; }
+
 html[data-theme=tacet] .mk-agent .who {
   padding-bottom: 4px;
   margin-bottom: 5px;
