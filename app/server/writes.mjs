@@ -626,6 +626,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     const parsed = entry.obj;
     const existing = await findAnnotationFile(archiveDir, id);
     if (existing && existing.items[existing.index].raw === entry.raw) {
+      await bringingBack(archiveDir, parsed); // another program put it back: it is yours again all the same, and a sync leaves it
       const existingWork = path.basename(existing.filePath, '.jsonl');
       const cur = existing.items[existing.index].obj;
       rememberRestore(id);

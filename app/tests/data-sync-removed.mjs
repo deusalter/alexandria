@@ -6,14 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { captureArchiveSnapshot, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { addMemoryEntry, clearAgentMemory, deleteMemoryEntry, restoreMemoryEntry } from '../server/memory/store.mjs';
 import { deleteProposedNote, proposeNote } from '../server/memory/proposals.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
-import { reconcileSyncArchive } from '../server/sync/engine.mjs';
+import { reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -111,6 +111,50 @@ try {
     await mark(b, 'new');
     await sync(a, b);
     assert.deepEqual(await notesIn(b), ['again', 'back', 'new', 'stays']);
+  });
+
+  await check('a mark that another program had put back before your Undo is kept', async () => {
+    const [a, b] = await two('undo-beside');
+    const back = await mark(a, 'comes back');
+    const line = (await read(a, MARKS)).split('\n').find((l) => l.includes('comes back'));
+    const { trash } = await deleteAnnotation(a, back.id);
+    await fs.appendFile(abs(a, MARKS), `${line}\n`);
+    await restoreAnnotation(a, back.id, { trash, workId: 'w-moby' });
+    await mark(b, 'from b');
+    await sync(b, a);
+    assert.deepEqual(await notesIn(a), ['comes back', 'from b', 'stays']);
+  });
+
+  /** Two copies meet, and while the first of what comes of it is being written out, you do something here. */
+  const meanwhile = async (you, work) => {
+    let done = false;
+    setAtomicFsHooks({ sync: async (fh) => { if (!done) { done = true; await you(); } return fh.sync(); } });
+    try { return await work(); } finally { resetAtomicFsHooks(); assert.ok(done); }
+  };
+  const COPY = MARKS.replace('.jsonl', '.sync-conflict-20261222-143012-MAC01.jsonl');
+  await check('a mark you save or remove here while the lines of two computers are put together is saved, or removed', async () => {
+    const [a, b] = await two('meanwhile');
+    const goes = await mark(a, 'goes');
+    await fs.cp(abs(a, MARKS), abs(b, MARKS));
+    await mark(a, 'from a');
+    await mark(b, 'from b');
+    await fs.copyFile(abs(a, MARKS), abs(b, COPY));
+    await meanwhile(async () => { await mark(b, 'just now'); await deleteAnnotation(b, goes.id); }, () => reconcileSyncArchive(b, { force: true }));
+    assert.deepEqual(await notesIn(b), ['from a', 'from b', 'just now', 'stays']);
+    assert.equal(await read(b, COPY), '', 'the copy is still there');
+  });
+
+  await check('a mark you save here while you choose between two versions of another is kept', async () => {
+    const [a, b] = await two('meanwhile-choice');
+    const { id } = JSON.parse((await read(a, MARKS)).trim());
+    await updateAnnotation(a, id, { note: 'their way' });
+    await updateAnnotation(b, id, { note: 'my way' });
+    await fs.copyFile(abs(a, MARKS), abs(b, COPY));
+    const { conflicts: [conflict] } = await reconcileSyncArchive(b, { force: true });
+    await assert.rejects(meanwhile(() => mark(b, 'just now'), () => resolveSyncConflict(b, conflict.id, { choice: 'keep-current' })), { statusCode: 503 });
+    assert.deepEqual(await notesIn(b), ['just now', 'my way']);
+    await resolveSyncConflict(b, conflict.id, { choice: 'keep-both' });
+    assert.deepEqual(await notesIn(b), ['just now', 'my way', 'their way']);
   });
 
   await check('a mark that came back with an earlier day or a backup is kept', async () => {

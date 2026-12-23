@@ -11,6 +11,8 @@ import {
   moveToTrash,
   renameWithRetry,
   safeResolve,
+  stillHolds,
+  untilKept,
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
@@ -730,13 +732,13 @@ export async function reconcileSyncArchive(
 
         // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
-          const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
-          const conflictRaw = conflictInfo.text || '';
-          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
+          const merge = async (raw) => mergeJsonlContent(raw || '', conflictInfo.text || '', { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
+          const res = await merge(primaryInfo?.text);
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
-              if (res.changed || !primaryExists) {
-                await atomicWriteFile(primaryAbs, res.mergedText, 'utf8');
+              if (!(await mergeInto(primaryAbs, merge))) {
+                incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+                continue;
               }
               await moveToTrash(base, fullPath).catch(() => {});
               autoMerged += 1;
@@ -1130,6 +1132,25 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
 }
 
 /**
+ * Writes the lines of both into the file. When a mark is saved there meanwhile, here or by another program, it is done anew
+ * with what is there now. False when that does not end, or when the two differ over a line now: the next pass looks again.
+ */
+async function mergeInto(filePath, merge) {
+  try {
+    return await untilKept(async () => {
+      const raw = await fs.readFile(filePath, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      const res = await merge(raw?.replace(/^\uFEFF/, ''));
+      if (res.recordConflicts.length) return false;
+      if (res.changed || raw === null) await atomicWriteFile(filePath, res.mergedText, 'utf8', { beforeRename: () => stillHolds(filePath, raw) });
+      return true;
+    });
+  } catch (err) {
+    if (err.statusCode === 503) return false;
+    throw err;
+  }
+}
+
+/**
  * Safely resolve a conflict by id. Every replaced or retired file is moved or copied into
  * `<archive>/.trash/` (never permanently deleted), and manuscript chapters capture a version first.
  */
@@ -1189,6 +1210,8 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
 
   if (detail.kind === 'jsonl-record' || isJsonlGitConflict) {
     const isFilePair = detail.kind === 'jsonl-record';
+    // A mark saved since the two were read is not written over: you are asked to choose again.
+    const seen = isFilePair ? { beforeRename: () => stillHolds(currentAbs, detail.rev.current === null ? null : detail.current.text) } : {};
     if (choice === 'save-merged') {
       for (const line of body.mergedText.replace(/\r\n/g, '\n').split('\n')) {
         if (!line.trim()) continue;
@@ -1199,7 +1222,7 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         }
       }
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
+      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8', seen);
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     } else {
       const removed = await removedFrom(base, detail.relPath);
@@ -1228,7 +1251,7 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
       }
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, finalText, 'utf8');
+      await atomicWriteFile(currentAbs, finalText, 'utf8', seen);
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     }
   } else if (detail.kind === 'git-markers') {
