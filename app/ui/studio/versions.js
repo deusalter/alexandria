@@ -14,7 +14,7 @@ export function makeVersions(o) {
   const { view, draft } = o, st = () => view.state; let open = false, list = [], strip = null, on = null, from = null, asked = 0, turn = 0, plain = false; const got = new Map();
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
   const box = h('div', { class: 'vs-days' });
-  const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('Bring back all', () => bring(true));
+  const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('All of it', () => bring(true)); all.setAttribute('aria-label', 'Bring back all of it');
   marks.setAttribute('aria-pressed', 'true'); marks.title = 'Off: the words as they were'; const foot = h('div', { class: 'pp-foot', hidden: true }, marks, h('span', { class: 'pp-gapx' }), one, all);
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Versions', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top pp-new' }, name, keep), box, foot), then = h('div', { class: 'desk-then', hidden: true, tabindex: '0', role: 'region', 'aria-label': 'The chapter then and now' }); o.host.append(el); o.page.append(then);
 
