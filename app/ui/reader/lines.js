@@ -78,7 +78,7 @@ export function makeLines() {
     const done = [];
     for (const { el, P, em, W, first, line } of jobs) {
       const ends = choose(P, W, first, em), take = []; if (!ends) continue; let a = 0;
-      for (const j of ends) { const room = W - (a ? 0 : first); for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + 1; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room + 1) take.push(P[k]); a = j; }
+      for (const j of ends) { const room = W - (a ? 0 : first) + em * .4; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }   // a little more than would fit: set side by side, letters stand closer than one by one
       el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
       done.push([el, ends.length * line, line]);
     }
