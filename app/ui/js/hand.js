@@ -481,6 +481,7 @@ hand.direct = function (list) {
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
   const results = [], was = hand.log.filter(x => x.status === 'applied');
+  let painting = false;
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     const c = check(d);

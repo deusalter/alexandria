@@ -17,7 +17,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 
 function open(graph) {
   letGo();
-  const width = Math.min(1600, screen.width); // as large as you could see it, and no larger
+  const width = Math.min(1600, window.screen.width); // as large as you could see it, and no larger
   const frame = h('iframe', {
     class: 'easel',
     width,
