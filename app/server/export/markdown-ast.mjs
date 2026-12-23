@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { captioned, pictureIn } from '../../ui/studio/picture.js';
 
@@ -1293,18 +1294,6 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     .map((d) => d.name)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
-  const mdByName = new Map();
-  const mdByNum = new Map();
-  for (const fileName of mdFiles) {
-    const raw = await fs.readFile(safeResolve(msDir, fileName), 'utf8');
-    mdByName.set(fileName, raw);
-    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    if (numMatch) {
-      const num = parseInt(numMatch[1], 10);
-      if (!mdByNum.has(num)) mdByNum.set(num, { fileName, content: raw });
-    }
-  }
-
   const usedFiles = new Set();
   const declared = Array.isArray(meta.chapters) ? meta.chapters : [];
   const chapters = [];
@@ -1315,12 +1304,10 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const n = ch.n != null ? Number(ch.n) : i + 1;
     let rawText = '';
     let file = null;
-    if (ch.file && mdByName.has(ch.file)) {
-      file = ch.file;
-      rawText = mdByName.get(ch.file);
-    } else if (mdByNum.has(n)) {
-      file = mdByNum.get(n).fileName;
-      rawText = mdByNum.get(n).content;
+    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries);
+    if (found) {
+      file = found.file;
+      rawText = await fs.readFile(found.fullPath, 'utf8');
     } else if (typeof ch.rawText === 'string') {
       rawText = ch.rawText;
     } else if (Array.isArray(ch.text)) {
@@ -1346,28 +1333,20 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     });
   }
 
-  // Pick up any stray .md files in the manuscript directory not listed in manuscript.json (append in natural order).
-  const usedNums = new Set(chapters.map((c) => c.n));
-  for (const fileName of mdFiles) {
-    if (usedFiles.has(fileName)) continue;
-    const rawText = mdByName.get(fileName) || '';
-    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-    while (usedNums.has(n)) n++;
-    usedNums.add(n);
-    const slugPart = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
-    const title = slugPart.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
+  // Files that manuscript.json does not name yet: the same ones that the Studio shows, with the same numbers and titles.
+  const unlisted = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, usedFiles, mdFiles, typeof meta.nextN === 'number' ? meta.nextN : 1);
+  for (const u of unlisted) {
     chapters.push({
-      id: `${msId}/${String(n).padStart(2, '0')}`,
-      n,
+      id: u.id,
+      n: u.n,
       order: chapters.length + 1,
-      title,
+      title: u.title,
       part: null,
       status: 'drafting',
       lastEdited: meta.started || todayIso(),
-      file: fileName,
-      rawText,
-      words: wordCount(captioned(stripHtmlComments(rawText))),
+      file: u.file,
+      rawText: u.text,
+      words: wordCount(captioned(stripHtmlComments(u.text))),
     });
   }
 
