@@ -106,7 +106,7 @@ try {
       await open(theme); await lookInside(library); await main('Bring in 3 books');
       await page.keyboard.press('End'); await page.keyboard.press('Space'); await main('Bring in 2 books');
       const said = await page.locator('.shelf [aria-selected=true]').first().getAttribute('aria-description'); must(/^left out/.test(said), `${theme} says of it: ${said}`);
-      await word('Take it').click(); await main('Bring in 3 books');
+      await word('Bring it in').click(); await main('Bring in 3 books');
       await choose('Order', 'by series'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
       await word('Leave out the series').click(); await main('Bring in 1 book');
       const out = (await shelf()).filter(b => b[1]).map(b => b[0]);
@@ -127,7 +127,7 @@ try {
   });
 
   await runner.check('the ones you took come, and the ones you left out do not', async () => {
-    await word('Take it').click(); await main('Bring in 2 books');
+    await word('Bring it in').click(); await main('Bring in 2 books');
     await page.locator('.lib-go .primary').click();
     await until(() => location.hash === '#library' && document.querySelectorAll('.shelf [role=option]').length === 4);
     must(String((await shelf()).map(b => b[0]).sort()) === 'Another Shore,Harbour Light,Salt Notes,The Northern Soundings', 'On the shelf: ' + await shelf());
