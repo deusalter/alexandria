@@ -34,6 +34,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
+.leaf.r:not(.ga-row > *, .dk-pile > *) .lf-book { text-align: right; } /* a long name on two lines still ends at the page's edge */
 .lf-view { overflow: hidden; margin: 0 var(--s-5) var(--s-4); }
 .lf-text { font-size: var(--t-2); line-height: 1.6; color: var(--ink-soft); }
 .mind .lf-p { text-indent: 1.4em; hyphens: auto; }
