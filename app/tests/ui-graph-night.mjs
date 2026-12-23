@@ -147,11 +147,18 @@ try {
       ]);
     });
     must(await held(), 'the agent’s hand is not on it');
-    await page.reload();
+    let go;
+    const lit = new Promise(r => (go = r));
+    await page.route('**/graphs/murmuration/js/main.js*', async route => {
+      await lit; // it is drawn only when the light has changed
+      await route.continue();
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#graph-host[data-state=loading][data-graph=murmuration]', { state: 'attached' });
     must(await held(), 'the agent’s hand is gone');
     await turn();
     must((await page.getAttribute('#graph-host', 'data-state')) === 'loading', 'it was drawn before the light changed');
+    go();
     await rests();
     await graph().waitForFunction(() => window.MURM.sun() > -3);
   });
