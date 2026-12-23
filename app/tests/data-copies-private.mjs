@@ -250,6 +250,12 @@ try {
         await mcp.close?.();
       }
     };
+    // The words can be found a moment after the entry can be opened, so only this one waits.
+    const isTold = async (why) => {
+      const end = Date.now() + 6000;
+      while (!(await tells()) && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
+      assert.equal(await tells(), true, why);
+    };
     const is = async (id) => {
       const end = Date.now() + 6000;
       while ((await entries()).Kelp !== id && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
@@ -262,7 +268,7 @@ try {
     await is('h-2025-04-26');
     assert.equal(await tells(), false, 'A mark that no entry has may be its own');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-09-letter');
-    assert.equal(await tells(), true);
+    await isTold();
     await shut('h-2025-04-26');
     assert.equal(await tells(), false);
     await srv.close();
@@ -274,7 +280,7 @@ try {
     assert.equal(await isExcluded(dir, 'h-2025-04-27'), true);
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27');
     await allow('h-2025-04-27');
-    assert.equal(await tells(), true, 'It is opened like any other');
+    await isTold('It is opened like any other');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27&allow=1');
 
     // A mark from before names the day on which the entry was read then, and an index from before has that id.
@@ -291,7 +297,7 @@ try {
     await again();
     assert.equal(await tells(), false, 'Also when the index is made again');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-28');
-    assert.equal(await tells(), true);
+    await isTold();
   });
 
   await check('what you opened to agents does not open the entry that comes by its id', async () => {
@@ -570,6 +576,60 @@ try {
       assert.equal(ids[one], `h-2025-09-1${n}`);
       assert.deepEqual([await isExcluded(dir, ids[one]), await isExcluded(dir, ids[two])], [true, true]);
     }
+  });
+
+  await check('an agent outside that asks while the app is closed is told nothing of a copy, or of an entry with a new name', async () => {
+    const day = (on, text) => `---\ndate: ${on}\n---\n\nThe sextant of ${text}.\n`;
+    await put(yours('Rook'), day('2025-10-01', 'Rook'));
+    await put(yours('Aster'), day('2025-10-01', 'Aster'));
+    const ids = await until(['Rook', 'Aster']);
+    await shut(ids.Rook);
+    await allow(ids.Aster);
+    await srv.close();
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const told = async () => {
+      const said = JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'sextant' } } })).result);
+      return [said.includes('of Rook'), said.includes('of Aster')];
+    };
+    const soon = async (name) => {
+      // The index of the one that answers follows the files a moment later.
+      for (let i = 0; i < 20; i += 1) {
+        assert.deepEqual(await told(), [false, true], name);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    try {
+      await put(yours('Bryony'), day('2025-10-01', 'Rook'));
+      await soon('a copy, made before it asks');
+      await fs.rm(at(yours('Rook')));
+      await put(yours('Clover'), day('2025-10-01', 'Rook'));
+      await soon('another one, made while it asks');
+      await fs.rename(at(yours('Clover')), at(yours('Dahlia')));
+      await soon('with a new name');
+      // Changed in its place, which its folder does not tell; and then it gets another name.
+      await put(yours('Dahlia'), day('2025-10-01', 'Rook, longer than it was'));
+      await soon('changed in its place');
+      await fs.rename(at(yours('Dahlia')), at(yours('Erica')));
+      await soon('changed, and with a new name');
+      await put(yours('Erica'), `---\nid: h-by-hand\ndate: 2025-10-01\n---\n\nThe sextant of Rook.\n`);
+      await soon('given an id');
+      // What cannot be learnt keeps every entry closed, and is learnt when it can be.
+      const locks = at('.alexandria/locks');
+      await fs.rm(locks, { recursive: true, force: true });
+      await fs.writeFile(locks, '');
+      await put(yours('Fennel'), day('2025-10-01', 'Rook'));
+      await fs.copyFile(at(yours('Bryony')), at(yours('Gentian')));
+      assert.deepEqual(await told(), [false, false], 'nothing can be learnt');
+      await fs.rm(locks);
+      const end = Date.now() + 9000;
+      while (!(await told())[1] && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      await soon('learnt later');
+    } finally {
+      await mcp.close?.();
+      await open();
+    }
+    const now = await until(['Bryony', 'Erica', 'Gentian', 'Aster']);
+    for (const name of ['Bryony', 'Erica', 'Gentian', 'Fennel', 'Aster']) assert.equal(await isExcluded(dir, now[name]), name !== 'Aster', name);
   });
 
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {
