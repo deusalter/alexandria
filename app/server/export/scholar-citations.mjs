@@ -167,6 +167,20 @@ function captionEnd(text, pos) {
 // The "!" that opens a picture is not one of them.
 const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013\uE000]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
 
+// In a note of yours a citation stands by itself at the start of the note or after a full stop, and after "See", a comma or
+// a bracket it is part of what you say. After any other word of yours it is an aside, and takes brackets.
+const ALONE = /(?:^|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
+const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|on|of|to|at|with|and|or|than|is|are|cites?|quotes?|quoting|citing|after|following))[*_]*\s*$/iu;
+function inNote(before) {
+  const said = before.split(/\n[ \t]*\n/).at(-1).split(/^[ \t]*\[\^[^\]\s]+\]:/m).at(-1).replace(/^[ \t]*(?:>[ \t]*)+/gm, '').replace(/\s+/g, ' ').trimStart();
+  return LED_TO.test(said) ? 'led' : ALONE.test(said) ? 'alone' : 'aside';
+}
+function asAside(runs) {
+  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '').replace(/\(/g, '[').replace(/\)/g, ']') }));
+  const last = all.findLast((x) => x.text); if (last && !SHORTENED.test(all.map((x) => x.text).join('').trimEnd())) last.text = last.text.replace(/\.$/, '');
+  return [{ text: '(' }, ...all, { text: ')' }];
+}
+
 const GOES_ON = /^(?:[,;:!?\])\u201D\u2019"']|[ \t]*(?:\r?\n[ \t]*)?(?:[\u2014\u2013(]|--|[*_]*\p{Ll}))/u;
 const SHORTENED = /(?:^|[^\p{L}])(?:ibid|id|al|n\.d|n\.p|etc|jr|sr|inc|ltd|co)\.$/iu;
 
@@ -264,6 +278,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         const shown = (c.runs || []).map((r) => r.text || '').join('').trimEnd();
         // Before a stop the citation's own always goes; before more of your sentence it stays on "Ibid." and its like.
         entry.trimTrailingPeriod = next.startsWith('.') || (GOES_ON.test(next) && !SHORTENED.test(shown));
+        const stands = c.inText ? 'alone' : inNote(out.slice(0, c.start));
+        if (stands !== 'alone' && /^Ibid\b/.test(shown)) entry.runs = c.runs.map((x, i) => (i === c.runs.findIndex((y) => y.text) ? { ...x, text: x.text.replace(/^Ibid/, 'ibid') } : x));
+        if (stands === 'aside') { entry.runs = asAside(entry.runs || []); entry.trimTrailingPeriod = false; }
       }
       out = out.slice(0, c.start) + token + out.slice(c.end);
     }

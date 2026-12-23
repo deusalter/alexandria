@@ -741,14 +741,15 @@ function parseBlocksFromLines(lines, options) {
 
     // Pandoc line-block / verse (`| line`)
     if (isVerseLine(line)) {
-      const verseLines = [];
+      const verseLines = [], indents = []; // the spaces before a line are its place in the poem
       while (i < lines.length) {
         const vm = isVerseLine(lines[i]);
         if (!vm) break;
+        indents.push(/^ */.exec(vm[1] || '')[0].length);
         verseLines.push(parseInlines((vm[1] || '').trimEnd(), options));
         i++;
       }
-      blocks.push({ type: 'verse', lines: verseLines });
+      blocks.push({ type: 'verse', lines: verseLines, indents });
       continue;
     }
 
