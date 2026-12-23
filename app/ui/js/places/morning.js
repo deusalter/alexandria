@@ -25,6 +25,7 @@ function plate(work) {
   const room = () => ({ row: shelf.clientHeight, case: shelf.clientHeight }), noop = () => {};
   const ctx = { all: [work], works: [work], groups: [{ name: '', ids: [work.id] }], selected: null, matches: null, plate: true, select: noop, open: noop, room, onMode: noop, index: () => 0 };
   // A theme draws a book with air around it, for a shelf. It is given more room than there is, and what it drew is brought down to it.
+  // data-over says how far something of the book stands above it.
   el._draw = () => {
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
     new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true });
@@ -33,7 +34,7 @@ function plate(work) {
   el._settle = () => {
     const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
     stage.style.transform = '';
-    const b = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
+    const r = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), over = Number(book.dataset.over) || 0, b = { left: r.left, top: r.top - over, width: r.width, height: r.height + over }, s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
     // It stands on the foot of the page. What is much lower than the page would leave a hole above it: that stands level with the first words.
     const words = low && b.height * k < H * .45 && el.parentNode.querySelector('.mn-lead .mn-words'), head = words ? words.getBoundingClientRect().top - el.getBoundingClientRect().top : low ? H * .97 - b.height * k : H * .05;
     const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = head - (b.top - s.top) * k;
@@ -128,11 +129,11 @@ export function mount(main, route, ctx) {
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
-    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: a passage that leads ends sooner,
-    // and of a long sentence of yours under the rule the end is shown.
-    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), passages = book.kind !== 'writing' && book.kind !== 'question';
+    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
+    // a passage that leads or was found ends sooner, and of a long sentence of yours under the rule the end is shown.
+    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
     const over = el => el.scrollHeight > el.clientHeight + 1, say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
-    const settle = () => { for (const [yours, most] of [[34, 58], [34, 42], [26, 42], [26, 30], [18, 30], [12, 24]]) { if (draft) say(draft, its, false, yours); if (passages) say(lead, book, true, most); fit(lead); if (!over(sheet) && !over(lead)) break; } };
+    const settle = () => { for (const [yours, most, ends, full] of [[34, 58, 30], [34, 42, 30], [34, 42, 30, true], [26, 42, 22, true], [26, 30, 22, true], [18, 30, 16, true], [12, 24, 12, true]]) { sheet.classList.toggle('is-full', !!full); if (draft) say(draft, its, false, yours); if (find) say(find, had, false, ends); if (passages) say(lead, book, true, most); fit(lead); if (!over(sheet) && !over(lead)) break; } };
     keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
