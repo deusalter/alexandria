@@ -2,7 +2,7 @@
 // on the paragraph they have just written, or silence.
 //
 // 1. Free and local, always: an earlier passage that already says it in nearly the same words.
-// 2. Only when the person has said yes to it (`whileWriting.allowed`): their own agent puts the
+// 2. Only when the person has said yes to this agent (`whileWriting.allowed`, `.agent`): their own agent puts the
 //    paragraph's idea into plain sentences and names passages it remembers. Those words are only
 //    search terms: the archive's full-text index is searched with them on this computer, and
 //    nothing the agent remembers is ever shown.
@@ -343,7 +343,9 @@ const inTrouble = (root) => Date.now() - (troubles.get(root)?.at ?? -Infinity) <
 async function askAgent(archiveDir, ctx, prompt, items) {
   const { agent, runner, date, timeoutMs, entry } = ctx;
   const stopIfNotAllowed = async () => {
-    if (entry.off || (await getDiscoverySettings(archiveDir, { date })).whileWriting.allowed !== true) throw new Stopped('off');
+    // The yes was given to this agent, not to one chosen since.
+    const { whileWriting: may } = await getDiscoverySettings(archiveDir, { date });
+    if (entry.off || may.allowed !== true || may.agent !== agent) throw new Stopped('off');
     if (entry.ac.signal.aborted) throw new Stopped('aborted');
     if (!(await checkRefsPrivacy(archiveDir, ctx.draftEntries)).allowed) throw new Stopped('excluded');
   };

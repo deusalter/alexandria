@@ -46,6 +46,7 @@ try {
     await shows('Seven');
     must((await page.locator('.eg-row').count()) === 3, 'lines: ' + await page.locator('.eg-row').count());
     must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'Nine|Seven|Box 14.', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+    const on = await page.locator('#places [aria-current]').allTextContents(); must(on.join() === 'Notes', 'marked in the bar: ' + on);
   });
   await runner.check('Down goes to the day before, and the address keeps it', async () => {
     must(await page.evaluate(() => document.activeElement.classList.contains('eg-list')), 'the edge does not have the focus');
