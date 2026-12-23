@@ -1405,9 +1405,11 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
+  const listed = new Set();
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
+    if (listed.has(relPosix)) return;
     // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
     if (collected.length + 1 >= maxEntries) {
       throw httpError(
@@ -1421,6 +1423,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
+    listed.add(relPosix);
   }
 
   async function walk(currentDir, relPrefix) {
@@ -1501,6 +1504,9 @@ async function collectArchiveFileEntries(
     }
   }
 
+  await walk(base, '');
+  // And once more for what arrived meanwhile: a file moved into a folder already listed, out of one not yet
+  // listed, is seen nowhere the first time. Where it was, if that was listed, reading it fails and all starts again.
   await walk(base, '');
   collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   assertNoPathCollisions(
