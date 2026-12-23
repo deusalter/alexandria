@@ -85,8 +85,8 @@ export function mount(main, route, shell) {
     main.append(it.host);
     const from = document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    // It takes the keyboard when it is ready, unless you have gone to something else meanwhile: what you press is meant for that.
-    const gone = (e) => e && e !== from && !e.contains(it.host) && !it.host.contains(e);
+    // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
+    const gone = (e) => e && e !== from && !e.contains(it.host);
     it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;

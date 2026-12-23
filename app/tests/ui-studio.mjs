@@ -49,10 +49,13 @@ const checks = [
     await put(p, 'Nobody spoke.'); await p.keyboard.type(' 3 4'); await within(() => a.files()['01'].includes('Nobody spoke. 3 4'), 'numbers in the text');
   }),
   () => check('while it opens slowly, a key meant for what you have gone to meanwhile does not go into the text', async () => {
-    const a = await t.archive(), p = t.watch(await (await t.context()).newPage()), was = a.files()['01']; let go; const held = new Promise((r) => { go = r; });
-    await p.route('**/api/manuscripts/*/draft', async (r) => { await held; await r.continue(); });
-    await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForSelector('.reader-place'); await p.focus('#ask'); const on = await p.evaluate(() => document.activeElement.textContent); go();
-    await here(p); await settle(p); equal(await p.evaluate(() => document.activeElement.textContent), on, 'you are where you went'); await p.waitForTimeout(100); equal(a.files()['01'], was, 'nothing written'); await p.close();
+    const a = await t.archive(), was = a.files()['01'];
+    for (const to of ['#ask', '.read-foot button:text-is("Find")']) {   // in the bar, and at the Studio's own foot
+      const p = t.watch(await (await t.context()).newPage()); let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/manuscripts/*/draft', async (r) => { await held; await r.continue(); });
+      await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.focus(to); const on = await p.evaluate(() => document.activeElement.textContent); go();
+      await here(p); await settle(p); equal(await p.evaluate(() => document.activeElement.textContent), on, 'you are where you went'); if (to !== '#ask') { await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.matches('.desk-panel input, .find input, .pp input')); }
+      await p.waitForTimeout(100); equal(a.files()['01'], was, 'nothing written'); await p.close();
+    }
     const q = await open(a, `/${t.MS}/01`); await here(q); await q.waitForFunction(() => document.activeElement?.closest('.cm-content')); await q.close();   // left alone, it is ready to be written in
   }),
   () => check('contents: chapters are added, named, moved, joined and taken away by keyboard', async () => {
