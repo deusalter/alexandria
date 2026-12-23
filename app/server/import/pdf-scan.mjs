@@ -273,13 +273,14 @@ export function readScan(pages, pdfLabels) {
     title = title.replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^'"]+$/gu, '').slice(0, 160);
     openings.push({ page: pages[f.i].page, line: f.row.lines[0], label, title: title || label || f.row.text, depth, rows: taken, chapter: !f.known });
   }
+  const noWord = (w) => { const bare = w.replace(/[^\p{L}\p{N}]+/gu, ''); return !/\p{L}{2}/u.test(bare) || /^[[(]/.test(w) || Boolean(numberIn(bare) || isRoman(bare)); };
   openings.forEach((o, k) => {
     // The title was read once, over the chapter, and once more on every other page of it: what most of them say is right.
     const said = new Map(), own = lettersOf(o.title);
     for (let i = o.page; i < (openings[k + 1]?.page ?? pages.length + 1) - 1; i++) {
       const words = (rows[i].head?.text || '').split(' ');
-      while (words.length && !/\p{L}{3}/u.test(words[0])) words.shift();
-      while (words.length && !/\p{L}{3}/u.test(words.at(-1))) words.pop();
+      while (words.length && noWord(words[0])) words.shift();
+      while (words.length && noWord(words.at(-1))) words.pop();
       const text = words.join(' ').replace(/[\s.,:;*^'"]+$/, ''), letters = lettersOf(text);
       if (letters && likeness(letters, own) >= 0.7 && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
     }
