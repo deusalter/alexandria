@@ -32,9 +32,14 @@ try {
     page.setDefaultTimeout(PATIENCE);
     page.on('pageerror', e => errors.push(e.message));
     // How many programs there are says when the whole one is begun and when the first one is let go.
+    // Record gone at the first WebGL draw and defer the 600 ms background pre-compile until after the first screenshot
+    // so slow software-GL CI machines do not swap to the whole program before the first picture is captured.
     await page.addInitScript(() => {
-      window.programs = { made: 0, gone: 0 };
-      const { createProgram, deleteProgram } = WebGL2RenderingContext.prototype;
+      window.programs = { made: 0, gone: 0, firstDrawGone: null, holdBackground: true, deferred: [] };
+      const { createProgram, deleteProgram, drawArrays, drawElements } = WebGL2RenderingContext.prototype;
+      const markDraw = () => {
+        if (programs.firstDrawGone === null) programs.firstDrawGone = programs.gone;
+      };
       WebGL2RenderingContext.prototype.createProgram = function () {
         programs.made++;
         return createProgram.call(this);
@@ -42,6 +47,23 @@ try {
       WebGL2RenderingContext.prototype.deleteProgram = function (p) {
         programs.gone++;
         return deleteProgram.call(this, p);
+      };
+      WebGL2RenderingContext.prototype.drawArrays = function (...args) {
+        markDraw();
+        return drawArrays.apply(this, args);
+      };
+      WebGL2RenderingContext.prototype.drawElements = function (...args) {
+        markDraw();
+        return drawElements.apply(this, args);
+      };
+      const origSetTimeout = window.setTimeout.bind(window);
+      let nextHeldId = 100000;
+      window.setTimeout = function (fn, ms, ...args) {
+        if (programs.holdBackground && ms === 600 && typeof fn === 'function') {
+          programs.deferred.push(() => origSetTimeout(fn, 0, ...args));
+          return ++nextHeldId;
+        }
+        return origSetTimeout(fn, ms, ...args);
       };
     });
     const quiet = () => page.waitForFunction(() => window.graph?.resting?.(), null, { polling: 100 });
@@ -66,7 +88,15 @@ try {
     await page.addStyleTag({ content: 'body * { visibility: hidden } body #gl { visibility: visible }' }); // the drawing without its names
     await quiet();
     const first = await page.screenshot();
-    if ((await page.evaluate(() => programs.gone)) !== 0) throw new Error('the first picture was drawn with the whole program');
+    const firstStats = await page.evaluate(() => {
+      programs.holdBackground = false;
+      const stats = { firstDrawGone: programs.firstDrawGone, gone: programs.gone };
+      while (programs.deferred.length) programs.deferred.shift()();
+      return stats;
+    });
+    if (firstStats.firstDrawGone !== 0 || firstStats.gone !== 0) {
+      throw new Error(`the first picture was drawn with the whole program (firstDrawGone=${firstStats.firstDrawGone}, gone=${firstStats.gone})`);
+    }
 
     await page.evaluate(d => window.graph.direct([d]), directive);
     await page.waitForFunction(() => programs.gone === 1);

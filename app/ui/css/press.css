@@ -22,3 +22,7 @@
 .press-say { margin: var(--s-3) 0 0; min-height: calc(40 * var(--u)); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); overflow-wrap: anywhere; flex: none; } .failed .press-say { color: var(--ground-ink); }
 @media (max-height: 740px) { .press-side { padding-top: var(--s-4); } .press-kinds, .press-asks { margin-top: var(--s-3); } }
 @media (prefers-reduced-motion: reduce) { .press-wait, .making .press-do::after { animation: none; background-size: 100% 1px; } }
+
+/* The reading table, on one long sheet. */
+.press-sheet { position: absolute; inset: 0 0 var(--s-3); overflow: auto; background: #fff; color: #1c1a17; padding: var(--s-5); font: 400 var(--t-1)/1.45 Georgia, serif; filter: drop-shadow(0 calc(3 * var(--u)) calc(7 * var(--u)) rgb(30 20 10 / .2)); }
+.press-sheet table { border-collapse: collapse; min-width: 100%; } .press-sheet :is(th, td) { min-width: calc(130 * var(--u)); max-width: calc(260 * var(--u)); padding: var(--s-2); text-align: left; vertical-align: top; font-weight: 400; border-top: 1px solid #cfcac1; } .press-sheet thead > tr > * { border-top: 0; vertical-align: bottom; font-weight: 700; } .press-sheet small, .press-sheet cite { display: block; font-size: inherit; font-style: normal; color: #5f584e; } .press-sheet p { margin: 0 0 var(--s-2); }
