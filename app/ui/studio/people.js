@@ -25,11 +25,12 @@ export function makePeople(o) {
   // back: when people.json has been changed since by another hand, that stands.
   let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
   async function keep(said, what, undoing, fresh) {
-    const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); load(); return; }
+    const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
     data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
   }
+  let making = null;   // a thread you have just named: it stays open while its line is looked for
   async function count(mine, fresh) {
-    try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
+    try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; if (!fresh || fresh === making) making = null; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
   }
   function back() {
     turn = turn.then(() => { const step = before.pop(); if (!step) return; o.hush(); if (step.back) return step.back(); if (step.rev === data.rev) return keep(step.was, '', true); before.splice(0, before.length, ...before.filter((s) => s.back)); o.say('This was changed somewhere else.'); }); list.focus({ preventScroll: true });
@@ -75,7 +76,7 @@ export function makePeople(o) {
       if (r.run) { drawRun(r, runs[r.run], small, across); continue; } r.half = (x) => Math.min(6.4 * u, gain * Math.pow(r.dens(x), .62)); r.pairs = odd.of(r.l).map((p) => ({ ...p, x: X(place(p.first.n, p.first.off)), far: X(place(p.second.n, p.second.off)) })); r.stops = inLine(r, [...stops(r.x, r.dens, 15 * u), ...r.pairs]); r.label = h('span', { class: 'pl-name' }, r.l.name); const svg = shape('svg', { class: 'pl-strand', 'aria-hidden': 'true' }), g = shape('g'); svg.append(g);
       r.el = h('div', { class: 'pl-line is-' + r.kind, role: 'option', id: 'pl-' + i++, 'aria-selected': 'false', 'aria-label': inWords(r) }, r.label, svg); r.el._r = r; list.append(r.el); o.slot('strand', g, { from: r.x[0], to: r.x.at(-1), hits: r.x, half: r.half, seed: seedOf(r.l.name), unit: u, kind: r.kind, scale: u }, yarn); for (const p of r.pairs) svg.append(shape('path', { class: 'pl-odd', 'data-agent': p.d.agent, d: `M${p.x.toFixed(1)} ${-10 * u}v${20 * u}M${p.far.toFixed(1)} ${-10 * u}v${20 * u}` }));
     }
-    if (lines.length) geo.name = parseFloat(getComputedStyle(lines[0].label).fontSize); if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
+    if (lines.length) geo.name = parseFloat(getComputedStyle(lines[0].label).fontSize); if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && on !== making && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
   }
   // Going along a line you meet the places where it is thick, and the pairs that do not agree where the first of the two stands.
   const inLine = (r, all) => { const x = (s) => (typeof s === 'number' ? r.x[s] : s.x); return all.sort((a, b) => x(a) - x(b)); }, first = (r) => Math.max(0, r.stops.findIndex((s) => typeof s !== 'number')), roomOf = (r) => (typeof r.stops[stop] !== 'number' ? ROOM + (tight() ? 104 : 0) : ROOM + (tight() && asks(r) ? ASK : 0)) * geo.u, tight = () => geo.right - geo.left < 700 * geo.u, asks = (r) => odd.who.length > 0 && r.hits.length > 1;
@@ -88,7 +89,7 @@ export function makePeople(o) {
     if (!items.length) r.el.style.paddingLeft = geo.left + 'px'; r.high = Math.max(high, 1); list.append(r.el);
   }
   // Something that is no line yet becomes a thread, because you say so.
-  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } tell((said) => isA(said, { name, also: [], kind: 'threads' }, 'threads'), '', name); list.focus({ preventScroll: true }); }
+  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } making = name; tell((said) => isA(said, { name, also: [], kind: 'threads' }, 'threads'), '', name); list.focus({ preventScroll: true }); }
 
   const no = (n) => geo.chapters.findIndex((c) => c.n === n) + 1;
   function ruler() {
@@ -161,7 +162,7 @@ export function makePeople(o) {
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); const p = r.pairs.find((q) => Math.min(Math.abs(q.x - x), Math.abs(q.far - x)) < 7 * geo.u), to = p || (x < r.x[0] - 4 ? null : near); if (to !== null && !r.stops.includes(to)) r.stops = inLine(r, [...r.stops, to]); point(null); openOne(r.l.name, to === null ? null : r.stops.indexOf(to)); list.focus({ preventScroll: true });
   });
   function resize() { if (open) draw(); }
-  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
   return { el, show, close, resize, get open() { return open; }, destroy() { asked++; odd.destroy(); clearTimeout(typing); el.remove(); } };
 }
