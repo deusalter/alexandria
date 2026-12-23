@@ -588,7 +588,13 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    await renameWithRetry(bookDir, trashDir);
+    const { closeWorkSourceStreams } = await import('../routes/pdf-source.mjs');
+    const releaseSourceGuard = await closeWorkSourceStreams(archiveDir, safeId);
+    try {
+      await renameWithRetry(bookDir, trashDir);
+    } finally {
+      releaseSourceGuard();
+    }
 
     const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
