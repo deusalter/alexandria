@@ -9,7 +9,7 @@ import { ask, b, fileName, forget, isNote, linksFollowed, nowOpen, parent, start
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { placeIn, renderEmbed } from './embed.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
@@ -438,7 +438,7 @@ export async function note(P, at) {
             ], { label: 'This note' });
           },
         },
-        '▾',
+        arrow(),
       ),
     ),
     h('div', { class: 'ns-body' }, body.el, names),

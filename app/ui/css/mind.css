@@ -13,7 +13,6 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
 .nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
-.mb-more { white-space: pre; }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
 .mind-empty p { font: var(--t-4)/1.4 var(--f-body, var(--f-text)); }
@@ -34,6 +33,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
+.leaf.r:not(.ga-row > *, .dk-pile > *) .lf-book { text-align: right; } /* a long name on two lines still ends at the page's edge */
 .lf-view { overflow: hidden; margin: 0 var(--s-5) var(--s-4); }
 .lf-text { font-size: var(--t-2); line-height: 1.6; color: var(--ink-soft); }
 .mind .lf-p { text-indent: 1.4em; hyphens: auto; }
@@ -99,6 +99,16 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts { display: grid; grid-template: minmax(0, 1fr) / calc(240 * var(--u)) minmax(0, calc(800 * var(--u))) calc(244 * var(--u)); justify-content: space-between; gap: 0 var(--s-6); padding: 0 var(--edge); }
 @media (max-width: 1199px) {
   .nts { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) calc(192 * var(--u)); gap: 0 var(--s-5); }
+}
+/* In a small window the page has the room: what stands beside it waits for a wider one. */
+@media (max-width: 859px) {
+  .nts { grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-4); } .nts > .nt-side { display: none; }
+  /* the date stands over its day */
+  .nts .db { padding-inline: var(--s-4); } .mind.nts .db-month { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
+  .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
+  .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
+  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
+  .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
 @media (min-width: 1200px) and (max-width: 1799px) {
@@ -175,12 +185,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-write::placeholder { color: var(--ink-soft); opacity: 1; }
 .today .db-text { min-height: calc(96 * var(--u)); }
 .db-day:has(+ .today) { margin-bottom: 0; }
+.db-day:has(> .db-note):has(+ .today) { margin-bottom: var(--s-5); }
 .db-day:has(+ .today) :is(.db-write, .db-text) { min-height: calc(56 * var(--u)); }
 .db-text { font: var(--t-3)/1.55 var(--f-you); }
 .mind .db-text h3 { font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); margin: 0 0 var(--s-1); }
 .mind .db-text .sheet > * + *, .mind .db-text p + p { margin-top: .7em; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
-.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-2); }
+.db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
@@ -192,6 +203,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
+/* everything you marked: the words lead, your note stands in from them, and what can be done stands in the space between two */
+.marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-from) { margin-top: var(--s-4); }
+.marks .db-from { display: block; margin-bottom: var(--s-2); } .marks .db-quote { margin: 0; } .marks .db-quote q { color: var(--ink); } .marks .db-quote:hover q { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.marks .db-note > .mk-you { margin-top: var(--s-1); padding-inline-start: var(--s-4); }
 /* its fore-edge */
 .fe { position: absolute; inset: calc(28 * var(--u)) 0 0 0; overflow: clip; overflow-clip-margin: 6px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; cursor: pointer; touch-action: none; }
 .fe i { height: 1px; flex: none; background: var(--ground-soft); opacity: .5; transition: opacity var(--m-1); }
@@ -252,8 +267,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-call-head { display: flex; align-items: center; }
 .md-call-toggle { display: inline-flex; align-items: center; min-height: calc(28 * var(--u)); gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: start; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
-.md-call-toggle[aria-expanded="false"] .md-call-chev::after { content: '▸'; }
-.md-call-toggle[aria-expanded="true"] .md-call-chev::after { content: '▾'; }
+.md-call-chev::after { content: ""; display: inline-block; width: .42em; height: .42em; margin-inline-end: .2em; border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: translateY(-.12em) rotate(-45deg); }
+.md-call-toggle[aria-expanded="true"] .md-call-chev::after { transform: translateY(-.2em) rotate(45deg); }
 .sheet .md-call-body > * + * { margin-top: .6em; }
 .md-call.is-folded > .md-call-body { display: none; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
@@ -678,7 +693,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
 .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); }
 /* Where there is no margin: a slip at the right edge. */
-.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); background: var(--leaf); pointer-events: auto; }
+.dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
 #main:has(> .dl-out) > :not(.dl-out, .path) { visibility: hidden; }
