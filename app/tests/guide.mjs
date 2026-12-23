@@ -32,6 +32,7 @@ try {
     const kept = fs.readdirSync(path.join(dir, 'books', book.id, 'assets')).filter((f) => /webp$/.test(f)); assert.equal(kept.length, fs.readdirSync(path.join(root, 'guide/pictures')).length, 'a picture nobody sees, or one that is missing'); assert.ok(kept.reduce((n, f) => n + fs.statSync(path.join(dir, 'books', book.id, 'assets', f)).size, 0) < 1.5e6, 'the pictures are too heavy');
   });
   await check('the same files make the same book', async () => assert.ok((await buildGuide()).equals(await buildGuide())));
+  await check('the installed app has it too', () => assert.match(read('electron-builder.yml'), /^ {2}- guide\/\*\*\/\*$/m));
   await check('no agent looks for discoveries between the guide and your books', async () => { const { extractArchiveUnits } = await import('../server/connections/units.mjs'); assert.equal(extractArchiveUnits(await loadArchive(dir)).length, 0); });
   await check('every key in it is a key, and does what it says', () => {
     const keys = read('ui/js/everywhere.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
