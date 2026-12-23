@@ -174,6 +174,8 @@ function hold(key, value) {
 
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
+  /** When this was last set, in milliseconds, on this computer or another; 0 when it is not remembered. */
+  when(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) / 1000 : 0; },
   /** Whether a saved reading place exists for this chapter. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => k.startsWith('place.') && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
