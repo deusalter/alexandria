@@ -3327,6 +3327,9 @@ export class ArchiveIndex extends EventEmitter {
     const metaPath = path.join(bookDir, 'meta.json');
     const metaStat = await safeStat(metaPath);
     let scanned = 1;
+    if (this.closed || !this._stmts) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
 
     if (!metaStat || !metaStat.isFile()) {
       const hadWork = existingFiles.has(metaRel) || Boolean(this._stmts.getWorkByDir.get(dirName));
@@ -3340,6 +3343,9 @@ export class ArchiveIndex extends EventEmitter {
     let metaContentChanged = metaChanged;
     if (metaChanged) {
       rawMeta = await safeReadJson(metaPath);
+      if (this.closed || !this._stmts) {
+        return { dirName, deleted: false, hasChanges: false, scanned };
+      }
       if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
         // Half-written meta.json during sync: keep the existing indexed book instead of wiping it.
         if (metaStat.size > 0 && this._stmts.getWorkByDir.get(dirName)) {
@@ -3358,6 +3364,9 @@ export class ArchiveIndex extends EventEmitter {
       const wRow = this._stmts.getWorkByDir.get(dirName);
       if (!wRow) {
         rawMeta = await safeReadJson(metaPath);
+        if (this.closed || !this._stmts) {
+          return { dirName, deleted: false, hasChanges: false, scanned };
+        }
         if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }

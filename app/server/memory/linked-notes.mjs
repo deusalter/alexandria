@@ -608,6 +608,7 @@ export async function searchAllowedLinkedNotes(
         FROM notes_fts
         JOIN files f ON f.path = notes_fts.path
         WHERE notes_fts MATCH ?
+        ORDER BY rank
         LIMIT 250
       `).all(ftsExpr);
       for (const r of ftsRows) {
