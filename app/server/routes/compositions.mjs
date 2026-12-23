@@ -1,3 +1,4 @@
+import { normalizeAgentId } from '../agents/cli.mjs';
 import {
   askForComposition,
   compositionToHandOn,
@@ -35,12 +36,12 @@ export const routes = [
     },
   },
   {
-    // One look: SSE colour { name, hex }, title { title }, then done { composition } | { refused } | { done } or error { message, code }.
+    // One look: SSE asked {} when it has gone to the agent, colour { name, hex }, title { title }, then done { composition } | { refused } | { done } or error { message, code }.
     method: 'POST',
     path: '/api/compositions/ask',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = (await readJsonBody(req, MOST_BYTES)) || {},
-        key = `${archiveDir}::${body.agent}`;
+        key = `${archiveDir}::${normalizeAgentId(body.agent)}`;
       if (asking.has(key)) return sendJson(res, 409, { error: `${nameOf(body.agent)} is already making one. Wait for it, or stop it.` });
       asking.add(key);
       const stop = new AbortController(),
