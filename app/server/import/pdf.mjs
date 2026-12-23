@@ -171,17 +171,23 @@ function parsePdfMetadata(metaObj, filename) {
       .filter(Boolean);
   };
 
+const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+|[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,})$/i;
+const NOISY_PDF_AUTHOR_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+|[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}|[a-z][a-z0-9._-]*\d+[a-z0-9._-]*)$/;
+
   let rawTitle = collapseProseWhitespace(info.Title || xmpStr(getXmp('dc:title', 'pdf:title')) || '');
-  // Ignore generic placeholder titles or raw filenames with extensions so page-1 heading can shine.
+  // Ignore generic placeholder titles, arXiv identifiers, internal production codes, or raw filenames with extensions so page-1 heading can shine.
   if (
     !rawTitle ||
-    /^(?:untitled|document|microsoft word|latex|slide\s*\d*|presentation)$/i.test(rawTitle) ||
+    NOISY_PDF_TITLE_RE.test(rawTitle) ||
     /\.(?:pdf|tex|dvi|docx?|rtf|ps)$/i.test(rawTitle)
   ) {
     rawTitle = '';
   }
 
-  const rawAuthor = collapseProseWhitespace(info.Author || xmpStr(getXmp('dc:creator', 'pdf:author')) || '');
+  let rawAuthor = collapseProseWhitespace(info.Author || xmpStr(getXmp('dc:creator', 'pdf:author')) || '');
+  if (rawAuthor && NOISY_PDF_AUTHOR_RE.test(rawAuthor)) {
+    rawAuthor = '';
+  }
   const rawLang = collapseProseWhitespace(info.Language || xmpStr(getXmp('dc:language')) || '');
 
   const subjectSet = new Set();
@@ -675,11 +681,84 @@ function detectColumnGutters(bands, pageW, pageH) {
 
 const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const ARABIC_PRES_FORMS_RE = /[\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+const PERSIAN_URDU_ONLY_RE = /[\u067E\u0686\u0698\u06AF\u0679\u0688\u0691\u06BA\u06D2]/;
+const ARABIC_MARKER_RE = /[\u0629\u064A\u0643\u0647\u0623\u0625\u0622\u0649]/;
+const RTL_BRACKET_PAIRS = [
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+  ['\u00AB', '\u00BB'],
+  ['\u2039', '\u203A'],
+];
 
 function normalizeArabicPresentationForms(str) {
   if (!ARABIC_PRES_FORMS_RE.test(str)) return str;
   ARABIC_PRES_FORMS_RE.lastIndex = 0;
   return str.replace(ARABIC_PRES_FORMS_RE, (m) => m.normalize('NFKC'));
+}
+
+// Mirror unmatched visual-order RTL bracket pairs (e.g. ")العربية(" -> "(العربية)", "]١[" -> "[١]")
+// while leaving logically ordered balanced pairs untouched. Always 1-to-1 so inline span offsets stay exact.
+function mirrorVisualRtlBrackets(str) {
+  if (!/[()[\]{}\u00AB\u00BB\u2039\u203A]/.test(str)) return str;
+  const chars = [...str];
+  for (const [open, close] of RTL_BRACKET_PAIRS) {
+    let depth = 0;
+    const unmatchedCloses = [];
+    const unmatchedOpens = [];
+    for (let i = 0; i < chars.length; i++) {
+      if (chars[i] === open) {
+        depth++;
+        unmatchedOpens.push(i);
+      } else if (chars[i] === close) {
+        if (depth > 0) {
+          depth--;
+          unmatchedOpens.pop();
+        } else {
+          unmatchedCloses.push(i);
+        }
+      }
+    }
+    let oi = 0;
+    for (const ci of unmatchedCloses) {
+      while (oi < unmatchedOpens.length && unmatchedOpens[oi] < ci) oi++;
+      if (oi < unmatchedOpens.length) {
+        chars[ci] = open;
+        chars[unmatchedOpens[oi]] = close;
+        oi++;
+      }
+    }
+  }
+  return chars.join('');
+}
+
+// Normalize Windows PDF font ToUnicode Arabic look-alike glyphs (ھ/ی/ک -> ه/ي/ك)
+// strictly on Arabic documents that contain no Persian/Urdu-specific letters.
+export function normalizeArabicLookalikesInPages(pages, language) {
+  if (language && /^(?:fa|ur|ps|sd|ckb|ku)$/i.test(language)) return;
+  let hasArabic = false;
+  let hasArabicMarker = false;
+  let hasLookalike = false;
+  for (const pg of pages) {
+    for (const line of pg.lines) {
+      const t = line.text || '';
+      if (PERSIAN_URDU_ONLY_RE.test(t)) return;
+      if (!hasArabic && /[\u0600-\u06FF]/.test(t)) hasArabic = true;
+      if (!hasArabicMarker && ARABIC_MARKER_RE.test(t)) hasArabicMarker = true;
+      if (!hasLookalike && /[\u06BE\u06CC\u06A9]/.test(t)) hasLookalike = true;
+    }
+  }
+  if (!hasArabic || !hasArabicMarker || !hasLookalike) return;
+  for (const pg of pages) {
+    for (const line of pg.lines) {
+      if (line.text && /[\u06BE\u06CC\u06A9]/.test(line.text)) {
+        line.text = line.text
+          .replace(/\u06BE/g, '\u0647')
+          .replace(/\u06CC/g, '\u064A')
+          .replace(/\u06A9/g, '\u0643');
+      }
+    }
+  }
 }
 
 function isRtlItem(it) {
@@ -809,7 +888,8 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
   let trailTrim = text.length;
   while (trailTrim > leadTrim && text[trailTrim - 1] === ' ') trailTrim--;
 
-  const trimmed = text.slice(leadTrim, trailTrim);
+  const rawTrimmed = text.slice(leadTrim, trailTrim);
+  const trimmed = isRtlLine ? mirrorVisualRtlBrackets(rawTrimmed) : rawTrimmed;
   const shiftRange = ([s, e]) => [Math.max(0, s - leadTrim), Math.min(trimmed.length, e - leadTrim)];
   const em = normalizeRanges(emRanges.map(shiftRange), trimmed.length);
   const strong = normalizeRanges(strongRanges.map(shiftRange), trimmed.length);
@@ -1110,12 +1190,16 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
         const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
         const isVeryEdge = l.y <= pg.height * 0.095;
+        // Never strip display headings (>= 1.15x body) or non-separated bold body headings on narrow margins as running heads
+        const isDisplayHeading =
+          l.height >= medBodySize * 1.15 ||
+          (l.allBold && !isSmaller && !isSeparated && !isExplicit && l.height >= medBodySize * 0.98);
         // Reject prose dialogue/sentences at normal body size & normal line spacing on narrow margins!
         const looksLikeBodyProse =
           !isSeparated && !isSmaller && !isCentered && !isExplicit &&
           (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
 
-        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+        if (!isDisplayHeading && !looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
           topCands.add(l);
         }
       }
@@ -1140,11 +1224,12 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
         const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
         const isVeryEdge = l.y >= pg.height * 0.905;
+        const isTableNote = !isExplicit && /^(?:notes?\s*[:.—–-]|source\s*[:.—–-]|[*†‡§]\s*[A-Z])/i.test(l.text);
         const looksLikeBodyProse =
           !isSeparated && !isSmaller && !isCentered && !isExplicit &&
           (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
 
-        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+        if (!isTableNote && !looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
           botCands.add(l);
         }
       }
@@ -1338,13 +1423,16 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
       continue;
     }
 
+    const maxContHeight = activeFn
+      ? Math.min(bodyFontSize * 1.05, Math.max(maxSupFnSize, activeFn.lines[0].height * 1.15))
+      : maxSupFnSize;
     if (
       activeFn &&
       line.col === activeCol &&
       line.y >= lowerY &&
-      line.height <= maxSupFnSize &&
+      line.height <= maxContHeight &&
       !CAPTION_START_RE.test(line.text) &&
-      line.y - activeFn.lines[activeFn.lines.length - 1].y <= bodyFontSize * 2.2
+      line.y - activeFn.lines[activeFn.lines.length - 1].y <= bodyFontSize * 2.5
     ) {
       activeFn.lines.push(line);
       continue;
@@ -1388,6 +1476,22 @@ function collectDocumentHyphenWords(pages) {
   return set;
 }
 
+const KEEP_HYPHEN_SUFFIXES = new Set([
+  'aligned', 'based', 'driven', 'aware', 'specific', 'oriented', 'level', 'wise',
+  'tuned', 'trained', 'weighted', 'shot', 'dimensional', 'scale', 'term', 'known',
+  'encoded', 'decoded', 'mapped', 'only', 'free', 'ready', 'safe', 'shaped',
+  'handed', 'order', 'series', 'alone', 'depth', 'date', 'written', 'readable',
+  'sensitive', 'agnostic', 'invariant', 'dependent', 'preserving', 'guided',
+  'assisted', 'powered', 'enabled', 'friendly', 'centric', 'focused',
+]);
+const BOUND_HYPHEN_PREFIXES = new Set([
+  'un', 'in', 'im', 'ir', 'il', 're', 'de', 'ex', 'en', 'em', 'be', 'al', 'ad', 'ab',
+  'co', 'con', 'com', 'dis', 'mis', 'per', 'pre', 'pro', 'sub', 'sup', 'tra', 'trans',
+  'int', 'inter', 'intra', 'over', 'under', 'out', 'fore', 'for',
+]);
+const CJK_NO_SPACE_END_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60]$/;
+const CJK_NO_SPACE_START_RE = /^[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60]/;
+
 function shouldDeHyphenate(prevText, nextText, prevEndedSoftHyphen, documentHyphenWords) {
   if (prevEndedSoftHyphen) return { join: true, stripHyphen: false };
   if (!prevText || !nextText) return { join: false, stripHyphen: false };
@@ -1420,10 +1524,13 @@ function shouldDeHyphenate(prevText, nextText, prevEndedSoftHyphen, documentHyph
       return { join: true, stripHyphen: false };
     }
   }
+  if (prefix.length >= 3 && !BOUND_HYPHEN_PREFIXES.has(prefix) && KEEP_HYPHEN_SUFFIXES.has(nextWord)) {
+    return { join: true, stripHyphen: false };
+  }
   return { join: true, stripHyphen: true };
 }
 
-function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true) {
+export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true) {
   let text = '';
   const em = [];
   const strong = [];
@@ -1452,6 +1559,9 @@ function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = tr
           for (const r of em) { if (r[1] > text.length) r[1] = text.length; }
           for (const r of strong) { if (r[1] > text.length) r[1] = text.length; }
         }
+        offset = text.length;
+        text += lineText;
+      } else if (CJK_NO_SPACE_END_RE.test(text) && CJK_NO_SPACE_START_RE.test(lineText)) {
         offset = text.length;
         text += lineText;
       } else {
@@ -1528,7 +1638,10 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   }
   headingBuckets.sort((a, b) => b - a);
 
-  const headingLevelForLine = (line, prevLine) => {
+  const EXPLICIT_CHAPTER_HEADING_RE =
+    /^(?:(?:chapter|part|book|section|act|scene)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*[:.\-–—]\s*\S.*)?|(?:prologue|epilogue|preface|foreword|afterword|interlude|appendix(?:\s+[a-z0-9]+)?)(?:\s*[:.\-–—]\s*\S.*)?)$/i;
+
+  const headingLevelForLine = (line, prevLine, nextLine) => {
     const text = line.text;
     if (!text || text.length > 160) return 0;
     if (CAPTION_START_RE.test(text)) return 0;
@@ -1542,16 +1655,36 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
     }
 
-    // Secondary rule: standalone short bold numbered/named section heading (e.g. "2 Related Work", "2.1 Encoder", "Abstract").
+    const separatedAbove =
+      !prevLine ||
+      prevLine.col !== line.col ||
+      line.y - prevLine.y > normalLeading * 1.18;
+    const wrapsLowerNext = Boolean(
+      nextLine &&
+        nextLine.col === line.col &&
+        nextLine.y - line.y <= normalLeading * 1.35 &&
+        /^\p{Ll}/u.test(nextLine.text)
+    );
+
+    // Secondary rule: standalone chapter/part/section heading (e.g. "Chapter 2: Gears and Counterweights" at top of page)
+    if (
+      text.length <= 120 &&
+      line.height >= bodyFontSize * 0.95 &&
+      !/[.!?,;]$/.test(text) &&
+      (line.allBold || separatedAbove) &&
+      !wrapsLowerNext &&
+      EXPLICIT_CHAPTER_HEADING_RE.test(text)
+    ) {
+      return headingBuckets.length > 0 ? 2 : 1;
+    }
+
+    // Tertiary rule: standalone short bold numbered/named section heading (e.g. "2 Related Work", "2.1 Encoder", "Abstract").
     if (
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
       !/[.!?,;]$/.test(text) &&
-      (line.height >= bodyFontSize * 1.07 ||
-        !prevLine ||
-        prevLine.col !== line.col ||
-        line.y - prevLine.y > normalLeading * 1.18)
+      (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
       if (secNum) {
@@ -1591,8 +1724,9 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     for (let i = 0; i < pg.lines.length; i++) {
       const line = pg.lines[i];
       const prev = i > 0 ? pg.lines[i - 1] : null;
+      const next = i + 1 < pg.lines.length ? pg.lines[i + 1] : null;
       line.pageLabel = pg.pageLabel;
-      line.headingLevel = headingLevelForLine(line, prev);
+      line.headingLevel = headingLevelForLine(line, prev, next);
       allLines.push(line);
     }
   }
@@ -1685,6 +1819,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const backwardSamePageCol =
         line.page === prev.page && prev.col > line.col && line.y >= prev.y - bodyFontSize;
       if (fontSizeJump || zoneChangedToFull || backwardSamePageCol) {
+        startNewParagraph = true;
+      } else if (prevEndedTerminal && (line.allBold || EXPLICIT_CHAPTER_HEADING_RE.test(line.text))) {
         startNewParagraph = true;
       } else if (prevEndedHyphen || !prevEndedTerminal || startsLower) {
         startNewParagraph = false;
@@ -2196,6 +2332,9 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       const { lines } = extractOrderedPageLines(rawItems, fontStyles, pageNum, width, height);
       pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
     }
+
+    // Normalize Windows ToUnicode Arabic look-alike glyphs (ھ/ی/ک -> ه/ي/ك) on pure Arabic documents
+    normalizeArabicLookalikesInPages(pages, parsedMeta.language);
 
     // Determine running headers/footers and page labels.
     stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);

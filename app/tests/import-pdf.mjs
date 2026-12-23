@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { importPdfBuffer, importPdfFile, buildLineFromItems } from '../server/import/pdf.mjs';
+import { importPdfBuffer, importPdfFile, buildLineFromItems, joinLinesIntoParagraph, normalizeArabicLookalikesInPages } from '../server/import/pdf.mjs';
 import { startServer } from '../server/index.mjs';
 import { loadArchive, closeArchiveIndex } from '../server/archive.mjs';
 
@@ -1081,6 +1081,155 @@ try {
       b1Start > rsStart && b1End > b1Start && b2Start > b1End && b2End > b2Start && b3Start > b2End,
       `3-column prose below 2-col table was interleaved by chaining: ${tboText}`
     );
+  });
+
+  // 11. Known-gap regressions (#40 & #190): page-top chapter heading, CJK wrap, compound hyphens,
+  //     noisy metadata, RTL mirrored brackets & Arabic look-alikes, multi-line footnote continuation,
+  //     narrow-margin headings & repeated table notes.
+  await check('fixes page-top chapter headings, CJK wrap, compound hyphens, noisy meta, RTL brackets/Arabic, footnotes, and narrow-margin headings', async () => {
+    // 11a. Page-top "Chapter 2: Gears and Counterweights" at body font size never merges onto page 1's closing sentence (#190)
+    const chMergePdf = buildPdf({
+      info: { title: 'Notes on Tidal Clocks' },
+      pages: [
+        {
+          ops: [
+            { text: 'Chapter 1: Pendulums and Tides', x: 72, yTop: 72, size: 11, font: 'F1' },
+            { text: 'Clockmakers along the northern coast measured high water with brass gauges and stone marks.', x: 72, yTop: 94, size: 11, font: 'F1' },
+            { text: 'Every mechanism kept its dial visible at once.', x: 72, yTop: 110, size: 11, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'Chapter 2: Gears and Counterweights', x: 72, yTop: 72, size: 11, font: 'F1' },
+            { text: 'Brass pinions transferred the weight evenly across each lunar cycle without slipping.', x: 72, yTop: 94, size: 11, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const chMergeRes = await importPdfBuffer(tmpDir, chMergePdf, 'tidal-clocks.pdf');
+    let allTidalBlocks = [];
+    for (const tid of chMergeRes.work.textIds) {
+      const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', chMergeRes.work.id, 'text', `${tid.split('-').pop().padStart(3, '0')}.json`), 'utf8'));
+      allTidalBlocks.push(...ch.blocks);
+    }
+    const mergedBad = allTidalBlocks.some((b) => b.text && /visible at once\.\s+Chapter 2:/i.test(b.text));
+    assert.ok(!mergedBad, `Chapter 2 merged into page 1 paragraph: ${JSON.stringify(allTidalBlocks.map((b) => b.text))}`);
+    assert.ok(
+      allTidalBlocks.some((b) => b.kind === 'h' && /Chapter 2: Gears and Counterweights/.test(b.text)),
+      `Expected Chapter 2 to be a heading block: ${JSON.stringify(allTidalBlocks.map((b) => ({ kind: b.kind, text: b.text })))}`
+    );
+
+    // 11b. CJK line-wrap joins without inserting a Latin space, while Korean Hangul keeps its space
+    const cjkJoined = joinLinesIntoParagraph([
+      { text: '日本語の文章は行の途中で改行されても余分な', page: 1, pageLabel: '1', em: [], strong: [], supers: [] },
+      { text: '空白が入らないように連結されます。', page: 1, pageLabel: '1', em: [], strong: [], supers: [] },
+    ], new Set(), false);
+    assert.equal(cjkJoined.text, '日本語の文章は行の途中で改行されても余分な空白が入らないように連結されます。');
+    const koJoined = joinLinesIntoParagraph([
+      { text: '한국어 문장은 줄바꿈에서', page: 1, pageLabel: '1', em: [], strong: [], supers: [] },
+      { text: '공백을 유지합니다.', page: 1, pageLabel: '1', em: [], strong: [], supers: [] },
+    ], new Set(), false);
+    assert.equal(koJoined.text, '한국어 문장은 줄바꿈에서 공백을 유지합니다.');
+
+    // 11c. Compound line-break hyphens (e.g. sequence-aligned, fine-tuned, attention-based) keep hyphen;
+    //      ordinary broken words (un-aligned, algo-rithm) de-hyphenate cleanly.
+    const hyphPdf = buildPdf({
+      info: { title: 'Compound Hyphen Study' },
+      pages: [
+        {
+          ops: [
+            { text: 'The sequence-', x: 72, yTop: 80, size: 11, font: 'F1' },
+            { text: 'aligned encoder and fine-', x: 72, yTop: 95, size: 11, font: 'F1' },
+            { text: 'tuned model remain un-', x: 72, yTop: 110, size: 11, font: 'F1' },
+            { text: 'aligned with the old algo-', x: 72, yTop: 125, size: 11, font: 'F1' },
+            { text: 'rithm in practice.', x: 72, yTop: 140, size: 11, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const hyphRes = await importPdfBuffer(tmpDir, hyphPdf, 'compound-hyphens.pdf');
+    const hyphCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', hyphRes.work.id, 'text', '001.json'), 'utf8'));
+    const hyphText = hyphCh.blocks.map((b) => b.text).join(' ');
+    assert.ok(hyphText.includes('sequence-aligned'), `Expected sequence-aligned hyphen kept: ${hyphText}`);
+    assert.ok(hyphText.includes('fine-tuned'), `Expected fine-tuned hyphen kept: ${hyphText}`);
+    assert.ok(hyphText.includes('unaligned') && hyphText.includes('algorithm'), `Expected unaligned & algorithm joined: ${hyphText}`);
+
+    // 11d. Noisy PDF Info metadata (arXiv ID / internal code W:CAR:MP:FP) falls back to page-1 title & Unknown author
+    const noisyMetaPdf = buildPdf({
+      info: { title: 'arXiv:1706.03762v7 [cs.CL] 2 Aug 2023', author: 'W:CAR:MP:FP' },
+      pages: [
+        {
+          ops: [
+            { text: 'Attention Is All You Need', x: 72, yTop: 72, size: 18, font: 'F2' },
+            { text: 'The dominant sequence transduction models rely on recurrent or convolutional networks.', x: 72, yTop: 110, size: 11, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const noisyRes = await importPdfBuffer(tmpDir, noisyMetaPdf, 'noisy-meta.pdf');
+    assert.equal(noisyRes.work.title, 'Attention Is All You Need', `Expected page-1 title over arXiv id, got: ${noisyRes.work.title}`);
+    assert.equal(noisyRes.work.author, 'Unknown', `Expected Unknown over internal code W:CAR:MP:FP, got: ${noisyRes.work.author}`);
+
+    // 11e. RTL mirrored brackets & Arabic look-alike glyph normalization (safe for Persian/Urdu)
+    const mirroredRtlItems = [
+      { str: ')', x: 196, width: 4 },
+      { str: 'العربية', x: 141, width: 55 },
+      { str: '(', x: 137, width: 4 },
+      { str: ']', x: 118, width: 4 },
+      { str: '١', x: 112, width: 6 },
+      { str: '[', x: 108, width: 4 },
+    ].map((g) => ({ ...g, x1: g.x + g.width, y: 120, height: 12, fontName: 'f1', dir: 'rtl' }));
+    const mirroredLine = buildLineFromItems(mirroredRtlItems, new Map(), 1, 0, [0, 612]);
+    assert.ok(mirroredLine.text.includes('(العربية)') && mirroredLine.text.includes('[١]'), `RTL brackets not mirrored: ${mirroredLine.text}`);
+
+    const arPages = [{ lines: [{ text: 'كتابة ھذھ الجملة بالعربیة والکلمات' }] }];
+    normalizeArabicLookalikesInPages(arPages, 'ar');
+    assert.equal(arPages[0].lines[0].text, 'كتابة هذه الجملة بالعربية والكلمات');
+    const faPages = [{ lines: [{ text: 'کتاب فارسی برای پژوهش و گفتار' }] }];
+    normalizeArabicLookalikesInPages(faPages, 'en'); // even without lang tag, پ/گ prevents normalizing Persian
+    assert.equal(faPages[0].lines[0].text, 'کتاب فارسی برای پژوهش و گفتار');
+
+    // 11f. Multi-line footnote continuation with slightly taller URL/code line does not truncate
+    const fnContPdf = buildPdf({
+      info: { title: 'Footnote Continuation Study' },
+      pages: [
+        {
+          ops: [
+            { text: 'Pre-trained representations improve language understanding across many benchmarks.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: '1', x: 482, yTop: 96, size: 7, font: 'F1' },
+            { text: 'Another line of ordinary body prose filling the upper portion of the page cleanly.', x: 72, yTop: 116, size: 11, font: 'F1' },
+            { text: '1', x: 72, yTop: 686, size: 6.5, font: 'F1' },
+            { text: 'Code and models are available at the public repository:', x: 80, yTop: 690, size: 9, font: 'F1' },
+            { text: 'https://example.org/models/bert-base-uncased for replication.', x: 80, yTop: 714, size: 10.2, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const fnContRes = await importPdfBuffer(tmpDir, fnContPdf, 'fn-cont.pdf');
+    const fnContCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', fnContRes.work.id, 'text', '001.json'), 'utf8'));
+    assert.ok(fnContCh.footnotes && fnContCh.footnotes.length >= 1, 'Expected footnote extracted');
+    const fnJoined = fnContCh.footnotes[0].paragraphs.join(' ');
+    assert.ok(fnJoined.includes('https://example.org/models/bert-base-uncased'), `Footnote continuation truncated: ${fnJoined}`);
+
+    // 11g. Narrow-margin repeated display heading and repeated bottom "Note:" table note are preserved
+    const narrowPdf = buildPdf({
+      info: { title: 'Narrow Margin Tables' },
+      pages: [1, 2, 3].map((p) => ({
+        ops: [
+          { text: 'Schedule Summary', x: 72, yTop: 42, size: 14, font: 'F2' },
+          { text: `Page ${p} body explanation describing the annual schedule thresholds in full detail.`, x: 72, yTop: 72, size: 11, font: 'F1' },
+          { text: 'Note: See instructions for line 12 before rounding.', x: 72, yTop: 730, size: 9, font: 'F1' },
+        ],
+      })),
+    });
+    const narrowRes = await importPdfBuffer(tmpDir, narrowPdf, 'narrow-margin.pdf');
+    let narrowText = '';
+    for (const tid of narrowRes.work.textIds) {
+      const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', narrowRes.work.id, 'text', `${tid.split('-').pop().padStart(3, '0')}.json`), 'utf8'));
+      narrowText += '\n' + ch.blocks.map((b) => b.text).join('\n');
+    }
+    assert.ok(narrowText.includes('Schedule Summary'), `Narrow-margin display heading stripped: ${narrowText}`);
+    assert.ok(narrowText.includes('Note: See instructions for line 12'), `Repeated table note stripped as running footer: ${narrowText}`);
   });
 } finally {
   closeArchiveIndex(tmpDir);
