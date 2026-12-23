@@ -21,7 +21,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
-import { copyOfChapter, copyOfNote, besideWhichKept, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
+import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { takenEntryIds } from '../memory/privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
@@ -166,16 +166,22 @@ export function recordObsidianImportFailure(archiveDir, err, vaultPath = '') {
   });
 }
 
+export function isObsidianImportRunning(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const state = activeImports.get(key);
+  if (state && state.running) return true;
+  const pending = pendingImportTokens.get(key);
+  return Boolean(pending && pending.size > 0);
+}
+
 /**
  * Inspect whether an Obsidian import is currently running for `archiveDir`,
  * returning live progress (or `{ running: false, lastReport?, lastError? }` when idle).
  */
 export function getObsidianImportProgress(archiveDir) {
-  const state = activeImports.get(path.resolve(archiveDir));
-  if (!state) {
-    return { running: false, stopping: false };
-  }
-  if (state.running) {
+  const key = path.resolve(archiveDir);
+  const state = activeImports.get(key);
+  if (state && state.running) {
     return {
       running: true,
       stopping: Boolean(state.stopping),
@@ -184,6 +190,20 @@ export function getObsidianImportProgress(archiveDir) {
       folder: state.folder,
       startedAt: state.startedAt,
     };
+  }
+  const pending = pendingImportTokens.get(key);
+  if (pending && pending.size > 0) {
+    return {
+      running: true,
+      stopping: [...pending].some((t) => t.stopping),
+      done: 0,
+      total: 0,
+      folder: '',
+      startedAt: null,
+    };
+  }
+  if (!state) {
+    return { running: false, stopping: false };
   }
   return {
     running: false,
@@ -246,7 +266,7 @@ async function removeWithRetry(targetAbs) {
  * - `done`: all file renames completed; touch ZERO chapter files, only finish metadata/manifest if
  *   not yet stamped with `reorgId`, then remove `.reorg-plan.json`.
  */
-async function recoverPendingChapterRenames(msDir, metaPath, { msId = null, vaultFiles = null, journalFile = null } = {}) {
+export async function recoverPendingChapterRenames(msDir, metaPath, { msId = null, vaultFiles = null, journalFile = null } = {}) {
   const planPath = safeResolve(msDir, '.reorg-plan.json');
   const plan = await readJsonIfExists(planPath, null).catch(() => null);
   if (!plan || !Array.isArray(plan.renames)) return;
@@ -363,6 +383,19 @@ async function recoverPendingChapterRenames(msDir, metaPath, { msId = null, vaul
         }
       }
     }
+  }
+
+  // If called from Studio (without vaultFiles) while vault manifest pointers still need updating,
+  // stamp phase='done' and keep .reorg-plan.json so the next Obsidian import updates its manifest cleanly.
+  const hasPendingManifestPointers =
+    !vaultFiles &&
+    (Boolean(Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) ||
+      plan.renames.some((r) => r && r.relPath));
+  if (hasPendingManifestPointers) {
+    if (phase !== 'done') {
+      await atomicWriteJson(planPath, { ...plan, phase: 'done' });
+    }
+    return;
   }
 
   await removeWithRetry(planPath);
@@ -985,41 +1018,78 @@ export async function importObsidianVault(
     // B6: NEVER remove an existing user exclusion in privacy/exclusions.json on re-import
     // (neither on the imported folder itself nor on any subfolder). Only apply denials
     // (`allowAgents: false`) or explicit `allowAgents: true` on folders not already excluded.
-    const existingPriv = await readPrivacyDoc(archiveDir);
-    const existingExcludedRefs = new Set(existingPriv.items.map((x) => x.ref.toLowerCase()));
-    const existingAllowRefs = new Set(existingPriv.allow.map((x) => x.ref.toLowerCase()));
+    const entityExistsOnDisk = async (item, getLiveMemoryIdsLower) => {
+      if (!item || typeof item.ref !== 'string' || !item.ref.trim()) return false;
+      const ref = item.ref.trim();
+      try {
+        if (item.kind === 'work') {
+          return Boolean(await statIfExists(safeResolve(archiveDir, 'books', ref, 'meta.json')));
+        }
+        if (item.kind === 'manuscript') {
+          return Boolean(await statIfExists(safeResolve(archiveDir, 'manuscripts', ref, 'manuscript.json')));
+        }
+        if (item.kind === 'memory') {
+          const liveIds = await getLiveMemoryIdsLower();
+          return liveIds.has(ref.toLowerCase());
+        }
+        if (ref.startsWith('note:')) {
+          const rel = ref.slice(5);
+          if (!rel) return false;
+          return Boolean(await statIfExists(safeResolve(notesRootDir(archiveDir), ...rel.split('/'))));
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    };
+
     const PRIVACY_BATCH_SIZE = 32;
     const ensureEntityExclusions = async (items) => {
+      // Re-read live privacy/exclusions.json so exclusions set manually via API mid-import
+      // are recognised as already present and never rolled back if Stop fires mid-chunk.
+      const livePriv = await readPrivacyDoc(archiveDir);
+      const liveExcluded = new Set(livePriv.items.map((x) => x.ref.toLowerCase()));
+      const liveAllow = new Set(livePriv.allow.map((x) => x.ref.toLowerCase()));
       const needed = [];
       const seen = new Set();
       for (const item of items) {
         if (!item || item.allowAgents || typeof item.ref !== 'string' || !item.ref.trim()) continue;
         const refLower = item.ref.trim().toLowerCase();
         if (seen.has(refLower)) continue;
-        if (existingExcludedRefs.has(refLower) && !existingAllowRefs.has(refLower)) continue;
+        if (liveExcluded.has(refLower) && !liveAllow.has(refLower)) continue;
         seen.add(refLower);
         needed.push(item);
       }
       if (needed.length === 0) return [];
       await setEntityAgentAccess(archiveDir, needed);
-      for (const item of needed) {
-        const refLower = item.ref.trim().toLowerCase();
-        existingExcludedRefs.add(refLower);
-        existingAllowRefs.delete(refLower);
-      }
       return needed;
     };
     const rollbackUnwrittenExclusions = async (addedItems, startedRefsLower) => {
-      const toRemove = addedItems.filter((item) => !startedRefsLower.has(item.ref.trim().toLowerCase()));
+      let liveMemoryIdsLower = null;
+      const getLiveMemoryIdsLower = async () => {
+        if (!liveMemoryIdsLower) {
+          const { carried, given } = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+          liveMemoryIdsLower = new Set([...carried, ...given.keys()].map((id) => id.toLowerCase()));
+        }
+        return liveMemoryIdsLower;
+      };
+      const toRemove = [];
+      for (const item of addedItems) {
+        if (startedRefsLower.has(item.ref.trim().toLowerCase())) continue;
+        // Never remove an exclusion for an entity that already exists on disk (e.g. a re-imported
+        // work, daybook entry, or note whose exclusion may also have been set manually mid-import).
+        if (await entityExistsOnDisk(item, getLiveMemoryIdsLower)) continue;
+        toRemove.push(item);
+      }
       if (toRemove.length === 0) return;
       await setEntityAgentAccess(
         archiveDir,
         toRemove.map((item) => ({ ref: item.ref, kind: item.kind, label: item.label, allowAgents: true }))
       ).catch(() => {});
-      for (const item of toRemove) {
-        existingExcludedRefs.delete(item.ref.trim().toLowerCase());
-      }
     };
+
+    const existingPriv = await readPrivacyDoc(archiveDir);
+    const existingExcludedRefs = new Set(existingPriv.items.map((x) => x.ref.toLowerCase()));
 
     const notesPrivacyEntries = [...importedNotesFolders.entries()]
       .sort(([a], [b]) => {
@@ -1658,7 +1728,6 @@ export async function importObsidianVault(
 
         try {
           await ensureManuscriptReady();
-          if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, ch.file, ch.srcHash, 'manuscript');
           const trackedDestRel = cls.effectiveDestRel || cls.prev?.destRelPath || null;
 
@@ -1802,6 +1871,7 @@ export async function importObsidianVault(
           };
           chapterMetaEntries.push(entryObj);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
+          if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
           errors.push({ path: ch.relPath, error: err?.message || String(err) });
         } finally {
@@ -2086,7 +2156,7 @@ export async function importObsidianVault(
         status: existingMeta?.status || 'drafting',
         started: existingMeta?.started || today,
         words: msWords,
-        targetWords: existingMeta?.targetWords || 80000,
+        targetWords: existingMeta?.targetWords ?? null, // how long it is to be is yours to say
         premise: existingMeta?.premise || '',
         synopsis: Array.isArray(existingMeta?.synopsis) ? existingMeta.synopsis : [],
         parts: Array.isArray(existingMeta?.parts) ? existingMeta.parts : [],

@@ -101,6 +101,8 @@ html[data-theme=zwischenraum] .mk-agent {
   border: 1px solid #353430;
 }
 html[data-theme=zwischenraum] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=zwischenraum] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 22%; } /* words you choose on the film; your own stand on paper */
+html[data-theme=zwischenraum] .mk-agent :is(.your-reply, .contest) { --chosen-ink: initial; --chosen: initial; }
 html[data-theme=zwischenraum] .margin.left > .dlg { box-sizing: border-box; padding-right: calc(16 * var(--u)); } /* clear of the page's edge */
 html[data-theme=zwischenraum] .mk-agent::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px;
