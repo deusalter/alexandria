@@ -1965,7 +1965,8 @@ async function run() {
     });
 
     await check('group-1 #38 fixes: manual exclusion survives Stop rollback, /progress true during pre-flight validation, Studio recovers pending .reorg-plan.json, and failed chapter write omits notUnderstood', async () => {
-      // 1. Manual API exclusion set during an in-flight re-import is NEVER removed by Stop rollback
+      // 1a. Manual API exclusion set during an in-flight re-import (both across-chunk AND mid-chunk
+      // after chunk pre-exclusion has already run) is NEVER removed by Stop rollback.
       const manArchive = path.join(tmpRoot, 'man-excl-archive');
       const manVault = path.join(tmpRoot, 'man-excl-vault');
       await fsp.mkdir(manArchive, { recursive: true });
@@ -1979,7 +1980,7 @@ async function run() {
         folders: [{ path: 'Sources', action: 'sources', allowAgents: true }],
       });
       assert.equal(manR1.copied, 50);
-      // Modify all 50 sources so chunk 2 (items 33..50, > COPY_CONCURRENCY) needs re-import
+      // Modify all 50 sources so chunk 1 and chunk 2 need re-import
       for (let i = 1; i <= 50; i++) {
         await fsp.writeFile(path.join(manVault, 'Sources', `doc-${String(i).padStart(2, '0')}.txt`), `Source text ${i} v2\n`, 'utf8');
       }
@@ -2007,6 +2008,95 @@ async function run() {
       assert.ok(
         privAfterManStop.items.some((x) => x.ref.toLowerCase() === targetWorkId),
         'Manual exclusion set during in-flight re-import must survive Stop rollback'
+      );
+
+      // 1b. Daybook mid-chunk manual exclusion + Stop (exercises entityExistsOnDisk for kind: 'memory'),
+      // plus brand-new daybook Stop (verifies unwritten NEW daybook exclusions still roll back).
+      const manDayArchive = path.join(tmpRoot, 'man-day-archive');
+      const manDayVault = path.join(tmpRoot, 'man-day-vault');
+      await fsp.mkdir(manDayArchive, { recursive: true });
+      await fsp.mkdir(path.join(manDayVault, 'Days'), { recursive: true });
+      for (let i = 1; i <= 20; i++) {
+        await fsp.writeFile(
+          path.join(manDayVault, 'Days', `2024-01-${String(i).padStart(2, '0')}.md`),
+          `# Day ${i}\n\nInitial words ${i}.\n`,
+          'utf8'
+        );
+      }
+      const dayR1 = await importObsidianVault(manDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: true }],
+      });
+      assert.equal(dayR1.copied, 20);
+      for (let i = 1; i <= 20; i++) {
+        await fsp.writeFile(
+          path.join(manDayVault, 'Days', `2024-01-${String(i).padStart(2, '0')}.md`),
+          `# Day ${i}\n\nUpdated words ${i}.\n`,
+          'utf8'
+        );
+      }
+      let dayManualStarted = false;
+      let dayManualDone = false;
+      let dayStopIssued = false;
+      let dayManualPromise = Promise.resolve();
+      const dayR2 = await importObsidianVault(manDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: false }],
+        onProgress: (p) => {
+          // Inside chunk 1 (after chunk 1 pre-exclusion has already written all 20 refs):
+          // manually exclude the 20th daybook entry and press Stop strictly AFTER that call resolves.
+          if (!dayManualStarted && p.done >= 1) {
+            dayManualStarted = true;
+            dayManualPromise = setEntityAgentAccess(manDayArchive, [
+              { ref: 'h-2024-01-20', kind: 'memory', label: 'Day 20', allowAgents: false },
+            ]).then(() => {
+              dayManualDone = true;
+              if (!dayStopIssued) {
+                dayStopIssued = true;
+                stopObsidianImport(manDayArchive);
+              }
+            });
+          } else if (dayManualDone && !dayStopIssued) {
+            dayStopIssued = true;
+            stopObsidianImport(manDayArchive);
+          }
+        },
+      });
+      await dayManualPromise;
+      assert.equal(dayManualDone, true, 'Manual daybook exclusion must have completed before Stop');
+      assert.equal(dayR2.stopped, true);
+      assert.ok(dayR2.updated < 20, `Expected partial daybook stop, got updated=${dayR2.updated}`);
+      const privAfterDayStop = await readPrivacyDoc(manDayArchive);
+      assert.ok(
+        privAfterDayStop.items.some((x) => x.ref.toLowerCase() === 'h-2024-01-20'),
+        'Manual exclusion on an existing daybook entry set mid-chunk must survive Stop rollback'
+      );
+
+      // Inverse: brand-new daybook import stopped mid-chunk still rolls back unwritten NEW entries
+      const newDayArchive = path.join(tmpRoot, 'new-day-stop-archive');
+      await fsp.mkdir(newDayArchive, { recursive: true });
+      let newDayStopped = false;
+      const newDayRep = await importObsidianVault(newDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: false }],
+        onProgress: (p) => {
+          if (!newDayStopped && p.done >= 1) {
+            newDayStopped = true;
+            stopObsidianImport(newDayArchive);
+          }
+        },
+      });
+      assert.equal(newDayRep.stopped, true);
+      assert.ok(newDayRep.copied >= 1 && newDayRep.copied < 20);
+      const privAfterNewDayStop = await readPrivacyDoc(newDayArchive);
+      assert.equal(
+        privAfterNewDayStop.items.length,
+        newDayRep.copied,
+        'Unwritten brand-new daybook entries must still have their pre-allocated exclusions rolled back on Stop'
+      );
+      assert.ok(
+        !privAfterNewDayStop.items.some((x) => x.ref.toLowerCase() === 'h-2024-01-20'),
+        'Unwritten brand-new h-2024-01-20 must not remain excluded after Stop'
       );
 
       // 2. getObsidianImportProgress reports running: true while a pending validation token is registered
@@ -2080,7 +2170,7 @@ async function run() {
       assert.equal(failChRep.errors.length, 1, 'Expected chapter write error on EIO');
       assert.equal(failChRep.notUnderstood.length, 0, 'Failed chapter write must not leave notUnderstood entries');
 
-      for (const d of [manArchive, studioArchive, failChArchive]) {
+      for (const d of [manArchive, manDayArchive, newDayArchive, studioArchive, failChArchive]) {
         closeNoteIndex(d);
         closeArchiveIndex(d);
       }

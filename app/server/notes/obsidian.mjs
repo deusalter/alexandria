@@ -651,7 +651,8 @@ async function scanExistingMemories(archiveDir) {
     existingFiles.add(entry.name.toLowerCase());
     try {
       const raw = await fsp.readFile(safeResolve(yourDir, entry.name), 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+      const text = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
       if (fmMatch) {
         const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
         if (idMatch) {
@@ -1034,7 +1035,7 @@ export async function importObsidianVault(
     // B6: NEVER remove an existing user exclusion in privacy/exclusions.json on re-import
     // (neither on the imported folder itself nor on any subfolder). Only apply denials
     // (`allowAgents: false`) or explicit `allowAgents: true` on folders not already excluded.
-    const entityExistsOnDisk = async (item) => {
+    const entityExistsOnDisk = async (item, getLiveMemoryIdsLower) => {
       if (!item || typeof item.ref !== 'string' || !item.ref.trim()) return false;
       const ref = item.ref.trim();
       try {
@@ -1044,15 +1045,14 @@ export async function importObsidianVault(
         if (item.kind === 'manuscript') {
           return Boolean(await statIfExists(safeResolve(archiveDir, 'manuscripts', ref, 'manuscript.json')));
         }
+        if (item.kind === 'memory') {
+          const liveIds = await getLiveMemoryIdsLower();
+          return liveIds.has(ref.toLowerCase());
+        }
         if (ref.startsWith('note:')) {
           const rel = ref.slice(5);
           if (!rel) return false;
           return Boolean(await statIfExists(safeResolve(notesRootDir(archiveDir), ...rel.split('/'))));
-        }
-        if (ref.startsWith('daybook:')) {
-          const dateKey = ref.slice(8);
-          if (!dateKey) return false;
-          return Boolean(await statIfExists(safeResolve(archiveDir, 'memory', 'daybook', `${dateKey}.md`)));
         }
       } catch {
         return false;
@@ -1082,12 +1082,20 @@ export async function importObsidianVault(
       return needed;
     };
     const rollbackUnwrittenExclusions = async (addedItems, startedRefsLower) => {
+      let liveMemoryIdsLower = null;
+      const getLiveMemoryIdsLower = async () => {
+        if (!liveMemoryIdsLower) {
+          const { existingIds } = await scanExistingMemories(archiveDir);
+          liveMemoryIdsLower = new Set([...existingIds].map((id) => id.toLowerCase()));
+        }
+        return liveMemoryIdsLower;
+      };
       const toRemove = [];
       for (const item of addedItems) {
         if (startedRefsLower.has(item.ref.trim().toLowerCase())) continue;
         // Never remove an exclusion for an entity that already exists on disk (e.g. a re-imported
-        // work/note whose exclusion may also have been set manually during an in-flight import).
-        if (await entityExistsOnDisk(item)) continue;
+        // work, daybook entry, or note whose exclusion may also have been set manually mid-import).
+        if (await entityExistsOnDisk(item, getLiveMemoryIdsLower)) continue;
         toRemove.push(item);
       }
       if (toRemove.length === 0) return;
