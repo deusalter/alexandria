@@ -67,6 +67,13 @@ try {
           await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });
           was = now;
         }
+        // A window of another size, after you have scrolled and chosen a book there: whole rows again, and the book you chose.
+        await page.mouse.wheel(0, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
+        const full = page.viewportSize(), chosen = await page.evaluate(() => { const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect(), mid = [...shelf.querySelectorAll('[role=option]')].map((b) => [b, Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().bottom - S.top - S.bottom) / 2)]).sort((a, b) => a[1] - b[1])[0][0]; mid.click(); return mid.id; });
+        for (const size of [{ ...full, height: full.height - 80 }, { width: full.width - 140, height: full.height - 30 }, full]) {
+          await page.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await page.setViewportSize(size); await page.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
+          bad = await wrong(page); ok(!bad.length, `the window at ${size.width}×${size.height}: ${bad.slice(0, 3).join('; ')}`); ok(await id() === chosen, 'another book is chosen');
+        }
       }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));

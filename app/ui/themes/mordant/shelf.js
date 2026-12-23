@@ -3,7 +3,7 @@
 import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, plan, restOnRows, spineTitle, standAt } from '../../js/shelf-plan.js';
+import { beside, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
@@ -239,11 +239,12 @@ export function shelf(el, ctx) {
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
     row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
-  function drawCase() {
+  function drawCase(was, s) {
     if (watch) watch.disconnect();
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
+    holdStill(); el.scrollTop = standAgain(p, was, s);
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rows.find((x) => x.el === s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '600px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     const from = el.scrollTop, seen = rows.filter((r) => r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100); seen.forEach(paintCase);
@@ -253,13 +254,13 @@ export function shelf(el, ctx) {
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }); // a long way is a jump: nobody can read what flies past, and it would all be painted
+    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }); // a long way is a jump: nobody can read what flies past, and it would all be painted
   }
 
-  function draw(first) {
-    const mode = p && p.mode;
+  function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
+    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
-    if (p.mode === 'case') { drawCase(); bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
+    if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -279,7 +280,7 @@ export function shelf(el, ctx) {
     if (!el.isConnected) return;
     widths.clear(); draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(); }, 90); });
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
     measure.observe(el);
   });
 }

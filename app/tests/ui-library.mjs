@@ -66,7 +66,15 @@ try {
     const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
     for (let i = 0; i < 6; i++) { await moving.mouse.wheel(0, 100); await moving.waitForTimeout(40); }
     // A notch is 100 px. When they come quickly their ways are added up; when there is time to rest between two, each is a row.
-    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches').catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); }); await moving.close();
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches').catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    // Pressed while it glides, it goes on once you let go; and in a window of another size it stands on whole rows again.
+    const whole = async () => { [s, h] = await at(); return Math.abs(s / h - Math.round(s / h)) < .02; }, from = s; await moving.mouse.wheel(0, 100); await waitForCondition(async () => (await at())[0] > from + 60, 'a seventh notch');
+    await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
+    for (const height of [720, 1000, 800]) {
+      await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
+      ok(await whole() && s > h, `at ${height} it stands ${(s / h).toFixed(2)} rows down`);
+    }
+    await moving.close();
   });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');

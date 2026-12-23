@@ -15,7 +15,7 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, linesOf, plan, restOnRows, spineTitle, standAt } from './shelf-plan.js';
+import { beside, layGrid, linesOf, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -156,11 +156,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
     row.done = true;
   }
-  function drawCase() {
+  function drawCase(was, s) {
     if (watch) watch.disconnect();
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
+    holdStill(); el.scrollTop = standAgain(p, was, s);
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
     rows.forEach(r => watch.observe(r.el));
     rows.filter(r => r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark();
@@ -170,12 +171,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!p.scrolls) return;
     const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
   }
-  function draw(first) {
-    const mode = p && p.mode;
+  function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
+    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
-    if (p.mode === 'case') { drawCase(); bringIn(now.selected); }
+    if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); }
     else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
@@ -197,7 +198,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!el.isConnected) return;
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(); }, 90); });
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
     measure.observe(el);
   });
 }

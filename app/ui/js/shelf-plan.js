@@ -122,15 +122,27 @@ export function standAt(p, i, s, first) {
   return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
 }
 
+/** Whether a book is seen in a shelf that stands there. */
+export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.some((b) => b.id === id)); return !p.scrolls || i < 0 || standAt(p, i, s) == null; };
+
+/** A shelf laid out anew, for a window of another size or for other books, stands on a whole row again: the one whose first book
+    stood at the top before. was: the plan it had, s: where it stood in it. */
+export function standAgain(p, was, s) {
+  if (!was?.scrolls || !p.scrolls || s < 2) return 0;
+  const id = was.rows[Math.min(was.rows.length - 1, Math.max(0, Math.round((s - was.over) / was.rowH)))].books[0]?.id, i = p.rows.findIndex((r) => r.books.some((b) => b.id === id));
+  return i > 0 ? p.over + i * p.rowH : 0;
+}
+
 /** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
     Returns what holds it still, for whoever moves the shelf otherwise. */
 export function restOnRows(el, plan) {
   let was = el.scrollTop, down = true, wait = 0, frame = 0; el._rest?.abort(); el._rest = new AbortController();
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); };
-  on('wheel', still); on('pointerdown', still);
+  const later = (ms) => { clearTimeout(wait); wait = setTimeout(rest, ms); };
+  on('wheel', (e) => { if (e.deltaY) still(); }); on('pointerdown', still); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
   on('scroll', () => { clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
-  on('scrollend', () => { clearTimeout(wait); wait = setTimeout(rest, 80); }); // a trackpad stops many times on its way
+  on('scrollend', () => later(80)); // a trackpad stops many times on its way
   function rest() {
     const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight;
     if (!p?.scrolls || !el.isConnected || s < 2 || s > end - 2) return; // the browser rounds: a pixel is no way
