@@ -135,6 +135,31 @@ try {
     assert.deepEqual(['١٢-١٥.', '٢٠٢٤-٠١-١٥.', '١٩١٨–١٩١٤.', '١٩١٨–١٩١٤!', '١٩١٨–١٩١٤. ', '١٩١٤ – ١٩١٨'].map((n) => after(n).trim()), ['الحرب ١٢-١٥.', 'الحرب ٢٠٢٤-٠١-١٥.', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤–١٩١٨!', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤ – ١٩١٨']);
     assert.equal(said(['The note says ', 'ltr'], ['١٩١٤', 'rtl'], [' ', 'ltr'], ['سنة', 'rtl'], [' on page 2.', 'ltr']), 'The note says سنة ١٩١٤ on page 2.');
   });
+  await check('Persian figures: a number whose figures are named partly as Arabic ones is one number, and several with commas stand in turn', () => {
+    // What Chromium prints in Arial, as the PDF's reader gives it: from left to right, figure by figure, only ۴, ۵ and ۶ named Persian.
+    const NAMED = { '۰': '٠', '۱': '١', '۲': '٢', '۳': '٣', '۷': '٧', '۸': '٨', '۹': '٩' }, set = (parts) => { let x = 80; return parts.map(([str, dir, size = SIZE]) => ({ str, dir, x, x1: (x += str.length * STEP), width: str.length * STEP, y: 80, height: size, fontName: 'f' })); };
+    const said = (parts, beside = '۴۵۶') => { const line = buildLineFromItems(set(parts), new Map(), 1, 0, [0, W]); normalizeArabicLookalikesInPages([{ lines: [line, { text: beside }] }], 'fa'); return line.text; };
+    const arial = (drawn) => said([...(drawn.match(/[۴-۶][–\-/:]?|./gu) || []).map((c) => [NAMED[c] || c, NAMED[c] || c === '٫' ? 'rtl' : 'ltr']), [' ', 'ltr'], ['سال', 'rtl']]);
+    // Drawn from the left, and as it is read.
+    const all = [['۱۳۹۵–۱۳۹۰', '۱۳۹۰–۱۳۹۵'], ['.۱۳۹۵–۱۳۹۰', '۱۳۹۰–۱۳۹۵.'], ['۱۵-۱۲', '۱۲-۱۵'], ['۱۴۰۳/۰۵/۱۲', '۱۴۰۳/۰۵/۱۲'], ['۳٫۱۴', '۳٫۱۴'], ['۱۴:۳۵', '۱۴:۳۵'], ['۱۳۴۵', '۱۳۴۵'], ['۱۳۵۶ – ۱۳۴۵', '۱۳۴۵ – ۱۳۵۶']];
+    assert.deepEqual(all.map(([drawn]) => arial(drawn)), all.map(([, read]) => 'سال ' + read));
+    // The same in fonts that name them rightly, in one piece.
+    const whole = [...all, ['.۶ ،۵ ،۴', '۴، ۵، ۶.'], ['۵۶ ،۳۴ ،۱۲', '۱۲، ۳۴، ۵۶'], ['۳ ۲ ۱', '۱ ۲ ۳']];
+    assert.deepEqual(whole.map(([drawn]) => said([[drawn, 'ltr'], [' ', 'ltr'], ['سال', 'rtl']])), whole.map(([, read]) => 'سال ' + read));
+    // Arabic ones the PDF's reader has turned already.
+    for (const n of ['١، ٢، ٣.', '١٢، ٣٤، ٥٦', '١٢-١٥']) assert.equal(said([[n, 'rtl'], [' ', 'ltr'], ['سنة', 'rtl']], ''), 'سنة ' + n);
+    // A note's mark beside a year is no figure of it.
+    assert.equal(said([['۴', 'ltr', 7], ['١٣٩', 'rtl'], ['۵', 'ltr'], [' ', 'ltr'], ['سال', 'rtl']]).replace(/ /g, ''), 'سال۴۱۳۹۵');
+  });
+  await check('Persian figures alone on a line, on a page that is read from the right', async () => {
+    assert.deepEqual(await read([[...line(pieces('در سال های دور کتاب چاپ شد'), 520, 80), { x: 460, y: 140, str: '۱۳۹۵–۱۳۹۰' }]]), ['در سال های دور کتاب چاپ شد', '۱۳۹۰–۱۳۹۵']);
+  });
+  await check('figures that look alike are Persian where a book has Persian ones, and stay Arabic in Arabic', () => {
+    const now = (...texts) => { const pages = [{ lines: texts.map((text) => ({ text })) }]; normalizeArabicLookalikesInPages(pages, ''); return pages[0].lines.map((l) => l.text); };
+    assert.deepEqual(now('در سال ١٣٩٠ آمد', 'و ١٣٩۵ رفت'), ['در سال ۱۳۹۰ آمد', 'و ۱۳۹۵ رفت']);
+    assert.deepEqual(now('في سنة ١٩٣٠ و١٩٤٥', 'سال ١٣٩۵'), ['في سنة ١٩٣٠ و١٩٤٥', 'سال ۱۳۹۵']);
+    assert.deepEqual(now('في سنة ١٩٣٠ و١٩٤٥'), ['في سنة ١٩٣٠ و١٩٤٥']);
+  });
   await check('years, ranges and the full stop after a number or a Latin word', async () => {
     // As a browser draws them: what ends the sentence before the number, and a range from the right.
     const drawn = (words, last, y) => { const w = words.length * STEP; return [{ x: 520 - w, y, str: [...words].reverse().join('') }, { x: 520 - w - STEP - last.length * STEP, y, str: last }]; };

@@ -722,6 +722,21 @@ const PERSIAN_RE = /[پچژگ]/g;
 const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\u06A8\u06AA-\u06AE\u06B0-\u06BD\u06BF\u06C1-\u06CB\u06CD-\u06D3\u06D5]/g;
 
 /**
+ * The figures of Persian and Urdu that look like the Arabic ones are named as those by some fonts, and only ۴, ۵ and ۶
+ * come in as themselves: "١٣٩۵". Then all of them are Persian. Where a book has the Arabic ٤, ٥ or ٦ too, those are that
+ * stand in one number with a Persian one, and a number that could be either goes with by far the most.
+ */
+function figuresOfOneScript(lines) {
+  const all = lines.map((l) => l.text || '').join('\n');
+  if (!/[۴-۶]/.test(all) || !/[٠-٩]/.test(all)) return;
+  const persian = (t) => t.replace(/[٠-٩]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x90));
+  const count = (re) => (all.match(re) || []).length;
+  const arabic = count(/[٤-٦]/g);
+  const most = count(/[۴-۶]/g) >= arabic * 4;
+  for (const l of lines) if (l.text) l.text = arabic ? l.text.replace(/\p{Nd}(?:[٫٬.,:/–—-]?\p{Nd})*/gu, (n) => ((most || /[۴-۶]/.test(n)) && !/[٤-٦]/.test(n) ? persian(n) : n)) : persian(l.text);
+}
+
+/**
  * Some fonts draw Arabic letters with the signs of Urdu and Persian ones that look the same, and the PDF then names
  * those, so that a word is not found by what you type (ھ for ه, ک for ك, ی for ي). They are put right in Arabic, and ھ
  * in Persian. Urdu, Kurdish and others write these letters themselves: there nothing is changed. A few foreign names in
@@ -729,8 +744,9 @@ const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\
  * Where a book mostly has the Arabic ك or ي its font names them rightly, and a ک or ی is what somebody wrote.
  */
 export function normalizeArabicLookalikesInPages(pages, language) {
-  if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
   const lines = pages.flatMap((p) => p.lines);
+  figuresOfOneScript(lines);
+  if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
   const all = lines.map((l) => l.text || '').join('\n');
   const count = (re) => (all.match(re) || []).length;
   const letters = count(ARABIC_LETTER_RE);
@@ -774,11 +790,11 @@ export function mirrorPage(items, pageW) {
 
 const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
 const hasLetter = (it) => /\p{L}/u.test(it.str || '');
-const NUMBER_SIGN_RE = /^[.,:/%+\-]+$/;
+const NUMBER_SIGN_RE = /^[.,:/%+\-٫٬]+$/;
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const NUMBERS_ONLY_RE = /^[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*\p{Nd}[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*$/u;
 /** Runs from the right: what is written so, but no number, whose figures stand from the left in every script. */
-const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '');
+const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '') && !/^[٫٬]$/.test(it.str);
 
 /** Whether two things on a line stand next to each other without a space between them. */
 const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.height, b.height) * 0.15);
@@ -791,16 +807,36 @@ const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.hei
  */
 function asRead(run, arabic) {
   const out = run.map((it) => ({ ...it }));
-  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}])(.*)$/su.exec(out[0].str) || [];
+  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}٪])(.*)$/su.exec(out[0].str) || [];
   if (ending) out[0].str = rest;
   for (const it of out) {
     if (!NUMBERS_ONLY_RE.test(it.str)) continue;
     const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*\s*)$/su.exec(it.str);
-    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/;
-    it.str = numbers.split(between).reverse().join('') + after;
+    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +[،؛]| +|(?<=[\p{Nd}%٪])[-+](?=[\p{Nd}٪]))/u : /( *[–—] *| +[-+] +| +)/;
+    const parts = numbers.split(between).map((part, i) => (i % 2 ? [...part].reverse().join('') : part));
+    it.str = parts.reverse().join('') + after;
   }
   if (ending) out.at(-1).str += ending;
   return out;
+}
+
+/**
+ * A number that comes in pieces, as one. Arial draws Persian figures with the signs of the Arabic ones, but for ۴, ۵ and
+ * ۶, and the PDF then names some of a number's figures Arabic and some Persian: "۵–" stands between "١٣٩" and "١٣٩٠".
+ * Put together as they stand on the page they are read like any other number. One of another size is a note's mark.
+ */
+function oneNumber(run) {
+  if (run.length < 2 || !run.every((it) => !it.isSuper && Math.abs(it.height - run[0].height) < run[0].height * 0.1)) return run;
+  // The PDF's reader has turned what is named Arabic, but for a long dash: here it is as it was drawn.
+  const drawn = (it) => {
+    if (!isRtlItem(it)) return it.str;
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*)\s*$/su.exec(it.str);
+    return after + numbers.split(/([-+])/).reverse().join('');
+  };
+  const [first, last] = [run[0], run.at(-1)];
+  const whole = { ...first, str: run.map(drawn).join(''), dir: 'ltr', x: Math.min(first.x, last.x), x1: Math.max(first.x1, last.x1) };
+  if (first.at !== undefined) Object.assign(whole, { at: first.at, at1: last.at1 });
+  return [{ ...whole, width: whole.x1 - whole.x }];
 }
 
 /** Joins laid groups in reading order. Each item is told the room before it: { it, gap, right }. */
@@ -834,20 +870,21 @@ function layRight(asc) {
     // The words stand together across spaces and signs; numbers alone only across what is written inside a number.
     let last = i;
     let letters = hasLetter(asc[i]);
-    const arabic = ARABIC_RE.test((asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight))?.str || '');
+    const near = asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight);
+    const arabic = ARABIC_RE.test(near?.str || '');
     for (let k = i - 1; k >= 0 && !runsRight(asc[k]); k--) {
       if (hasWord(asc[k])) {
         const signs = asc.slice(k + 1, last);
-        const oneNumber = () =>
+        const goesOn = () =>
           signs.every((it) => NUMBER_SIGN_RE.test(it.str) && !(arabic && /[-+]/.test(it.str))) &&
           asc.slice(k, last).every((it, n) => touching(it, asc[k + n + 1]));
-        if (letters || hasLetter(asc[k]) || oneNumber()) {
+        if (letters || hasLetter(asc[k]) || goesOn()) {
           last = k;
           letters ||= hasLetter(asc[k]);
         } else break;
       }
     }
-    const run = asc.slice(last, i + 1);
+    const run = letters ? asc.slice(last, i + 1) : oneNumber(asc.slice(last, i + 1));
     if (lacks(run, true) && asc[i + 1]?.str.trim() === ')') {
       run.push(asc[i + 1]);
       groups.pop();
@@ -879,11 +916,14 @@ function layLeft(asc) {
   return inOrder(groups, false);
 }
 
+/** Speaks for a line from the right. Persian figures do, though the PDF's reader says that they run from the left. */
+const ofRight = (it) => isRtlItem(it) || (/[۰-۹]/.test(it.str) && !hasLetter(it));
+
 /** How many letters and figures of a line run from the right, how many from the left, and how many of its ends do. */
 function weigh(items) {
   const words = items.filter(hasWord).sort((p, q) => leftOf(p) - leftOf(q));
-  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(isRtlItem).length : 0 };
-  for (const it of words) w[isRtlItem(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
+  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(ofRight).length : 0 };
+  for (const it of words) w[ofRight(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
   return w;
 }
 
@@ -962,6 +1002,8 @@ function roomOf(items, [from, to], rows) {
 function orderLineItems(items, room) {
   const asc = items.slice().sort((a, b) => leftOf(a) - leftOf(b));
   const words = asc.filter(hasWord);
+  // Persian figures alone, on a page that is read from the right.
+  if (asc[0]?.at !== undefined && words.length && words.every(ofRight)) return layRight(asc);
   if (!words.some(isRtlItem)) return layLeft(asc);
   // A line that begins and ends with such words runs their way, however much Latin stands between.
   const { right, left, ends } = weigh(asc);
