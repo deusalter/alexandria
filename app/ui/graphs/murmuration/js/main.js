@@ -2739,7 +2739,7 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 

@@ -3064,7 +3064,7 @@ function applyInitialView() {
 }
 
 // ------------------------------------------------------------------ boot
-window.__pf = { R, frame: 0, aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
+window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.ref || n.id) === id)], aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
   get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },

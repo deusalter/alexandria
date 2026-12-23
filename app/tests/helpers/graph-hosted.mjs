@@ -2,6 +2,8 @@
 // its ends, going back to exactly where you were, letting some stand out, and the keys. With your own notes as with the books.
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
 import { seedNotesGraphFixture } from './notes-graph-fixture.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 const PATIENCE = 100000; // a machine without a graphics card, or a busy one, draws slowly: the wait ends when the thing is there
 // Without a graphics card each frame of a flight takes a good part of a second, so there the camera arrives at once.
@@ -215,6 +217,37 @@ async function behaves(name) {
     await ask({ op: 'clear', back: true });
     await still();
     must(near(await view(), whole), 'not back where you were before you went to your notes');
+    // Books that a note is not tied to recede behind it, also when it is tied to none.
+    if (name === 'pixelfield' || name === 'murmuration') {
+      const books = () =>
+        page.evaluate(() => {
+          const light = graph().__pf?.light || graph().MURM.light;
+          return Math.max(...G.nodes.flatMap((n, i) => (n.id.startsWith('note:') ? [] : [light(n.ref || n.id)])));
+        });
+      const before = await books();
+      await ask({ op: 'go', id: mine.id });
+      const behind = await books();
+      await ask({ op: 'clear', back: true });
+      await still();
+      must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
+    }
+    if (name === 'pixelfield') must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+    // A link between a note and a book: both are in sight, wherever in the drawing the book lies.
+    const across = await page.evaluate(() => {
+      const note = i => G.nodes[i].id.startsWith('note:');
+      return G.edges.flatMap((e, id) => (note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }]));
+    });
+    must(across.length > 1, 'the notes of this archive share nothing with its books');
+    for (const { id, ends } of across) {
+      must(await ask({ op: 'link', id }), 'a link between a note and a book was refused');
+      await still();
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-across-${id}.png` });
+      const seen = await inFree(ends);
+      must(seen.every(Boolean), `a note and its book should both be in sight: ${ends} ${seen}`);
+    }
+    await ask({ op: 'clear', back: true });
+    await still();
+    must(near(await view(), whole), 'not back where you were before you followed a note to its book');
     await ask({ op: 'go', id: mine.id });
     await ask({ op: 'clear', back: false });
     await still();
@@ -298,6 +331,10 @@ export async function hostedSuite(graphs) {
   try {
     srv = await startRealServer();
     await seedNotesGraphFixture(srv.archiveDir);
+    await fs.writeFile(
+      path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
+      '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
+    );
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',
