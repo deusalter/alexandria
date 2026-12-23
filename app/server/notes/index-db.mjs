@@ -243,9 +243,8 @@ export async function openNoteIndex(archiveDir) {
   } catch {
     // Corrupted cache: recreate cleanly because cache is strictly disposable.
     try { db?.close(); } catch {}
-    await fsp.rm(dbPath, { force: true }).catch(() => {});
-    await fsp.rm(`${dbPath}-wal`, { force: true }).catch(() => {});
-    await fsp.rm(`${dbPath}-shm`, { force: true }).catch(() => {});
+    // Set aside, not deleted: the archive check removes the copy once the new cache is whole.
+    for (const suffix of ['', '-wal', '-shm']) await fsp.rename(dbPath + suffix, `${dbPath}${suffix}.aside`).catch(() => {});
     db = new DatabaseSync(dbPath);
     initSchema(db);
   }

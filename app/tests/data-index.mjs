@@ -644,6 +644,16 @@ async function run() {
         assert.equal(repaired.works[0].title, 'Hostile');
         const undoStillThere = JSON.parse(await fs.readFile(undoPath, 'utf8'));
         assert.equal(undoStillThere.kept, true, '.alexandria/undo/ must survive index rebuild');
+
+        // 10d. Dot-prefixed helper files in summons/ (such as summons/.counters.json) must never be indexed as summons
+        await writeRel('summons/.counters.json', { next: 2 });
+        await writeRel('summons/s-001.json', { id: 's-001', date: '2026-12-22', agent: 'claude', prompt: 'Hello', response: 'World' });
+        const withCounters = await loadArchive(tmpW);
+        assert.deepEqual(
+          withCounters.summons.map((s) => s.id),
+          ['s-001'],
+          'summons/.counters.json must not be indexed as a summon'
+        );
       } finally {
         await fs.rm(tmpW, { recursive: true, force: true }).catch(() => {});
       }
