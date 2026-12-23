@@ -8,7 +8,7 @@ import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
-import { opened } from './caret.js';
+import { opened as begun } from './caret.js';
 import { openDraft } from './draft.js';
 import { makeSides, numberOf } from './sides.js';
 import { blank } from './blank.js';
@@ -190,7 +190,7 @@ export function mount(host, route, ctx) {
   function next(by) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The book is closed.'); } shut(null); wake(); beside.show(by); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
-    const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = opened(st(), s)); let insert = '“' + text + '”';
+    const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
     if (long) { gap = ''; at = Math.max(s.body, st().doc.lineAt(at).to); const before = st().sliceDoc(Math.max(s.body, at - 2), at), after = st().sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => l.trim() ? '> ' + l : '>').join('\n') + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else if (/[\p{L}\p{N},;:.]/u.test(st().sliceDoc(Math.max(s.body, at - 1), at))) insert = ' ' + insert;
     view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus();
