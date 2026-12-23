@@ -155,13 +155,18 @@ export async function loadArchiveExclusionMap(archiveDir) {
     }
   }
 
-  // Only a rule about an entry asks what the entries say about their ids.
-  const rules = await getExclusions(archiveDir);
-  const entries = [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))
-    ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'))
-    : null;
-
+  const entries = await entriesForRules(archiveDir, await getExclusions(archiveDir));
   return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries };
+}
+
+/**
+ * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
+ * about an entry. Which file has which id can change at any moment, so it is never kept for the next question.
+ */
+export async function entriesForRules(archiveDir, rules) {
+  return [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))
+    ? idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'))
+    : null;
 }
 
 /**

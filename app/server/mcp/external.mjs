@@ -13,7 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { getExclusions, matchExclusion } from '../memory/privacy.mjs';
+import { entriesForRules, getExclusions, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
 import { getMcpServerEntrypoint } from './setup.mjs';
@@ -454,6 +454,7 @@ export async function summarizeReadableArchive(archiveDir) {
         annotationToWork: new Map(),
         footnoteToBlock: new Map(),
         knownWorks: new Set(idx.db.prepare('SELECT id FROM works').all().map((w) => w.id)),
+        entries: await entriesForRules(archiveDir, exclusions),
       } : null,
     };
   });
