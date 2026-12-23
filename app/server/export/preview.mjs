@@ -6,6 +6,7 @@
  *   show(page, how)  shows the opening that page is in; how: { turn: ms }
  *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy)
  */
+import { around, facesFor } from '../../ui/js/faces.js';
 import crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { buildBook, buildPaginatorScript } from './pdf.mjs';
@@ -20,7 +21,7 @@ const face = (name, file, style = 'normal', weight = '400 700') => `@font-face{f
 // ---- the stage: every kind of page is shown by it ----
 const STAGE_CSS = `
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
-#stage { position: absolute; inset: 0; overflow: hidden; }
+#stage { position: absolute; inset: 0; overflow: hidden; direction: ltr; }
 #open { position: absolute; left: 0; top: 0; transform-origin: 0 0; perspective: 4200px; }
 #open .side { position: absolute; top: 0; }
 #open .side > * { display: block !important; position: relative; margin: 0; background: var(--paper) !important; }
@@ -33,12 +34,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 `;
 const STAGE = `
 window.stage = (() => {
-  const open = document.getElementById('open'), bound = document.body.classList.contains('bound'); const gap = bound ? 0 : 26; let book = null, at = 1, scale = 1, near = null;
+  const open = document.getElementById('open'), bound = document.body.classList.contains('bound'), back = document.documentElement.dir === 'rtl'; const gap = bound ? 0 : 26; let book = null, at = 1, scale = 1, near = null;
   // Which pages lie open together: the first page of a bound book is alone on the right.
   const pair = (n) => book.single ? [n] : bound ? (n < 2 ? [0, 1] : [n - n % 2, n - n % 2 + 1]) : [n - (n + 1) % 2, n - (n + 1) % 2 + 1];
   const side = (n, which) => { const s = document.createElement('div'); s.className = 'side ' + which; s.style.left = (which === 'right' && !book.single ? book.w + gap : 0) + 'px'; s.style.width = book.w + 'px'; s.style.height = book.h + 'px'; if (n < 1 || n > book.count) return null; s.append(book.sheet(n)); return s; };
-  const edges = () => { open.querySelectorAll('.edge').forEach((e) => e.remove()); if (!bound || book.single) return; const [l, r] = pair(at), most = Math.min(24, 6 + book.count / 24);
-    for (const [part, left] of [[(l - 1) / book.count, true], [(book.count - r) / book.count, false]]) { if (part <= 0) continue; const e = document.createElement('i'), w = Math.max(2.5, Math.round(part * most / 2.5) * 2.5); e.className = 'edge'; e.style.width = w + 'px'; e.style.left = (left ? -w : book.w * 2) + 'px'; open.prepend(e); } };
+  const edges = () => { open.querySelectorAll('.edge').forEach((e) => e.remove()); if (!bound || book.single) return; const [first, last] = pair(at), most = Math.min(24, 6 + book.count / 24);
+    for (const [part, left] of [[(first - 1) / book.count, !back], [(book.count - last) / book.count, back]]) { if (part <= 0) continue; const e = document.createElement('i'), w = Math.max(2.5, Math.round(part * most / 2.5) * 2.5); e.className = 'edge'; e.style.width = w + 'px'; e.style.left = (left ? -w : book.w * 2) + 'px'; open.prepend(e); } };
   const fit = () => { if (!book) return; const across = book.single ? book.w : book.w * 2 + (bound ? 40 : gap), W = innerWidth, H = innerHeight, whole = Math.min(W / across, H / (book.h + 8)); scale = near ? Math.max(whole * 1.4, Math.min(1.5, (W - 24) / (book.w * 1.04))) : whole;
     const w = (book.single ? book.w : book.w * 2 + gap) * scale, h = book.h * scale; let x = (W - w) / 2, y = Math.max(0, (H - h) / 2);
     if (near) { x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, W / 2 - near.x * w)); y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, H / 2 - near.y * h)); near.x = w <= W ? .5 : (W / 2 - x) / w; near.y = h <= H ? .5 : (H / 2 - y) / h; }
@@ -46,10 +47,10 @@ window.stage = (() => {
   let turning = 0;
   async function show(n, { turn = 0 } = {}) {
     n = Math.max(1, Math.min(book.count, n)); const was = pair(at), now = pair(n), first = !open.querySelector('.side'); at = n; if (!first && was[0] === now[0]) return;
-    const mine = ++turning; open.querySelectorAll('.going').forEach((x) => x.remove()); const old = [...open.querySelectorAll('.side')], L = book.single ? null : side(now[0], 'left'), R = side(book.single ? now[0] : now[1], 'right');
+    const mine = ++turning; open.querySelectorAll('.going').forEach((x) => x.remove()); const old = [...open.querySelectorAll('.side')], L = book.single ? null : side(now[back ? 1 : 0], 'left'), R = side(now[book.single || back ? 0 : 1], 'right');
     old.forEach((x) => x.classList.add('going'));
     if (!turn || first || book.single) { old.forEach((x) => x.remove()); if (L) open.append(L); if (R) open.append(R); edges(); return; }
-    const fwd = now[0] > was[0], of = (w) => old.find((x) => x.classList.contains(w)), lifts = of(fwd ? 'right' : 'left'), lands = fwd ? L : R, under = fwd ? R : L, how = { duration: turn / 2, fill: 'both' };
+    const fwd = now[0] > was[0] !== back, of = (w) => old.find((x) => x.classList.contains(w)), lifts = of(fwd ? 'right' : 'left'), lands = fwd ? L : R, under = fwd ? R : L, how = { duration: turn / 2, fill: 'both' };
     if (under) { open.append(under); if (lifts) open.append(lifts); } edges();
     if (lifts) await lifts.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(' + (fwd ? -90 : 90) + 'deg)' }], { ...how, easing: 'cubic-bezier(.5,0,1,.6)' }).finished.catch(() => {});
     if (mine !== turning) { lands?.remove(); return; } lifts?.remove();
@@ -68,7 +69,7 @@ const LAY_SHEETS = (after = '') => `async function lay() {
   return { count: all.length, w, h, folios, over: r.overflowSheets, starts: r.chapterStarts.map((s) => ({ title: s.title, page: s.physicalPage })), sheet: (n) => all[n - 1] };
 }`;
 
-function page({ title, css, body, script, bound, night, lang = 'en', warnings = [] }) {
+function page({ title, css, body, script, bound, night, lang = 'en', dir = 'ltr', warnings = [] }) {
   const nonce = crypto.randomBytes(16).toString('base64');
   const cleanWarnings = Array.isArray(warnings) ? warnings : [];
   const safeWarnings = JSON.stringify(cleanWarnings)
@@ -79,18 +80,18 @@ function page({ title, css, body, script, bound, night, lang = 'en', warnings = 
   return {
     nonce,
     warnings: cleanWarnings,
-    html: `<!DOCTYPE html><html lang="${esc(lang)}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">window.__ALEX_WARNINGS__=${safeWarnings};\n${script}\n${STAGE}</script></body></html>`,
+    html: `<!DOCTYPE html><html lang="${esc(lang)}" dir="${dir}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}\n:root{--paper:${night ? '#e8e2d5' : '#fffdf7'}}${STAGE_CSS}${dir === 'rtl' ? '#open .side { direction: rtl; }' : ''}</style></head><body class="${bound ? 'bound' : ''}">${body}<div id="stage"><div id="open"></div></div><script nonce="${nonce}">window.__ALEX_WARNINGS__=${safeWarnings};\n${script}\n${STAGE}</script></body></html>`,
   };
 }
 
 // ---- the print book ----
 async function book(archiveDir, msId, options, night) {
-  const { html, ms, warnings } = await buildBook(archiveDir, msId, options);
+  const { html, ms, book: own, warnings } = await buildBook(archiveDir, msId, options);
   const part = (re) => re.exec(html)?.[1] || '';
   // The fonts it names on this disk are the ones this server hands out.
   const css = part(/<style>([\s\S]*?)<\/style>/).replace(/url\("file:[^"]*?\/ui\/fonts\/([^"]*)"\)/g, (_, f) => `url("${FACES}${f}")`);
   const body = part(/<body>([\s\S]*)<script>/), script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
-  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: ms.language, warnings });
+  return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: own.lang, dir: own.dir, warnings });
 }
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif' };
@@ -102,18 +103,21 @@ async function ebook(archiveDir, msId, options, night) {
   const opf = read('content.opf'), hrefs = new Map([...opf.matchAll(/<item id="([^"]+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]));
   const spine = [...opf.matchAll(/<itemref idref="([^"]+)"([^>]*)\/>/g)].filter((m) => !/linear="no"/.test(m[2])).map((m) => m[1]);
   const cover = `data:image/svg+xml;base64,${Buffer.from(read('images/cover.svg')).toString('base64')}`;
-  const docs = spine.map((id) => { const x = read(hrefs.get(id)).replace(/(<figure class="picture"><img src=")([^"]+)/g, (_, a, src) => a + dataUrl(zip, 'OEBPS/' + unesc(src))), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div>`; });
+  const lang = /<dc:language>([^<]*)/.exec(opf)?.[1] || 'en', dir = /page-progression-direction="rtl"/.test(opf) ? 'rtl' : 'ltr';
+  const docs = spine.map((id) => { const x = read(hrefs.get(id)).replace(/(<figure class="picture"><img src=")([^"]+)/g, (_, a, src) => a + dataUrl(zip, 'OEBPS/' + unesc(src))), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}"><div class="own" lang="${esc(lang)}" dir="${dir}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div></div>`; });
   const css = `${face('Literata', 'literata/Literata-VF.woff2')}${face('Literata', 'literata/Literata-Italic-VF.woff2', 'italic')}
-${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none')}
+${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none').replace(/html(?=\[dir)/g, '.own')}
+.own { font-family: ${around('Literata, Georgia, serif')}; }
+${facesFor('Literata, Georgia, serif')}
 .doc { width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
-.doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
+.doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; direction: ltr; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
   const script = `async function lay() {
   const hold = document.getElementById('hold'), pages = [], starts = [];
   for (const d of [...hold.children]) { const n = d.dataset.kind === 'cover' ? 1 : Math.max(1, Math.round((d.scrollWidth + 40) / 424)); if (d.dataset.kind === 'chapter') starts.push({ title: d.dataset.title, page: pages.length + 1 }); for (let i = 0; i < n; i++) pages.push([d, i]); } hold.remove();
   return { count: pages.length, w: 480, h: 720, starts, sheet(n) { const [d, i] = pages[n - 1], s = document.createElement('div'); s.className = 'screen'; if (d.dataset.kind === 'cover') s.append(d.firstElementChild.cloneNode()); else { const c = d.cloneNode(true); c.style.left = 48 - i * 424 + 'px'; c.style.clipPath = 'inset(0 ' + -i * 424 + 'px 0 ' + i * 424 + 'px)'; s.append(c); } return s; } };
 }`;
   const title = /<dc:title>([\s\S]*?)<\/dc:title>/.exec(opf)?.[1] || '';
-  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, warnings });
+  return page({ title, css, body: `<div id="hold">${docs.join('')}</div>`, script, night, lang, dir, warnings });
 }
 
 // ---- Word: its own paragraphs, styles, header and notes ----
@@ -130,10 +134,10 @@ export function readXml(xml) {
 const kid = (el, name) => el?.kids.find((k) => k.name === name), kids = (el, name) => (el?.kids || []).filter((k) => k.name === name), val = (el, name) => kid(el, name)?.at['w:val'];
 const on = (el, name) => { const k = kid(el, name); return k ? !/^(0|false|none)$/.test(k.at['w:val'] ?? '1') : undefined; };
 const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
-const paraOf = (p) => { const s = kid(p, 'w:spacing')?.at || {}, i = kid(p, 'w:ind')?.at || {}, n = (v) => v === undefined ? undefined : +v / 20, line = s['w:line'] && (s['w:lineRule'] === 'auto' || !s['w:lineRule'] ? +s['w:line'] / 240 * 1.15 : +s['w:line'] / 20 + 'pt'); return given({ before: n(s['w:before']), after: n(s['w:after']), line, left: n(i['w:left'] ?? i['w:start']), right: n(i['w:right'] ?? i['w:end']), first: i['w:hanging'] !== undefined ? -n(i['w:hanging']) : n(i['w:firstLine']), align: val(p, 'w:jc'), breaks: on(p, 'w:pageBreakBefore'), rule: kid(kid(p, 'w:pBdr'), 'w:bottom') ? true : undefined }); };
-const runOf = (r) => given({ font: kid(r, 'w:rFonts')?.at['w:ascii'], size: val(r, 'w:sz') && +val(r, 'w:sz') / 2, bold: on(r, 'w:b'), italic: on(r, 'w:i'), strike: on(r, 'w:strike'), under: on(r, 'w:u'), caps: on(r, 'w:caps'), small: on(r, 'w:smallCaps'), colour: val(r, 'w:color'), lift: val(r, 'w:vertAlign') });
-const runCss = (r) => [r.font && `font-family:"${r.font.replace(/["\\;{}<>]/g, '')}",serif`, r.size && `font-size:${r.size}pt`, r.bold !== undefined && `font-weight:${r.bold ? 700 : 400}`, r.italic !== undefined && `font-style:${r.italic ? 'italic' : 'normal'}`, (r.strike || r.under) && `text-decoration:${r.strike ? 'line-through' : 'underline'}`, r.caps && 'text-transform:uppercase', r.small && 'font-variant-caps:small-caps', /^[\da-f]{6}$/i.test(r.colour || '') && `color:#${r.colour}`, r.lift === 'superscript' && 'vertical-align:super;font-size:.65em;line-height:0'].filter(Boolean).join(';');
-const paraCss = (p) => `margin:${p.before || 0}pt ${p.right || 0}pt ${p.after || 0}pt ${p.left || 0}pt;text-indent:${p.first || 0}pt;line-height:${p.line || 1.15};text-align:${{ both: 'justify', center: 'center', right: 'right', end: 'right' }[p.align] || 'left'}${p.rule ? ';border-bottom:.5pt solid #bbb;padding-bottom:6pt' : ''}`;
+const paraOf = (p) => { const s = kid(p, 'w:spacing')?.at || {}, i = kid(p, 'w:ind')?.at || {}, n = (v) => v === undefined ? undefined : +v / 20, line = s['w:line'] && (s['w:lineRule'] === 'auto' || !s['w:lineRule'] ? +s['w:line'] / 240 * 1.15 : +s['w:line'] / 20 + 'pt'); return given({ before: n(s['w:before']), after: n(s['w:after']), line, left: n(i['w:left'] ?? i['w:start']), right: n(i['w:right'] ?? i['w:end']), first: i['w:hanging'] !== undefined ? -n(i['w:hanging']) : n(i['w:firstLine']), align: val(p, 'w:jc'), back: on(p, 'w:bidi'), breaks: on(p, 'w:pageBreakBefore'), rule: kid(kid(p, 'w:pBdr'), 'w:bottom') ? true : undefined }); };
+const runOf = (r) => given({ font: kid(r, 'w:rFonts')?.at[kid(r, 'w:rtl') || kid(r, 'w:cs') ? 'w:cs' : kid(r, 'w:rFonts').at['w:hint'] ? 'w:eastAsia' : 'w:ascii'], dots: kid(r, 'w:em') ? true : undefined, size: val(r, 'w:sz') && +val(r, 'w:sz') / 2, bold: on(r, 'w:b'), italic: on(r, 'w:i'), strike: on(r, 'w:strike'), under: on(r, 'w:u'), caps: on(r, 'w:caps'), small: on(r, 'w:smallCaps'), colour: val(r, 'w:color'), lift: val(r, 'w:vertAlign') });
+const runCss = (r) => [r.font && `font-family:"${r.font.replace(/["\\;{}<>]/g, '')}",serif`, r.size && `font-size:${r.size}pt`, r.bold !== undefined && `font-weight:${r.bold ? 700 : 400}`, r.italic !== undefined && `font-style:${r.italic ? 'italic' : 'normal'}`, (r.strike || r.under) && `text-decoration:${r.strike ? 'line-through' : 'underline'}`, r.caps && 'text-transform:uppercase', r.small && 'font-variant-caps:small-caps', /^[\da-f]{6}$/i.test(r.colour || '') && `color:#${r.colour}`, r.dots && 'text-emphasis:filled dot', r.lift === 'superscript' && 'vertical-align:super;font-size:.65em;line-height:0'].filter(Boolean).join(';');
+const paraCss = (p) => `${p.back ? 'direction:rtl;' : ''}margin-block:${p.before || 0}pt ${p.after || 0}pt;margin-inline:${p.left || 0}pt ${p.right || 0}pt;text-indent:${p.first || 0}pt;line-height:${p.line || 1.15};text-align:${{ both: 'justify', center: 'center', right: 'end', end: 'end' }[p.align] || 'start'}${p.rule ? ';border-bottom:.5pt solid #bbb;padding-bottom:6pt' : ''}`;
 
 async function word(archiveDir, msId, options, night) {
   const { buffer, warnings } = await exportManuscriptDocx(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => readXml(zip.readAsText('word/' + f)).kids.find((k) => k.name);
@@ -177,7 +181,7 @@ async function word(archiveDir, msId, options, night) {
   const css = `* { box-sizing: border-box; } #book-source { position: absolute; visibility: hidden; width: ${(size['w:w'] - mar['w:left'] - mar['w:right']) / 1440}in; }
 .book-sheet { position: relative; width: ${inch(size['w:w'])}; height: ${inch(size['w:h'])}; padding: ${inch(mar['w:top'])} ${inch(mar['w:right'])} ${inch(mar['w:bottom'])} ${inch(mar['w:left'])}; overflow: hidden; color: #111; ${runCss(base.r)}; font-kerning: normal; }
 .page-body { display: flow-root; } .page-footnotes, .word-head, .word-foot { position: absolute; left: ${inch(mar['w:left'])}; right: ${inch(mar['w:right'])}; } .page-footnotes { bottom: ${inch(mar['w:bottom'])}; } .page-footnotes.fn-top-only { bottom: auto; top: ${inch(mar['w:top'])}; } .word-head { top: ${inch(mar['w:header'])}; } .word-foot { bottom: ${inch(mar['w:footer'])}; }
-.fn-rule { width: 2in; border-top: .5pt solid #333; margin: 6pt 0 4pt; } .fn-rule.fn-rule-cont { width: 100%; } p { orphans: 2; widows: 2; overflow-wrap: break-word; } .running-head-bar, .folio-foot-bar { display: none; } .tab { display: inline-block; width: .5in; } .tabbed { display: flex; } .tabbed .tab { flex: 1; } .mark { display: inline-block; width: .25in; margin-left: -.25in; text-indent: 0; }
+.fn-rule { width: 2in; border-top: .5pt solid #333; margin: 6pt 0 4pt; } .fn-rule.fn-rule-cont { width: 100%; } p { orphans: 2; widows: 2; overflow-wrap: break-word; } .running-head-bar, .folio-foot-bar { display: none; } .tab { display: inline-block; width: .5in; } .tabbed { display: flex; } .tabbed .tab { flex: 1; } .mark { display: inline-block; width: .25in; margin-inline-start: -.25in; text-indent: 0; }
 ${[...looks].map(([c, n]) => `.${n}{${c}}`).join('\n')}
 p.cont-para { text-indent: 0; margin-top: 0; } p.split-para { margin-bottom: 0; }`;
   const said = (s) => JSON.stringify(s).replace(/</g, '\\u003c');

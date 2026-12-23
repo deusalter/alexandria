@@ -581,7 +581,27 @@ async function main() {
         // Exact same title + Anonymous still matches as here, while subtitled Anonymous does NOT fuzzy-match
         { id: 17, title: 'Beowulf', author: 'Anonymous', expectState: 'here', expectWorkId: 'w-beowulf' },
         { id: 18, title: 'Beowulf; or, The Dragon', author: 'Anonymous', expectState: 'ready', expectWorkId: null },
+        // Paired ", and ..." on the Calibre side without a collection word must NOT collapse onto a single-work archive book,
+        // while ", or ..." alternative titles on the Calibre side MUST still match the short archive book!
+        { id: 29, title: 'Heart of Darkness, and The Secret Sharer', author: 'Joseph Conrad', expectState: 'ready', expectWorkId: null },
+        { id: 31, title: 'Frankenstein, or The Modern Prometheus', author: 'Mary Shelley', expectState: 'here', expectWorkId: 'w-frankenstein' },
+        // Unknown-author same-title books must not collide as here
+        { id: 30, title: 'Untitled Notes', author: 'Unknown', expectState: 'ready', expectWorkId: null },
       ];
+      // Add single-work Heart of Darkness, short Frankenstein, and an Unknown-author Untitled Notes to the archive
+      for (const extra of [
+        { id: 'w-heart-of-darkness', title: 'Heart of Darkness', author: 'Joseph Conrad' },
+        { id: 'w-frankenstein', title: 'Frankenstein', author: 'Mary Shelley' },
+        { id: 'w-untitled-notes', title: 'Untitled Notes', author: 'Unknown' },
+      ]) {
+        const bdir = path.join(subArch, 'books', extra.id);
+        await fs.mkdir(bdir, { recursive: true });
+        await fs.writeFile(
+          path.join(bdir, 'meta.json'),
+          JSON.stringify({ id: extra.id, title: extra.title, author: extra.author, fingerprint: `${extra.title.toLowerCase()}::${extra.author.toLowerCase()}` }, null, 2),
+          'utf8'
+        );
+      }
 
       for (const e of entries) {
         const rel = `Author ${e.id}/Book (${e.id})`;
@@ -670,6 +690,82 @@ async function main() {
         if (prevCalibreCfg === undefined) delete process.env.CALIBRE_CONFIG_DIRECTORY;
         else process.env.CALIBRE_CONFIG_DIRECTORY = prevCalibreCfg;
       }
+    });
+
+    // 6. Known gaps: named HTML entities in descriptions, non-array bookIds -> 400, Replace preserves Anonymous and removed tags
+    await test('decodes named HTML entities, rejects non-array bookIds with 400, and preserves Anonymous and removed tags on Replace', async () => {
+      const gapLib = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-gaps-'));
+      cleanupDirs.push(gapLib);
+      const db = new DatabaseSync(path.join(gapLib, 'metadata.db'));
+      db.exec(`
+        CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT);
+        CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL, author_sort TEXT, isbn TEXT, path TEXT, has_cover INTEGER);
+        CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
+        CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+        CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
+        CREATE TABLE comments (id INTEGER PRIMARY KEY, book INTEGER, text TEXT);
+        CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
+      `);
+      db.prepare('INSERT INTO library_id VALUES (1, ?)').run('gap-lib-uuid');
+      const rel = 'Author/Entity Book (1)';
+      await fs.mkdir(path.join(gapLib, rel), { recursive: true });
+      await fs.writeFile(path.join(gapLib, rel, 'entity.txt'), 'Entity Book\n\nSome prose.\n', 'utf8');
+      db.prepare('INSERT INTO books VALUES (1, ?, ?, ?, 1.0, ?, ?, ?, 0)').run('Entity Book', 'Entity Book', '2020-01-01', 'Calibre Author', '', rel);
+      db.prepare('INSERT INTO authors VALUES (1, ?, ?)').run('Calibre Author', 'Author, Calibre');
+      db.prepare('INSERT INTO books_authors_link VALUES (1, 1, 1)').run();
+      db.prepare('INSERT INTO tags VALUES (1, ?)').run('OldTag');
+      db.prepare('INSERT INTO books_tags_link VALUES (1, 1, 1)').run();
+      db.prepare('INSERT INTO comments VALUES (1, 1, ?)').run('<p>A &ldquo;fine&rdquo; tale&mdash;with caf&eacute; notes, &Oacute;scar, &amp; ellipses&hellip; and an author&rsquo;s mark.</p>');
+      db.prepare('INSERT INTO data VALUES (1, 1, ?, 32, ?)').run('TXT', 'entity');
+      db.close();
+
+      const dry = await dryRunCalibreLibrary(archiveDir, { folder: gapLib });
+      assert.equal(dry.books[0].description, 'A \u201Cfine\u201D tale\u2014with caf\u00E9 notes, \u00D3scar, & ellipses\u2026 and an author\u2019s mark.');
+
+      // Non-array bookIds returns 400 instead of importing everything
+      const badRun = await fetch(`http://127.0.0.1:${srv.port}/api/import/calibre/run`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder: gapLib, bookIds: '1' }),
+      });
+      assert.equal(badRun.status, 400);
+
+      // Replace preserves manually set Anonymous author and explicitly cleared tags on a previously Calibre-imported book,
+      // while applying Calibre tags when replacing an ordinary non-Calibre import that starts with tags: [].
+      const { applyCalibreMetadata } = await import('../server/import/calibre.mjs');
+      const repArch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-rep-'));
+      cleanupDirs.push(repArch);
+      const wDir = path.join(repArch, 'books', 'w-anon');
+      await fs.mkdir(wDir, { recursive: true });
+      await fs.writeFile(
+        path.join(wDir, 'meta.json'),
+        JSON.stringify({ id: 'w-anon', title: 'Anon Tale', author: 'Anonymous', calibreKey: 'gap-lib-uuid:1', tags: [] }, null, 2),
+        'utf8'
+      );
+      const updated = await applyCalibreMetadata(
+        repArch,
+        'w-anon',
+        { calibreId: 1, calibreKey: 'gap-lib-uuid:1', title: 'Calibre Title', author: 'Calibre Author', tags: ['OldTag'] },
+        { preserveExisting: true }
+      );
+      assert.equal(updated.author, 'Anonymous', 'Replace must preserve typed Anonymous author');
+      assert.deepEqual(updated.tags, [], 'Replace must not restore tags the person removed from a Calibre-imported book');
+
+      const wPlainDir = path.join(repArch, 'books', 'w-plain');
+      await fs.mkdir(wPlainDir, { recursive: true });
+      await fs.writeFile(
+        path.join(wPlainDir, 'meta.json'),
+        JSON.stringify({ id: 'w-plain', title: 'Plain Tale', author: 'Calibre Author', tags: [] }, null, 2),
+        'utf8'
+      );
+      const updatedPlain = await applyCalibreMetadata(
+        repArch,
+        'w-plain',
+        { calibreId: 1, calibreKey: 'gap-lib-uuid:1', title: 'Plain Tale', author: 'Calibre Author', tags: ['Nature'] },
+        { preserveExisting: true }
+      );
+      assert.deepEqual(updatedPlain.tags, ['Nature'], 'Replace of a plain import with empty tags must still apply Calibre tags');
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
