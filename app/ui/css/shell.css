@@ -271,7 +271,10 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
 .views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); white-space: normal; text-align: left; }
 body.holding .hand-was { background: var(--wash-2); }
-#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); max-width: calc(760 * var(--u)); }
+/* A short message stands clear of the row at the foot of a place, and of a path you are on. */
+#toast { --clear: var(--s-6); position: fixed; left: 50%; bottom: calc(var(--path-h, 0px) + var(--clear)); transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); width: max-content; max-width: min(760 * var(--u), 100vw - 2 * var(--edge)); text-align: center; text-wrap: balance; }
+html[data-surface=graph] #toast { --clear: calc(var(--s-6) + var(--s-4)); }
+@media (max-width: 1199px) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
 .err { padding: 40px; color: var(--accent); }
 
