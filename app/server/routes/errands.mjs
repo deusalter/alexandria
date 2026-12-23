@@ -87,7 +87,8 @@ export const routes = [
     path: '/api/errands/:id/claims/:claim',
     paramLabels,
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
-      sendJson(res, 200, { errand: await decideClaim(archiveDir, params.id, params.claim, (await readJsonBody(req))?.state) });
+      const { state, passage } = (await readJsonBody(req)) || {};
+      sendJson(res, 200, { errand: await decideClaim(archiveDir, params.id, params.claim, state, passage) });
     },
   },
 ];
