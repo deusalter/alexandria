@@ -595,7 +595,7 @@ function resolveArchiveIndex(opts) {
   return buildArchiveRefIndex(raw);
 }
 
-function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused) {
+function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, unread = null) {
   if (verb === 'passages.gather') {
     const passages = Array.isArray(cleanParams.passages) ? cleanParams.passages : [];
     const kept = [];
@@ -701,6 +701,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
     if (passage && archiveIdx) {
       const res = archiveIdx.checkSpan(passage.ref, { quote: passage.quote, allowedTypes: new Set(['block']) });
       if (!res.ok) return refuse('passage', passage, res.reason);
+      if (unread?.(passage)) return refuse('passage', passage, `"${passage.ref}" comes after the place where they stopped reading this book. Set nothing on the page from there.`);
     }
     if (question && !/[?？؟]["”’')»]*$/.test(question.text.trim())) return refuse('question', question.text, 'The question has to be a question: one sentence that ends in a question mark.');
     if (question && archiveIdx && !archiveIdx.has(question.about)) return refuse('question', question.about, `“${question.about}” is not in this archive, so the question would open nothing.`);
@@ -1301,7 +1302,7 @@ export function validateDirectives(list, options = {}) {
         verb === 'morning.compose' ||
         (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
-      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);
+      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, opts.unread);
       if (!okSemantics) continue;
     }
 

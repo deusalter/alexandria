@@ -31,7 +31,7 @@ import {
   matchExclusion,
   recordOutbound,
 } from './memory/index.mjs';
-import { morningBrief } from './morning.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -1169,6 +1169,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           agent,
           state,
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
         })
       : { valid: [], refused: [] };
     return {

@@ -50,7 +50,7 @@ You can also ask for a page, on the page itself: "lead with the lake". The agent
 
 An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
 
-The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask.
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
 
 ## Coming and going
 

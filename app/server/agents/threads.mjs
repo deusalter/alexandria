@@ -24,6 +24,7 @@ import {
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
+import { unreadIn } from '../morning.mjs';
 import {
   AGENT_IDS,
   normalizeAgentId,
@@ -1686,6 +1687,7 @@ export async function runConversationTurn(
             agent,
             state: safeState,
             archiveIndex,
+            unread: await unreadIn(resolvedArchiveDir, allowedCandidates),
           })
         : { valid: [], refused: [] };
 
