@@ -17,7 +17,7 @@ html[data-theme=zwischenraum] {
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
-  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e;
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
