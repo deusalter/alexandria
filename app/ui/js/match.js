@@ -19,7 +19,7 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(/[^\p{L}\p{N}]+/u).map(w => [...w].join(SIGN + '*')).join(`(?:[^\\p{L}\\p{N}]|${SIGN})+`), rx = new RegExp(`(?<![\\p{L}\\p{N}]${SIGN}*)${letters}${SIGN}*${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu');
+    const letters = s.split(/[^\p{L}\p{N}]+/u).map(w => [...w].join(SIGN + '*')).join(`(?:[^\\p{L}\\p{N}]|${SIGN})+`), rx = new RegExp(`(?<![\\p{L}\\p{N}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[\\p{L}\\p{N}])` : ''}`, 'gu');
     rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
   }
   if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}])${s.split(/[^\p{L}\p{N}]+/u).join('[^\\p{L}\\p{N}]+')}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
