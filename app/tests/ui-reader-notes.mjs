@@ -199,6 +199,31 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await p.click('#unsent'); await p.waitForSelector('.note-conflict'); equal([await p.innerText(nt), await p.innerText('.nc-body')], ['Before, mine', 'Theirs, later'], 'both, as they are now'); await until(() => sent === 2, 'looked again'); await p.waitForTimeout(200); equal(await p.innerText('.nc-body'), 'Theirs, later', 'still');
     await p.click('.note-conflict >> text=Keep mine'); await until(() => kept(25)[0].note === 'Before, mine', 'yours, at the first press'); await p.waitForFunction(() => localStorage.getItem('alexandria.unsaved-notes') === null && !document.querySelector('.note-conflict')); equal(kept(25).length, 1, 'one note');
   }),
+  () => check('“Keep both” that is slow to save: the keyboard stays with your words, and removing the note meanwhile does no harm', async () => {
+    // Your note says “Mine”; the archive has a newer one, or an emptied one. “Keep both” is pressed and held back.
+    const conflict = async (n, theirs) => {
+      const p = await open(n), nt = `.book[data-text="t-moby-dick-${n}"] .nt`, broke = []; p.on('pageerror', (e) => broke.push(e.message));
+      await words(p, n); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Theirs'); await until(() => kept(n)[0]?.note === 'Theirs', 'kept'); await p.keyboard.press('Escape'); const a = kept(n)[0];
+      await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library');
+      await p.evaluate(async ([a, theirs]) => {
+        if (!theirs) await fetch('/api/annotations/' + encodeURIComponent(a.id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: '', kind: 'mark', rev: a.rev }) });
+        localStorage.setItem('alexandria.unsaved-notes', JSON.stringify({ ['gone ' + a.id]: { textId: a.textId, block: a.target, start: a.start, end: a.end, quote: a.quote, note: 'Mine', id: a.id, from: 'gone', at: Date.now() - 9000, rev: 'an-older-one' } })); dispatchEvent(new Event('ax:unsaved'));
+      }, [a, theirs]);
+      await p.waitForFunction(() => !document.getElementById('unsent').hidden, null, { timeout: patient(9000) }); await p.click('#unsent'); await p.waitForSelector('.note-conflict');
+      let release, asked = 0; const held = new Promise((r) => { release = r; }); await p.route('**/api/annotations', async (r) => { if (r.request().method() === 'POST') { asked++; await held; } await r.continue(); });
+      await p.click('.note-conflict >> text=Keep both'); await until(() => asked === 1, 'on its way');
+      const done = async (want, what) => { await p.waitForFunction(() => !document.querySelector('.note-conflict') && localStorage.getItem('alexandria.unsaved-notes') === null); await until(() => JSON.stringify(kept(n).map((x) => x.note).sort()) === JSON.stringify(want), what + ': ' + JSON.stringify(kept(n).map((x) => x.note))); equal(broke, [], what + ': nothing broke'); await p.close(); };
+      // The archive will not take a removal.
+      const refuse = async () => { const seen = { asked: false }; await p.route('**/api/annotations/*', (r) => r.request().method() === 'DELETE' ? (seen.asked = true, r.fulfill({ status: 500, json: { error: 'No.' } })) : r.continue()); return seen; };
+      return { p, nt, release, done, refuse };
+    };
+    const at = async (p, nt) => { await p.click(nt); await p.keyboard.press('Control+End'); };
+    { const { p, nt, release, done } = await conflict(29, true); await at(p, nt); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.type(' added'); await p.keyboard.press('Escape'); await done(['Mine added', 'Theirs'], 'writing on goes into yours'); }
+    { const { p, nt, release, done } = await conflict(30, false); await at(p, nt); await p.keyboard.type(' and more'); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.press('Escape'); await done(['', 'Mine and more'], 'beside an emptied one, once'); }
+    { const { p, nt, release, done } = await conflict(31, false); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-31"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await done(['Mine and more'], 'removed meanwhile, and your words stay'); }
+    { const { p, nt, release, done, refuse } = await conflict(32, true), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await words(p, 32); await p.click('.selbar >> text=Unmark'); release(); await until(() => no.asked, 'asked to remove'); await done(['Mine and more', 'Theirs'], 'unmarked meanwhile and refused'); }
+    { const { p, nt, release, done, refuse } = await conflict(33, false), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-33"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await until(() => no.asked, 'asked to remove'); await done(['', 'Mine and more'], 'removed meanwhile and refused'); }
+  }),
   () => check('a note left behind is sent from the Studio too, unless a book is open beside the draft', async () => {
     const p = await open(26), write = async (text) => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type(text); await p.waitForSelector('.saying .read-status >> text=could not be saved'); await p.keyboard.press('Escape'); }, saysSo = () => p.waitForFunction(() => !document.getElementById('unsent').hidden, null, { timeout: patient(9000) }), online = () => p.evaluate(() => dispatchEvent(new Event('online')));
     const ms = await p.evaluate(async () => { const r = await (await fetch('/api/manuscripts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"title":"A draft"}' })).json(); await (await import('/ui/js/archive.js')).refresh(); return (r.manuscript || r).id; }), studio = '#studio/' + ms, there = () => p.waitForFunction(() => AX.state.route.surface === 'studio' && AX.state.page?.view);
