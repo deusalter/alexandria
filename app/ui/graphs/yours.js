@@ -265,10 +265,13 @@ export function yours(archive) {
     for (const t of threads) {
       const [a, by, b] = course(t);
       const on = (s, k) => (1 - s) ** 2 * a[k] + 2 * (1 - s) * s * by[k] + s * s * b[k];
-      // From one place on it to the next, however far apart they are.
-      for (let s = 0.06; a && s < 0.93; s += 0.02) {
+      // From one place on it to the next, however far apart they are, and up to what it ties.
+      const end = a ? Math.min(0.06, 16 / Math.hypot(b[0] - a[0], b[1] - a[1])) : 0,
+        step = (1 - 2 * end) / 44;
+      for (let k = 0; a && k < 44; k++) {
+        const s = end + k * step;
         const [px, py] = [on(s, 0), on(s, 1)],
-          [dx, dy] = [on(s + 0.02, 0) - px, on(s + 0.02, 1) - py],
+          [dx, dy] = [on(s + step, 0) - px, on(s + step, 1) - py],
           part = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1))),
           d = Math.hypot(px + part * dx - x, py + part * dy - y);
         if (d < near) {

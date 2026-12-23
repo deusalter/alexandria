@@ -61,11 +61,11 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     font: (px) => `400 ${px}px "La Belle Aurore", "EB Garamond", cursive`,
     moving: () => !!after || Math.abs(goal - turn) > 1e-3,
     step(dt, wind) {
-      if (after) { aim(after); if (reduced || (after.left -= dt) <= 0) after = null; }
-      if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
-      if (!reduced) drift += dt * wind * 0.006;
       const E = C.Ew, d = (v) => -(v[0] * E[0] + v[1] * E[1] + v[2] * E[2]);
       cx = d(C.R); cy = d(C.U); cz = d(C.F); cc = cx * cx + cy * cy + cz * cz;
+      if (after) { aim(after); if (reduced || (after.left -= dt) <= 0) after = null; }   // from where the globe stands now
+      if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
+      if (!reduced) drift += dt * wind * 0.006;
       shown = (1 - ss(0.5, 1.15, C.rel)) * (1 - Math.min(1, S.morph * 3));
       const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5)].join();
       if (now === last) return false;

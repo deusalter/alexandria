@@ -238,12 +238,18 @@ async function behaves(name) {
       return G.edges.flatMap((e, id) => (note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }]));
     });
     must(across.length > 1, 'the notes of this archive share nothing with its books');
-    for (const { id, ends } of across) {
+    // On Planet also from close to the book, where the globe goes back before the ring of notes turns.
+    const links = name === 'planet' ? [...across, ...across.map(l => ({ ...l, from: l.ends.find(x => !x.startsWith('note:')) }))] : across;
+    for (const { id, ends, from } of links) {
+      if (from) {
+        await ask({ op: 'go', id: from });
+        await still();
+      }
       must(await ask({ op: 'link', id }), 'a link between a note and a book was refused');
       await still();
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-across-${id}.png` });
       const seen = await inFree(ends);
-      must(seen.every(Boolean), `a note and its book should both be in sight: ${ends} ${seen}`);
+      must(seen.every(Boolean), `a note and its book should both be in sight${from ? ', from close to the book' : ''}: ${ends} ${seen}`);
     }
     await ask({ op: 'clear', back: true });
     await still();
@@ -325,10 +331,10 @@ async function letsGo() {
     await say({ op: 'go', id: 'note:a' });
     app.pressed(-1, 500, 500);
     see();
-    // A long thread is taken anywhere along it.
+    // A long thread is taken anywhere along it, close to its ends too.
     [where.x[0], where.seen[0]] = [2000, 1];
     let missed = 0;
-    for (let s = 0.2; s < 0.8; s += 0.0137) {
+    for (let s = 0.03; s < 0.97; s += 0.0137) {
       await say({ op: 'go', id: 'note:a' });
       const had = taken.length;
       app.pressed(-1, 2000 * (1 - s), 2 * s * (1 - s) * 240);
