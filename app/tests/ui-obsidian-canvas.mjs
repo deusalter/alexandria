@@ -449,7 +449,7 @@ try {
     fs.writeFileSync(file, JSON.stringify({ nodes: [card('t', 0, { type: 'text', text: 'In [[#Here]] and [the log](Coast/Log.md).\n\n![[chart.png|40]]' }), card('f', 320, { type: 'file', file: 'Coast/Log.md' })], edges: [] }) + '\n');
     await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
     const at = () => page.evaluate(() => decodeURIComponent(location.hash)), a = (id, text) => page.locator('.cv-node[data-node-id="' + id + '"] a', { hasText: text });
-    const open = async () => { await page.evaluate(() => { location.hash = '#human-memory/n/Coast.canvas'; }); await a('f', 'Pilot').waitFor(); };
+    const open = async () => { await page.evaluate(() => { location.hash = '#human-memory/n/Coast.canvas'; }); await a('f', /^Pilot$/).waitFor(); };
     await open();
     await page.locator('.cv-node[data-node-id="t"]', { hasText: 'In Here' }).waitFor();
     must((await a('t', 'Here').count()) === 0, 'a heading the canvas does not have is a link');
