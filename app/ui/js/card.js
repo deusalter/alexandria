@@ -1,7 +1,7 @@
 /* The card an agent's reply comes in: in the left margin beside the words it was asked about,
    or floating at the foot of a place that has no margin. */
 import { AGENTS, agentName } from './archive.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { layoutMargins } from './page.js';
 import { state } from './state.js';
 
@@ -42,6 +42,22 @@ export function takeCardAway({ P, item, dock }) {
   const at = P.items.left.indexOf(item);
   if (at >= 0) P.items.left.splice(at, 1);
 }
+// ---------- the keyboard ----------
+/** Where the keyboard is, to be given back once what now opens has closed. A button pressed with the pointer is not
+    a place to be: Space would press it again. */
+export function cameFrom() {
+  const at = document.activeElement;
+  return at && at !== document.body && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
+}
+/** Puts the keyboard back there, or on the page you read or write on. Only if closing left it nowhere. */
+export function giveBack(from) {
+  const lost = () => !document.activeElement || document.activeElement === document.body;
+  if (!lost()) return;
+  const was = twin(from), page = was?.checkVisibility() ? was : state.place?.focus?.();
+  if (page && (page === was || !page.matches('button, a'))) page.focus({ preventScroll: true });
+  if (lost()) document.getElementById('main').focus({ preventScroll: true });
+}
+
 /** Lays the margin out again, if the card stands in one that is still on screen. */
 export const settleCard = ({ P }) => { if (P && P.col.isConnected) layoutMargins(P); };
 
