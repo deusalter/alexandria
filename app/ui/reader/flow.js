@@ -42,7 +42,7 @@ export function makeFlow(scroller, o) {
     // Under a page there is more room than over it, as in a book; what is too little for a line is shared out between the two.
     const over = (type.turned ? 34 : 0) * scale, foot = 56 * scale + (type.turned ? Math.min(40 * scale, H * .045) : 0);
     const pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line), top = Math.round(over + (type.turned ? Math.max(0, H - over - foot - pageH) * .35 : 0));
-    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, close, setting: [face, read, avg, close, measure, came].join() };
+    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, close, letters: [face, read, avg, close, came].join() };
   }
   function dress(P) {
     const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
@@ -61,10 +61,10 @@ export function makeFlow(scroller, o) {
   // first line has letters of its own. What keepWhole() took out comes back first, and what lines.js did lies over it.
   function compose(P) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
-    const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.setting, todo = P.setting === setting ? all.filter((el) => el._held === undefined || split.has(el)) : all; P.setting = setting;
+    const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, todo = P.setting === setting ? all.filter((el) => el._held === undefined || split.has(el)) : all; P.setting = setting;
     if (setting) set(P, todo); else lines.free(all);
   }
-  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && !el.classList.contains('first') && el.dir !== 'rtl'), geo.setting);
+  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && !el.classList.contains('first') && el.dir !== 'rtl'), geo.letters);
 
   // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.

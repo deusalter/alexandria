@@ -58,14 +58,17 @@ function choose(P, W, first, em) {
   if (!best.at(-1)) return null; const out = []; for (let j = P.length - 1; j > 0; j = best[j].from) out.unshift(j); return out;
 }
 
+/** Words as the browser gives them, with the spaces they are written with. */
+export const asWritten = (s) => s.replaceAll(SHY, '').replaceAll(HELD, ' ');
+
 export function makeLines() {
   let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */
   function free(els) { for (const el of els) { for (const g of el._held || []) if (g.shy) g.node.insertData(g.at, SHY); else g.node.replaceData(g.at, 1, ' '); el._held = null; } }
 
-  /** Sets paragraphs of a column. sign: says when the face, its size or anything that changes a width is another. */
-  function set(col, els, sign) {
-    free(els); if (sign !== face) { face = sign; known = new Map(); }
+  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
+  function set(col, els, letters) {
+    free(els); if (letters !== face) { face = letters; known = new Map(); }
     const want = new Map(), ask = (key, chain, s) => { const w = known.get(key)?.get(s); if (w != null) return w; let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0; };
     let all = els.map((el) => placesIn(el, ask));
     if (want.size) {                                       // what is not known yet is measured in one go

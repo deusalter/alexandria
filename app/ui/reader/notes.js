@@ -1,7 +1,7 @@
 // Marking and annotating in the fewest moves. Your words go into the right margin where they will stand; there is
 // no box to fill in and nothing to save. The words of the book are never touched.
 import { h } from './set.js';
-import { SHY } from './hyphenate.js';
+import { asWritten } from './lines.js';
 import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
@@ -317,7 +317,7 @@ export function makeNotes(o) {
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
-  const said = (sel) => sel.other ? getSelection().toString().replaceAll(SHY, '') : sel.quote;   // with a table in it: as the browser gives it
+  const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // with a table in it: as the browser gives it
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
   function quote(sel = current()) { if (!sel || sel.other) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: P().id, block: sel.parts[0].block }); }

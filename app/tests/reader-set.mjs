@@ -168,6 +168,22 @@ await Promise.all([
     const all = [chapter('m-1', p('Know yourself.'), v('A line of verse\nand another'), p(say), p(say)), chapter('m-2', p(say), p(say)), chapter('m-3', v('A line of verse\nand another'), v('A third line\nand a fourth')), chapter('m-4', p('Know yourself.'), p('He did not.'), p(say))];
     const q = await run({ chapters: all }, {}, 0), out = []; for (const c of all) { await q.evaluate((id) => flow.go(id), c.id); await rest(q); out.push(await q.evaluate(() => [...flow.active.col.querySelectorAll('.first')].map((e) => e.dataset.block))); } equal(out, [['m-1:3'], ['m-2:1'], ['m-3:1'], ['m-4:1']], 'where each begins');
   }),
+  t.runner.check('a paragraph is set as a whole: its lines are fuller and fewer words are divided, and not a letter or a place of it is another', async () => {
+    const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
+    const look = () => q.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js'), clean = (s) => s.replaceAll('\u00AD', ''), out = { holes: 0, ties: 0, lines: 0, wrong: [], held: 0, places: 0 };
+      for (const { el } of flow.active.blocks.values()) {
+        if (!el.matches('p.blk')) continue; const T = el._text, n = T.length, em = parseFloat(getComputedStyle(el).fontSize); out.held += el.textContent.split('\u00A0').length - T.split('\u00A0').length; out.places += el.textContent.split('\u00AD').length;
+        for (const at of [0, n >> 1, n - 12]) if (at >= 0 && clean(rangeOf(el, at, at + 10).toString()).replaceAll('\u00A0', ' ') !== T.slice(at, at + 10).replaceAll('\u00A0', ' ')) out.wrong.push(T.slice(at, at + 10));
+        if (el.classList.contains('first')) continue; const lines = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let x; (x = walk.nextNode());) if (!x.parentElement.closest('[data-x]')) for (const m of x.data.matchAll(/[^\s\u00AD]+\u00AD?/g)) { r.setStart(x, m.index); r.setEnd(x, m.index + m[0].length); const c = [...r.getClientRects()].at(-1), a = lines.at(-1); if (a && c.left > a.x && Math.abs(c.top - a.y) < em / 2) { const gap = c.left - a.x; if (gap > em * .1) a.gaps.push(gap); a.x = c.right; a.tie = m[0].endsWith('\u00AD'); } else lines.push({ y: c.top, x: c.right, gaps: [], tie: m[0].endsWith('\u00AD') }); }
+        for (const l of lines.slice(0, -1)) { out.lines++; out.ties += l.tie; if (l.gaps.sort((a, b) => a - b)[l.gaps.length >> 1] > em * .5) out.holes++; }
+      }
+      return out; });
+    const whole = await look(); await q.evaluate(() => { for (const { el } of flow.active.blocks.values()) { for (const g of el._held || []) if (g.shy) g.node.insertData(g.at, '\u00AD'); else g.node.replaceData(g.at, 1, ' '); el._held = null; } }); const plain = await look();
+    ok(whole.held > 20 && !plain.held && whole.lines > 150, 'spaces that hold: ' + JSON.stringify([whole, plain])); equal([whole.wrong, plain.wrong], [[], []], 'every place where it was'); ok(whole.holes * 2 <= plain.holes && whole.ties <= plain.ties, 'fuller: ' + JSON.stringify([whole, plain]));
+    await q.evaluate(() => { flow.setType({ size: 21 }); }); await rest(q); ok((await look()).held > 20, 'in another size'); await q.evaluate(() => { flow.setType({ edge: 'ragged' }); }); await rest(q); const free = await look(); equal([free.held, free.places], [0, plain.places], 'with a ragged edge as the book has it');
+  }),
   t.runner.check('a chapter that stands ready is set again with the open one', async () => {
     const q = await run({}, {}, 0); await q.evaluate(async ([a, b]) => { window.items = (P) => { const el = document.createElement('div'); el.className = 'note'; el.textContent = 'Mine'; const x = P.blocks.values().next().value; flow.add(P, 'right', { el, anchor: x.el, block: x.b.id, kind: 'yours', id: 'n' + P.id }); }; await flow.go(a); }, [whale[4].id]); await rest(q);
     await q.setViewportSize({ width: 640, height: 800 }); await rest(q); equal(await q.evaluate(() => [...document.querySelectorAll('.book')].map((x) => !!x.querySelector('.note.under')?.offsetHeight)), [true, true, true], 'every chapter on the page');
