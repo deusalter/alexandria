@@ -973,7 +973,7 @@ function placeNames(occupied, alpha, panels = []) {
   const minFs = Math.max(10, 10 * vps), maxFs = 21 * vps;
   const boundL = FRAME.side + 8, boundR = state.W - FRAME.side - 8;
   const boundT = FRAME.top + 8, boundB = state.H - FRAME.bottom - 8;
-  const gutter = Math.round(5 * vps);
+  const gutter = Math.round(5 * vps), airy = Math.round(14 * vps); // what keeps them apart, and what does when there is room
   for (const c of order) {
     const el = nameEls[c];
     const ref = nameRef[c];
@@ -1008,14 +1008,14 @@ function placeNames(occupied, alpha, panels = []) {
         modes.push({ wrap: false, w: w1, h: h1 });
         if (ref.two) modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
       }
-      for (const m of modes) {
+      for (const air of [airy, gutter]) for (const m of ok ? [] : modes) {
         for (const [ax, ay] of anchors) {
           let x = Math.round(ax - m.w / 2), y = Math.round(ay - m.h / 2);
           // nudge cleanly inside viewport bounds if near an edge (never clip)
           x = Math.max(boundL, Math.min(boundR - m.w, x));
           y = Math.max(boundT, Math.min(boundB - m.h, y));
-          const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-          if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) continue;
+          const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter], more = air - gutter;
+          if (overlaps([r[0] - more, r[1] - more, r[2] + more, r[3] + more], placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) continue;
           ok = { x, y, w: m.w, h: m.h, r, fs, wrap: m.wrap };
           break;
         }
