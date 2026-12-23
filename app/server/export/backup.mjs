@@ -2555,7 +2555,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
 
       await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
-      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
 
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
