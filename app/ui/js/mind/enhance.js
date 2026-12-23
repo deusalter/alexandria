@@ -612,11 +612,11 @@ function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
     const dated = ticks.filter(tick => tick.iso);
     // The years of the chart are those of its bars, which may begin before the first date and end after the last.
     const a = dated[0];
-    const b = dated.find(tick => tick.at > a.at && tick.x > a.x);
+    const b = dated.findLast(tick => tick.at > a.at && tick.x > a.x); // far from the first: they stand on whole pixels
     const bars = [...svg.querySelectorAll('rect.task')].map(r => [Number(r.getAttribute('x')), Number(r.getAttribute('width'))]);
     const yearAt = (x, less) => new Date(a.at + ((x - a.x) * (b.at - a.at)) / (b.x - a.x) - less).getUTCFullYear();
     const ends = b && bars.length ? [yearAt(Math.min(...bars.map(([x]) => x)), -36e5), yearAt(Math.max(...bars.map(([x, wide]) => x + wide)), 36e5 * 12)] : [];
-    const multiYear = new Set(ends.length ? ends : dated.map(tick => tick.iso[1])).size > 1;
+    const multiYear = new Set([...ends, ...dated.map(tick => Number(tick.iso[1]))]).size > 1;
     const months = multiYear && dated.every(tick => tick.iso[3] === '01');
     let last = null;
     for (const { text, x, iso } of ticks) {
