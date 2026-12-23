@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { pass } from './helpers/still-server.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { A_LOOK } from '../server/connections/reads.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 
@@ -84,7 +85,7 @@ const looks = dirs[1];
 let asked = 0, battery = true;
 await ensureArchiveLayout(looks);
 const discoveries = createDiscoveryScheduler({ archiveDir: looks, powerProbe: () => { asked++; return battery; }, runner: async () => { throw new Error('nobody is to be asked'); } });
-const daily = (mode) => updateDiscoverySettings(looks, { mode, perDay: 1, ceiling: 5, idleSeconds: 60 });
+const daily = (mode, more) => updateDiscoverySettings(looks, { mode, perDay: 1, ceiling: 5, idleSeconds: 60, ...more });
 
 await check('discoveries sleep while they are off, and wake when you turn them on', async () => {
   discoveries.start();
@@ -94,6 +95,10 @@ await check('discoveries sleep while they are off, and wake when you turn them o
   d = await pass(24);
   assert.equal(d.times, 1, `after you wrote something: ${said(d)}`);
   await daily('daily');
+  discoveries.settingsChanged();
+  d = await pass(24);
+  assert.ok(d.times <= 1 && !asked, `without your yes to what is sent: ${said(d)}`);
+  await daily('daily', { yes: { agent: 'claude', ...A_LOOK } });
   discoveries.settingsChanged();
   d = await pass(1);
   assert.ok(asked > 0, 'it did not wake');
