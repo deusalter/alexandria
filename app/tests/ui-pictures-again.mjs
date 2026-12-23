@@ -56,7 +56,7 @@ try {
   /** Waits for something, and says what the pictures say if it does not come. */
   const until = (what, is, arg) =>
     page.waitForFunction(is, arg).catch(async () => {
-      const [n, words] = await page.evaluate(() => [window.asked.length, document.querySelector('.pictures')?.innerText]);
+      const [n, words] = await page.evaluate(() => [window.asked.length, document.querySelector('.pictures, #toast')?.innerText]);
       must(false, `${what} does not come, after ${n} questions: ${words}`);
     });
   const asked = n => until(`question ${n}`, n => window.asked.length === n, n);
@@ -97,7 +97,7 @@ try {
     allowed = true;
     await asked(n + 1);
     await meanwhile();
-    if (!composition) return says('done', { error: 'Claude Code has reached its limit.' });
+    if (!composition) return says('error', { message: 'Claude Code has reached its limit.' });
     await says('done', { composition });
     await asked(n + 2);
     await says('done', { done: true });
@@ -176,7 +176,7 @@ try {
   await runner.check('you are told of one that failed while you were elsewhere, and find your wish again', async () => {
     await wishes('a storm');
     await paints(null, library);
-    await page.waitForFunction(() => /reached its limit/.test(document.getElementById('toast').textContent));
+    await until('the word of it', () => /reached its limit/.test(document.getElementById('toast').textContent));
     await page.click('#toast button');
     await page.waitForSelector('.pictures[data-ready] .sh-blank[data-here] .sh-failed');
     must((await page.inputValue('.sh-blank input.sh-title')) === 'a storm', 'the wish has gone');
