@@ -1,6 +1,7 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
@@ -39,6 +40,7 @@ function hear(item) {
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+        if (item.highlights.waiting > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
       }

@@ -106,7 +106,7 @@ try {
     await until(() => document.querySelectorAll('.wait-one').length === 2);
   });
 
-  await runner.check('the last one left out, the keyboard is on the one before it', async () => {
+  await runner.check('more that come stand there at once; the last one left out, the keyboard is on the one before it', async () => {
     const more = path.join(dir, 'More Clippings.txt'); fs.writeFileSync(more, clip('Middlemarch (George Eliot)', 505, 'the growing good of the world is partly dependent on unhistoric acts'));
     await page.locator('.lib-picker').first().setInputFiles(more); await until(() => document.querySelectorAll('.wait-one').length === 3);
     await page.locator('.wait-out').last().focus(); await page.keyboard.press('Space'); await until(() => document.querySelectorAll('.wait-one').length === 2);

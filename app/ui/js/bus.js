@@ -4,7 +4,8 @@
      archive:changed  something was written to the archive or read from it again       { changes: [{ kind, action, id, workId, textId }] }
      archive:named    a chapter only its id was known of is here now                   { id }
      selection        you selected words on a page, or let them go                     { page, quote }
-     check            the archive's check has something that needs you                 {} */
+     check            the archive's check has something that needs you                 {}
+     highlights:wait  highlights came in that wait for their book                      {} */
 const listeners = new Map();
 
 /** Calls fn for every event of that name. Returns a function that stops it. */

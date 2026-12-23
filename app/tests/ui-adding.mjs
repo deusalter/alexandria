@@ -36,7 +36,7 @@ try {
     const third = await idOf('Third.md'); let go; const held = new Promise((r) => { go = r; }); // you say Replace, it takes long, and you let it go
     await later('Third.md', async (route) => { if (route.request().postDataJSON().action === 'replace') await held; await route.continue(); });
     await row('Third.md').getByRole('button', { name: 'Replace' }).click(); await row('Third.md').getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !(await queue()).some((x) => x.id === third), 'it is still in the queue');
-    heard = page.waitForResponse((r) => r.url().endsWith(third)); go(); ok((await heard).status() === 404, 'it could still be replaced'); await page.waitForTimeout(400); await page.unroute('**/api/import/' + third);
+    heard = page.waitForResponse((r) => r.url().endsWith(third) && r.request().postDataJSON().action === 'replace'); go(); ok((await heard).status() === 404, 'it could still be replaced'); await page.waitForTimeout(400); await page.unroute('**/api/import/' + third);
     ok(await row('Third.md').count() === 0 && /^2 not added/.test(await line.innerText()), 'it is back: ' + await line.innerText());
   });
   await runner.check('Keep both adds it beside the other; Leave it lets it go; Esc closes the list', async () => {

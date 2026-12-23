@@ -2,6 +2,7 @@
    not have them; at the right what you marked in the one in hand. #library/waiting, which the Library offers while any wait. */
 import { addingLine, chooseFiles, howMany } from '../adding.js';
 import { A, api, date, refresh } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { fold } from '../match.js';
 import { openMenu } from '../menu.js';
@@ -96,6 +97,7 @@ export function mountWaiting(page, app) {
     draw();
   }
   load().catch(e => { if (!gone) { toast(e.message, 6000); go('#library', { replace: true }); } });
+  const unhear = on('highlights:wait', () => load().catch(e => { if (!gone) toast(e.message, 6000); })); // let go of on this very page
 
   const step = by => { if (ctx) ctx.select(books[(books.findIndex(b => b.id === ctx.selected) + by + books.length) % books.length].id); };
   app.onKey(['ArrowRight', ']'], () => step(1));
@@ -106,5 +108,5 @@ export function mountWaiting(page, app) {
   app.onKey(['PageUp'], () => list.scrollBy({ top: -list.clientHeight * .9 }));
   app.onKey(['Enter'], () => { if (ctx) ctx.open(ctx.selected); });
   app.onKey(['Escape'], close);
-  return { destroy: () => { gone = true; line.leave(); }, focus: () => head.querySelector('.primary') };
+  return { destroy: () => { gone = true; unhear(); line.leave(); }, focus: () => head.querySelector('.primary') };
 }
