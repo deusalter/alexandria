@@ -550,7 +550,10 @@ function joinLoneInitial(block, next, cssHints) {
   const image = tagName(letter) === 'img';
   if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
-  if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\s*[\p{L}'’]/u.test(extractPlainTextSimple(next))) return false;
+  const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
+  if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
+  // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
+  if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
   for (let first = next; first?.children?.length; first = first.children[0]) {
     const c = first.children[0];
@@ -634,6 +637,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     let pendingSpace = false;
     let pendingSpaceFlags = null;
     let spaceOutsideDropcap = false;
+    let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -674,6 +678,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
           if (seenNonSpace) {
             pendingSpace = true;
             if (!seg.dropcap) spaceOutsideDropcap = true;
+            if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
             pendingSpaceFlags = pendingSpaceFlags
               ? {
                 em: pendingSpaceFlags.em && seg.em,
@@ -688,7 +693,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            const itsOwnWord = spaceOutsideDropcap && !dropcapDrawn && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            const itsOwnWord = spaceOutsideDropcap && !spaceBreaksLine && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
@@ -701,6 +706,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             pendingSpace = false;
             pendingSpaceFlags = null;
             spaceOutsideDropcap = false;
+            spaceBreaksLine = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -2232,8 +2238,9 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
-      const after = container.children.slice(at + 1, at + 4).find(isElement);
-      if (joinLoneInitial(ch, after, mergedCss)) {
+      // What follows it at once: words standing between would be the ones it begins.
+      const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      if (after && isElement(after) && !isPgBoilerplateNode(after) && !footnoteNodeSet.has(after) && !isTocNavNode(after) && joinLoneInitial(ch, after, mergedCss)) {
         flushInline();
         for (const id of collectAnchorIds(ch)) pendingIds.add(id);
         continue;
