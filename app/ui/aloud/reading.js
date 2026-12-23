@@ -30,14 +30,14 @@ export function makeReading(o) {
     marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { ...COMES, ...GOES }); else { over(el, COMES); over(was.el, GOES); }
   }
   function dark() {
-    if (!shown) return; shown.first?.classList.remove('said-first'); shown = null; for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going);
+    marks?.['aloud-word'].clear(); if (!shown) return; shown.first?.classList.remove('said-first'); shown = null; for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going);
     root.classList.remove('lamp'); going = setTimeout(() => root.classList.remove('hearing'), FADE);
   }
 
   // The page goes with the voice, unless you have gone somewhere else on it yourself.
   async function draw(put) {
     const now = here(); if (dead || !now?.on || !now.place || !now.sentence) return dark(); const is = page.show(now);
-    if (is?.seen) moved = false; if (is?.said && !is.yours && !moved) light(is, JSON.stringify([now.place, now.sentence.start])); else dark();
+    if (is?.seen) moved = false; if (is?.said && !is.yours && !moved) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
     if (is?.seen || !put || moved || bringing) return;
     bringing = true; try { await page.follow(now); } catch { /* the voice goes on; the page stays */ } finally { bringing = false; } draw(false);
   }
