@@ -635,18 +635,39 @@ async function run() {
 
     // 14. Aborted or truncated mutation body settles cleanly, writes nothing, and never deadlocks server shutdown
     await check('aborted or half-sent mutation leaves disk untouched and srv.close() returns quickly', async () => {
+      const withTimeout = (promise, ms, label) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            const t = setTimeout(() => reject(new Error(`Timed out after ${ms} ms waiting for ${label}`)), ms);
+            if (typeof t.unref === 'function') t.unref();
+          }),
+        ]);
+
       for (const reader of [readRawBody, readJsonBody]) {
         const alreadyDead = Object.assign(new EventEmitter(), { headers: {}, aborted: false, destroyed: true, complete: false, readableEnded: false });
-        await assert.rejects(() => reader(alreadyDead), (e) => e && e.statusCode === 400);
+        await withTimeout(
+          assert.rejects(() => reader(alreadyDead), (e) => e && e.statusCode === 400),
+          3000,
+          `${reader.name} (already destroyed)`
+        );
 
         const destroyedComplete = Object.assign(new EventEmitter(), { headers: {}, aborted: false, destroyed: true, complete: true, readableEnded: false });
-        await assert.rejects(() => reader(destroyedComplete), (e) => e && e.statusCode === 400);
+        await withTimeout(
+          assert.rejects(() => reader(destroyedComplete), (e) => e && e.statusCode === 400),
+          3000,
+          `${reader.name} (destroyed complete)`
+        );
 
         const closesMidBody = Object.assign(new EventEmitter(), { headers: { 'content-length': '64' }, aborted: false, destroyed: false, complete: false, readableEnded: false });
         const pending = reader(closesMidBody);
         closesMidBody.emit('data', Buffer.from('{"partial":'));
         closesMidBody.emit('close');
-        await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
+        await withTimeout(
+          assert.rejects(() => pending, (e) => e && e.statusCode === 400),
+          3000,
+          `${reader.name} (closes mid-body)`
+        );
       }
 
       // All of it had arrived before the sender went: it is read, however late.
@@ -664,7 +685,7 @@ async function run() {
           const sock = net.connect(late.address().port, '127.0.0.1', () => sock.write(`PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => setTimeout(() => sock[leave](), 30)));
           sock.on('error', () => {});
           try {
-            assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
+            assert.equal(await withTimeout(got, 3000, `${reader.name} after ${leave}()`), 'the last line', `${reader.name} after ${leave}()`);
           } finally {
             sock.destroy();
             late.closeAllConnections();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -750,6 +751,48 @@ async function run() {
         assert.ok(dismissLater.json.dismissed >= stopOnly.json.cancelled, 'Second call with dismiss:true must drop previously cancelled items');
         assert.equal(dismissLater.json.items.some((x) => x.state === 'cancelled'), false);
       }
+
+      // (a3) A cut-off or malformed POST /api/import/cancel-all must reject and leave queued items uncancelled
+      const cutDir = path.join(tmpArchive, 'inbox', 'CutCancel');
+      await fs.mkdir(cutDir, { recursive: true });
+      for (let i = 1; i <= 10; i++) {
+        await fs.writeFile(
+          path.join(cutDir, `cut-book-${i}.md`),
+          `---\ntitle: Cut Cancel Volume ${i}\nauthor: Cut Author ${i}\n---\n\n# One\n\nText ${i}.\n`,
+          'utf8'
+        );
+      }
+      const enqCut = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/CutCancel' });
+      assert.equal(enqCut.status, 202);
+      const cutIds = new Set(enqCut.json.items.map((x) => x.id));
+      const badJsonRes = await fetch(`${srv.baseUrl}/api/import/cancel-all`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"dismiss":',
+      });
+      assert.equal(badJsonRes.status, 400, `Malformed JSON cancel-all must return 400, got ${badJsonRes.status}`);
+      const cutPort = Number(new URL(srv.baseUrl).port);
+      const cutSock = await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port: cutPort }, () => resolve(s));
+        s.on('error', reject);
+      });
+      cutSock.on('error', () => {});
+      cutSock.write(
+        `POST /api/import/cancel-all HTTP/1.1\r\nHost: 127.0.0.1:${cutPort}\r\nX-Alexandria-Token: ${activeToken}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"dismiss":true`
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      cutSock.destroy();
+      await new Promise((r) => setTimeout(r, 80));
+      const afterCut = await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(afterCut.status, 200);
+      const cutCancelled = afterCut.json.items.filter((x) => cutIds.has(x.id) && x.state === 'cancelled');
+      assert.equal(
+        cutCancelled.length,
+        0,
+        `Cut-off or malformed cancel-all must not cancel waiting items (cancelled ${cutCancelled.length})`
+      );
+      // Clean up remaining items from this sub-check.
+      await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', { includeReading: true, dismiss: true });
 
       // (b) Crash-after-write recovery for BOTH sourcePath AND staged upload whose staged file is already gone
       const crashFile = path.join(tmpArchive, 'inbox', 'crash-after-write.md');

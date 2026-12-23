@@ -315,14 +315,26 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/import/cancel-all',
-    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+    async handler(req, res, { archiveDir, readRawBody, httpError, sendJson }) {
+      const raw = await readRawBody(req, 64 * 1024);
       let includeReading = false;
       let dismiss = false;
-      const contentType = String(req.headers['content-type'] || '').toLowerCase();
-      if (contentType.includes('application/json')) {
-        const body = await readJsonBody(req).catch(() => ({}));
-        includeReading = Boolean(body && body.includeReading);
-        dismiss = Boolean(body && body.dismiss);
+      const txt = raw.toString('utf8').trim();
+      if (txt) {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (contentType.includes('application/json') || txt.startsWith('{')) {
+          let body;
+          try {
+            body = JSON.parse(txt);
+          } catch {
+            throw httpError(400, 'Invalid JSON in request body.');
+          }
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            throw httpError(400, 'Request body must be a JSON object.');
+          }
+          includeReading = Boolean(body.includeReading);
+          dismiss = Boolean(body.dismiss);
+        }
       }
       const queue = getImportQueue(archiveDir);
       const result = await queue.cancelAllWaiting({ includeReading, dismiss });

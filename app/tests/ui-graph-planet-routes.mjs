@@ -82,14 +82,21 @@ try {
     const stats = await page.evaluate(() => ({
       hud: document.querySelector('#hud')?.textContent || '',
       labels: document.querySelectorAll('#labels > *').length,
+      routes: window.__planet?.W?.routes?.length || 0,
+      lineCount: window.__planet?.R?.lines?.n || 0,
     }));
 
-    ok(stats.hud.includes('segments'), `HUD missing segment count: ${stats.hud}`);
+    const segMatch = /(\d+)\s+segments/.exec(stats.hud);
+    const segments = segMatch ? Number(segMatch[1]) : 0;
+    ok(segMatch !== null, `HUD missing segment count: ${stats.hud}`);
+    ok(segments > 0, `expected non-zero route segments in HUD (routes=${stats.routes}, lines=${stats.lineCount}): ${stats.hud}`);
     ok(stats.labels > 0, `expected visible labels on Planet, hud=${stats.hud}`);
   });
 
   await runner.check('Planet sheet projection (morph) and agent expedition ink render without errors', async () => {
-    const reply = await page.evaluate(() => new Promise((resolve) => {
+    const firstRouteLeg = await page.evaluate(() => (window.__planet?.W?.routes?.length > 0 ? 0 : -1));
+    ok(firstRouteLeg === 0, 'expected at least one route on Planet to ink an expedition');
+    const reply = await page.evaluate((leg) => new Promise((resolve) => {
       const onMsg = (e) => {
         if (e.data && e.data.type === 'graph.directed') {
           window.removeEventListener('message', onMsg);
@@ -100,38 +107,63 @@ try {
       window.postMessage({
         type: 'graph.direct',
         list: [
-          { agent: 'claude', verb: 'plate', params: { style: 'portolan' }, reason: 'Check sheet projection.' },
+          { agent: 'claude', verb: 'plate', params: { as: 'portolan', over: 0.1 }, reason: 'Check portolan plate.' },
+          { agent: 'claude', verb: 'project', params: { as: 'sheet', over: 0.1 }, reason: 'Check sheet projection.' },
+          { agent: 'claude', verb: 'ink', params: { legs: [leg], title: 'Soundings Survey', over: 0.1 }, reason: 'Check expedition ink.' },
         ],
       }, '*');
       setTimeout(() => resolve({ timeout: true }), 30000);
-    }));
+    }), firstRouteLeg);
     ok(!reply.timeout, 'Planet did not answer graph.direct');
+    ok(reply.ok === true && reply.applied === 3, `Expected all 3 directives applied, got ${JSON.stringify(reply)}`);
+    await page.waitForFunction(() => {
+      const p = window.__planet;
+      return Boolean(p && p.S.wantSheet && p.S.morph > 0.1 && p.S.portolanInk && p.AG.G.arr.inks.length >= 1 && p.R.lines.n > 0);
+    }, null, { timeout: 15000 });
     const box = await page.locator('canvas').boundingBox();
     const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
     for (let i = 0; i < 8; i++) await page.mouse.move(cx + i * 10, cy);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const active = await page.evaluate(() => {
+      const { S, AG, R } = window.__planet;
+      return {
+        wantSheet: S.wantSheet,
+        morph: S.morph,
+        portolanInk: S.portolanInk,
+        inks: AG.G.arr.inks.length,
+        lines: R.lines.n,
+      };
+    });
+    ok(active.wantSheet && active.morph > 0.1, `Expected active sheet morph, got ${JSON.stringify(active)}`);
+    ok(active.portolanInk && active.inks >= 1 && active.lines > 0, `Expected active expedition ink and drawn segments, got ${JSON.stringify(active)}`);
   });
 
   await runner.check('Planet live geometry matches its renderer budget, glides after rest, and snaps under reduced motion', async () => {
     const geom = await page.evaluate(() => {
       const { R, S } = window.__planet;
+      const gl = R.gl;
+      const names = [String(gl.getParameter(gl.RENDERER) || '')];
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) names.push(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''));
       return {
+        rendererName: names.join(' '),
         isSoftware: !!R.isSoftware,
         globeTris: R.globe.n / 3,
         patchTris: R.patch.n / 3,
+        resF: R.F.size,
         resC: R.C.size,
         dpr: S.dpr,
       };
     });
-    if (geom.isSoftware) {
-      ok(geom.globeTris === 27648, `software GL globe tris unexpected: ${geom.globeTris}`);
-      ok(geom.patchTris === 12800, `software GL patch tris unexpected: ${geom.patchTris}`);
-      ok(geom.resC === 512, `software GL chain texture unexpected: ${geom.resC}`);
+    const expected = rendererBudget(geom.rendererName);
+    ok(geom.isSoftware === expected.isSoftware, `isSoftware mismatch for "${geom.rendererName}": live=${geom.isSoftware}, budget=${expected.isSoftware}`);
+    ok(geom.globeTris === 6 * expected.globeM * expected.globeM * 2, `globe tris mismatch: live=${geom.globeTris}, expected=${6 * expected.globeM * expected.globeM * 2}`);
+    ok(geom.patchTris === expected.patchM * expected.patchM * 2, `patch tris mismatch: live=${geom.patchTris}, expected=${expected.patchM * expected.patchM * 2}`);
+    ok(geom.resF === expected.resF, `face/furlong texture size mismatch: live=${geom.resF}, expected=${expected.resF}`);
+    ok(geom.resC === expected.resC, `chain texture size mismatch: live=${geom.resC}, expected=${expected.resC}`);
+    ok(geom.dpr <= expected.dprCap, `dpr exceeded dprCap: live=${geom.dpr}, cap=${expected.dprCap}`);
+    if (expected.isSoftware) {
       ok(geom.dpr === 1, `software GL should cap dpr to 1, got ${geom.dpr}`);
-    } else {
-      ok(geom.globeTris === 307200, `hardware GPU globe mesh changed: ${geom.globeTris}`);
-      ok(geom.patchTris === 180000, `hardware GPU patch mesh changed: ${geom.patchTris}`);
-      ok(geom.resC === 1536, `hardware GPU chain texture changed: ${geom.resC}`);
     }
 
     // Reuse this already-open non-reduced page: let it rest, then verify the first post-rest zoom frame glides.
