@@ -23,6 +23,7 @@
      chooseLink(e)              draws link e whole with both ends named, the rest receding; -1: none
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
+     freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
@@ -39,7 +40,7 @@ const clean = kind => String(kind || '').replaceAll('_', ' ');
 let answer = null,
   does = null,
   wake = () => {};
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -79,6 +80,12 @@ export function hosted(g) {
     touching[e.target].push(k);
   });
   const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  const free = () => ({
+    x: room.left,
+    y: room.top,
+    w: Math.max(80, innerWidth - room.left - room.right),
+    h: Math.max(80, innerHeight - room.top - room.bottom),
+  });
   const plain = text =>
     String(text || '')
       .normalize('NFD')
@@ -95,19 +102,42 @@ export function hosted(g) {
     const n = nodes[i];
     return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster };
   };
+  const TOP_KINDS = new Set(['work', 'manuscript', 'folder', 'memory', 'discovery', 'note']);
+  const indexNodes = () => {
+    const picked = [];
+    const seen = new Set();
+    const seenCluster = new Set();
+    const order = nodes
+      .map((_, i) => i)
+      .sort((a, b) => (TOP_KINDS.has(nodes[b].type) ? 1 : 0) - (TOP_KINDS.has(nodes[a].type) ? 1 : 0) || touching[b].length - touching[a].length || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+    // Include one representative from every cluster first, then top hubs/works up to 120.
+    for (const i of order) {
+      const c = nodes[i].cluster;
+      if (c != null && !seenCluster.has(c)) {
+        seenCluster.add(c);
+        seen.add(i);
+        picked.push({ ...about(i), tied: touching[i].length });
+      }
+    }
+    for (const i of order) {
+      if (picked.length >= 120) break;
+      if (seen.has(i)) continue;
+      if (!TOP_KINDS.has(nodes[i].type) && picked.length >= 24) continue;
+      seen.add(i);
+      picked.push({ ...about(i), tied: touching[i].length });
+    }
+    return picked;
+  };
   const aboutLink = k => {
     const e = edges[k];
     return { id: String(k), kind: clean(e.kind), by: e.provenance, why: e.why || null, discovery: e.discovery || null };
   };
   const bring = list => {
     before ??= g.view();
-    g.bring(list, {
-      x: room.left,
-      y: room.top,
-      w: Math.max(80, innerWidth - room.left - room.right),
-      h: Math.max(80, innerHeight - room.top - room.bottom),
-    });
+    g.bring(list, free());
   };
+  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  addEventListener('resize', freed);
 
   function choose(i, seek = false) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
@@ -159,10 +189,15 @@ export function hosted(g) {
       chooseLink(Number(m.id));
     },
     clear: m => void clear({ back: !!m.back, quiet: true }),
-    room: m => void Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0))),
+    room(m) {
+      Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      freed();
+    },
     whole: () => g.whole(),
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
+    index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
+    pan: m => void g.move(Number(m.dx) || 0, Number(m.dy) || 0),
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
@@ -177,8 +212,13 @@ export function hosted(g) {
     return true;
   };
 
-  Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
-  say({ type: 'graph.ready' });
+  Object.assign((window.graph ??= {}), {
+    view: g.view,
+    at: g.at,
+    resting: g.sched.isResting,
+    lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
+  });
+  say({ type: 'graph.ready', index: indexNodes() });
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
     pressed(i, x, y) {

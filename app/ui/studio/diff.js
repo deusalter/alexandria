@@ -1,6 +1,7 @@
 // Two texts of the same chapter, word by word: what was taken out and what was put in, as an editor marks a proof.
 // The signs behind italics are not shown; a word that only changed its dress counts as changed.
 import { LEAD, pieces } from './setting.js';
+import { pictureIn } from './picture.js';
 
 const MOST = 1200;                                   // more differences than this in one place: the old words, then the new
 // The shortest way from one list to another (Myers). Lists of numbers -> [[op, from, to]], op: 0 same, -1 only in a, 1 only in b.
@@ -31,7 +32,8 @@ const WORD = /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu, DEF 
 function read(line) {
   const kind = /^\s*(\*\s?\*\s?\*|#)\s*$/.test(line) ? 'break' : LEAD.h.test(line) ? 'h' : LEAD.q.test(line) ? 'q' : DEF.test(line) ? 'def' : 'p', out = [{ kind, key: '\n' + kind }], put = (text, c) => out.push({ text, c, key: c + '\u0001' + text });
   if (kind === 'break') { put('* * *', ''); return out; }
-  let text = line; if (kind === 'h' || kind === 'q') text = line.replace(LEAD[kind], ''); if (kind === 'def') { put(DEF.exec(line)[1], 'ref'); text = line.replace(DEF, ''); }
+  const picture = pictureIn(line); if (picture) put(picture.name + ' ', 'picture');
+  let text = picture ? picture.caption : line; if (kind === 'h' || kind === 'q') text = line.replace(LEAD[kind], ''); if (kind === 'def') { put(DEF.exec(line)[1], 'ref'); text = line.replace(DEF, ''); }
   const dress = new Array(text.length).fill(''), whole = new Map(), gone = new Set();
   for (const p of pieces(text)) {
     if (p.kind === 'note' || p.kind === 'ref' || p.kind === 'cite') whole.set(p.from, p); else if (p.kind === 'esc') gone.add(p.from);
