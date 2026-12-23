@@ -122,7 +122,7 @@ export function picturesPlace(main, flown) {
     const { c } = s,
       on = worn()?.id === c.id;
     s.foot.replaceChildren(
-      h('h2', { class: 'sh-title' }, c.title),
+      h('h2', { class: 'sh-title', dir: 'auto' }, c.title),
       h(
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
