@@ -265,11 +265,34 @@ function renderPicture({ picture, alt }, ctx) {
   return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${escapeXml(alt)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 }
 
+/** A table: a rule above and below it and one under its head, each column as wide as its words ask, the whole no wider than the page. */
+function renderTable(block, ctx, chapterFootnotes, inNote = false) {
+  const all = [...(block.head ? [block.head] : []), ...block.rows], room = Math.round(ctx.space.wide * 1440);
+  const texts = block.aligns.map((_, c) => all.map((r) => inlinesToPlainText(r[c].inlines)));
+  const wants = texts.map((t) => Math.max(...t.map((x) => x.length)) * 110 + 260), needs = texts.map((t) => Math.max(...t.flatMap((x) => x.split(/\s+/)).map((x) => x.length)) * 110 + 260);
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  let widths = wants;
+  if (sum(wants) > room) {
+    const spare = room - sum(needs), more = wants.map((w, i) => w - needs[i]);
+    widths = spare > 0 ? needs.map((n, i) => n + (more[i] / sum(more)) * spare) : needs.map((n) => (n / sum(needs)) * room);
+  }
+  widths = widths.map(Math.round);
+  // The rules are the cells' own: not every reader of Word files keeps a border of the table to its edge.
+  const rule = (side, size) => `<w:${side} w:val="single" w:sz="${size}" w:space="0" w:color="auto"/>`;
+  const row = (cells, r) => { const head = Boolean(block.head) && r === 0, last = r === all.length - 1; return `<w:tr><w:trPr><w:cantSplit/>${head ? '<w:tblHeader/>' : ''}</w:trPr>${cells.map((c, i) => {
+    const jc = block.aligns[i] === 'left' ? undefined : block.aligns[i] === 'right' ? 'right' : 'center';
+    return `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${r === 0 || last ? `<w:tcBorders>${r === 0 ? rule('top', 6) : ''}${last ? rule('bottom', 6) : head ? rule('bottom', 4) : ''}</w:tcBorders>` : ''}${head ? '<w:vAlign w:val="bottom"/>' : ''}</w:tcPr>${renderParagraph(renderInlines(c.inlines, ctx, chapterFootnotes, {}, !inNote), { pStyle: 'TableText', way: c, jc, keepNext: head })}</w:tc>`;
+  }).join('')}</w:tr>`; };
+  const air = (keepNext) => renderParagraph('', { pStyle: 'TableText', keepNext, spacing: { before: 0, after: 0, line: 160, lineRule: 'exact' } });
+  // Word joins two tables that touch, and wants a paragraph after the last one.
+  return [air(true), `<w:tbl><w:tblPr>${block.dir === 'rtl' ? '<w:bidiVisual/>' : ''}<w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:jc w:val="center"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${all.map(row).join('')}</w:tbl>`, air(false)];
+}
+
 function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = false, firstAfterHeading = false } = {}) {
   const out = [];
   let afterBreakOrHeading = firstAfterHeading;
 
-  for (const block of blocks || []) {
+  for (const [at, block] of (blocks || []).entries()) {
     if (block.type === 'heading') {
       const level = Math.max(1, Math.min(4, block.level));
       const styleName = `Heading${level}`;
@@ -317,6 +340,12 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       continue;
     }
 
+    if (block.type === 'table') {
+      out.push(...renderTable(block, ctx, chapterFootnotes));
+      afterBreakOrHeading = true;
+      continue;
+    }
+
     if (block.type === 'codeBlock') {
       const codeLines = String(block.text || '').split('\n');
       const runs = codeLines.map((line, idx) => {
@@ -330,7 +359,8 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
 
     if (block.type === 'list') {
       const numId = block.ordered ? ctx.addOrderedList(block.start) : 1;
-      for (const itemBlocks of block.items || []) {
+      const all = block.items || [], airy = ctx.preset === 'essay', above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
+      for (const [ii, itemBlocks] of all.entries()) {
         for (let bi = 0; bi < itemBlocks.length; bi++) {
           const itemBlock = itemBlocks[bi];
           if (itemBlock.type === 'paragraph') {
@@ -339,6 +369,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
               pStyle: 'ListParagraph',
               way: itemBlock,
               ...(bi === 0 ? { numId, ilvl: 0 } : { ind: { left: 720 } }),
+              ...((b, a) => (b || a ? { spacing: { ...(b ? { before: 160 } : {}), ...(a ? { after: 160 } : {}) } } : {}))(above && ii === 0 && bi === 0, below && ii === all.length - 1 && bi === itemBlocks.length - 1),
             }));
           } else {
             out.push(...renderBlocks([itemBlock], ctx, chapterFootnotes, { sceneBreakGlyph, isQuote }));
@@ -495,7 +526,7 @@ function buildStylesXml({ preset, font, book }) {
       <w:outlineLvl w:val="1"/>
     </w:pPr>
     <w:rPr>
-      ${isMs ? '' : '<w:b/><w:bCs/>'}
+      ${isMs ? '' : '<w:i/><w:iCs/>'}
       <w:sz w:val="${h2Sz}"/>
       <w:szCs w:val="${h2Sz}"/>
     </w:rPr>
@@ -515,8 +546,7 @@ function buildStylesXml({ preset, font, book }) {
       <w:outlineLvl w:val="2"/>
     </w:pPr>
     <w:rPr>
-      <w:i/>
-      <w:iCs/>
+      ${isMs ? '<w:i/><w:iCs/>' : '<w:smallCaps/>'}
       <w:sz w:val="${h3Sz}"/>
       <w:szCs w:val="${h3Sz}"/>
     </w:rPr>
@@ -538,7 +568,6 @@ function buildStylesXml({ preset, font, book }) {
     <w:qFormat/>
     <w:pPr>
       <w:widowControl/>
-      ${isMs ? '' : '<w:pBdr><w:left w:val="single" w:sz="6" w:space="10" w:color="999999"/></w:pBdr>'}
       <w:spacing w:before="${isMs ? 240 : 180}" w:after="${isMs ? 240 : 180}" w:line="${quoteLine}" w:lineRule="auto"/>
       <w:ind w:left="720" w:right="${isMs ? 720 : 480}" w:firstLine="0"/>
     </w:pPr>
@@ -592,6 +621,20 @@ function buildStylesXml({ preset, font, book }) {
       <w:spacing w:before="0" w:after="280" w:line="276" w:lineRule="auto"/>
       <w:ind w:left="480" w:right="480" w:firstLine="0"/>
       <w:jc w:val="center"/>
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="${isMs ? 24 : 20}"/>
+      <w:szCs w:val="${isMs ? 24 : 20}"/>
+    </w:rPr>
+  </w:style>
+
+  <w:style w:type="paragraph" w:styleId="TableText">
+    <w:name w:val="Table Text"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr>
+      <w:spacing w:before="40" w:after="40" w:line="${isMs ? 276 : 260}" w:lineRule="auto"/>
+      <w:ind w:firstLine="0"/>
+      <w:jc w:val="left"/>
     </w:pPr>
     <w:rPr>
       <w:sz w:val="${isMs ? 24 : 20}"/>
@@ -810,6 +853,9 @@ function renderFootnoteBlocks(blocks, ctx, state) {
           }
         }
       }
+    } else if (blk.type === 'table') {
+      if (!state.refEmitted) paras.push(renderParagraph(takePrefix(), { pStyle: 'FootnoteText' }));
+      paras.push(...renderTable(blk, ctx, null, true));
     } else if (blk.type === 'verse') {
       const lines = blk.lines || [];
       const bodyRuns = lines.map((lineInlines, idx) => {

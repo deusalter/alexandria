@@ -12,12 +12,13 @@ import {
   normalizeHref,
   parseInlines,
   parseMarkdown,
+  verseEms,
   smartenText,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
-import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
+import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -300,10 +301,13 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         afterBreak = true;
       } else if (block.type === 'verse') {
         // Never hyphenate verse lines
-        const lines = (block.lines || [])
-          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
+        const ems = verseEms(block.indents), lines = (block.lines || [])
+          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}${ems[i] ? ` style="margin-inline-start:${ems[i]}em"` : ''}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
           .join('');
         out.push(`<div class="flow-block verse"${way({ dir: block.dir })}>${lines}</div>`);
+        afterBreak = true;
+      } else if (block.type === 'table') {
+        out.push(tableHtml(block, { way, cls: 'flow-block', cell: (inlines, head) => renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), !head) }));
         afterBreak = true;
       } else if (block.type === 'codeBlock') {
         out.push(`<pre class="flow-block"${way({ dir: 'ltr' })}><code>${escapeXml(block.text || '')}</code></pre>`);
@@ -677,6 +681,57 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       restVerse.className = 'flow-block verse verse-cont';
       for (let i = fitCount; i < lines.length; i++) restVerse.appendChild(lines[i]);
       return { action: 'split', restEl: restVerse };
+    }
+
+    // Table: whole when it is short, else between rows, under the same head
+    if (node.tagName === 'TABLE') {
+      const bottom = (el) => el.getBoundingClientRect().bottom, high = (el) => el.getBoundingClientRect().height;
+      const box = node.closest('.page-body'), room = maxBottom - (box || node).getBoundingClientRect().top;
+      if (!forceSplit && high(node) < room / 2) return { action: 'moveAll' };
+      // The columns stay as wide as they are, whatever goes on to the next page.
+      if (!node.querySelector('colgroup')) {
+        const cols = document.createElement('colgroup');
+        for (const cell of node.rows[0].cells) { const c = document.createElement('col'); c.style.width = cell.getBoundingClientRect().width + 'px'; cols.appendChild(c); }
+        node.style.width = node.getBoundingClientRect().width + 'px';
+        node.style.tableLayout = 'fixed';
+        node.insertBefore(cols, node.firstChild);
+      }
+      // A head that would take much of every page stands once, and can be parted like any row.
+      if (node.tHead && high(node.tHead) > room / 4) {
+        node.tBodies[0].prepend(...node.tHead.rows);
+        node.tHead.remove();
+        for (const c of node.querySelectorAll('th')) c.style.verticalAlign = 'top';
+      }
+      const rows = Array.from(node.tBodies[0].rows);
+      if (!rows.length) return { action: 'moveAll' };
+      const rest = (list) => {
+        const t = node.cloneNode(false);
+        t.classList.add('table-cont');
+        t.appendChild(node.querySelector('colgroup').cloneNode(true));
+        if (node.tHead) { const h = node.tHead.cloneNode(true); h.dataset.again = ''; t.appendChild(h); }
+        const tb = document.createElement('tbody');
+        for (const r of list) tb.appendChild(r);
+        t.appendChild(tb);
+        return { action: 'split', restEl: t };
+      };
+      let fit = 0;
+      while (fit < rows.length && bottom(rows[fit]) <= maxBottom + 0.5) fit++;
+      if (fit >= rows.length) return { action: 'none' };
+      if (!forceSplit && fit < 2) return { action: 'moveAll' };
+      if (rows.length - fit === 1 && fit > 2) fit--;
+      if (fit > 0) return rest(rows.slice(fit));
+      // One row longer than a page goes on in a row of its own.
+      const more = rows[0].cloneNode(false);
+      let cut = false;
+      for (const cell of Array.from(rows[0].cells)) {
+        const next = cell.cloneNode(false), p = cell.firstElementChild, limit = maxBottom - 6;
+        more.appendChild(next);
+        if (!p || bottom(p) <= limit) continue;
+        const s = splitParagraphToFit(p, limit, 1, 1, 'cont-para');
+        if (s.action === 'split') { next.appendChild(s.restEl); cut = true; }
+      }
+      if (cut) return rest([more, ...rows.slice(1)]);
+      return rows.length > 1 ? rest(rows.slice(1)) : { action: 'moveAll' };
     }
 
     // 3. Blockquote (<blockquote class="flow-block"><p>...</p>...</blockquote>)
@@ -1061,6 +1116,64 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     return lastChild.getBoundingClientRect().bottom > allowedBottomFor(sheet) + 0.5;
   }
 
+  /**
+   * A table is never wider than its page. Addresses in it may break; then its letters are smaller; then its longest words
+   * break, and figures only when nothing else is left.
+   */
+  function fitTables(sec) {
+    const notes = Array.from(sec.querySelectorAll('.fn-def-template')).map((t) => t.content);
+    for (const root of [sec, ...notes]) {
+      for (const table of root.querySelectorAll('table')) {
+        const sheet = document.createElement('section');
+        sheet.className = 'book-sheet recto';
+        let at = sheet.appendChild(document.createElement('div'));
+        at.className = root === sec ? 'page-body' : 'page-footnotes';
+        if (root !== sec) { at = at.appendChild(document.createElement('div')); at.className = 'fn-item'; }
+        // Inside what it stands in: a quotation is narrower than the page.
+        const around = [];
+        for (let p = table.parentElement; p && p !== sec && !p.classList.contains('flow-content'); p = p.parentElement) around.unshift(p.cloneNode(false));
+        for (const el of around) at = at.appendChild(el);
+        const t = table.cloneNode(true), ruler = document.createElement('div');
+        at.append(ruler, t);
+        output.appendChild(sheet);
+        const room = ruler.getBoundingClientRect().width, wide = () => t.getBoundingClientRect().width > room + 0.5;
+        if (wide()) {
+          const body = parseFloat(getComputedStyle(t).fontSize), pt = 96 / 72;
+          const smaller = (least) => {
+            for (let s = parseFloat(getComputedStyle(t).fontSize); wide() && s > least; ) {
+              s = Math.max(least, s * 0.95);
+              t.style.fontSize = s.toFixed(2) + 'px';
+              t.style.setProperty('--beside', (6 * pt * Math.pow(s / body, 2)).toFixed(2) + 'px');
+            }
+          };
+          const breakable = (which) => {
+            const walker = document.createTreeWalker(t, NodeFilter.SHOW_TEXT), texts = [];
+            while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('.may-break')) texts.push(walker.currentNode);
+            for (const tn of texts) {
+              const parts = tn.nodeValue.split(/(\\s+)/);
+              if (!parts.some(which)) continue;
+              tn.replaceWith(...parts.filter(Boolean).map((x) => {
+                if (!which(x)) return document.createTextNode(x);
+                const span = document.createElement('span');
+                span.className = 'may-break';
+                span.textContent = x;
+                return span;
+              }));
+            }
+          };
+          breakable((x) => x.length > 20 && /[/@_=.]/.test(x));
+          smaller(6.5 * pt);
+          for (const n of [20, 14, 10, 7]) if (wide()) breakable((x) => x.length > n && !/\\d/.test(x));
+          smaller(5 * pt);
+          if (wide()) t.classList.add('may-break');
+          smaller(1);
+          table.replaceWith(t);
+        }
+        sheet.remove();
+      }
+    }
+  }
+
   // Process every top-level section in #book-source
   const sections = Array.from(source.children);
   for (const sec of sections) {
@@ -1086,6 +1199,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     // Flow section: chapter or bibliography
     if (rectoChapters) ensureRecto();
     const runningHead = sec.dataset.runningHead || bookHead;
+    fitTables(sec);
     const fnMap = new Map();
     for (const fnNode of sec.querySelectorAll('.fn-def-template')) {
       fnMap.set(fnNode.dataset.fnId, fnNode.innerHTML);
@@ -1320,10 +1434,14 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
       let tn;
       while ((tn = walker.nextNode())) {
-        if (tn.nodeValue && tn.nodeValue.trim()) placedChunks.push(tn.nodeValue);
+        if (tn.nodeValue && tn.nodeValue.trim() && !tn.parentElement.closest('[data-again]')) placedChunks.push(tn.nodeValue);
       }
       const last = b.lastElementChild;
       let sheetOverflowed = false;
+      for (const t of sh.querySelectorAll('table')) {
+        const r = t.getBoundingClientRect(), area = t.closest('.page-body, .page-footnotes').getBoundingClientRect();
+        if (r.left < area.left - 1.5 || r.right > area.right + 1.5) sheetOverflowed = true;
+      }
       if (last && !sh.classList.contains('kind-title-page') && !sh.classList.contains('kind-half-title') && !sh.classList.contains('kind-colophon') && !sh.classList.contains('kind-part')) {
         if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) sheetOverflowed = true;
       }
@@ -1573,8 +1691,7 @@ html, body {
   font-size: inherit;
   line-height: inherit;
   margin: 3.5pt 0;
-  margin-inline-start: 1.1em;
-  padding-inline-start: 0.7em;
+  margin-inline-start: 1.5em;
 }
 .fn-item ul.flow-block,
 .fn-item ol.flow-block,
@@ -1823,10 +1940,8 @@ figure.flow-figure figcaption {
 }
 
 blockquote.flow-block {
-  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.6em;
+  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.8em;
   padding: 0;
-  padding-inline-start: 0.9em;
-  border-inline-start: 0.6pt solid #8a837a;
   font-size: ${(fontSizePt * 0.93).toFixed(2)}pt;
   line-height: ${(leading * 0.96).toFixed(3)};
 }
@@ -1848,6 +1963,37 @@ p.verse-line {
   text-indent: 0;
   text-align: start;
 }
+
+table {
+  margin: ${(fontSizePt * 1.2).toFixed(1)}pt auto;
+  max-width: 100%;
+  border-collapse: collapse;
+  border-top: 0.7pt solid;
+  border-bottom: 0.7pt solid;
+  font-size: ${(fontSizePt * 0.9).toFixed(2)}pt;
+  line-height: 1.3;
+}
+th, td {
+  padding: 2.4pt var(--beside, 6pt);
+  vertical-align: top;
+  text-align: start;
+  font-weight: 400;
+}
+th {
+  border-bottom: 0.4pt solid;
+  vertical-align: bottom;
+}
+th.right, td.right { text-align: end; }
+th.center, td.center { text-align: center; }
+th p, td p, .fn-item th p, .fn-item td p {
+  margin: 0;
+  text-indent: 0;
+  text-align: inherit;
+  text-align-last: auto;
+  overflow-wrap: break-word;
+}
+table .may-break, table.may-break p { overflow-wrap: anywhere; }
+table.table-cont { margin-top: 0; }
 
 ul.flow-block, ol.flow-block {
   margin: ${(fontSizePt * 0.7).toFixed(1)}pt 0;
