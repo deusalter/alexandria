@@ -8,9 +8,9 @@ const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 const post = (path, body) => fetch(srv.baseUrl + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) }).then((r) => r.json());
 const book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
-await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Café Émigré', author: 'Zoë Müller', chapters: [{ title: 'One', body: ['The word anchorage is here once.', ...Array.from({ length: 150 }, (_, i) => `Paragraph ${i} speaks of a lantern on the quay, and says nothing more than that.`)] }, { title: 'Two', body: ['“Don’t,” she said, “touch the naïve heart.”'] }] }), 'cafe.epub');
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Café Émigré', author: 'Zoë Müller', chapters: [{ title: 'One', body: ['The word anchorage is here once.', ...Array.from({ length: 150 }, (_, i) => `Paragraph ${i} speaks of a lantern on the quay, and says nothing more than that.`)] }, { title: 'Two', body: ['“Don’t,” she said, “touch the naïve heart.”'] }, { title: 'Four', body: ['The brigantine came in.', `${'Snow lay on the wall and nobody swept it. '.repeat(60)}There the brigantine lay. ${'Wind came over the wall, and nobody minded it. '.repeat(60)}`, 'It was the same brigantine.'] }, { title: 'Three', body: [`${'Grass grew along the wall and nobody cut it. '.repeat(60)}Then the peregrination began at noon. ${'Rain fell on the wall, and nobody minded it. '.repeat(60)}`, 'It is the same peregrination as before.'] }] }), 'cafe.epub');
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Lamps', author: 'Ada Wick', chapters: Array.from({ length: 230 }, (_, i) => ({ title: i === 220 ? 'The Lamps Go Out' : `Light ${i + 1}`, body: [`Lamp ${i + 1} is a lantern above the quay.`] })) }), 'lamps.epub');
-await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'World Scripts', author: 'N. Polyglot', chapters: [{ title: 'Four Scripts', body: ['Мой край родной и майский ветер.', '한국어 도서관과 바다.', '日本語の図書館とがっこうの本。', 'Ο λόγος και ἀλήθεια.'] }] }), 'scripts.epub');
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'World Scripts', author: 'N. Polyglot', chapters: [{ title: 'Four Scripts', body: ['Мой край родной и майский ветер.', '한국어 도서관과 바다.', '日本語の図書館とがっこうの本。', 'Ο λόγος και ἀλήθεια.'] }, { title: 'No Spaces', body: [`天体観測のはなし。${'お'.repeat(420)}`, `2. ${'う'.repeat(90)}天体観測${'え'.repeat(300)}`, `3. ${'か'.repeat(90)}天体観測${'き'.repeat(300)}`] }] }), 'scripts.epub');
 await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 41, quote: 'mark cut into stone', kind: 'note', note: 'A datum for the whole coast.' });
 await post('/api/memory', { title: 'Morning on the pier', body: 'Calm. The harbourmaster spoke of lanterns again.' });
 await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
@@ -109,6 +109,34 @@ try {
   await runner.check('Enter opens the very paragraph', async () => {
     await type('anchorage'); await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');
     await waitForCondition(() => page.evaluate(() => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => /anchorage/.test(x.textContent.replaceAll('\u00AD', ''))), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }), 'the paragraph is not in view');
+  });
+  await runner.check('under a passage stand the other places in its chapter that say it, all of them, and each opens there', async () => {
+    const shown = async () => { await page.waitForSelector('.fi-places'); return page.locator('.fi-see .fi-text, .fi-place').evaluateAll((all) => all.map((p) => Number(/^Paragraph (\d+)/.exec(p.textContent)?.[1] ?? -1))); };
+    await type('"says nothing more"'); const some = await shown(), before = await page.locator('.fi-see .fi-text').count(); ok(some.length > 20 && some.length < 60 && before > 1 && before < 8, `${before} and ${some.length} of them`);
+    ok(some.every((n, i) => n === some[0] + i), 'they are not in their order: ' + some.join(' ')); ok(await page.locator('.fi-place').first().locator('mark').innerText() === 'says nothing more', 'what was found is not marked');
+    await page.locator('.fi-go .primary').focus(); await page.keyboard.press('Tab'); const at = () => page.evaluate(() => Number(/^Paragraph (\d+)/.exec(document.activeElement.textContent)?.[1] ?? -1)); ok(await at() === before, 'Tab does not lead there: ' + await at());
+    for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowDown'); ok(await at() === before + 60, 'the arrows end at ' + await at()); await page.keyboard.press('ArrowUp'); ok(await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '0', 'the list went along');
+    await waitForCondition(async () => { await page.locator('.fi-see').evaluate((el) => { el.scrollTop = el.scrollHeight; }); return (await shown()).at(-1) === 149; }, 'the last place is not reached');
+    await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'Tab does not go round'); await page.keyboard.press('Shift+Tab'); ok(await at() === before + 59, 'the way back is lost');
+    await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');
+    await waitForCondition(() => page.evaluate((n) => { const b = [...document.querySelectorAll('.page.reader .blk')].find((x) => x.textContent.replaceAll('\u00AD', '').includes(`Paragraph ${n} speaks`)), r = b && b.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; }, before + 59), 'the paragraph is not in view');
+    // A long paragraph begins shortly before the words, so that they are in view, and the other places too.
+    await type('peregrination'); await page.waitForSelector('.fi-places'); const seenAt = await page.evaluate(() => { const box = document.querySelector('.fi-see').getBoundingClientRect(); return ['.fi-text mark', '.fi-place mark'].map((s) => { const r = document.querySelector('.fi-see ' + s).getBoundingClientRect(); return r.top > box.top && r.bottom < box.bottom; }); });
+    ok(seenAt.every(Boolean), 'what was found is out of sight: ' + seenAt);
+    const [wide, others] = await page.evaluate(() => ['.fi-text', '.fi-places'].map((s) => document.querySelector('.fi-see ' + s).getBoundingClientRect().width)); ok(Math.abs(wide - others) < 2, `the passage is ${wide} wide, the other places ${others}`); ok(/^…\u00A0Grass grew/.test(await page.locator('.fi-see .fi-text').first().innerText()), await page.locator('.fi-see .fi-text').first().innerText());
+    // Whatever stands beside it, long or without a space, what was found is there and in view; and the frame of a place is inside the page.
+    for (const [word, n] of [['brigantine', 3], ['天体観測', 3]]) {
+      await type(word); await page.waitForSelector('.fi-places'); const all = await page.evaluate(() => { const box = document.querySelector('.fi-see').getBoundingClientRect(); return [...document.querySelectorAll('.fi-see .fi-text, .fi-place')].map((p) => [...p.querySelectorAll('mark')].map((m) => m.getBoundingClientRect()).filter((r) => r.top > box.top && r.bottom < box.bottom).length); });
+      ok(all.length === n && all.every(Boolean), `${word}: ${all}`);
+      // A narrow window takes nothing from them: they end where the dots are, after a whole word.
+      const size = page.viewportSize(); await page.setViewportSize({ width: 620, height: 800 }); const cut = await page.locator('.fi-place > span').evaluateAll((all) => all.filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => `${s.clientHeight} of ${s.scrollHeight}`)); await page.setViewportSize(size);
+      ok(!cut.length, `${word}: a place loses its end, ${cut}`);
+    }
+    ok(await page.evaluate(() => { const box = document.querySelector('.fi-see'), r = document.querySelector('.fi-place').getBoundingClientRect(), b = box.getBoundingClientRect(); return r.left >= b.left && r.right <= b.left + box.clientLeft + box.clientWidth + .5; }), 'a place runs over the edge');
+    const spoken = await page.evaluate(async () => { const { asSpoken } = await import('/ui/js/search.js'); return ['In 1920. The *tide* rose - and __fell__.', '1. First, 2 * 3 * 4 and snake_case_name.', '## A **bold** [word](https://a.b)', '![A quay](pictures/quay.png)', '> Said\n- once'].map(asSpoken); });
+    ok(JSON.stringify(spoken) === JSON.stringify(['In 1920. The tide rose - and fell.', '1. First, 2 * 3 * 4 and snake_case_name.', 'A bold word', '', 'Said\nonce']), JSON.stringify(spoken));
+    await type('anchorage'); ok(await page.locator('.fi-places').count() === 0, 'a word that stands in one place has others');
+    await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.getElementById('finder').hidden);
   });
   await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
@@ -319,6 +347,8 @@ try {
     await page.waitForSelector('.page.library');
     const afterLeave = await type('icebound');
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
+    // Chosen by its name, a piece shows its first words, as a book does.
+    await type('field notes on ice'); const piece = await seen(); ok(/Field Notes on Ice/.test(piece) && /The glacier creaked under starlight\./.test(piece), `a piece of yours shows only its name: ${piece}`);
     await page.keyboard.press('Escape');
   });
   await runner.check('what you marked or noted in any book stands under Marked, with its book and chapter, and opens there', async () => {
@@ -409,6 +439,7 @@ try {
     // However many notes came after, the last book and chapter keep their places.
     for (let i = 1; i <= 10; i++) await post('/api/notes/file', { path: `Last/Post ${i}.md`, content: 'Read.\n' });
     await page.evaluate(async () => { const { wasIn } = await import('/ui/js/mind/folders.js'); for (let i = 1; i <= 10; i++) wasIn(`Last/Post ${i}.md`); });
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json()).state.lately?.[0] === 'Last/Post 10.md', 'what you were in is not saved'); // a window opened before that cannot know it
     const after = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(after.context(), srv); after.on('pageerror', (e) => pageErrors.push(e.message));
     await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
     await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));

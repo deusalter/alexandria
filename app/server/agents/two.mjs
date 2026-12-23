@@ -12,7 +12,7 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { previewOutbound, recordOutbound } from '../memory/index.mjs';
+import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
@@ -20,7 +20,7 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { DATA_RULE, blockText, evidenceIn, fence, keepClaim, letGoOfClaim, oneLine, privacyOf, roomOf } from './errands.mjs';
 import {
   activeRuns, filterPriorTurnsForPrivacy, getConversation, loadAnchorContextBlocks, makeGloss, nextThreadId,
-  normalizeAnchorInput, normalizeSurface, saveThreadRecord,
+  normalizeAnchorInput, normalizeSurface, runKey, saveThreadRecord,
 } from './threads.mjs';
 
 const CALLS = 4;
@@ -268,8 +268,9 @@ async function call(archiveDir, { agent, prompt, items, excluded, thread, purpos
   // It may have been switched off for this archive since the first of the four.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
+  if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, archiveDir, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -371,12 +372,12 @@ async function run(archiveDir, id, controllers) {
 }
 
 function start(archiveDir, id, agents) {
-  if (closing.has(archiveDir)) { activeRuns.delete(id); return; } // it stands there as stopped
+  if (closing.has(archiveDir)) { activeRuns.delete(runKey(archiveDir, id)); return; } // it stands there as stopped
   const controllers = Object.fromEntries(agents.map((agent) => [agent, new AbortController()]));
   const controller = { abort: () => Object.values(controllers).forEach((c) => c.abort()) };
-  activeRuns.set(id, { runId: `${id}:two:${Date.now()}`, controller, controllers, turnId: null, agent: agents.join('+') });
+  activeRuns.set(runKey(archiveDir, id), { runId: `${id}:two:${Date.now()}`, controller, controllers, turnId: null, agent: agents.join('+') });
   const done = run(archiveDir, id, controllers).catch(() => {}).finally(() => {
-    activeRuns.delete(id);
+    activeRuns.delete(runKey(archiveDir, id));
     runs.delete(id);
     tell(archiveDir, id);
   });
@@ -457,14 +458,14 @@ async function mustBe(archiveDir, id) {
 export async function goOnTwo(archiveDir, rawId, body = {}) {
   const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
-  if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
+  if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
   await bothOf(archiveDir, thread.two);
   const prompt = body.prompt === undefined ? null : questionOf(body.prompt);
   await mayBeSent(archiveDir, { prompt: prompt || lastRound(thread).question.text, anchor: thread.anchor, place: thread.place });
   const passages = prompt ? await gather(archiveDir, { prompt: `${prompt} ${thread.prompt}`, anchor: thread.anchor }) : null;
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
-  if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
-  activeRuns.set(id, { controller: new AbortController(), turnId: null });
+  if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
+  activeRuns.set(runKey(archiveDir, id), { controller: new AbortController(), turnId: null });
   try {
     await withArchiveLock(archiveDir, 'summons', async () => {
       const t = await mustBe(archiveDir, id);
@@ -480,7 +481,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
       await saveThreadRecord(archiveDir, t);
     });
   } catch (err) {
-    activeRuns.delete(id);
+    activeRuns.delete(runKey(archiveDir, id));
     throw err;
   }
   start(archiveDir, id, thread.two);
@@ -491,7 +492,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
 export async function getTwo(archiveDir, rawId) {
   const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
-  const running = activeRuns.has(id);
+  const running = activeRuns.has(runKey(archiveDir, id));
   if (!running) {
     for (const t of thread.turns) {
       if (t.status === 'streaming') t.status = 'stopped';
@@ -507,7 +508,7 @@ export async function getTwo(archiveDir, rawId) {
 export async function stopTwo(archiveDir, rawId, agent = null) {
   const id = idOf(rawId);
   await mustBe(archiveDir, id);
-  const active = activeRuns.get(id);
+  const active = activeRuns.get(runKey(archiveDir, id));
   const one = agent ? active?.controllers?.[normalizeAgentId(agent)] : active?.controller;
   one?.abort();
   return getTwo(archiveDir, id);

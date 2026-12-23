@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
+  slugify,
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
@@ -10,9 +12,12 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { rulesChanged } from './rules-changed.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -601,6 +606,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
@@ -646,6 +652,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
@@ -677,6 +684,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
 }
@@ -933,6 +941,57 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   return null;
 }
 
+/** The title and the words of an entry, read once for each map. */
+const entriesRead = new WeakMap();
+function readEntry(dir, entry) {
+  if (!entriesRead.has(entry)) {
+    let read = null;
+    try {
+      const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
+      const name = path.basename(entry.file, '.md');
+      const named = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(name)?.[1] || slugify(name, 'entry'); // as the index names one without a title
+      read = { title: (typeof fm.title === 'string' && fm.title) || named.replace(/-/g, ' '), body, has: excerptsOf(body) };
+    } catch {}
+    entriesRead.set(entry, read);
+  }
+  return entriesRead.get(entry);
+}
+
+/**
+ * The same for a `ref` that was written down before: what an agent remembers, or an earlier turn. An entry whose file
+ * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. Its words show
+ * whether it is: those quoted from it (`meta.quote`), or the excerpt that was sent (`meta.sent`, `{ text, title }`). When
+ * another of that day is private, nothing else does.
+ */
+export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap);
+  const id = normalizeRef(ref).split(/[:#]/)[0];
+  const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
+  const { carried, given, dir } = archiveMap?.entries || {};
+  if (hit || !day || !given) return hit;
+  // One with an `id` in its file has always had that, unless this one got its own when it had it already.
+  const own = carried.has(id);
+  const ofDay = (x) => x === day || x.startsWith(`${day}-`);
+  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
+  for (const [at, { file, long, date }] of given) {
+    if (other) break;
+    if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
+    other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
+  }
+  const { sent } = meta;
+  const words = String((sent ? sent.text : meta.quote) ?? '').trim();
+  if (!words) return other;
+  const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
+  // A search may have found it by its title, and then that is all that was sent: under its day and its title.
+  const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
+  const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
+  if (byTitle && entry && plain(words) === plain(entry.title)) return null;
+  const its = entry && !byTitle && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
+  if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
+  return its && isLongEnoughToQuote(words) ? null : other;
+}
+
 /**
  * Check whether an agent memory entry is excluded — either directly by its id / all:agent-memory,
  * or indirectly because its target, evidence, or sources cite an excluded book, memory, or note.
@@ -947,7 +1006,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     if (direct) return direct;
   }
   if (typeof mem.target === 'string' && mem.target.trim()) {
-    const targetHit = matchExclusion(exclusionsData, mem.target, {}, archiveMap);
+    const said = [mem.evidence, mem.sources].flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((x) => typeof x?.quote === 'string' && resolveAnchorRef(x) === mem.target.trim())
+      .map((x) => x.quote).sort((a, b) => b.length - a.length);
+    const targetHit = matchKept(exclusionsData, mem.target, { quote: said[0] }, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {
@@ -955,10 +1017,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!ev || typeof ev !== 'object') continue;
       const evRef = resolveAnchorRef(ev);
       if (evRef || ev.workId || ev.textId || ev.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           evRef,
-          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId },
+          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId, quote: ev.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -970,10 +1032,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!src || typeof src !== 'object') continue;
       const srcRef = resolveAnchorRef(src);
       if (srcRef || src.workId || src.textId || src.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           srcRef,
-          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId },
+          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId, quote: src.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -1038,6 +1100,7 @@ export async function previewOutbound(
     prompt = '',
     place = '',
     anchor = null,
+    keptAnchor = false, // of a conversation from before
     contextItems = [],
     memoryEntries = [],
   } = {}
@@ -1056,7 +1119,7 @@ export async function previewOutbound(
 
     if (anchorRefs.length > 0) {
       for (const anchorRef of anchorRefs) {
-        const anchorHit = matchExclusion(
+        const anchorHit = (keptAnchor ? matchKept : matchExclusion)(
           exclusions,
           anchorRef,
           {
@@ -1064,6 +1127,7 @@ export async function previewOutbound(
             textId: anchor.textId,
             manuscriptId: anchor.manuscriptId,
             kind: anchor.kind,
+            quote: anchor.quote,
           },
           archiveMap
         );
@@ -1292,6 +1356,18 @@ export async function recordOutbound(
     counters.outbound = nextNum;
     await atomicWriteJson(counterPath, counters);
     return record;
+  });
+}
+
+/** What was written down as sent never left, because the agent did not start: the record says so, and why. */
+export async function markUnsent(archiveDir, id, why) {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
+    const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
+    const lines = await readOutboundLines(filePath);
+    const at = lines.findLastIndex((line) => { try { return JSON.parse(line)?.id === id; } catch { return false; } });
+    if (at < 0) return;
+    lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), unsent: String(why || 'The agent did not start.').slice(0, 500) });
+    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
   });
 }
 

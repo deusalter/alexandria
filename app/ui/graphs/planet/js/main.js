@@ -1053,7 +1053,7 @@ const joinApp = () => mine.join({
       for (let it = 0; it < 14; it++) {
         const p = see(), turn = C.dist / C.fpx;
         T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
-        N1 = Math.abs(c[2]) > 0.95 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
+        N1 = Math.max(Math.abs(c[2]), Math.abs(T1[2])) > 0.9 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
       }
     }
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
@@ -1839,7 +1839,7 @@ function frame(now, dt, wind, real = dt) {
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
   else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
-  if (dirty || camMoving || easeBusy) labelSettled = false;
+  if (dirty || camMoving || easeBusy || mine.busy()) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dtWall;

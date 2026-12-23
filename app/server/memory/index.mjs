@@ -35,11 +35,13 @@ export {
   setUnisolatedAgentAllowance,
   getArchiveSensitivity,
   matchExclusion,
+  matchKept,
   isMemoryEntryExcluded,
   isExcluded,
   filterOutboundItems,
   previewOutbound,
   recordOutbound,
+  markUnsent,
   listOutbound,
 } from './privacy.mjs';
 
