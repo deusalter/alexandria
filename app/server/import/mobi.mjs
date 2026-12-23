@@ -261,7 +261,7 @@ const plainly = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);
 
 /** The older kind knows no headings: a line in large letters is one when the contents call the place by its words. */
 function withHeadings(html, names) {
-  return html.replace(/(<a id="p(\d+)"><\/a>\s*)<(p|div|blockquote)\b[^>]*>((?:(?!<\/?(?:p|div|blockquote|table|img)\b)[\s\S]){1,2000}?)<\/\3\s*>/gi, (all, anchor, p, tag, inside) => {
+  return html.replace(/((?:<span id="p\d+"><\/span>\s*)*<span id="p(\d+)"><\/span>\s*)<(p|div|blockquote)\b[^>]*>((?:(?!<\/?(?:p|div|blockquote|table|img)\b)[\s\S]){1,2000}?)<\/\3\s*>/gi, (all, anchor, p, tag, inside) => {
     const name = names.get(Number(p));
     return name && plainly(inside) === plainly(name.label) ? `${anchor}<h${Math.min(6, name.level + 2)}>${inside}</h${Math.min(6, name.level + 2)}>` : all;
   });
@@ -288,7 +288,7 @@ function oldBook(raw, contents, pictures, decode) {
     let from = cuts[i];
     const mine = [];
     for (; next < anchors.length && (anchors[next].at < cuts[i + 1] || i + 2 === cuts.length); next++) {
-      html += text.slice(from, anchors[next].at) + `<a id="p${anchors[next].p}"></a>`;
+      html += text.slice(from, anchors[next].at) + `<span id="p${anchors[next].p}"></span>`;
       from = anchors[next].at;
       mine.push(anchors[next].p);
     }
@@ -317,7 +317,7 @@ function oldBook(raw, contents, pictures, decode) {
         .replace(/<a\b([^>]*?)\bfilepos\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, p, b) => `<a${a}href="${to(Number(p)) ? '../' + to(Number(p)) : ''}"${b}>`)
         .replace(ONLY_A_LINK, '<p>$1</p>')
         .replace(/<img\b([^>]*?)\brecindex\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, n, b) => (pictures[Number(n) - 1] ? `<img${a}src="../${pictures[Number(n) - 1].name}"${b}>` : ''));
-      return { name: file(i + 1), bytes: Buffer.from(`<html><head><meta charset="utf-8"/></head><body>${withHeadings(decode(Buffer.from(body, 'latin1')), names)}</body></html>`) };
+      return { name: file(i + 1), html: `<html><head><meta charset="utf-8"/></head><body>${withHeadings(decode(Buffer.from(body, 'latin1')), names)}</body></html>` };
     }),
     others: [],
   };
@@ -376,9 +376,75 @@ function newBook(raw, records, head, contents, pictures, decode) {
   return {
     guide: guide.rows.map(({ name, tags }) => ({ type: name.toString('latin1').toLowerCase(), href: tags.has(6) ? to(tags.get(6)[0], tags.get(6)[1] || 0) : null })).filter((g) => g.href),
     contents: contents.map((c) => ({ label: c.label, level: c.level, href: c.piece === undefined ? null : to(c.piece, c.off || 0) })).filter((c) => c.href),
-    pages: pages.map(({ html }, i) => ({ name: file(i), bytes: Buffer.from(decode(Buffer.from(linked(html, '../'), 'latin1')).replace(/^\s*<\?xml[^>]*\?>/, '')) })),
+    pages: pages.map(({ html }, i) => ({ name: file(i), html: decode(Buffer.from(linked(html, '../'), 'latin1')).replace(/^\s*<\?xml[^>]*\?>/, '') })),
     others: flows.slice(1).map((flow, i) => ({ name: flowName(i + 1), type: flowName(i + 1).endsWith('css') ? 'text/css' : 'image/svg+xml', bytes: Buffer.from(linked(decode(flow), '../')) })),
   };
+}
+
+// ---------- notes ----------
+
+const A_MARK = /^[\s([]*(\d{1,4}|\*{1,4}|[†‡§])[\s)\].]*$/;
+const A_LINK = /<a\b[^<>]*\bhref="\.\.\/([^"<>#]+)#([^"<>]+)"[^<>]*>([\s\S]{0,200}?)<\/a\s*>/gi;
+const LINE_BEGINS = /((?:<(?:span|a)\b[^<>]*>\s*<\/(?:span|a)>\s*)*)<(p|div|li|blockquote)\b[^<>]*>(?:\s|&nbsp;|[[(]|<\/?(?:span|a|sup|b|i|u|font|small|strong|em)\b(?![^<>]*\bhref=)[^<>]*>)*$/i;
+const WHOLE_LINES = /^\s*(?:<(p|blockquote)\b[^<>]*>(?:(?!<\/?(?:p|blockquote|h[1-6])\b)[\s\S])*<\/\1\s*>\s*)+$/i;
+
+/**
+ * Kindle's tools drop what says that a line is a note. What stays is two short marks that lead to each other, one of
+ * them at the beginning of a line: that line is the note, with the lines up to the next note when both stand in a list
+ * of notes. Between two notes that stand under their own lines there is the book itself. pages: [{ name, html }].
+ */
+function withNotes(pages) {
+  const marks = [];
+  const byName = new Map(pages.map((page) => {
+    const mine = { page, ids: new Map(), marks: [], edits: [] };
+    for (const m of page.html.matchAll(/\s(?:id|name)="([^"<>]+)"/g)) if (!mine.ids.has(m[1])) mine.ids.set(m[1], m.index);
+    for (const m of page.html.matchAll(A_LINK)) {
+      const says = A_MARK.exec(m[3].replace(/<[^>]*>/g, ''))?.[1];
+      if (!says) continue;
+      const before = page.html.slice(Math.max(0, m.index - 600), m.index);
+      const line = LINE_BEGINS.exec(before);
+      const mark = { mine, says, at: m.index, end: m.index + m[0].length, file: m[1], id: m[2], begins: line ? m.index - before.length + line.index : null, tagAt: line ? m.index - before.length + line.index + line[1].length : null, tag: line?.[2].toLowerCase() };
+      mine.marks.push(mark);
+      marks.push(mark);
+    }
+    return [page.name, mine];
+  }));
+  const placeOf = ({ file, id }) => byName.get(file)?.ids.get(id);
+  for (const note of marks) {
+    const there = note.begins === null ? undefined : placeOf(note);
+    if (there === undefined) continue;
+    const home = byName.get(note.file);
+    const { html } = note.mine.page;
+    const close = html.slice(note.end, note.end + 50000).search(new RegExp(`</${note.tag}\\s*>`, 'i'));
+    if (close < 0) continue;
+    const stop = note.end + close + note.tag.length + 3;
+    // What the other mark leads to is this line, or stands right behind it.
+    const isHere = (at) => at >= note.begins && (at < stop || (at < stop + 300 && !html.slice(stop, at).replace(/<[^<>]*>?|\s/g, '')));
+    const ref = home.marks.find((r) => r.begins === null && !r.called && Math.abs(r.at - there) < 600 && byName.get(r.file) === note.mine && isHere(placeOf(r)));
+    if (!ref) continue;
+    ref.called = true;
+    note.called = ref;
+    note.stop = stop;
+  }
+  for (const { page, marks: here, edits } of byName.values()) {
+    const notes = here.filter((m) => m.stop);
+    notes.forEach((note, i) => {
+      const next = notes[i + 1]?.begins;
+      if (next > note.stop && next - note.stop < 20000 && !here.some((m) => m.at > note.stop && m.at < next) && WHOLE_LINES.test(page.html.slice(note.stop, next))) note.stop = next;
+      const kind = ` epub:type="footnote" id="${note.called.id}"`;
+      if (note.tag === 'li') edits.push([note.tagAt + 3, kind]);
+      else edits.push([note.tagAt, `<aside${kind}>`], [note.stop, '</aside>']);
+      // Its mark stands first, as the reader of notes knows it.
+      const more = /^\s*[)\].]*\s*/.exec(page.html.slice(note.end, note.end + 20))[0].length;
+      edits.push([note.at - ('[('.includes(page.html[note.at - 1]) ? 1 : 0), /\d/.test(note.says) ? `[${note.says}] ` : `${note.says} `, note.end + more]);
+    });
+    for (const ref of here) if (ref.called === true) edits.push([ref.at + 2, ' epub:type="noteref"']);
+    let from = 0;
+    let html = '';
+    for (const [at, words, to = at] of edits.sort((a, b) => a[0] - b[0])) { html += page.html.slice(from, at) + words; from = to; }
+    page.html = html + page.html.slice(from);
+  }
+  return pages;
 }
 
 // ---------- the EPUB ----------
@@ -388,7 +454,7 @@ const listOf = (head, type, decode) => (head.exth.get(type) || []).map((b) => de
 /** A plain text for the Palm: its lines are its paragraphs. */
 function plainText(raw, decode) {
   const lines = decode(raw).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return { guide: [], contents: [], others: [], pages: [{ name: 'text/0001.xhtml', bytes: Buffer.from(`<html><head><meta charset="utf-8"/></head><body>${lines.map((l) => `<p>${xml(l)}</p>`).join('')}</body></html>`) }] };
+  return { guide: [], contents: [], others: [], pages: [{ name: 'text/0001.xhtml', html: `<html><head><meta charset="utf-8"/></head><body>${lines.map((l) => `<p>${xml(l)}</p>`).join('')}</body></html>` }] };
 }
 
 function epubOf({ pages, others, guide, contents }, pictures, head, cover, decode) {
@@ -397,7 +463,7 @@ function epubOf({ pages, others, guide, contents }, pictures, head, cover, decod
   put('mimetype', 'application/epub+zip');
   put('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   const there = pictures.filter(Boolean);
-  const files = [...pages.map((p) => ({ ...p, type: 'application/xhtml+xml' })), ...others, ...there];
+  const files = [...withNotes(pages).map(({ name, html }) => ({ name, bytes: Buffer.from(html), type: 'application/xhtml+xml' })), ...others, ...there];
   for (const f of files) put(f.name, f.bytes);
   const say = (tag, values, more = '') => values.map((v) => `<dc:${tag}${more}>${xml(v)}</dc:${tag}>`).join('');
   const title = listOf(head, 503, decode)[0] || head.name || '';
