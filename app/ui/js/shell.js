@@ -5,6 +5,7 @@ import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
 import { h, twin } from './dom.js';
+import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
@@ -42,7 +43,7 @@ function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -67,22 +68,48 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
-function render({ restore = null, keepScroll = false } = {}) {
+/** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
+    (data-unsent). A question stands beside the place, and is seen to in ask.js. */
+const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
+const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
+const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg') || unsent(); };
+let waiting = 0;
+/** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
+    The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
+function drawAgain({ keepScroll = true } = {}) {
+  const was = document.activeElement;
+  render({ keepScroll, waits: true });
+  if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
+}
+function render({ restore = null, keepScroll = false, waits = false } = {}) {
+  const waited = !!waiting; clearTimeout(waiting); waiting = 0;
   const r = state.route, main = document.getElementById('main');
+  // A page of words draws itself again where it stands, and the keyboard stays in it.
+  const stays = keepScroll && Boolean(state.place?.again?.());
+  if (!stays && waits && atWork()) {
+    waiting = setTimeout(drawAgain, 400, { keepScroll });
+    if (!waited) { drawOrnament(); fitHead(); hand.applyLayout(); }
+    return;
+  }
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
-  askOnRedraw();
-  if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
-  state.place = null;
-  state.about = null;
-  clearPlaceKeys();
-  main.innerHTML = '';
-  try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
-  catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
+  askOnRedraw(stays);
+  if (!stays) {
+    const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays where it is, with the keyboard in it
+    if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
+    state.place = null;
+    state.about = null;
+    clearPlaceKeys();
+    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
+    catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
+    if (asking) move(main, asking);
+  }
   drawHead();
   drawOrnament();
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
+  if (stays) { document.body.classList.remove('quiet'); return; }
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
@@ -166,11 +193,11 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  on('route', render);
+  on('route', o => (o.waits ? drawAgain(o) : render(o)));
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
   startUnsent();
   goOnAdding();

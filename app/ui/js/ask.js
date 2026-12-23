@@ -178,11 +178,14 @@ export function closeAsk() {
   leave(o);
 }
 let drawing = 0; // which drawing of a place this is
-/** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
-export function askOnRedraw() {
+/** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was.
+    stays: it drew itself again where it stands, and the dialogue in its margin with it. */
+export function askOnRedraw(stays) {
   arrangeOnRedraw();
+  if (stays) return;
   const mine = ++drawing;
   if (!open) return;
+  if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
   open = null;
   document.body.classList.remove('asking');

@@ -1,6 +1,7 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { faces } from './faces.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -32,6 +33,7 @@ export function wear(id, light) {
   const t = themes[id], html = document.documentElement;
   state.theme = id; html.dataset.theme = id;
   state.light = light; html.dataset.light = light;
+  faces();
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
