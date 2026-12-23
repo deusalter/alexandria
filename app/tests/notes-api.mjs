@@ -172,6 +172,23 @@ async function run() {
       assert.equal(tasks.json.tasks.length, 1);
     });
 
+    await check('a name is found with a slip or letters left out, names that have it as typed always first', async () => {
+      for (const [p, content] of [['Near/Low water.md', 'The slip is bare.'], ['Near/Lamps on bridges.md', 'Lit at dusk.'], ['Near/Lobsters.md', 'In pots.'], ['Near/From the pier.md', 'A view.'], ['Near/Masonry.md', 'The form of an arch.']]) {
+        assert.equal((await apiJson(base, 'POST', '/api/notes/file', { path: p, content })).status, 201);
+      }
+      const named = async (q) => (await apiJson(base, 'GET', `/api/notes/list?q=${encodeURIComponent(q)}`)).json.notes.map((n) => n.path.replace(/^Near\/|\.md$/g, ''));
+      for (const q of ['lwo watr', 'lw watre']) assert.deepEqual((await named(q)).slice(0, 1), q === 'lw watre' ? [] : ['Low water'], q);
+      for (const q of ['lmp brdg', 'lamsp', 'lam bri', 'bridges lamps']) assert.equal((await named(q))[0], 'Lamps on bridges', q);
+      assert.deepEqual(await named('lob'), ['Lobsters', 'Lamps on bridges']);
+      // The name with nothing left over comes first, however many longer ones are newer.
+      for (let i = 1; i <= 22; i++) await apiJson(base, 'POST', '/api/notes/file', { path: `Near/Low water log ${i}.md`, content: 'Read at the post.' });
+      assert.equal((await named('lwo watr'))[0], 'Low water');
+      // A slip is not forgiven while something says what you typed.
+      assert.deepEqual(await named('form'), ['Masonry']);
+      assert.deepEqual(await named('zzqx'), []);
+      assert.deepEqual(await named('"lwo watr"'), [], 'quoted words are taken as they are');
+    });
+
     // 4. Issue #38 blocking regression: moving a note into an existing folder with `#` or `[`
     //    must keep path-style wiki-links working (bare stem when unique; skip without corrupting if colliding)
     await check('a note is found without its accents and vowel signs, and is quoted as it was written', async () => {
@@ -186,6 +203,44 @@ async function run() {
         assert.ok(n.match.text.length < 260, 'only what stands around it');
       }
       assert.equal((await find('μυθος')).length, 0);
+    });
+
+    await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
+      const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
+      for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title, content });
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Lamps&q=${encodeURIComponent(q)}`)).json.notes;
+      const quoted = (n) => n.match.text.slice(n.match.start, n.match.end);
+      for (const q of ['lamp on the bridge', 'lamp on the br', '"lamp" "on" "the" bridge']) {
+        const [n] = await find(q);
+        assert.equal(n.title, 'Two', q);
+        assert.match(quoted(n), /^lamp on the br/, q);
+      }
+      const three = (await find('lamp on bridge')).find((n) => n.title === 'Three');
+      assert.match(three.match.text, /the lamp, on that bridge/, 'where most of the words are together');
+      const accent = (await find('cafe')).find((n) => n.title === 'One');
+      assert.equal(quoted(accent), 'café', 'as it was written');
+      for (const n of await find('l b')) assert.ok(n.match.text.length < 260, 'only what stands around it');
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Four', content: 'In one language.\n\nثم بيتان من الشعر هنا.' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Five', content: '灯'.repeat(4500) + '\n' + '火'.repeat(4500) + ' and the harbour.' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Six', content: 'the sea and '.repeat(400) + 'then the white whale. ' + 'the sea and '.repeat(400) });
+      assert.match((await find('the whale'))[0].match.text, /the white whale/, 'a word that is everywhere does not hide the other');
+      assert.equal(quoted((await find('harbour'))[0]), 'harbour', 'after two long runs without a space');
+      assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
+    });
+
+    await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
+      const filler = 'Παλιὰ χαρτιὰ καὶ ὄνειρα. ';
+      const add = (title, content) => apiJson(base, 'POST', '/api/notes/file', { folder: 'Long', title, content });
+      await add('Near', 'Ἐν ἀρχῇ ἦν ὁ λόγος. ' + filler.repeat(7000));
+      await add('Deep', filler.repeat(5000) + 'Ἐν ἀρχῇ ἦν ὁ μῦθος. ' + filler.repeat(1000));
+      // Each of these stands across another place, so one of them stands on a cut.
+      for (let i = 0; i < 4; i++) await add(`Cut ${i}`, 'ἄλφα '.repeat(797 + i) + 'ὁ καλὸς κἀγαθὸς ' + filler.repeat(20));
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Long&q=${encodeURIComponent(q)}`)).json.notes;
+      const said = (n) => n.match.text.slice(n.match.start, n.match.end);
+      assert.deepEqual((await find('λογος')).map(said), ['λόγος']);
+      assert.deepEqual((await find('μυθος')).map(said), ['μῦθος']);
+      assert.deepEqual((await find('"ο καλος καγαθος"')).map(said), Array(4).fill('ὁ καλὸς κἀγαθὸς'));
     });
 
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {
@@ -401,7 +456,7 @@ async function run() {
       const base = `http://127.0.0.1:${srv.port}`;
       let { note } = (await apiJson(base, 'POST', '/api/notes/file', { folder: '', title: 'Race', content: 'Start.\n' })).json, crossed = 0;
       for (let i = 0; i < 12; i++) {
-        const mine = `Mine ${i}.\n`, theirs = `Theirs ${i}.\n`;
+        const mine = `---\ntags: [mine]\n---\nMine ${i}, [[Pond ${i}]].\n`, theirs = `Theirs ${i}, and [[Shore]], and more words than those.\n`;
         const saving = apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: mine, expectedRev: note.rev });
         let answered = false; saving.then(() => { answered = true; });
         while (read() !== mine && !answered) await new Promise((r) => setImmediate(r));
@@ -409,6 +464,7 @@ async function run() {
         fs.writeFileSync(file, theirs);
         const saved = (await saving).json.note;
         assert.equal(saved.content, mine, 'The answer is about what was sent');
+        assert.deepEqual([saved.outgoingLinks.map((l) => l.target), saved.tags, saved.size, saved.opening.includes('Theirs')], [[`Pond ${i}`], ['mine'], Buffer.byteLength(mine), false], 'and so are its links, its tags and its size');
         const next = await apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: 'Mine again.\n', expectedRev: saved.rev });
         assert.equal(next.status, 409, 'The other text is a conflict');
         assert.equal(read(), theirs, 'The other text stands');

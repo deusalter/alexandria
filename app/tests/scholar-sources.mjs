@@ -1225,6 +1225,38 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
     assert.equal(await fs.readFile(path.join(zpArch, 'scholar', 'files', 'zp1', 'a.pdf'), 'utf8'), 'A-v2');
     assert.equal(await fs.readFile(path.join(zpArch, 'scholar', 'files', 'zp1', 'b.pdf'), 'utf8'), 'B-v1');
 
+    // Two files of one name: when one of them is missing the next time, each keeps its own words under its own name
+    const znDir = path.join(archiveDir, '_z_names_src');
+    const znArch = path.join(archiveDir, '_z_names_arch');
+    const kept = (name) => fs.readFile(path.join(znArch, 'scholar', 'files', 'zn1', name), 'utf8');
+    const lay = async (dir, name, text) => {
+      await fs.mkdir(path.join(znDir, 'files', dir), { recursive: true });
+      await fs.writeFile(path.join(znDir, 'files', dir, name), text);
+    };
+    const again = async () => {
+      const [one] = (await importZoteroDirectory(znArch, znDir, { onDuplicate: 'overwrite' })).imported;
+      return one['x-alexandria'].attachments.map((a) => a.filename).sort();
+    };
+    await fs.mkdir(znDir, { recursive: true });
+    await fs.writeFile(
+      path.join(znDir, 'export.bib'),
+      '@book{zn1, title={Two of One Name}, file={A:files/1/p.pdf:application/pdf;B:files/2/p.pdf:application/pdf;C:files/3/P.PDF:application/pdf}}',
+      'utf8'
+    );
+    await lay('1', 'p.pdf', 'first v1');
+    await lay('2', 'p.pdf', 'second v1');
+    await lay('3', 'P.PDF', 'third v1');
+    const three = ['p-2.pdf', 'p-3.pdf', 'p.pdf'];
+    assert.deepEqual(await again(), three);
+    await fs.rm(path.join(znDir, 'files', '2'), { recursive: true });
+    await lay('1', 'p.pdf', 'first v2');
+    assert.deepEqual(await again(), three, 'the second is kept when only it is missing');
+    assert.deepEqual(await Promise.all(['p.pdf', 'p-2.pdf', 'p-3.pdf'].map(kept)), ['first v2', 'second v1', 'third v1']);
+    await fs.rm(path.join(znDir, 'files', '1'), { recursive: true });
+    await lay('2', 'p.pdf', 'second v2');
+    assert.deepEqual(await again(), three, 'and the first, when only it is missing');
+    assert.deepEqual(await Promise.all(['p.pdf', 'p-2.pdf', 'p-3.pdf'].map(kept)), ['first v2', 'second v2', 'third v1']);
+
     // Issue #37: concurrent save during large index load (200 existing sources) is never overwritten
     const largeRaceDir = path.join(archiveDir, '_large_race');
     const seed200 = Array.from({ length: 200 }, (_, i) => `@book{ex${i}, title={Existing ${i}}}`).join('\n');

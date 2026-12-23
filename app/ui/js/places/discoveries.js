@@ -12,10 +12,10 @@ import { slashTo } from '../mind/find-key.js';
 import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
-import { closeMenu, openMenu } from '../menu.js';
+import { arrow, closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
-import { directionOf } from '../script.js';
+import { runs } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -298,6 +298,7 @@ function foot(kind, middle, offered = false) {
       {
         type: 'button',
         class: 'mbt',
+        'aria-describedby': 'fd-what',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
         onclick: e =>
@@ -309,7 +310,7 @@ function foot(kind, middle, offered = false) {
           ]),
       },
       MODES[s.mode],
-      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+      arrow(),
     );
   return h(
     'footer',
@@ -341,6 +342,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
       offered || state.route.arg === 'look' || !known.items.length
         ? null
@@ -361,7 +363,7 @@ function one(page, d) {
 
   let acts;
   if (d.status === 'new') {
-    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?' });
+    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?', 'data-unsent': '' });
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -458,9 +460,9 @@ function one(page, d) {
         ? h(
             'div',
             { class: 'fd-step' },
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, '←'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, arrow('back')),
             h('a', { class: 'mbt', href: '#discovery/' + d.status, title: 'All of them' }, `${i + 1} of ${same.length}`),
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, '→'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, arrow('on')),
           )
         : null,
     ),
@@ -475,7 +477,7 @@ function keepLevel(el, nodes) {
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
-const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw());
+const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
@@ -550,7 +552,7 @@ function index(page, kind) {
   const words = (n, side) =>
     h(
       'span',
-      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, dir: directionOf(n.quote || '') },
+      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, ...runs(n.quote || '') },
       h('bdi', { dir: 'auto' }, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>
@@ -724,7 +726,7 @@ function choose(page) {
           ),
       },
       agentName(agent),
-      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+      arrow(),
     );
   page.append(
     h(

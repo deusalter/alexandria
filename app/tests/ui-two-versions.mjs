@@ -27,6 +27,14 @@ try {
   fs.writeFileSync(path.join(days, '2026-12-20-20-december-2026.md'), day('Fog until noon.'));
   fs.writeFileSync(path.join(days, `2026-12-20-20-december-2026.${COPY}.md`), day('Fog until three.'));
 
+  // A chapter that changed here and in Obsidian, as the move leaves it.
+  const novel = path.join(srv.archiveDir, 'manuscripts', 'ms-bar');
+  fs.mkdirSync(novel, { recursive: true });
+  fs.writeFileSync(path.join(novel, 'manuscript.json'), JSON.stringify({ id: 'ms-bar', title: 'The Bar', kind: 'novel', chapters: [{ id: 'ms-bar/01', n: 1, title: 'Low water', file: '01-low-water.md' }, { id: 'ms-bar/02', n: 2, title: 'Flood', file: '02-flood.md' }] }));
+  fs.writeFileSync(path.join(novel, '01-low-water.md'), 'Sand as far as the post.\n');
+  fs.writeFileSync(path.join(novel, '02-flood.md'), 'It came at noon.\n');
+  fs.writeFileSync(path.join(novel, '02-flood (from Obsidian 2026-12-21).md'), 'It came at dusk.\n');
+
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -66,6 +74,16 @@ try {
     await page.locator('.tw-keep').nth(1).press('Enter');
     await page.waitForFunction(() => /Fog until three/.test(document.querySelector('.db-day[data-id="h-2026-12-20"]')?.textContent || ''));
     must((await page.locator('.db-two').count()) === 0, 'the day still says two');
+  });
+  await runner.check('a chapter kept from Obsidian stands beside yours, and says where it is from', async () => {
+    await goTo('#studio/ms-bar/02'); await page.waitForSelector('a#two');
+    await page.press('a#two', 'Enter'); await page.waitForSelector('.tw-fork');
+    must((await page.textContent('.tw-tops')).includes('Obsidian'), await page.textContent('.tw-tops'));
+    must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'noon|dusk', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await page.locator('.tw-keep').nth(1).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-bar') && !document.getElementById('two'));
+    must(fs.readFileSync(path.join(novel, '02-flood.md'), 'utf8') === 'It came at dusk.\n' && !fs.readdirSync(novel).some(x => /Obsidian/.test(x)), 'the files: ' + fs.readdirSync(novel));
   });
   await runner.check('it is one text, and parts where they differ; only that is marked', async () => {
     await open('This');

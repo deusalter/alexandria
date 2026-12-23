@@ -1,3 +1,4 @@
+import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
@@ -261,23 +262,26 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
           };
         }
       }
+      // The words as they stand there, when the agent quoted a link it was not given the name of.
+      let real;
       if (typeof quote === 'string' && quote.length > 0) {
+        real = realQuote(text, quote) ?? quote;
         if (hasStart && hasEnd) {
           const sliced = text.slice(start, end);
-          if (sliced !== quote) {
+          if (sliced !== real) {
             return {
               ok: false,
               reason: `Quote for "${ref}" does not match text[${start}..${end}] verbatim.`,
             };
           }
-        } else if (!text.includes(quote)) {
+        } else if (!text.includes(real)) {
           return {
             ok: false,
             reason: `Quote is not an exact substring of "${ref}".`,
           };
         }
       }
-      return { ok: true, entry };
+      return { ok: true, entry, ...(real !== quote ? { quote: real } : {}) };
     },
   };
 }
