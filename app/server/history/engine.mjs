@@ -1207,6 +1207,7 @@ async function pruneHistoryUnlocked(
   // The records go first and what they name after them. A record that cannot be changed just now (open in
   // another program) keeps everything it names, or that day could never be brought back.
   let prunedSnapshots = 0;
+  const there = kept.map(({ m }) => m); // the days that are on the disk after this
   for (const m of toDelete) {
     for (const f of m.files) {
       if (f && f.obj) droppedObjRefs.add(f.obj);
@@ -1216,20 +1217,23 @@ async function pruneHistoryUnlocked(
       await fs.unlink(safeResolve(daysDir, fname));
       prunedSnapshots += 1;
     } catch (err) {
-      if (err.code !== 'ENOENT') for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
+      if (err.code === 'ENOENT') continue;
+      there.push(m);
+      for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
     }
   }
   for (const { m, files } of kept) {
     if (files === m.files) continue;
     try {
       await atomicWriteJson(safeResolve(daysDir, m._fileName || `${m.id}.json`), { ...m, ...computeSnapshotCounts(files), files });
+      m.files = files;
     } catch {
       for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
     }
   }
 
   // What was forgotten and could not be removed then goes now.
-  let { removedObjects } = await finishForgetting(base, await readForgotten(base), keptManifests, manifests._unreadable);
+  let { removedObjects } = await finishForgetting(base, await readForgotten(base), there, manifests._unreadable);
 
   // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
   // object garbage collection so we never delete objects that manifest still references.
