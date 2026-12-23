@@ -757,7 +757,9 @@ function withoutLists(items) {
 // "Contents" with nothing under it: the list was marked as one, and is gone already.
 const isBare = (items, i) => /contents$/i.test(cleanHeadingTitle(items[i].text)) && (items.slice(i + 1).find((it) => it.kind !== 'break')?.kind || 'h') === 'h';
 
-function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
+/** Whether this is nothing but the contents, a cover or the like. `before`: as it was asked before 23 December 2026, when a
+    preface beside the contents went with them. What a book lacks since then is known by that (left-out.mjs). */
+function isPureSkipSection(fullPath, items, tocLabel, metaFlags, before = false) {
   const pathLower = fullPath.toLowerCase();
   const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
   const contentBlocks = items.filter((it) => it.kind !== 'h' && it.kind !== 'chapter-marker' && it.kind !== 'fn-inline' && it.kind !== 'break');
@@ -779,7 +781,7 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   // Skip pure Table of Contents or List of Illustrations pages. That a file has the contents in it says nothing about the
   // rest of it.
   const headingItems = items.filter((it) => it.kind === 'h');
-  if (metaFlags.isToc && totalWords < 1500 && (CONTENTS_RE.test(labelLower) || headingItems.some(isContentsHeading) || wordsIn(items) < SOME_WORDS)) return true;
+  if (metaFlags.isToc && totalWords < 1500 && (before || CONTENTS_RE.test(labelLower) || headingItems.some(isContentsHeading) || wordsIn(items) < SOME_WORDS)) return true;
   const firstHeading = cleanHeadingTitle(headingItems[0]?.text || labelLower || '').toLowerCase();
   if (CONTENTS_RE.test(firstHeading)) {
     if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
@@ -787,7 +789,7 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
 
   // Detect unheaded internal-link TOC sections (e.g. Huckleberry Finn opening list of CHAPTER I..XLIII links)
-  const linkOnlyCount = contentBlocks.filter((b) => b.isLinkOnly).length;
+  const linkOnlyCount = contentBlocks.filter((b) => b.isLinkOnly && !(before && b.sinceContents)).length;
   if (linkOnlyCount >= 4 && linkOnlyCount / contentBlocks.length >= 0.65 && totalWords / contentBlocks.length < 18) {
     return true;
   }
@@ -992,11 +994,12 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   const validSections = rawSections.flatMap((sec) => {
     const nonMeta = (items) => items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
     const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
-    if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items }));
+    const leftOut = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags, true);
+    if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items, leftOut }));
     // Its entry in the book's own contents goes with the words it leads to.
     const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : 0;
     const frags = pieces.map((items) => new Set(items.flatMap((it) => it.ids || []))); for (const frag of sec.matchedFrags) if (!frags.some((of) => of.has(frag))) frags[mine].add(frag);
-    return pieces.map((items, i) => ({ ...sec, items, matchedFrags: frags[i], ...(i === mine ? {} : { tocEntry: null, tocTitle: '' }) }));
+    return pieces.map((items, i) => ({ ...sec, items, leftOut, matchedFrags: frags[i], ...(i === mine ? {} : { tocEntry: null, tocTitle: '' }) }));
   });
 
   return validSections.map((sec) => {
@@ -1022,6 +1025,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       footnoteEntries,
       docDir: sec.docDir,
       docLang: sec.docLang,
+      leftOut: sec.leftOut,
       metaFlags,
     };
   });
@@ -1948,7 +1952,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       footnotes,
     };
 
-    builtTexts.push({ filename: `${fileStem}.json`, data: textObj, sec });
+    builtTexts.push({ filename: `${fileStem}.json`, data: textObj, leftOut: sec.leftOut });
   }
 
   // Keep ANY unreferenced footnotes from ANY spine document at the end so no note text is ever discarded
@@ -2091,7 +2095,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     sourceExt: '.epub',
     cover: coverImg,
     assets: extractedAssets,
-    builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
+    builtTexts: builtTexts.map(({ filename: fn, data, leftOut }) => ({ filename: fn, data, leftOut })),
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
