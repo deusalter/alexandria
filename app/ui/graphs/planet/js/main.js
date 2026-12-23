@@ -13,7 +13,7 @@ import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
-import { compose, facts } from '../../composed.js';
+import { composeFor, facts, strength, STILL } from '../../composed.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -104,15 +104,19 @@ window.addEventListener('message', async (ev) => {
 /* What an agent composed (../../composed.js), worn instead of the atlas. */
 let wears = 0, tieMade = null;
 async function wear(composition) {
-  const c = composition && compose({ land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' }, ...composition });
+  const c = composition && composeFor('planet', composition, { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } });
   const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
-  if (!await R.wear(c, truths)) return false;
   W.nwPlain ??= W.nw.slice();
   const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
+  const code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
+  const under = c && c.parts.sea.value('colour', { x: 0, y: 0, time: STILL, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 });
+  if (!await R.wear(c, truths)) return false;
   if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); }
   if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
-  const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count)), at = (n) => ({ strength: Math.sqrt(n / most), agent: 0 }), code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
-  tieMade = c && { of: (n) => code(ties?.value('colour', at(n)) || [0.75, 0.72, 0.66]), seen: (n) => ties?.value('seen', at(n)) ?? 0.8, halo: code((c.parts.sea.value('colour', { x: 0, y: 0, time: 20, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 }) || [0, 0, 0]).map((v) => v * 0.6)) };
+  const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count));
+  const road = (r) => { const at = { strength: strength(r.count, most), agent: +(2 * (r.provs[2] + r.provs[3] + r.provs[4]) > r.count) }; return { colour: code(ties?.value('colour', at) || [0.75, 0.72, 0.66]), seen: ties?.value('seen', at) ?? 0.8 }; };
+  const roads = new Map(), roadOf = (r) => roads.get(r) || roads.set(r, road(r)).get(r);
+  tieMade = c && { road: roadOf, halo: code((under || [0, 0, 0]).map((v) => v * 0.6)) };
   S.oneInk = !!c; dirty = true; sched.wake(); return true;
 }
 
@@ -810,8 +814,8 @@ function buildScene() {
     if (hot) al = 1;
     const cnt = r.byYear[yk];
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
-    const P = routeP3(r);
-    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, tieMade ? tieMade.of(r.count) : ROAD, al * (tieMade ? tieMade.seen(r.count) : 1), 2.4, S.routeScreen, al * (tieMade ? tieMade.seen(r.count) * 0.7 : 0.85));
+    const P = routeP3(r), own = tieMade?.road(r);
+    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, own ? own.colour : ROAD, al * (own ? own.seen : 1), 2.4, S.routeScreen, al * (own ? own.seen * 0.7 : 0.85));
     S.routeScreen[S.routeScreen.length - 1].k = k;
   }
   // ---- the agent's expeditions: its own line (a crisp survey line threaded with open lozenges), only along real roads
