@@ -37,12 +37,41 @@ async function fresh(old) {
 const settled = async (p) => { await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(600); };
 const scroll = (p, ms = 2000) => p.evaluate((ms) => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + ms; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); }), ms);
 await check('how long it takes, untraced', async () => {
-  for (let i = 0; i < 2; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 4000; }); await p.waitForTimeout(600); const e = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms; near the end', e.n, 'worst', e.worst, 'ms'); await p.context().close(); }
+  for (let i = 0; i < 1; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 4000; }); await p.waitForTimeout(600); const e = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms; near the end', e.n, 'worst', e.worst, 'ms'); await p.context().close(); }
 });
 await check('what the browser does', async () => {
   const p = await fresh(false);
   say('opening', await told(p, async () => { await open(p, ID); })); await settled(p);
   console.log('elements on the page', await p.evaluate(() => document.querySelectorAll('.page-run *').length)); say('scrolling', await told(p, () => scroll(p)));
+  await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 6000; }); await p.waitForTimeout(600); say('scrolling near the end', await told(p, () => scroll(p)));
+  await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 900; }); await p.waitForTimeout(600); say('over into the next', await told(p, () => scroll(p)));
+});
+await check('turned', async () => {
+  for (const old of [true, false]) { const p = await fresh(old), took = await open(p, ID); await settled(p); const r = await p.evaluate(async () => { const f = AX.state.page.flow, t0 = performance.now(); f.setType({ turned: true }); await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); const set = performance.now() - t0, turns = []; for (let i = 0; i < 8; i++) { const t = performance.now(); await f.turn(1); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); turns.push(Math.round(performance.now() - t)); } return { set: Math.round(set), turns, sheets: f.active.sheets }; }); console.log(old ? 'BEFORE' : 'AFTER ', JSON.stringify(r)); await p.context().close(); }
+});
+// Nothing looks different: the same places drawn by the old rules and the new.
+const { createHash } = await import('node:crypto'), hash = (b) => createHash('sha256').update(b).digest('hex').slice(0, 10);
+await check('it looks the same', async () => {
+  const seen = {}; for (const old of [true, false]) {
+    const p = await fresh(old), out = seen[old] = {}; await open(p, 't-moby-dick-42'); await p.waitForSelector('.book[data-text="t-moby-dick-43"] .blk');
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder.slice())) for (const light of ['day', 'night']) {
+      await p.evaluate(async ([x, l]) => { AX.userSetTheme(x); (await import('/ui/js/themes.js')).setLight(l); await document.fonts.ready; }, [theme, light]); await p.waitForTimeout(250);
+      const where = theme + ' ' + light, el = await p.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), b = [...document.querySelectorAll('.book[data-text="t-moby-dick-42"] .blk')], sel = getSelection(); sel.removeAllRanges(); sel.addRange(rangeOf(b[1], 10, 60));
+        CSS.highlights.set('page-find', new Highlight(rangeOf(b[0], 5, 40))); CSS.highlights.set('page-line', new Highlight(rangeOf(b[0], 60, 200))); CSS.highlights.set('quoted', new Highlight(rangeOf(b[2], 5, 40)));
+        AX.state.page.flow.reveal(AX.state.page.flow.active, b[0]); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const cs = (e, pseudo) => { const c = getComputedStyle(e, pseudo); return [c.backgroundColor, c.color, c.visibility, c.opacity, c.pointerEvents, c.gridColumnStart].join(' '); };
+        const main = document.querySelector('#main'), slip = document.createElement('section'); slip.className = 'page mind dl-out'; main.append(slip); const hidden = [...main.children].map((x) => cs(x)).join('|'); slip.remove();
+        const plate = document.createElement('div'); plate.className = 'mn-plate is-set'; plate.innerHTML = '<div role="option"><i>a</i><b data-picture>b</b><u>c</u></div><div role="option"><i>a</i></div>'; main.append(plate); const plates = [...plate.querySelectorAll('i,b,u')].map((x) => cs(x)).join('|'); plate.remove();
+        const desk = document.createElement('div'); desk.className = 'desk-host away'; desk.innerHTML = '<div class="page writing-page"><div class="margin left"><aside class="gloss">a</aside><aside class="note" tabindex="0">b</aside></div></div>'; main.append(desk); const d = []; for (const c of ['desk-host away', 'desk-host waking', 'desk-host away waking', 'desk-host']) { desk.className = c; d.push(...[...desk.querySelectorAll('aside')].map((x) => cs(x))); } desk.remove();
+        return { hidden, plates, desk: d.join('|'), find: cs(b[0], '::highlight(page-find)') };
+      }); for (const [k, v] of Object.entries(el)) out[where + ' ' + k] = v;
+      out[where + ' marked words'] = hash(await p.screenshot());
+      await p.evaluate(() => { document.body.classList.add('quiet'); }); await p.waitForTimeout(120); out[where + ' quiet'] = hash(await p.screenshot()); await p.evaluate(() => { document.body.classList.remove('quiet'); });
+    }
+    await p.context().close();
+  }
+  const keys = Object.keys(seen[true]), not = keys.filter((k) => seen[true][k] !== seen[false][k]); console.log('compared', keys.length, 'different', not.length); for (const k of not.slice(0, 24)) console.log('  ' + k + '\n     ' + String(seen[true][k]).slice(0, 230) + '\n     ' + String(seen[false][k]).slice(0, 230));
   ok(false, 'red on purpose, while measuring');
 });
 await t.finish();
