@@ -200,9 +200,10 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
-    await page.hover('#toast button'); // it stays while the pointer is on it
     await page.evaluate(() => (location.hash = '#graph'));
-    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'its agent still signs it');
+    // The foot says so before the graph is drawn, and the word of it does not stay for ever.
+    await until('Murmuration at the foot', () => document.querySelector('.gfoot-which .gn')?.textContent === 'Murmuration');
+    must(!/Step back/.test(await page.locator('#stamp').innerText()), 'its agent still signs it');
     await page.click('#toast button');
     await shows(MADE.title, 'cloisonne');
   });
@@ -232,19 +233,30 @@ try {
     must(/Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not put on');
   });
 
-  await runner.check('what Codex paints is signed Codex, above and at the foot', async () => {
-    const before = await page.evaluate(() => window.asked.length);
-    await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'low water' } }]);
-    await page.click('.sh-blank >> text=Send it'); // Codex has not seen your graph before
-    const ask = await asked(before + 1);
-    must(ask.to === 'compositions/ask' && ask.agent === 'codex', `asked ${JSON.stringify(ask).slice(0, 160)}`);
-    await says({ composition: { ...MADE, title: 'Low Water' } });
-    await asked(before + 2);
-    await says({ done: true });
-    const bar = await shows('Low Water', 'cloisonne');
-    must(/Codex[\s\S]*Step back/.test(bar) && !/Claude/.test(bar), `the bar says ${bar}`);
-    must((await painter()) === 'Codex', `painted by ${await painter()}`);
-  });
+  await runner.check(
+    'asked while you look at another picture, you are asked first in the middle of the window, and it is signed Codex',
+    async () => {
+      await page.evaluate(() => (location.hash = '#graph/pictures'));
+      await page.waitForSelector('.pictures[data-ready] .sh[data-here]:not(.sh-blank)');
+      const before = await page.evaluate(() => window.asked.length);
+      await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'low water' } }]);
+      await page.waitForFunction(() => document.activeElement?.matches('.sh-blank .mbt.main')); // Codex has not seen your graph before
+      const at = await page.evaluate(() => {
+        const b = document.activeElement.getBoundingClientRect();
+        return [b.left, b.right, innerWidth, !!document.activeElement.closest('.sh[data-here]')];
+      });
+      must(at[0] >= 0 && at[1] <= at[2] && at[3], `“Send it” stands at ${at}`);
+      await page.keyboard.press('Enter');
+      const ask = await asked(before + 1);
+      must(ask.to === 'compositions/ask' && ask.agent === 'codex', `asked ${JSON.stringify(ask).slice(0, 160)}`);
+      await says({ composition: { ...MADE, title: 'Low Water' } });
+      await asked(before + 2);
+      await says({ done: true });
+      const bar = await shows('Low Water', 'cloisonne');
+      must(/Codex[\s\S]*Step back/.test(bar) && !/Claude/.test(bar), `the bar says ${bar}`);
+      must((await painter()) === 'Codex', `painted by ${await painter()}`);
+    },
+  );
 
   await runner.check('a graph there is not is refused in words', async () => {
     const [r] = await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cartography', wish: '' } }]);
