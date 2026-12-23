@@ -58,8 +58,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
           lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + 3 * u);
         }
-        const last = row.books.at(-1);
-        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u) : face || last.face ? wide : 3 * u;
+        const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
+        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
         // A group that runs on is named again only in a row that would otherwise name nothing.
         const runsOn = first && b !== g.books[0] && !owed;

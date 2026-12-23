@@ -125,7 +125,7 @@ export function mount(main, r, app) {
   if (shelves) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
   const first = groups[0].ids[0], since = sort === 'opened' && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
   let selected = [named, pulled || since ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
-  if (selected === named) store.set('libSel', named); // and it stays in hand when you come back, or change the order
+  if (selected === named || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
