@@ -18,13 +18,18 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const inApp = (...parts) => path.join(APP_DIR, ...parts);
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+// A licence, a NOTICE, or what a package says about other people's code inside it. A script may carry
+// such a name too (a parser's "notices.js"): that is code, and no notice.
+const NOTICE_FILE = /^(licen[cs]e|copying|notice|third[-_. ]?party)/i;
+const CODE_FILE = /\.([cm]?[jt]sx?|map|json)$/i;
+
 function licenceFiles(dir) {
   const found = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => byName(a.name, b.name))) {
     if (entry.name === 'node_modules') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) found.push(...licenceFiles(full));
-    else if (/^(licen[cs]e|copying|notice)/i.test(entry.name)) found.push(full);
+    else if (NOTICE_FILE.test(entry.name) && !CODE_FILE.test(entry.name)) found.push(full);
   }
   return found;
 }
@@ -215,19 +220,28 @@ export function dictionaries(markdown) {
 }
 
 /**
- * One entry for packages that share a version and a notice word for word (Mermaid comes as dozens),
- * named after the one without a scope, with the others named at the head of the notice.
+ * One entry a part. "@mermaid-js/…" at Mermaid's own version is Mermaid, and stands in its row with
+ * whatever those packages say besides. Other packages that share a version and a notice word for word
+ * share a row, named after the one without a scope. The others are named at the head of the notice.
  */
 export function families(packages) {
+  const named = new Map(packages.map((p) => [`${p.name} ${p.version}`, p]));
+  const whole = (p) => named.get(`${/^@([^/]+?)(?:-js)?\//.exec(p.name)?.[1]} ${p.version}`) || p;
+  const wholes = new Set(packages.filter((p) => whole(p) !== p).map(whole));
   const same = new Map();
   for (const p of packages) {
-    const key = `${p.version}\n${p.licence}\n${squeeze(p.text)}`;
+    const key = wholes.has(whole(p)) ? whole(p) : `${p.version}\n${p.licence}\n${squeeze(p.text)}`;
     same.set(key, [...(same.get(key) || []), p]);
   }
   return [...same.values()].map((members) => {
     const [head, ...rest] = [...members].sort((a, b) => a.name.startsWith('@') - b.name.startsWith('@') || a.name.length - b.name.length);
-    const also = rest.length ? `Also ${rest.map((p) => p.name).sort(byName).join(', ')}.\n\n` : '';
-    return { group: 'program', name: head.name, version: head.version, licence: head.licence, notice: also + head.text };
+    rest.sort((a, b) => byName(a.name, b.name));
+    const also = rest.length ? `Also ${rest.map((p) => p.name).join(', ')}.\n\n` : '';
+    const said = new Set([squeeze(head.text)]);
+    const besides = rest.filter((p) => !said.has(squeeze(p.text)) && said.add(squeeze(p.text))).map((p) => `\n\n${p.name}\n\n${p.text}`);
+    const kinds = [...new Set(members.map((p) => p.licence.replace(/ and others$/, '')))].join(' and ');
+    const others = members.some((p) => p.licence.endsWith(' and others'));
+    return { group: 'program', name: head.name, version: head.version, licence: others ? `${kinds} and others` : kinds, notice: also + head.text + besides.join('') };
   });
 }
 
@@ -239,7 +253,7 @@ export function parts() {
   out.push(...families(packages));
   for (const v of vendored()) {
     // A package that is also copied into the interface is listed once.
-    if (packages.some((p) => p.name === v.name && squeeze(p.text) === squeeze(v.text))) continue;
+    if (packages.some((p) => p.name === v.name && squeeze(p.text).includes(squeeze(v.text)))) continue;
     const name = v.name.replace(/\.js$/, '');
     out.push({ group: 'copied', name: VENDOR_NAMES[name] || name, licence: licenceOf(v.name, v.text), notice: v.text });
   }
