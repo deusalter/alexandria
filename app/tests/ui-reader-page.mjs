@@ -221,7 +221,7 @@ await t.together([
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
   () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
-    const p = await t.page(M + '5', { reduced: false });
+    const p = await t.page(M + '5', { reduced: false }); await settle(p);   // the end of the scroll that opened the page must not be taken for the end of the wheel's
     await p.evaluate(() => {
       const f = window.fetch.bind(window);
       window.fetch = async (url, init) => { const res = await f(url, init); if (String(url).includes('/api/texts/t-moby-dick-70')) await new Promise((r) => { window.__release70 = r; }); return res; };
