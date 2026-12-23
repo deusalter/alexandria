@@ -13,8 +13,9 @@ let waits = false; // for you to stop writing
 const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN)) || []); } catch { return new Set(); } };
 const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
 
-// Said only for what can lose words: an empty file of the app's own, beside yours, waits to be seen.
-const tells = i => i.code !== 'empty' || /^(memory|summons)\//.test(i.file);
+// Said only for what can lose words: an empty file of the app's own, beside yours, waits to be seen, and so does a note
+// that is no longer in its folder, for you may well have taken it out yourself.
+const tells = i => (i.code !== 'gone' || !i.file.startsWith('memory/notes/')) && (i.code !== 'empty' || /^(memory|summons)\//.test(i.file));
 
 /** Once you are no longer writing, and not while you go from one field to the next. */
 function afterwards() {
