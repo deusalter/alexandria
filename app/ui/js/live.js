@@ -3,6 +3,7 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { WINDOW, api, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -26,7 +27,8 @@ function busy() {
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement || !t.matches('.days .db-write, .days .md-edit'))); // those two keep your words when the page is drawn again (mind/daybook.js)
+    // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
+    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
 }
 /** Notes is open at your days, and not at a note or a folder. */
 const days = () => document.querySelector('#main .page.days');
@@ -90,6 +92,7 @@ export async function listen() {
   told('change', (c, id) => {
     heard = id; revision = c.revision;
     if (c.clientId === WINDOW) return;
+    if (c.changes.some(x => x.kind === 'check')) emit('check');
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });

@@ -253,6 +253,7 @@ try {
     await waitForCondition(async () => (await page.locator('.ns-title').inputValue()) === 'Kelp drying racks', 'it is not open');
     ok((await page.evaluate(() => location.hash)) === '#human-memory/n/Kelp%20drying%20racks.md', await page.evaluate(() => location.hash));
     ok((await type('kelp drying'))[0].startsWith('Kelp drying racks'), 'it is not found: ' + (await rows()).join(' / '));
+    ok((await type('Tern ledger.md')).some((r) => /^Tern ledger$/m.test(r.trim())), 'the name would end .md.md: ' + (await rows()).join(' / '));
     await page.keyboard.press('Escape');
   });
   await runner.check('a book found by its title stands once, not chapter by chapter', async () => {
@@ -262,6 +263,15 @@ try {
     ok(got.filter((r) => /Quernstones/.test(r)).length === 2 && /^Quernstones Ida Mill/.test(got[0]), 'not the book and the one passage that says it: ' + got.join(' / '));
     ok(got.some((r) => /story is told/.test(r)), 'the passage that says it is gone: ' + got.join(' / '));
     ok(await page.locator('.fi-hit:has(.fi-line) .fi-under mark').count() === 0 && await page.locator('.fi-hit .fi-line mark').count() > 0, 'the book’s name lights up under its passage');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('a title with a common word in it does not bring the book’s chapters', async () => {
+    const chapters = [{ title: 'Out of the Tide', body: ['The weight of water.'] }, { title: 'Salt', body: ['Some of it, and the rest.'] }, { title: 'Ebb', body: ['As The Weight of Salt tells it.'] }, { title: 'Spring Weight', body: ['Nothing more.'] }];
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Weight of Salt', author: 'Ida Mill', chapters }), 'salt.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    const got = await type('the weight of salt');
+    ok(got.length === 2 && got[0].startsWith('The Weight of Salt') && got.some((r) => /tells it/.test(r)), 'no book, or not the passage that says its name: ' + got.join(' / '));
+    ok(!got.some((r) => /Out of the Tide|Some of it|The weight of water/.test(r)), 'chapters came for a common word: ' + got.join(' / '));
     await page.keyboard.press('Escape');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

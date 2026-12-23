@@ -6,13 +6,13 @@
      #human-memory/f/<folder>      a folder
      #human-memory/n/<path>        a note (mind/note.js)
      #human-memory/new/<folder>    a new one in that folder
+     #human-memory/templates       your templates, and templates/<kind>/<name>.md one of them (mind/template-page.js)
      #human-memory/trash           what you threw away
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
 import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
-import { backOut, moveIn } from '../mind/movein.js';
 import { note } from '../mind/note.js';
 
 export function mount(main, r, ctx) {
@@ -20,12 +20,18 @@ export function mount(main, r, ctx) {
     path = rest.map(decodeURIComponent).join('/');
   const col = h('nav', { class: 'nt-col', 'aria-label': 'Folders' }),
     leaf = h('article', { class: 'nt-leaf' }),
-    side = h('aside', { class: 'nt-side' }),
+    side = h('aside', { class: 'nt-side', 'aria-label': kind === 'n' ? 'Related' : 'Days' }),
     page = h('div', { class: 'page mind nts even' }, col, leaf, side);
   main.append(page);
+  // Pages you only go to now and then are fetched when you do, so opening the app stays light.
+  const fetched = (module, run) => module.then(m => page.isConnected && run(m));
   if (kind === 'movein') {
-    moveIn({ page });
-    ctx.onKey(['Escape'], backOut);
+    let back = null;
+    fetched(import('../mind/movein.js'), m => {
+      m.moveIn({ page });
+      back = m.backOut;
+    });
+    ctx.onKey(['Escape'], () => back?.());
     return {};
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
@@ -33,6 +39,7 @@ export function mount(main, r, ctx) {
   column(P);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
+  else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
   else if (kind === 'f') contents(P);
   else {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did

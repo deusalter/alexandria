@@ -131,6 +131,7 @@ function normalizeSimple(str) {
     .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .normalize('NFC');
+  if (!NON_ASCII_RE.test(mapped)) return mapped.toLowerCase();
   let out = '';
   for (let i = 0; i < mapped.length; ) {
     const cp = mapped.codePointAt(i);
@@ -388,7 +389,8 @@ function buildSnippet(rawText, ranges, anchorRange = null, targetLen = SNIPPET_T
     return { snippet: out, snippetHtml: out.map(([s]) => escapeHtml(s)).join('') };
   }
 
-  const leadChars = 26;
+  // An agent gets longer excerpts than a line on the screen holds; more of them stands before the match.
+  const leadChars = targetLen === SNIPPET_TARGET_CHARS ? 26 : Math.floor(targetLen / 3);
   let winStart = Math.max(0, first.start - leadChars);
   if (winStart > 0) {
     const spaceAfter = str.indexOf(' ', winStart);
@@ -1013,12 +1015,20 @@ function namedOnly(idx, parsed) {
   const any = [...parsed.phrases.map((p) => `"${p.words.join(' ')}"${p.prefix ? '*' : ''}`), ...parsed.terms.map((t) => `"${t.word}"${t.prefix ? '*' : ''}`)].join(' OR ');
   try {
     // CROSS JOIN: the text index first, or every chapter of the library is asked about one by one.
-    const named = idx.db.prepare(`SELECT d.doc_id, d.title, d.subtitle FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
+    const named = idx.db.prepare(`SELECT d.doc_id, d.title, d.subtitle, d.author FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
       WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${any})`);
     if (!named.length) return new Set();
-    const said = new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{content} : (${any})`).map((r) => r.rowid));
-    const itsOwn = (r) => !normalizeSimple(r.subtitle || '').includes(normalizeSimple(String(r.title).split(' · ')[0])) && findMatchRangesInText(r.subtitle || '', parsed).length > 0;
-    return new Set(named.filter((r) => !said.has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
+    const rows = (match) => new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(match).map((r) => r.rowid));
+    // Where the title and author have every word, the words name the book: a chapter must then have them together.
+    // Otherwise "of" or "the" would keep nearly all of its chapters.
+    const whole = rows(`{title author} : (${any.replaceAll(' OR ', ' AND ')})`);
+    const typed = [...parsed.phrases.flatMap((p) => p.words), ...parsed.terms.map((t) => t.word)].join(' '), last = parsed.terms.at(-1) || parsed.phrases.at(-1);
+    const said = rows(`{content} : (${any})`), together = whole.size ? rows(`{content} : "${typed}"${last?.prefix ? '*' : ''}`) : whole;
+    // Its own name counts where it has a word that the book's title and author do not.
+    const each = [...parsed.phrases.map((p) => ({ phrases: [p], terms: [] })), ...parsed.terms.map((t) => ({ phrases: [], terms: [t] }))];
+    const has = (text, one) => findMatchRangesInText(text, one).length > 0;
+    const itsOwn = (r) => each.some((one) => has(r.subtitle || '', one) && !has(`${String(r.title).split(' · ')[0]} ${r.author || ''}`, one));
+    return new Set(named.filter((r) => !(whole.has(r.doc_id) ? together : said).has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
   } catch {
     return new Set();
   }
@@ -1302,6 +1312,183 @@ export async function searchArchive(archiveDir, opts = {}) {
       hits,
     };
   });
+}
+
+// ---------- what an agent asks for ----------
+
+// Words that say how a question is put, not what it is about.
+const ASKING = new Set(('a about after all also am an and any are as ask asked asks at be been before being but by can could did do does find for from ' +
+  'he her him his she ' +
+  'had has have here how i if in into is it its just like me more most my no not of on one or other our out over ' +
+  'passage passages quote quotes say said says show so some such tell text than that the their them then there these they ' +
+  'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
+const CHAPTERS_READ = 24;
+const CHAPTERS_READ_IN_ONE_BOOK = 60;
+const AT = '(?<![\\p{L}\\p{N}])';
+
+/** The words a question is about. One in the plural finds the singular, and the beginning of a longer word. */
+function wordsAskedFor(raw) {
+  const all = [...new Set(tokenizeWords(raw))];
+  const telling = all.filter((w) => !ASKING.has(w) && (w.length > 1 || CJK_RE.test(w)));
+  return (telling.length > 0 ? telling : all).slice(0, 24).map((word) => {
+    const stem = word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1) : word;
+    return { word, stem, prefix: word.length > 3 };
+  });
+}
+
+const patternsOf = (words) => words.map(({ stem, prefix }) => (CJK_RE.test(stem)
+  ? { test: (norm) => norm.includes(stem) }
+  : new RegExp(`${AT}${stem}${prefix ? '' : '(?![\\p{L}\\p{N}])'}`, 'u')));
+
+/** The same question for what is not in this index: its telling words, how well a text answers, and an excerpt of it. */
+export function askedFor(q) {
+  const words = wordsAskedFor(String(q || '').slice(0, MAX_QUERY_CHARS));
+  const patterns = patternsOf(words);
+  const phrase = normalizeSimple(q).trim();
+  const even = words.map(() => 1);
+  return {
+    query: words.map((w) => w.word).join(' '),
+    score(text) {
+      const norm = normalizeSimple(text);
+      const found = patterns.filter((p) => p.test(norm)).length;
+      return found === 0 ? 0 : found * 3 * (1 + 0.25 * (found - 1)) + (phrase.length > 3 && norm.includes(phrase) ? 6 : 0);
+    },
+    excerpt(text, chars = 260) {
+      const norm = normalizeSimple(text);
+      const at = locateFirst(String(text || ''), words, patterns, patterns.map((p) => p.test(norm)), even);
+      return plainExcerpt(text, at, chars);
+    },
+  };
+}
+const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], null, chars).snippet.map(([seg]) => seg).join('');
+
+/**
+ * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
+ * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
+ * and entry before anything of it is read. Returns the best first.
+ */
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, snippetChars = 260 }) {
+  const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
+  const words = wordsAskedFor(raw);
+  if (words.length === 0) return [];
+  const cjk = CJK_RE.test(raw);
+  const phrase = normalizeSimple(raw).trim();
+  const allowedKindCodes = normalizeKindCodes(kinds);
+  const patterns = patternsOf(words);
+
+  return withArchiveIndex(archiveDir, async (idx) => {
+    if (idx.isColdIndexing() && idx.getIndexingState().totalWorks <= 12) await idx.waitForColdIndex();
+    await idx.sync();
+    const meta = getSearchMetaCache(idx);
+    const scope = workId ? meta.workIdToIdx.get(workId) : -1;
+    if (scope === undefined) return [];
+    const of = (docId) => (meta.dense
+      ? { kc: meta.kindCode[docId] || 0, wi: meta.workIdx[docId] }
+      : (meta.sparseMap.get(docId) || { kc: 0, wi: 0 }));
+
+    const ranked = idx.db
+      .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
+      .all(words.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
+      .map((r) => r.id);
+    if (cjk) {
+      // No spaces stand between these words, so the index does not know them one by one.
+      const seen = new Set(ranked);
+      for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
+    }
+
+    const row = idx.db.prepare(`SELECT doc_id, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
+      CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
+    const chapters = [];
+    const entries = [];
+    const mostChapters = cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ;
+    for (const id of ranked) {
+      const { kc, wi } = of(id);
+      if (kc === 0 || (scope !== -1 && wi !== scope) || (allowedKindCodes && !allowedKindCodes.has(kc))) continue;
+      if (CODE_TO_DB_KIND[kc] === 'note-doc') continue; // a file of the notes folder is searched with its links (memory/linked-notes.mjs)
+      const list = CODE_TO_DB_KIND[kc] === 'book' ? chapters : entries;
+      if (list.length >= (list === chapters ? mostChapters : limit * 4)) {
+        if (chapters.length >= mostChapters && entries.length >= limit * 4) break;
+        continue;
+      }
+      const r = row.get(id);
+      if (r && (r.kind !== 'book' || r.text_id) && mayRead(r)) list.push(r);
+    }
+
+    const bodies = await readChaptersParallel(idx, chapters.map((r) => r.text_id));
+    const pieces = [];
+    const names = new Map();
+    const add = (r, ref, text, more = {}) => {
+      if (!text) return;
+      const norm = normalizeSimple(text);
+      const has = patterns.map((p) => p.test(norm));
+      if (has.includes(true)) pieces.push({ row: r, ref, text, has, whole: phrase.length > 3 && norm.includes(phrase), ...more });
+    };
+    const nameOf = (r) => {
+      if (!names.has(r)) names.set(r, normalizeSimple(`${r.title} ${r.subtitle} ${r.author}`));
+      return names.get(r);
+    };
+    for (const r of chapters) {
+      const body = bodies.get(r.text_id);
+      const from = pieces.length;
+      for (const b of body?.blocks || []) add(r, b.id, blockPlainText(b));
+      for (const f of body?.footnotes || []) add(r, f.id, Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', { under: typeof f.block === 'string' ? f.block : null });
+      const first = body?.blocks.find((b) => blockPlainText(b).trim());
+      // Asked for by its name alone, a chapter answers with how it begins.
+      if (pieces.length === from && first && patterns.some((p) => p.test(nameOf(r)))) {
+        pieces.push({ row: r, ref: first.id, text: blockPlainText(first), has: patterns.map(() => false), whole: false });
+      }
+    }
+    for (const r of entries) {
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content || '') : [r.content || ''];
+      const from = pieces.length;
+      for (const p of paragraphs) add(r, r.entity_id, p);
+      if (pieces.length === from) add(r, r.entity_id, r.title);
+    }
+
+    const weight = words.map((_, i) => Math.sqrt(Math.log(1 + (pieces.length + 1) / (1 + pieces.reduce((n, p) => n + (p.has[i] ? 1 : 0), 0)))));
+    for (const p of pieces) {
+      const named = nameOf(p.row);
+      const found = p.has.filter(Boolean).length;
+      // A word the book is named after tells less than one that stands in the passage. Of two that say
+      // the same, the shorter one says it more plainly.
+      p.score = p.has.reduce((n, has, i) => n + (has ? weight[i] : patterns[i].test(named) ? weight[i] * 0.4 : 0), 0)
+        * (1 + 0.4 * Math.max(0, found - 1)) + (p.whole ? 6 : 0) - Math.min(1, p.text.length / 4000) * 0.2;
+    }
+    // Of an entry that is one thing (a note, a day, a chapter of yours) only the best place is shown.
+    const shown = new Set();
+    const out = [];
+    for (const p of pieces.sort((a, b) => b.score - a.score || a.ref.localeCompare(b.ref, 'en', { numeric: true }))) {
+      if (shown.has(p.ref)) continue;
+      shown.add(p.ref);
+      out.push(p);
+      if (out.length >= limit * 4) break;
+    }
+    const voice = idx.db.prepare('SELECT voice FROM memories WHERE id = ?');
+    return out.map((p) => {
+      const kind = DB_TO_PUBLIC_KIND[p.row.kind] || 'passage';
+      const at = locateFirst(p.text, words, patterns, p.has, weight);
+      return {
+        kind, ref: p.ref, under: p.under || null, score: p.score,
+        workId: p.row.work_id || null, textId: p.row.text_id || null, blockId: p.row.block_id || null,
+        ...(p.row.kind === 'memory' ? { voice: voice.get(p.row.entity_id)?.voice || 'human' } : {}),
+        title: p.row.title || '', subtitle: p.row.subtitle || '', date: p.row.date || '',
+        snippet: plainExcerpt(p.text, at, snippetChars),
+      };
+    });
+  });
+}
+
+/** Where the most telling word of a passage stands in it. */
+function locateFirst(text, words, patterns, has, weight) {
+  let best = -1;
+  has.forEach((h, i) => { if (h && (best < 0 || weight[i] > weight[best])) best = i; });
+  if (best < 0) return null;
+  const { norm, ascii, mapStart, mapEnd } = normalizeTextForMatch(text);
+  const { stem } = words[best];
+  const start = patterns[best] instanceof RegExp ? norm.search(patterns[best]) : norm.indexOf(stem);
+  if (start < 0) return null;
+  const end = start + stem.length;
+  return ascii ? { start, end } : { start: mapStart[start], end: mapEnd[end - 1] };
 }
 
 export { PUBLIC_KIND_ORDER, CODE_TO_DB_KIND };
