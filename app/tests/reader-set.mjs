@@ -31,6 +31,12 @@ await check('a book that says its language by name is broken by the rules of tha
   return whole;
 }, []);
 
+await check('a language is the same however its code is written', async () => {
+  const { openBook } = await import('/ui/reader/book.js'), out = [];
+  for (const lang of ['AR', 'ar-eg', 'EN_us', 'zh-hant', 'iw', 'no such code', undefined]) { const work = { id: 'w' }, text = { id: 't', workId: 'w', title: 'One', lang }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] }; const c = await openBook({ A, chapter: async () => ({ ...text, blocks: [{ id: 'b', kind: 'p', text: '12.' }] }) }, 't').load('t'); out.push([c.lang || null, c.dir]); }
+  return out;
+}, [['ar', 'rtl'], ['ar-EG', 'rtl'], ['en-US', null], ['zh-Hant', null], ['he', 'rtl'], ['no such code', null], [null, null]]);
+
 await check('words in small capitals are left whole', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
   const letter = setBlock({ kind: 'letter', text: 'Administration Buildings, Wednesday afternoon\nGentlemen,\nAn extraordinary consideration there.\nPresident Extraordinary Representative', dateline: 'Administration Buildings, Wednesday afternoon', salutation: 'Gentlemen,', signature: 'President Extraordinary Representative' }, { soften: (await hyphenatorFor('en')).soften });
@@ -141,6 +147,13 @@ await Promise.all([
     equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
     equal(await p.evaluate(() => { const l = [...flow.active.blocks.values()].at(-1).el; flow.reveal(flow.active, l); const s = flow.place().sheet; document.fonts.dispatchEvent(new Event('loadingdone')); return [s > 3, flow.place().sheet === s]; }), [true, true], 'and as something is shown'); await p.evaluate(() => { flow.turn(-1); }); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
+  }),
+  t.runner.check('a paragraph the book names as French is broken as French is, in an English chapter and after a mark is made in it; a footnote whose mark has gone does no harm', async () => {
+    const FR = 'L’homme s’entretenait aujourd’hui d’appartements. Et puis', c = { id: 'x-7', title: 'Two tongues', lang: 'en', blocks: [{ id: 'x-7:1', kind: 'p', text: FR, lang: 'FR' }, { id: 'x-7:2', kind: 'p', text: FR }, { id: 'x-7:3', kind: 'p', text: 'An extraordinary consideration there, said again.', refs: [{ id: 'n1', at: 10, mark: '1' }] }], footnotes: [{ id: 'n1', mark: '1', block: 'x-7:3', paragraphs: ['A note.'] }] };
+    const p = await run({ chapters: [c] }, {}, 0), set = (n) => p.evaluate((n) => { const e = flow.active.blocks.get('x-7:' + n).el.cloneNode(true); e.querySelectorAll('[data-x]').forEach((x) => x.remove()); return e.textContent.replaceAll('\u00AD', '-'); }, n), french = 'L’homme s’en-tre-te-nait au-jour-d’hui d’ap-par-te-ments. Et puis';
+    equal(await set(1), french, 'French'); ok(await set(2) !== french, 'not named: as the page is'); ok((await set(3)).includes('ex-traor'), 'English: ' + await set(3));
+    await p.evaluate(() => flow.replaceBlock(flow.active, 'x-7:1')); equal(await set(1), french, 'set again');
+    equal(await p.evaluate(() => { const P = flow.active, b = P.blocks.get('x-7:3'); b.b = { ...b.b, refs: [] }; flow.replaceBlock(P, 'x-7:3'); flow.replaceBlock(P, 'x-7:3'); flow.settle(P); return [P.items.right.length, P.items.right[0].anchor, P.col.querySelectorAll('.fnref').length]; }), [1, null, 0], 'a mark that has gone');
   }),
   t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {
     const q = await run({}, {}, 0);
