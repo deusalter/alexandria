@@ -299,3 +299,7 @@ html[data-theme=zwischenraum] .writing-page.cut .z-leaf { box-sizing: content-bo
 html[data-theme=zwischenraum] .writing-page.cut .z-tack { visibility: hidden; }
 html[data-theme=zwischenraum] .book .tethers .no { fill: var(--ink-soft); }   /* on paper, where the agents' pale inks for the cloth are not seen */
 html[data-theme=zwischenraum] .writing-page::after { position: absolute; inset: auto 0 0; }
+/* what an agent signs beside a draft by day: its film colour, dark enough for the lit leaf */
+html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=claude] { --hand: color-mix(in srgb, var(--p-claude) 36%, #1e1c19); }
+html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=codex] { --hand: color-mix(in srgb, var(--p-codex) 36%, #1e1c19); }
+html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=antigravity] { --hand: color-mix(in srgb, var(--p-antigravity) 36%, #1e1c19); }
