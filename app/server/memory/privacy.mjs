@@ -171,6 +171,15 @@ export async function entriesForRules(archiveDir, rules) {
 }
 
 /**
+ * Gives the id that the entry in the file `rel` has now. The index follows the files a moment later, so what it says
+ * is asked about by the file, and its own `id` counts only for one that the files say nothing of.
+ */
+export function entryIdNow(archiveMap) {
+  const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [`memory/yours/${file}`, id]));
+  return (rel, id) => idOf.get(rel) || id;
+}
+
+/**
  * Derive candidate work IDs from a text ID string, handling:
  *   t-<slug>-<n>         -> w-<slug>
  *   t-<slug>-pre-<n>     -> w-<slug>
