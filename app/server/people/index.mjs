@@ -31,9 +31,15 @@ function written(raw, said) {
   for (const kind of KINDS) out[kind] = [...said[kind].map((l) => { const was = before(kind, l.name); return !was ? l : { ...was, ...l, also: [...l.also, ...some(was.also).filter((s) => !isText(s))] }; }), ...listOf(raw[kind]).filter((l) => !makesSense(l))];
   out.not = [...said.not, ...some(raw.not).filter((s) => !isText(s))]; out.apart = [...said.apart, ...pairsOf(raw.apart).filter((p) => !isPair(p))]; return out;
 }
-const words = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [...(Array.isArray(x) ? [] : [k]), ...words(v)]) : x === null || x === undefined ? [] : [String(x).trim()]);
+// Whether something stands where a name belongs that is none: it stays in the file, and is not read.
+const unread = (raw) => KINDS.some((kind) => (raw[kind] ?? null) !== null && (!['string', 'object'].includes(typeof raw[kind]) || listOf(raw[kind]).some((l) => !makesSense(l) || ((l.also ?? null) !== null && !(typeof l.also === 'string' || Array.isArray(l.also)) || !some(l.also).every(isText)))))
+  || !some(raw.not ?? []).every(isText) || !pairsOf(raw.apart ?? []).every(isPair);
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x), words = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [...(Array.isArray(x) ? [] : [k]), ...words(v)]) : x === null || x === undefined ? [] : [String(x).trim()]);
+// Everything in the file but the words of its form, where they are that: a note may say "people", and somebody be called Also.
+const entry = (l) => (plain(l) ? Object.entries(l).flatMap(([k, v]) => [...(k === 'name' || k === 'also' ? [] : [k]), ...words(v)]) : words(l));
+const inside = (raw) => Object.entries(raw).flatMap(([k, v]) => k === 'not' || k === 'apart' ? words(v) : !KINDS.includes(k) ? [k, ...words(v)] : Array.isArray(v) ? v.flatMap(entry) : plain(v) && listOf(v)[0] !== v ? Object.entries(v).flatMap(([name, x]) => [name, ...entry(x)]) : entry(v));
 // What a hand has written beyond the names themselves, each word as often as it stands there: two may have the same note.
-const byHand = (raw) => { const n = new Map(); for (const w of words(raw)) n.set(w, (n.get(w) || 0) + 1); for (const w of words(understood(raw))) if (n.get(w) > 0) n.set(w, n.get(w) - 1); return n; };
+const byHand = (raw) => { const n = new Map(); for (const w of inside(raw)) n.set(w, (n.get(w) || 0) + 1); for (const w of inside(understood(raw))) if (n.get(w) > 0) n.set(w, n.get(w) - 1); return n; };
 const loses = (raw, out) => { const kept = byHand(out); return [...byHand(raw)].some(([w, n]) => n > (kept.get(w) || 0)); };
 async function readSaid(archiveDir, id) {
   let bytes; try { bytes = await fs.readFile(filePath(archiveDir, id)); } catch (e) { if (e.code === 'ENOENT') return { rev: '', said: understood(null), raw: {} }; throw e; }
@@ -70,11 +76,11 @@ const nothing = { lines: [], perhaps: [], offered: [] };
 
 // What is kept, at once. `fresh` says whether it is of the words as they stand; with `now` it is counted again first when it is not.
 export async function castFor(archiveDir, id, { now = false } = {}) {
-  assertManuscriptId(id); const [{ manuscript, texts }, { rev, said, broken }] = await Promise.all([getDraft(archiveDir, id), readSaid(archiveDir, id)]);
+  assertManuscriptId(id); const [{ manuscript, texts }, { rev, said, raw, broken }] = await Promise.all([getDraft(archiveDir, id), readSaid(archiveDir, id)]);
   const here = (manuscript.chapters || []).map((c) => { const key = formatChapterKey(c.n), t = texts[key] || { text: '', rev: '' }; return { n: key, text: t.text, rev: t.rev, title: c.title || '', ...(c.part && { part: c.part }) }; });
   const key = hashBytes(Buffer.from(JSON.stringify([HOW, said, here.map((c) => [c.n, c.rev])]))), chapters = here.map(({ text, rev: _, ...c }) => ({ ...c, size: text.length }));
   const at = cachePath(archiveDir, id); let kept = null; try { const c = JSON.parse(await fs.readFile(at, 'utf8')); if (c && typeof c.key === 'string' && Array.isArray(c.cast?.lines)) kept = c; } catch { /* none yet, or no use */ }
-  const answer = (cast, fresh) => ({ rev, said, chapters, ...cast, fresh, ...(broken && { unread: true }) });
+  const answer = (cast, fresh) => ({ rev, said, chapters, ...cast, fresh, ...(broken ? { unread: true } : unread(raw) && { unread: 'part' }) });
   if (kept?.key === key) return answer(kept.cast, true); if (!now) return answer(kept?.cast || nothing, false);
   const job = at + '\n' + key; let run = counting.get(job);
   if (!run) { run = countApart(here.map(({ n, text }) => ({ n, text })), said).then(async (cast) => { try { await atomicWriteFile(at, JSON.stringify({ key, cast })); } catch { /* it is only a cache */ } return cast; }).finally(() => counting.delete(job)); counting.set(job, run); }

@@ -18,7 +18,7 @@ export function makePeople(o) {
 
   // ---- what there is ----
   async function load() {
-    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say('people.json could not be read.'); } if (!drawn) draw(); return true; };
+    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say(d.unread === 'part' ? 'Part of people.json could not be read.' : 'people.json could not be read.'); } if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url), all = odd.load().then(() => { if (open && data && data.lines.some((l) => odd.of(l).length)) draw(); }); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); await all; } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
