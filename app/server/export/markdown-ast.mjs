@@ -106,7 +106,7 @@ export function smartenText(input) {
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
   // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
-  // A single mark that itself opens may stand between: '"Yes," she said.'
+  // A single mark that itself opens may stand between the start and the double one.
   rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
   rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
   // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
@@ -579,9 +579,9 @@ function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
 }
 
-/** The cells of a line of a table. `\|` is a bar inside a cell. */
+/** The cells of a line of a table. `\|`, and a bar in code or in a link like [[this|one]], stay inside a cell. */
 function cellsOf(line) {
-  const cells = String(line).trim().replace(/^\|/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  const cells = String(line).trim().replace(/^\|/, '').replace(/(`+)(?!`).*?(?<!`)\1(?!`)|\[\[[^[\]]*\]\]/g, (x) => x.replace(/(?<!\\)\|/g, '\\|')).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
   return cells;
 }

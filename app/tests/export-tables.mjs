@@ -36,6 +36,7 @@ try {
     assert.deepEqual(kinds('| A line | with a bar\n| another'), ['verse']);
     assert.deepEqual(kinds('this | that\n\n---\n\nmore'), ['paragraph', 'sceneBreak', 'paragraph']);
     assert.deepEqual(kinds('one | two\n---\nmore').includes('table'), false);
+    assert.equal(parseMarkdown('| a | b |\n|---|---|\n| `x | y` | [[this|one]] |').blocks[0].rows[0].length, 2, 'a bar in code or a link');
     const [t] = parseMarkdown('| a | b |\n|---|---|\n| c | d | e |').blocks; assert.equal(plain(JSON.stringify(t.rows)).includes('"e"'), true, 'a cell too many is kept');
   });
   await check('Word has a table with its head, its sides and its notes', () => {
@@ -58,6 +59,19 @@ try {
     const back = (await parseDraftBuffer(docx, 'a.docx')).chapters[0].text;
     assert.ok(back.includes(want), 'Word: ' + back);
     const md = Buffer.from((await exportManuscriptMarkdown(dir, id)).content), same = (await parseDraftBuffer(md, 'a.md')).chapters[0].text; assert.ok(same.includes(TABLE.slice(0, 3).join('\n')), 'Markdown: ' + same);
+  });
+  await check('a table in a note comes back from Word, and one that Word has wrapped or begun a column later', async () => {
+    const { buffer } = await exportManuscriptDocx(dir, await write('Noted', 'Body[^1] text.\n\n[^1]: See the dates.\n\n    | Writer | Year |\n    |---|---|\n    | Bacon | 1625 |\n\n    After the table.\n')), back = (await parseDraftBuffer(buffer, 'n.docx')).chapters[0].text;
+    assert.ok(back.includes('[^1]: See the dates.\n\n    | Writer | Year |\n    | --- | --- |\n    | Bacon | 1625 |\n\n    After the table.'), back); assert.deepEqual([...parseMarkdown(back).footnotes.values()][0].map((b) => b.type), ['paragraph', 'table', 'paragraph']);
+    const zip = new AdmZip(docx), xml = word.replace(/<w:tc>(?:(?!<\/w:tc>)[\s\S])*>Thoreau<[\s\S]*?<\/w:tc>/, (c) => `<w:sdt><w:sdtContent>${c}</w:sdtContent></w:sdt>`).replace(/(<w:trPr>)((?:(?!<w:tr>)[\s\S])*?<\/w:trPr>)<w:tc>((?:(?!<\/w:tc>)[\s\S])*>Bacon<)/, '$1<w:gridBefore w:val="1"/>$2<w:tc>$3'); assert.ok(xml.includes('<w:sdt>') && xml.includes('gridBefore')); zip.updateFile('word/document.xml', Buffer.from(xml));
+    const wrapped = (await parseDraftBuffer(zip.toBuffer(), 'w.docx')).chapters[0].text; assert.match(wrapped, /\| Thoreau \| 1854 \|/); assert.match(wrapped, /\|  \| Bacon/);
+  });
+  await check('in print no word is lost from long cells side by side, or under a very long head', async () => {
+    const cell = (k, n) => Array.from({ length: n }, (_, i) => k + i).join(' '), lines = [];
+    for (const [i, n] of [200, 300, 400, 600, 1500].entries()) lines.push('| Left | Right |', '|---|---|', `| ${cell('a' + i + 'x', n)} | ${cell('b' + i + 'x', n)} |`, '', 'Between.', '');
+    lines.push(`| ${cell('h', 900)} | Said |`, '|---|---|', ...Array.from({ length: 40 }, (_, i) => `| r${i} | s${i} |`), '');
+    const res = await exportManuscriptPdf(dir, await write('Side By Side', lines.join('\n'))), words = 2 * 3000 + 5 * 3 + 901 + 80; assert.equal(res.overflowSheets, 0, 'words below the page'); assert.ok(res.placedWords >= words, `placed ${res.placedWords} of ${words}`);
+    if (process.env.TABLES_OUT) await fs.writeFile(path.join(process.env.TABLES_OUT, 'side.pdf'), res.buffer);
   });
   await check('in print a long table goes on over pages under the same head, and no word is lost', async () => {
     const rows = Array.from({ length: 90 }, (_, i) => `| name${i} | ${1500 + i} | what they said of it, number ${i} |`), long = 'word '.repeat(1500).trim();
