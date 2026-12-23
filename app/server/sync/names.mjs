@@ -159,8 +159,11 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
-  const sibMap = buildSiblingLookup(siblingNames);
-  const findSibling = (candidate) => sibMap.get(canonicalPathKey(candidate)) || null;
+  // Almost no file is a conflict copy, so the neighbours are only read when a name looks like one:
+  // reading them for every file made a folder cost the square of its size.
+  let sibMap = null;
+  const siblings = () => (sibMap ||= buildSiblingLookup(siblingNames));
+  const findSibling = (candidate) => siblings().get(canonicalPathKey(candidate)) || null;
 
   // 1. Syncthing: `<stem>.sync-conflict-YYYYMMDD-HHMMSS-<device><ext>`
   let m = SYNCTHING_CONFLICT_RE.exec(base);
@@ -249,7 +252,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
 
   // Patterns below require a matching base file in the same directory so normal filenames
   // are never mistaken for conflict copies.
-  if (sibMap.size === 0) return null;
+  if (!siblingNames) return null;
 
   // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`, `<stem>-MacBook-Pro<ext>`
   m = ONEDRIVE_HOST_CONFLICT_RE.exec(base);

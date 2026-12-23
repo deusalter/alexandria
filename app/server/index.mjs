@@ -13,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -30,6 +31,7 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import { closeErrands } from './agents/errands.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -67,8 +69,10 @@ function resolveServerToken(explicitToken) {
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
+  if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
+  if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
@@ -194,7 +198,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
-            parsedUrl.pathname !== '/api/discoveries/activity';
+            parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/connections/while-writing';
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
@@ -333,6 +338,7 @@ export async function startServer({
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    shutdownAllOcrWorkers();
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
@@ -373,8 +379,10 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
+      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
+          await errandsClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }

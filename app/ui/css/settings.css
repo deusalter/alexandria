@@ -40,3 +40,14 @@
 .set-wrong .set-what { justify-content: space-between; min-width: 0; } .set-wrong-said { display: flex; flex-direction: column; min-width: 0; } .set-wrong .set-what > .word { flex: none; margin-right: 0; }
 .set-wrong .set-line > .set-name { margin-right: var(--s-4); }
 .set-wrong-acts { display: flex; flex: none; gap: var(--s-4); } .set-wrong-acts > .word { margin-right: 0; }
+/* What the app is built with: a line each, as the rows above, opening in place. The page scrolls, never the notice. */
+/* The column starts a little left of its words, so that a focus frame at its edge is drawn whole. */
+.page.settings > .scroller { margin-left: calc(var(--s-3) * -1); padding-left: var(--s-3); }
+.set-built { margin-top: var(--s-5); } .set-built h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
+.set-built details { border-top: 1px solid var(--rule); }
+.set-built summary { display: flex; align-items: center; min-height: calc(40 * var(--u)); cursor: pointer; list-style: none; }
+.set-built summary::-webkit-details-marker { display: none; }
+.set-built summary:hover { background: var(--wash-1); }
+.set-built details[open] > summary { color: var(--accent); }
+.set-notice { font-family: var(--f-text); max-width: 68ch; padding: var(--s-3) 0 var(--s-4); line-height: 1.55; overflow-wrap: anywhere; }
+.set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
