@@ -6,6 +6,7 @@
 
 import { beginPrograms } from '../../programs.js';
 import { wardrobe, dress } from '../../composed.js';
+import { CAME } from '../../came.js';
 
 export const IDX = { PAPER: 0, FIELD: 1, INK: 2, AGENT: 3, RED: 4, DUST: 5 };
 
@@ -34,6 +35,9 @@ uniform lowp sampler2D uAttr;   // type, provenance, weight, flags  (RGBA8)
 uniform lowp sampler2D uFocus;  // R8: 0 = recede, 0.5 = neutral, 0.78 = neighbour, 1 = focus
 uniform int uTW;
 uniform float uShowCount, uSizeMin, uSizeK, uFocusOn;
+uniform highp sampler2D uCame;  // when each thing came (../../came.js)
+uniform float uBack;            // the moment that is shown
+` + CAME + `
 vec2 toBuf(vec2 w){ return floor((w - uCam) * uScale + uHalf) + 0.5; }
 vec4 toClip(vec2 b){ return vec4(b.x / uBuf.x * 2.0 - 1.0, 1.0 - b.y / uBuf.y * 2.0, 0.0, 1.0); }
 ivec2 tcOf(int i){ return ivec2(i % uTW, i / uTW); }
@@ -42,8 +46,10 @@ int nodeSize(int i){
   vec4 A = texelFetch(uAttr, tcOf(i), 0);
   float f = texelFetch(uFocus, tcOf(i), 0).r;
   bool focused = uFocusOn > 0.5 && f > 0.6;
-  if (P.z >= uShowCount && !focused) return 0;
-  int s = int(uSizeMin) + 2 * int(floor(A.b * uSizeK));
+  float fresh = 0.0;
+  if (uBack < 1e8) { float came = texelFetch(uCame, tcOf(i), 0).r; if (hasCome(came, uBack) < 0.5) return 0; fresh = isNew(came, uBack); }
+  if (P.z >= uShowCount && !focused && fresh < 0.4) return 0;   // what is new is seen, however small
+  int s = int(uSizeMin) + 2 * int(floor(A.b * uSizeK)) + 2 * int(fresh * 1.9);
   if (uFocusOn > 0.5 && f < 0.3) s = 1;
   if (focused) s = max(s, 3);
   return min(s, 13);
@@ -71,6 +77,8 @@ precision highp float; precision highp int;
 uniform highp sampler2D uPos; uniform lowp sampler2D uAttr; uniform int uTW;
 uniform vec4 uBounds;  // x0, y0, w, h of the field in world units
 uniform float uR;      // quad radius, world units
+uniform highp sampler2D uCame; uniform float uBack;
+` + CAME + `
 out vec2 vQ; flat out vec3 vAmp;
 const vec2 C[6] = vec2[6](vec2(-1,-1), vec2(1,-1), vec2(1,1), vec2(-1,-1), vec2(1,1), vec2(-1,1));
 void main(){
@@ -80,6 +88,7 @@ void main(){
   vQ = c * uR;
   float recent = step(13.5, A.a * 255.0 - 16.0 * floor(A.a * 255.0 / 16.0));
   vAmp = vec3(0.55 + A.b, 0.55 + A.b, recent);
+  if (uBack < 1e8) vAmp *= hasCome(texelFetch(uCame, tc, 0).r, uBack);   // the land rises where a thing comes
   vec2 uv = (w + vQ - uBounds.xy) / uBounds.zw;
   gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }`,
@@ -206,8 +215,9 @@ precision highp float; precision highp int;
 ` + VIEW + `
 uniform highp usampler2D uEN;   // RG32UI: source, target
 uniform lowp sampler2D uEA;     // kind, provenance, confidence, flags
+uniform highp sampler2D uTieCame;
 uniform int uETW; uniform float uInView;
-flat out vec4 vAB; flat out vec4 vE; flat out vec2 vClr;
+flat out vec4 vAB; flat out vec4 vE; flat out vec2 vClr; flat out float vHas;
 void main(){
   int e = gl_VertexID >> 1, end = gl_VertexID & 1;
   ivec2 et = ivec2(e % uETW, e / uETW);
@@ -215,16 +225,17 @@ void main(){
   vec2 a = toBuf(texelFetch(uPos, tcOf(int(st.x)), 0).xy);
   vec2 b = toBuf(texelFetch(uPos, tcOf(int(st.y)), 0).xy);
   vAB = vec4(a, b); vE = texelFetch(uEA, et, 0) * 255.0;
+  vHas = uBack > 1e8 ? 1.0 : hasCome(texelFetch(uTieCame, et, 0).r, uBack);
   int sa = nodeSize(int(st.x)), sb = nodeSize(int(st.y));
   vClr = vec2(sa > 0 ? float(sa / 2 + 2) : 0.0, sb > 0 ? float(sb / 2 + 2) : 0.0);
   gl_Position = toClip(end == 0 ? a : b);
   // uInView=1: both ends must be on the sheet; uInView=2 (1:1 grain): at least one end on the sheet (long lines print as stubs)
   bool ia = all(greaterThanEqual(a, vec2(0.0))) && all(lessThanEqual(a, uBuf));
   bool ib = all(greaterThanEqual(b, vec2(0.0))) && all(lessThanEqual(b, uBuf));
-  if (uInView > 1.5 ? (!ia && !ib) : (uInView > 0.5 && !(ia && ib))) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+  if (vHas <= 0.0 || (uInView > 1.5 ? (!ia && !ib) : (uInView > 0.5 && !(ia && ib)))) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
 }`,
   edgeF: FS_HEAD + BAYER + `
-flat in vec4 vAB; flat in vec4 vE; flat in vec2 vClr;
+flat in vec4 vAB; flat in vec4 vE; flat in vec2 vClr; flat in float vHas;
 uniform vec2 uBuf; uniform float uTick, uAnts, uAntSpeed, uAntPer, uAntOn, uMaxLen;
 out vec4 o;
 void main(){
@@ -234,7 +245,7 @@ void main(){
   float len = xm ? abs(d.x) : abs(d.y);
   float k = xm ? abs(px.x - a.x) : abs(px.y - a.y);
   int s = int(floor(k + 0.5));
-  if (float(s) < vClr.x || float(s) > len - vClr.y) discard;   // stop short of the particles
+  if (float(s) < vClr.x || float(s) > len - vClr.y || float(s) > len * vHas) discard;   // stop short of the particles
   // longer than the plate's reach at this grain: print only a stub at each end (the relation is real, its far end is elsewhere)
   if (uMaxLen > 0.0 && length(d) > uMaxLen && float(s) > vClr.x + 6.0 && float(s) < len - vClr.y - 6.0) discard;
   int kind = int(vE.x + 0.5), prov = int(vE.y + 0.5);
@@ -619,6 +630,9 @@ export class Renderer {
     gl.bindVertexArray(this.dustVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.dustBuf);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
+    // when each came, and the moment that is shown
+    this.cameTex = this.tex(this.TW, this.TW, gl.R32F, gl.RED, gl.FLOAT, new Float32Array(this.TW * this.TW).fill(-9));
+    this.tieCameTex = this.tex(this.ETW, this.ETW, gl.R32F, gl.RED, gl.FLOAT, new Float32Array(this.ETW * this.ETW).fill(-9)); this.back = 1e9;
     // field
     this.FS = 1024;
     this.fieldTex = this.tex(this.FS, this.FS, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null, gl.LINEAR);
@@ -632,6 +646,12 @@ export class Renderer {
     for (let i = 0; i < this.N; i++) { d[4 * i] = x[i]; d[4 * i + 1] = y[i]; d[4 * i + 2] = rank[i]; d[4 * i + 3] = cluster[i]; }
     gl.bindTexture(gl.TEXTURE_2D, this.posTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.TW, this.TW, gl.RGBA, gl.FLOAT, d);
+  }
+  setCame({ things, ties }) {
+    const gl = this.gl;
+    for (const [tex, w, from] of [[this.cameTex, this.TW, things], [this.tieCameTex, this.ETW, ties]]) {
+      const all = new Float32Array(w * w); all.set(from); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, w, gl.RED, gl.FLOAT, all);
+    }
   }
   setFocus(arr /* Uint8Array N */) {
     const gl = this.gl; this.focusData.set(arr);
@@ -685,16 +705,16 @@ export class Renderer {
     if (this.groupTex) this.gl.deleteTexture(this.groupTex);
     this.groupTex = this.tex(n, n, this.gl.R8, this.gl.RED, this.gl.UNSIGNED_BYTE, Uint8Array.from(near, (v) => Math.max(0, v)));
   }
-  computeField(bounds, s1, s2) {
+  computeField(bounds, s1, s2, moved = true) {
     const gl = this.gl, P = this.P.splat;
-    this.bounds = bounds; if (this.made) this.setGroups();
+    this.bounds = bounds; if (this.made && moved) this.setGroups();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldFbo);
     gl.viewport(0, 0, this.FS, this.FS);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(P.p); gl.bindVertexArray(this.vao);
     this.bindTex(P, 'uPos', this.posTex, 0); this.bindTex(P, 'uAttr', this.attrTex, 1);
-    gl.uniform1i(P.u.uTW, this.TW); gl.uniform4fv(P.u.uBounds, bounds);
+    gl.uniform1i(P.u.uTW, this.TW); gl.uniform4fv(P.u.uBounds, bounds); this.bindTex(P, 'uCame', this.cameTex, 2); gl.uniform1f(P.u.uBack, this.back);
     gl.uniform1f(P.u.uR, s2 * 3); gl.uniform1f(P.u.uS1, s1); gl.uniform1f(P.u.uS2, s2);
     if (this.N > 0) gl.drawArrays(gl.TRIANGLES, 0, this.N * 6);
     if (this.flowV && this.flowV.count) {
@@ -746,7 +766,7 @@ export class Renderer {
       this.bindTex(P, 'uPos', this.posTex, 0); this.bindTex(P, 'uAttr', this.attrTex, 1); this.bindTex(P, 'uFocus', this.focusTex, 2);
       gl.uniform1i(P.u.uTW, this.TW);
       gl.uniform1f(P.u.uShowCount, v.showCount); gl.uniform1f(P.u.uSizeMin, v.sizeMin); gl.uniform1f(P.u.uSizeK, v.sizeK);
-      gl.uniform1f(P.u.uFocusOn, v.focusOn ? 1 : 0);
+      gl.uniform1f(P.u.uFocusOn, v.focusOn ? 1 : 0); this.bindTex(P, 'uCame', this.cameTex, 8); gl.uniform1f(P.u.uBack, this.back);
     };
     // 1. field
     let P = this.P.field; gl.useProgram(P.p); view(P);
@@ -770,7 +790,7 @@ export class Renderer {
     // 3. edges
     P = this.P.edge; gl.useProgram(P.p); nodeU(P);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.enTex); gl.uniform1i(P.u.uEN, 4);
-    this.bindTex(P, 'uEA', this.eaTex, 5); gl.uniform1i(P.u.uETW, this.ETW);
+    this.bindTex(P, 'uEA', this.eaTex, 5); this.bindTex(P, 'uTieCame', this.tieCameTex, 9); gl.uniform1i(P.u.uETW, this.ETW);
     gl.uniform1f(P.u.uTick, v.tick);
     const lines = (buf, count, ants, speed, per = 6, on = 4, inView = false) => {
       if (!count) return;
