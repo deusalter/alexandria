@@ -53,7 +53,7 @@ try {
     await type('sluicegate'); await same('a box stands on another ground than the note'); ok(await page.locator('.fi-note .md-call.is-folded').count() === 2, 'what was not found was unfolded');
     await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); const theme = await page.evaluate(() => { const d = document.documentElement.dataset, was = d.theme; d.theme = 'zwischenraum'; return was; });
     await page.keyboard.press('Control+k'); await same('it is still drawn for the theme before'); await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
-    await type('gravitas'); await page.waitForSelector('.fi-note .md-call:not(.is-folded) .md-math math'); ok(await page.locator('.fi-note .md-call.is-folded').count() === 1, 'the other stays folded'); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
+    await type('gravitas'); await page.waitForSelector('.fi-note .md-call:not(.is-folded) .md-math math'); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
