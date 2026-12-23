@@ -422,7 +422,17 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         }
         return false;
       };
-      const found = await findPassages(resolvedArchiveDir, { q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, asSent: (text) => withoutNames(names, text) });
+      // Paragraphs you closed in a book that is open.
+      const shutParts = new Map(exclusions.items.filter((x) => !/^(?:w-|ms-|h-|a-|note:|note-folder:|all:)/.test(x.ref)).map((x) => [x.ref, x]));
+      const keptBack = (ref) => {
+        const ex = shutParts.get(ref);
+        if (ex) excludedRecords.push({ ref, matchedExclusion: ex.ref, reason: ex.reason || `Marked never to be sent (${ex.label || ex.ref}).` });
+      };
+      const found = await findPassages(resolvedArchiveDir, {
+        q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, keptBack,
+        isPrivate: shutParts.size > 0 ? (id) => shutParts.has(id) : null,
+        asSent: (text) => withoutNames(names, text),
+      });
       for (const f of found) {
         if (hits.length >= limit) break;
         const title = [f.title, f.subtitle].filter(Boolean).join(' · ') || f.ref;

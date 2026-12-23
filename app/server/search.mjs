@@ -55,7 +55,7 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
 const LATIN_CHAR_RE = /\p{Script=Latin}/u;
 const COMBINING_MARK_RE = /\p{M}/u;
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+export const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 function normalizeCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
@@ -1370,8 +1370,8 @@ const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], nul
  *   words            [{ word, stands(norm) }], as `askedFor` gives them
  *   rowsFor(words)   rows, best first, for any of the words
  *   look             how many rows are read for a word that is hidden in some of them, before it counts as nowhere
- *   read(row)        { key, raw, sent } — the text as it is and as it leaves — or null for what may not be read, which
- *                    takes no place
+ *   read(row)        { key, raw, sent } — the text as it is and as it leaves — or { key, same: true } where nothing is
+ *                    hidden, or null for what may not be read, which takes no place
  */
 export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }) {
   const found = new Map();
@@ -1382,9 +1382,12 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
     for (const row of rowsFor(open)) {
       const text = await read(row);
       if (!text) continue;
-      const raw = normalizeSimple(text.raw);
-      const sent = text.sent === text.raw ? raw : normalizeSimple(text.sent);
-      const hidden = open.filter((w) => w.stands(raw) && !w.stands(sent));
+      let hidden = [];
+      if (!text.same && text.sent !== text.raw) {
+        const raw = normalizeSimple(text.raw);
+        const sent = normalizeSimple(text.sent);
+        hidden = open.filter((w) => w.stands(raw) && !w.stands(sent));
+      }
       if (hidden.length > 0) {
         alone.push(...hidden);
         open = open.filter((w) => !hidden.includes(w));
@@ -1402,7 +1405,7 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
     for (const row of rowsFor([w])) {
       const text = await read(row);
       if (!text) continue;
-      if (w.stands(normalizeSimple(text.sent))) {
+      if (text.same || w.stands(normalizeSimple(text.sent))) {
         found.set(text.key, row);
         n += 1;
       }
@@ -1417,9 +1420,11 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
  * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
- * is hidden from the agent finds nothing either. Returns the best first.
+ * is hidden from the agent finds nothing either. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
+ * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, asSent = (text) => text, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = (text) => text, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1461,19 +1466,40 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       return kc !== 0 && (scope === -1 || wi === scope) && (!allowedKindCodes || allowedKindCodes.has(kc))
         && kind !== 'note-doc' && (kind === 'book') === book;
     };
-    const chapters = [];
     const ranked = rankedFor(words);
-    for (const id of ranked) {
-      if (chapters.length >= mostChapters) break;
-      if (!wanted(id, true)) continue;
-      const r = row.get(id);
-      if (r?.text_id && mayRead(r)) chapters.push(r);
-    }
-    const rows = new Map(); // an entry is read once, as it leaves
-    const entries = (await rowsAsSeen(words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) })), {
+    const asked = words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) }));
+    const rowsOf = (book) => (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, book));
+    const rows = new Map(); // a chapter or an entry is read once, as it leaves
+
+    /** A chapter's paragraphs and footnotes. A footnote is as private as the paragraph it stands under. */
+    const partsOf = (body) => [
+      ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
+      ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
+    ].map((part) => ({ ...part, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    const bodies = new Map();
+    const chapters = (await rowsAsSeen(asked, {
+      most: mostChapters,
+      rowsFor: rowsOf(true),
+      async read(id) {
+        if (!rows.has(id)) {
+          const r = row.get(id);
+          let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
+          if (text && isPrivate) {
+            const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
+            bodies.set(r.text_id, body);
+            const parts = partsOf(body);
+            const all = (some) => [r.title, r.subtitle, r.author, ...some.map((p) => p.text)].join(' ');
+            if (parts.some((p) => p.shut)) text = { key: id, row: r, raw: all(parts), sent: all(parts.filter((p) => !p.shut)) };
+          }
+          rows.set(id, text);
+        }
+        return rows.get(id);
+      },
+    })).map((id) => rows.get(id).row);
+    const entries = (await rowsAsSeen(asked, {
       most: limit * 4,
       look: 1000, // they are all in the index, so it takes no time
-      rowsFor: (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, false)),
+      rowsFor: rowsOf(false),
       read(id) {
         if (!rows.has(id)) {
           const r = row.get(id);
@@ -1490,7 +1516,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       },
     })).map((id) => rows.get(id).entry);
 
-    const bodies = await readChaptersParallel(idx, chapters.map((r) => r.text_id));
+    if (!isPrivate) for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id))) bodies.set(id, body);
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1506,12 +1532,14 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     for (const r of chapters) {
       const body = bodies.get(r.text_id);
       const from = pieces.length;
-      for (const b of body?.blocks || []) add(r, b.id, blockPlainText(b));
-      for (const f of body?.footnotes || []) add(r, f.id, Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', { under: typeof f.block === 'string' ? f.block : null });
-      const first = body?.blocks.find((b) => blockPlainText(b).trim());
+      const all = partsOf(body);
+      for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
+      const parts = all.filter((p) => !p.shut);
+      for (const p of parts) add(r, p.id, p.text, { under: p.under || null });
+      const first = parts.find((p) => p.under === undefined && p.text.trim());
       // Asked for by its name alone, a chapter answers with how it begins.
       if (pieces.length === from && first && patterns.some((p) => p.test(nameOf(r)))) {
-        pieces.push({ row: r, ref: first.id, text: blockPlainText(first), has: patterns.map(() => false), whole: false });
+        pieces.push({ row: r, ref: first.id, text: first.text, has: patterns.map(() => false), whole: false });
       }
     }
     for (const r of entries) {

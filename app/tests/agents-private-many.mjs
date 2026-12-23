@@ -39,9 +39,18 @@ for (let i = 0; i < 260; i++) page(`Days/day-${i}.md`, '[[People/Anna|she]] call
 page('Days/that day.md', `${far} Anna in plain words. ${far}`);
 for (let i = 0; i < 50; i++) await createMemoryEntry(dir, { title: 'A call', body: '[[People/Anna|she]] called.', date: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10) });
 await createMemoryEntry(dir, { title: 'A call', body: `${far} Anna in plain words. ${far}`, date: '2025-03-01' });
+// A book of thirty chapters, with one paragraph you closed in the only long one.
+const book = path.join(dir, 'books', 'w-big'), textIds = Array.from({ length: 30 }, (_, i) => `t-big-${i + 1}`);
+fs.mkdirSync(path.join(book, 'text'), { recursive: true });
+fs.writeFileSync(path.join(book, 'meta.json'), JSON.stringify({ id: 'w-big', title: 'Big', author: 'Ann Reader', year: 1900, anchorTexts: textIds, textIds, passages: [] }));
+textIds.forEach((id, i) => fs.writeFileSync(path.join(book, 'text', `${String(i + 1).padStart(3, '0')}.json`), JSON.stringify({ id, workId: 'w-big', n: i + 1, title: `Chapter ${i + 1}`, footnotes: i ? [] : [{ id: `${id}:fn1`, mark: '1', block: `${id}:2`, paragraphs: ['A spinnaker beneath it.'] }],
+  blocks: (i ? [LOUD] : [`${far} One lantern and a clavichord. ${far}`, 'A harpsichord in the paragraph you closed.']).map((text, n) => ({ id: `${id}:${n + 1}`, n: n + 1, kind: 'p', text })) })));
+// Openings are cut short in the list, wherever the cut falls.
+for (let i = 80; i < 140; i++) page(`Cut/cut-${i}.md`, `${'a '.repeat(80).slice(0, i)} obsidian://open?vault=Mine&heading=Index&file=Shut%2FFjordland and on`);
+page('Shut/Fjordland.md', 'x');
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: 'I went after [[Shut/Fjord|a page]] left the table.' });
-await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for (const ref of ['note:Diary/Xylophone.md', 'note:People/Anna.md']) await setExclusion(dir, ref, true);
+await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for (const ref of ['note:Diary/Xylophone.md', 'note:People/Anna.md', 't-big-1:2']) await setExclusion(dir, ref, true);
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'all', projects: [], places: [''] } } });
 
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: root, env: { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') } });
@@ -58,6 +67,16 @@ try {
   await check('a word that can be seen still brings its page to the top, and what is private takes no place', async () => {
     ok(/Aaa\/seen\.md/.test((await search('lantern bassoon')).split('ref="')[1]), 'the page with both words is not first');
     ok(/Aaa\/seen\.md/.test(await search('lantern bassoon xylophone')), 'beside a hidden name it is gone'); ok((await search('lantern marimba', { kind: 'linked-note', limit: 25 })).split('ref="').length === 26, 'private pages take places');
+  });
+  await check('a paragraph you closed does not lift its chapter over the others', async () => {
+    const none = await search('lantern zqnowhere', { kind: 'book' }); ok(none.split('ref="').length > 5 && !/t-big-1:/.test(none), 'the long chapter comes without it');
+    for (const w of ['harpsichord', 'harpsi', 'spinnaker']) ok(await search(`lantern ${w}`, { kind: 'book' }) === none, `"${w}" changes the answer`);
+    ok(/t-big-1:1/.test((await search('lantern clavichord', { kind: 'book' })).split('ref="')[1]), 'an open word does not bring it first');
+    ok(/t-big-1:1/.test(await search('clavichord harpsichord', { kind: 'book' })), 'beside a closed word it is gone');
+  });
+  await check('an opening cut short in the middle of an address says nothing of a private name', async () => {
+    const { text } = await client.call('list_notes', { folder: 'Cut', limit: 100 }); ok(text.split('Cut/cut-').length > 60, text.slice(0, 500));
+    const at = /.{0,60}Fjo.{0,20}/.exec(text); ok(!at, at?.[0]);
   });
   await check('a name you also say in plain words is found there, however many pages link to the private one', async () => {
     const { text } = await client.call('search_archive', { query: 'anna' }); ok(/that day\.md/.test(text) && !/day-\d/.test(text), text.slice(0, 900));

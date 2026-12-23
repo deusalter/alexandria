@@ -11,9 +11,9 @@ import { locateQuote, realQuote } from '../server/agents/quotes.mjs';
 import { locateVerbatimQuote } from '../server/connections/text-utils.mjs';
 import { buildArchiveRefIndex } from '../server/vocab/archive-index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { hideClosedNames, hiddenLink } from '../server/memory/closed-names.mjs';
-import { setExclusion } from '../server/memory/privacy.mjs';
-import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { closedNames, hideClosedNames, hiddenLink, withoutNames } from '../server/memory/closed-names.mjs';
+import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -50,6 +50,9 @@ await note('vault/open/Harbour.md', open);
 await note('vault/open/Lighthouse log.md', '# Lighthouse log\n\nThe lamp turns.\n');
 await note('vault/quiet/Marigold ledger.md', '---\naliases: [Orchard accounts]\n---\n# Marigold ledger\n\nSums.\n');
 await note('vault/quiet/Café Zéphyr.md', '# Café\n');
+await note('vault/open/7.md', 'A number.\n');
+await note('vault/quiet/Été, 50% (C# & co).md', 'Sums.\n');
+await note('vault/quiet/Shown/Plain page.md', 'You let this one be read.\n');
 await ensureDir(path.join(dir, 'books', 'w-the-salt-road'));
 await atomicWriteJson(path.join(dir, 'books', 'w-the-salt-road', 'meta.json'), { id: 'w-the-salt-road', title: 'The Salt Road' });
 
@@ -88,11 +91,12 @@ await check('what you typed in this question goes as you typed it, and only that
 });
 
 await check('what is left of a link in a text cut short says no closed name either', async () => {
+  const names = await closedNames(dir);
   const link = 'Then [[Marigold ledger]] and [accounts](../quiet/Marigold%20ledger.md) again.';
   // Every place the text could be cut, from either side, with and without the dots.
   for (let i = 0; i <= link.length; i++) {
     for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `- a-1: ${link.slice(0, i)}\n- a-2: next`, `…${link.slice(i)}`, link.slice(i)]) {
-      const sent = await hideClosedNames(dir, cut);
+      const sent = withoutNames(names, cut);
       assert.ok(!/(\[\[|\]\(\.\.\/quiet\/)Mari|[a-z] ledger\]\]|%20ledger\.md\)/i.test(sent), JSON.stringify([cut, sent]));
     }
   }
@@ -109,10 +113,11 @@ await check('a title with a colon is a title, and a cut link keeps no words that
   await setExclusion(dir, 'ms-ashes', true, { label: 'Ashes: a memoir' });
   assert.equal(await hideClosedNames(dir, 'Compare [[Ashes: a memoir]] with [x](https://example.org/quiet/page).'),
     'Compare [[…]] with [x](https://example.org/quiet/page).');
+  const names = await closedNames(dir);
   const link = 'Over it in [Marigold ledger](../quiet/Marigold%20ledger.md) again.';
   for (let i = 0; i <= link.length; i++) {
     for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `…${link.slice(i)}`, link.slice(i)]) {
-      const sent = await hideClosedNames(dir, cut);
+      const sent = withoutNames(names, cut);
       // Four letters or more of the name, in the words or the address.
       assert.ok(!/\[Mari|[Ll]edger\]\(|quiet\/Mari|%20ledger\.md/.test(sent), JSON.stringify([cut, sent]));
     }
@@ -127,20 +132,23 @@ await check('a title with a colon is a title, and a cut link keeps no words that
   const longer = 'Over it in [the Marigold ledger I keep](../quiet/Marigold%20ledger.md) again.';
   for (let i = 0; i < longer.indexOf(']('); i++) {
     for (const cut of [longer.slice(0, i), `${longer.slice(0, i)}…`, `- a-1: ${longer.slice(0, i)}\n- a-2: next`]) {
-      const sent = await hideClosedNames(dir, cut);
+      const sent = withoutNames(names, cut);
       assert.ok(!sent.includes('Mari'), JSON.stringify([cut, sent]));
     }
   }
 });
 
 await check('an address that opens a closed note in Obsidian does not say its name, whatever stands around it', async () => {
+  // Written while nothing here was running: known all the same, at the first question.
+  closeAllNoteIndexes();
   await note('vault/quiet/Dad\'s ledger (old).md', 'Sums.\n');
   const to = 'obsidian://open?vault=Mine&file=';
+  const names = await closedNames(dir);
   for (const name of ['vault%2Fquiet%2FMarigold%20ledger', 'quiet%2FMarigold%20ledger.md', 'Marigold%20ledger', 'Marigold+ledger', 'quiet%252FMarigold%2520ledger', "quiet%2FDad's%20ledger%20(old)", "Dad's%20ledger%20(old).md", 'quiet%2FMarigold%20ledger%23Spring']) {
     for (const [before, after] of [['', ''], ['See ', '.'], ['See ', ', then'], ['See ', ': yes'], ['`', '`'], ['**', '**'], ['_', '_'], ['|', '|'], ['(', ')'], ['(see ', ').'], ['“', '”'], ["'", "'"], ['', '&heading=Spring'], ['[then](', ')'], ['<', '>'], ['', '，然后'], ['{"url":"', '"}'],
       ['Is it ', '?'], ['', '?!'], ['(', '?)'], ['**', '?**'], ['<', '?>'], ['%%', '%%'], ['', '='], ['', '%'], ['', '%3F'], ['', '%20again'], ['', '/?'], ['', '…'], ['"', '\\nNext"'], ['[then](', '?)'], ['[Marigold ledger](', '?)'], ['[Marigold ledger](<', '?>)']]) {
       const text = `${before}${to}${name}${after}`;
-      const sent = await hideClosedNames(dir, text);
+      const sent = withoutNames(names, text);
       assert.ok(!/marigold|dad|ledger|spring/i.test(sent), `${text} went out as ${sent}`);
       assert.ok(sent.startsWith(before.replace(/\(?<?$/, '').replace('Marigold ledger', '…')), `${text} lost its beginning: ${sent}`);
     }
@@ -150,6 +158,95 @@ await check('an address that opens a closed note in Obsidian does not say its na
     assert.ok(!/marig|ledger/i.test(sent), `${text} went out as ${sent}`);
   }
   for (const text of ['See obsidian://open?vault=Mine&file=vault%2Fopen%2FLighthouse%20log.', 'Is it obsidian://open?vault=Mine&file=vault%2Fopen%2FLighthouse%20log?', '%%obsidian://open?file=Lighthouse%20log%%', '[the log](obsidian://open?file=Lighthouse%20log&heading=June?)', 'obsidian://open?file=Not%20there?', '**obsidian://open?file=Lighthouse%20log** and https://example.org/Marigold%20ledger', 'obsidian://open?vault=Mine', 'file:///C:/Pictures/Lamp.png']) assert.equal(await hideClosedNames(dir, text), text);
+});
+
+/** Every way to put an address together, and every place it may stand in. */
+const encodings = [
+  (n) => encodeURIComponent(n),
+  (n) => encodeURI(n),
+  (n) => encodeURIComponent(encodeURIComponent(n)),
+  (n) => encodeURIComponent(n).replace(/%20/g, '+'),
+  (n) => encodeURIComponent(n).replace(/%[0-9A-F]{2}/g, (x) => x.toLowerCase()),
+  (n) => encodeURIComponent(`C:\\Users\\you\\Mine\\${n.replaceAll('/', '\\')}.md`),
+  (n) => [...n].map((ch) => [...Buffer.from(ch)].map((b) => `%${b.toString(16).padStart(2, '0')}`).join('')).join(''),
+];
+const addresses = [
+  (n) => `obsidian://open?vault=Mine&file=${n}`,
+  (n) => `obsidian://open?file=${n}&vault=Mine`,
+  (n) => `obsidian://open?vault=Mine&heading=Lighthouse%20log&file=${n}`,
+  (n) => `obsidian://open?vault=Mine&file=${n}&heading=Lighthouse%20log`,
+  (n) => `obsidian://open?vault=Mine&amp;heading=7&amp;file=${n}`,
+  (n) => `obsidian://advanced-uri?vault=Mine&uid=7&filepath=${n}`,
+  (n) => `obsidian://advanced-uri?vault=Mine&filepath=${n}&line=7&mode=append`,
+  (n) => `obsidian://new?vault=Mine&content=Harbour&name=${n}`,
+  (n) => `obsidian://search?vault=Mine&query=file%3A${n}`,
+  (n) => `obsidian://new?vault=Mine&content=See%20%5B%5B${n}%5D%5D&name=Harbour`,
+  (n) => `obsidian://vault/Mine/${n}`,
+  (n) => `obsidian:///home/you/Mine/${n}.md`,
+  (n) => `file:///C:/Mine/${n}.md`,
+];
+const around = [['', ''], ['See ', '.'], ['See ', ', then'], ['Is it ', '?'], ['', '?!'], ['(', ')'], ['(', '?)'], ['**', '**'], ['**', '?**'], ['_', '_'], ['%%', '%%'], ['<', '>'], ['<', '?>'], ['“', '”'], ["'", "'"], ['', '，然后'],
+  ['[then](', ')'], ['[then](', '?)'], ['[then](<', '>)'], ['[then](', ' "June")'], ["[then](", " 'June')"], ['[a]: ', ''], ['[a]: ', ' "June"'], ['<a href="', '">then</a>'], ['{"url":"', '"}'], ['"', '\\nNext"'], ['', '…'], ['| ', ' |']];
+
+await check('no address says a closed name, however it is put together, and one to an open note stays as it is', async () => {
+  await setAllowance(dir, 'note-folder:vault/quiet/Shown', true, { label: 'Shown' });
+  const signs = /marig|ledger|dad's|50%|co\)|tallow|new\)|ötk/i;
+  const plain = (t) => { for (let n = 0; n < 3; n += 1) t = t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replaceAll('%', ''), 'hex').toString()); return t; };
+  const names = await closedNames(dir); // once for all of them: there are thousands
+  const wrong = [];
+  let tried = 0;
+  let turn = 0;
+  for (const [name, closed] of [['vault/quiet/Marigold ledger', true], ['quiet/Marigold ledger', true], ['Marigold ledger', true], ["Dad's ledger (old)", true], ['quiet/Été, 50% (C# & co)', true], ['quiet/Tallow', true], ['vault/quiet/Ötk, 50% (new)', true],
+    ['vault/open/Lighthouse log', false], ['Lighthouse log', false], ['vault/quiet/Shown/Plain page', false], ['vault/open/7', false]]) {
+    for (const encode of encodings) {
+      for (const address of addresses) {
+        // Two of the names in every place, the others in some, each time in others.
+        const some = /^vault\/(?:quiet\/Marigold|open\/Light)/.test(name) ? around : [0, 1, 2, 3, 4].map((k) => around[(turn + k * 6) % around.length]);
+        turn += 1;
+        for (const [before, after] of some) {
+          const text = `${before}${address(encode(name))}${after}`;
+          if (/\s/.test(encode(name)) || /[<>"]/.test(encode(name))) continue; // no address goes over a space
+          tried += 1;
+          const sent = withoutNames(names, text);
+          if (closed ? signs.test(plain(sent)) : sent !== text) wrong.push(`${text}  →  ${sent}`);
+        }
+      }
+    }
+  }
+  if (wrong.length) throw new Error(`${wrong.length} of ${tried}: ${wrong.slice(0, 12).join('  ||  ')}`);
+});
+
+await check('an address cut short anywhere says no closed name, from either side', async () => {
+  await note('vault/open/Intro.md', 'Hello.\n');
+  await syncNoteIndex(dir);
+  const names = await closedNames(dir);
+  const wrong = [];
+  for (const link of ['See obsidian://open?vault=Mine&heading=Intro&file=quiet%2FMarigold%20ledger. Then on.', 'See obsidian://open?vault=Mine&file=quiet%2FMarigold%20ledger&heading=Intro. Then on.', 'In file:///C:/Mine/vault/quiet/Marigold%20ledger.md, see.', '[my accounts](obsidian://advanced-uri?vault=Mine&uid=7&filepath=quiet%2FMarigold%20ledger) there']) {
+    for (let i = 0; i <= link.length; i++) {
+      for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `- a-1: ${link.slice(0, i)}\n- a-2: next`, `…${link.slice(i)}`, link.slice(i)]) {
+        const sent = withoutNames(names, cut);
+        if (/Mari|(?:%20|gold |d%20)ledger/.test(sent)) wrong.push(`${cut}  →  ${sent}`);
+      }
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.slice(0, 12).join('  ||  '));
+});
+
+await check('the words around a hidden address do not say its name either', async () => {
+  await note('vault/quiet/Mom.md', 'Sums.\n');
+  await note('vault/quiet/tide_table.md', 'Sums.\n');
+  await syncNoteIndex(dir);
+  for (const [text, sent] of [
+    ['[my Mom note](obsidian://open?vault=Mine&file=Mom) and [my Mom note](obsidian://open?vault=Mine&file=quiet%2FMom?)', '[…](…) and […](…)'],
+    ['[what I owe](obsidian://open?vault=Mine&heading=Intro&file=Mom)', '[what I owe](…)'],
+    ['I read [it][a].\n\n[a]: obsidian://open?vault=Mine&file=quiet%2FMarigold%20ledger "Marigold ledger"', 'I read [it][a].\n\n[a]: …'],
+    ['I read [Marigold ledger] and [it][marigold ledger].\n\n[Marigold ledger]: ../quiet/Marigold%20ledger.md', 'I read […] and [it][…].\n\n[…]: …'],
+    ["[then](../quiet/Marigold%20ledger.md 'Marigold ledger') and [then](../quiet/Marigold%20ledger.md (Marigold ledger))", '[then](…) and [then](…)'],
+    ['<a href="../quiet/Marigold%20ledger.md">then</a> <img src=\'quiet/Mom.md\'>', '<a href="…">then</a> <img src=\'…\'>'],
+    ['[then](../quiet/tide\\_table.md) and obsidian://open?vault=Mine&file=tide\\_table', '[then](…) and obsidian://…'],
+    ['A footnote.[^1]\n\n[^1]: Mom says so.', 'A footnote.[^1]\n\n[^1]: Mom says so.'],
+    ['<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour', '<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour'],
+  ]) assert.equal(await hideClosedNames(dir, text), sent);
 });
 
 await check('a prompt is sent without the closed names', async () => {

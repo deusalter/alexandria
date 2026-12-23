@@ -18,9 +18,9 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
-import { askedFor, rowsAsSeen } from '../search.mjs';
+import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
-import { closedNames, hiddenLink, namesClosed, withoutNames } from './closed-names.mjs';
+import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -365,7 +365,8 @@ export async function listAllowedLinkedNotes(
     if (allowed.length < cap) {
       let safeTitle = n.title || n.name;
       let safeOpening = n.opening || '';
-      if (safeTitle.includes('[') || safeOpening.includes('[') || n.kind === 'canvas') {
+      // The index cuts an opening short, also in the middle of a name.
+      if (mayName(safeTitle) || mayName(safeOpening) || n.kind === 'canvas') {
         const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap, { lookupCtx });
         if (full.excluded) continue;
         if (full.note) {
@@ -575,12 +576,13 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 /** How many pages one search reads. */
 const NOTES_READ = 80;
 
-/** The words as the index is asked for them: a short word stands for itself, a longer one also for what begins with it. */
+/** The words as the index is asked for them: a short word stands for itself, a longer one also for what
+ *  begins with it, and so does one in a script without spaces. */
 function buildOrFtsExpr(words) {
   const unique = new Map();
   for (const { word, prefix } of words) {
     for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
-      if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || /[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u.test(t));
+      if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || CJK_RE.test(t));
     }
   }
   return [...unique].map(([t, begins]) => `"${t}"${begins ? '*' : ''}`).join(' OR ');
