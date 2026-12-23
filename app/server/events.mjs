@@ -7,7 +7,6 @@ import {
 } from './archive.mjs';
 
 const MAX_HISTORY = 200;
-const KEEPALIVE_MS = 25000;
 
 const hubs = new Map();
 
@@ -36,7 +35,6 @@ class ArchiveEventHub {
     this.idx = null;
     this.retainedByHub = false;
     this.pinnedByServer = false;
-    this.keepaliveTimer = null;
     this._onChange = (result) => this._handleArchiveChange(result);
   }
 
@@ -54,25 +52,6 @@ class ArchiveEventHub {
     }
     this.idx.on('change', this._onChange);
     return this.idx;
-  }
-
-  _startKeepalive() {
-    if (this.keepaliveTimer) return;
-    this.keepaliveTimer = setInterval(() => {
-      for (const client of [...this.clients]) {
-        this._writeToClient(client, ': keepalive\n\n');
-      }
-    }, KEEPALIVE_MS);
-    if (typeof this.keepaliveTimer.unref === 'function') {
-      this.keepaliveTimer.unref();
-    }
-  }
-
-  _stopKeepalive() {
-    if (this.keepaliveTimer) {
-      clearInterval(this.keepaliveTimer);
-      this.keepaliveTimer = null;
-    }
   }
 
   _writeToClient(client, frame) {
@@ -134,8 +113,9 @@ class ArchiveEventHub {
 
     const client = { req, res, closed: false };
     this.clients.add(client);
-    this._startKeepalive();
 
+    // Nothing is sent to keep the stream open: on this computer nothing between the two cuts a quiet one, and
+    // both ends are told at once when the other is gone.
     const cleanup = () => this.removeClient(client);
     req.on('close', cleanup);
     res.on('close', cleanup);
@@ -210,12 +190,7 @@ class ArchiveEventHub {
     if (!client || client.closed) return;
     client.closed = true;
     this.clients.delete(client);
-    if (this.clients.size === 0) {
-      this._stopKeepalive();
-      if (!this.pinnedByServer) {
-        this._detachIndex();
-      }
-    }
+    if (this.clients.size === 0 && !this.pinnedByServer) this._detachIndex();
   }
 
   _detachIndex() {
@@ -231,7 +206,6 @@ class ArchiveEventHub {
 
   close() {
     this.pinnedByServer = false;
-    this._stopKeepalive();
     for (const client of [...this.clients]) {
       client.closed = true;
       try {
