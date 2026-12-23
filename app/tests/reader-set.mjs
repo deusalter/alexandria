@@ -32,6 +32,14 @@ await check('a book that says its language by name is broken by the rules of tha
   return whole;
 }, []);
 
+await check('the first words of a chapter that a book has in capitals stand in small ones, as its first line does', async () => {
+  const { led, opening, setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), hy = await hyphenatorFor('en');
+  const some = ['CERTAINLY that man', 'SIR THOMAS BROWNE (whose', 'IN the deep', '“HIST! Did', 'CLASSIFICATION, groups', 'A MAN who', 'WHEN I was', 'L’HOMME est'].map((t) => { const r = led(t); return r ? t.slice(...r) : null; }), none = ['Certainly that', 'IV. Of the sea', 'J. R. Smith said', 'I went', 'A man', 'INto', 'ALL OF IT IN CAPITALS', 'The WORD', '1. ONE', '', 'ΑΒ'].map(led);
+  const b = { id: 'b', kind: 'p', text: 'CERTAINLY that extraordinary man considered it.', refs: [{ at: 9, id: 'n1', mark: '1' }] }, set = (marks = []) => { const el = setBlock(b, { n: 1, marks, soften: (t) => hy.soften(t) }); opening(el, 'first'); el.querySelectorAll('[data-x]').forEach((x) => x.remove()); return el; };
+  const a = set(), marked = set([{ id: 'm', start: 0, end: 4, kind: 'mark' }]), leds = (el) => [...el.querySelectorAll('.led')].map((x) => x.textContent);
+  return [some, none.every((x) => x === null), leds(a), a.textContent.replaceAll(SHY, '') === b.text, leds(marked), marked.querySelector('mark').textContent, marked.textContent.replaceAll(SHY, '') === b.text];
+}, [['ERTAINLY', 'IR THOMAS BROWNE', 'N', 'IST', 'LASSIFICATION', ' MAN', 'HEN', '’HOMME'], true, ['ERTAINLY'], true, ['ERT', 'AINLY'], 'CERT', true]);
+
 await check('a language is the same however its code is written', async () => {
   const { openBook } = await import('/ui/reader/book.js'), out = [];
   for (const lang of ['AR', 'ar-eg', 'EN_us', 'zh-hant', 'iw', 'no such code', undefined]) { const work = { id: 'w' }, text = { id: 't', workId: 'w', title: 'One', lang }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] }; const c = await openBook({ A, chapter: async () => ({ ...text, blocks: [{ id: 'b', kind: 'p', text: '12.' }] }) }, 't').load('t'); out.push([c.lang || null, c.dir]); }
@@ -91,6 +99,33 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline' || table._text !== '') return [letter.outerHTML, table._text];
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
+
+await check('every number of a note stands close to its word, closer over a point or a comma, and only a second number in a row stands off', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), el = setBlock({ kind: 'p', text: 'Plato, and Milton is, that “they” set', refs: [[6, '1'], [17, '2'], [17, '3'], [21, '4'], [33, '5']].map(([at, id]) => ({ at, id, mark: id })) });
+  const book = document.createElement('div'); book.className = 'book'; book.innerHTML = '<div class="column"></div>'; book.firstChild.append(el); document.body.append(book); const gaps = [...el.querySelectorAll('.fnref')].map((x) => { const s = getComputedStyle(x); return Math.round(100 * parseFloat(s.marginInlineStart) / parseFloat(s.fontSize)) / 100; }); book.remove(); return gaps;
+}, [-.24, -.13, .1, -.24, -.13]);
+
+await check('a name wholly in capitals is smaller, with room between its letters; every other name is left as it is', async () => {
+  const { capitals, setOpening, setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); document.documentElement.dataset.theme = 'none'; book.className = 'book'; document.body.append(book);
+  const how = (title) => { const o = setOpening({ title }); book.append(o); const c = getComputedStyle(o.lastElementChild); return [parseFloat(c.fontSize), parseFloat(c.letterSpacing) > 0, o.textContent]; }, a = how('SELF-RELIANCE'), b = how('Self-Reliance'), h3 = setBlock({ id: 'h', kind: 'h', level: 3, text: 'BOOK II' }); book.remove(); delete document.documentElement.dataset.theme;
+  return [['INFERNO', 'XIV', 'ON THE ORIGIN, 1859', 'A', 'I', 'O. Henry', 'McTEAGUE', 'NHK 日本', '2666', 'السيرة', 'ΑΡΧΗ ΤΟΥ ΛΟΓΟΥ'].map(capitals), a[0] < b[0], a[1], b[1], a[2], h3.className];
+}, [[true, true, true, false, false, false, false, false, false, false, true], true, true, false, 'SELF-RELIANCE', 'blk blk-h capitals']);
+
+await check('who speaks stands in small capitals, no word is changed, and it adds nothing to the height of its line', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); book.className = 'book'; document.body.append(book); const P = (text) => { const el = setBlock({ id: 's', kind: 'p', text }, { soften: (t) => t }); book.append(el); return el; };
+  const said = P('SOCRATES: My dear Phaedrus, whence come you, and whither are you going?'), others = ['NASA said so: no', 'Socrates: My dear', 'I: he', 'II: the second', 'ON THE ORIGIN OF SPECIES'].map(P), n = said.querySelector('.says'), c = getComputedStyle(n), out = [n.textContent, c.fontVariantCaps, c.lineHeight, said.textContent === said._text, others.map((x) => !!x.querySelector('.says'))]; book.remove(); return out;
+}, ['SOCRATES', 'all-small-caps', '0px', true, [false, false, false, false, false]]);
+
+await check('words in small capitals carry no places to break them, and every place in the text is found again', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), text = 'Considerable president considerable.', el = setBlock({ id: 's', kind: 'p', text, sc: [[13, 22]] }, { soften: (await hyphenatorFor('en')).soften }); document.body.append(el);
+  let lost = 0; for (let i = 0; i < text.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || r.toString().replaceAll(SHY, '') !== text[i]) lost++; } const all = el.textContent, sc = el.querySelector('.sc').textContent; el.remove(); return [sc, all.split(SHY).length > 2, lost];
+}, ['president', true, 0]);
+
+await check('in Glossa the name over verse stands in the middle of the page', async () => {
+  const { setOpening } = await import('/ui/reader/set.js'), css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/themes/glossa/theme.css' }), page = document.createElement('section'), col = document.createElement('article'); await new Promise((r) => { css.onload = r; document.head.append(css); });
+  document.documentElement.dataset.theme = 'glossa'; page.className = 'page reading reader book verse'; page.style.setProperty('--verse', '90px'); col.className = 'column'; col.style.width = '600px'; col.append(setOpening({ title: 'INFERNO' })); page.append(col); document.body.append(page);
+  const g = document.createRange(); g.selectNodeContents(col.querySelector('.text-title')); const r = g.getBoundingClientRect(), c = col.getBoundingClientRect(), off = Math.abs((r.left + r.right) / 2 - (c.left + c.right) / 2); page.remove(); css.remove(); delete document.documentElement.dataset.theme; return off < 3 || off;
+}, true);
 
 await check('the date and the signature of a letter stand at its end, each once; a caption and a small picture in the middle', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); book.className = 'book'; book.style.width = '600px'; document.body.append(book);
