@@ -2,8 +2,9 @@
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, indexAt, manuscript, named, section } from './text.js';
+import { copied, fresh, indexAt, manuscript, named, section } from './text.js';
 import { markdownOf } from '../js/from-html.js';
+import { standing } from './caret.js';
 import { citesOf, follow, leaving } from './carry.js';
 import { setting } from './setting.js';
 import { htmlOf, OURS } from './to-html.js';
@@ -30,11 +31,11 @@ function dressed(view, left, cites) {
   for (const name of ['copy', 'cut', 'dragstart']) view.dom.addEventListener(name, dress);
 }
 
-// o: { parent, doc (from join), undo (from packUndo) or null, label, unnamed, refs, cite, cites, curl, lang, onChange(update), extensions }
+// o: { parent, doc (from join), undo (from packUndo) or null, newN (the number of a new chapter), label, unnamed, refs, cite, cites, curl, lang, onChange(update), extensions }
 export function makeEditor(o) {
   const quotes = new Compartment(); let left = null;
   const make = (was) => EditorState.create({ doc: o.doc, selection: was?.selection && EditorSelection.fromJSON(was.selection), extensions: [
-    follow, manuscript, history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
+    standing, follow, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
     EditorView.lineWrapping, EditorView.perLineTextDirection.of(true), EditorView.contentAttributes.of({ class: 'ed', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'The manuscript', ...(o.lang ? { lang: o.lang } : {}) }),
     EditorView.clipboardOutputFilter.of((text, state) => { left = { text, state }; return leaving(text, state); }), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
   ] });
