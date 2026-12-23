@@ -7,6 +7,7 @@ import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
 import { footnotes } from './sides.js';
+import { hiddenIn, pictureIn } from './picture.js';
 
 const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
 // The found words, marked in the text while the panel is open.
@@ -25,7 +26,7 @@ export function suited(old, now, exact) {
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re) return out;
   for (const s of sections(state)) for (const [a, b] of s.kind === 'chapter' ? [[s.name, s.head], [s.body, s.end]] : [[s.name, s.head]]) {
-    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []; re.lastIndex = 0;
+    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = hiddenIn(text).concat(text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []); re.lastIndex = 0;
     for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x)) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
   }
   return out;
@@ -44,7 +45,7 @@ export function makeFind(o) {
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
   function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
   const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->|\[\^[^\]\s]+\]:?/g, ''));   // without the signs of a note
-  function around(x) { const line = st().doc.lineAt(x.from), a = Math.max(line.from, x.from - 42), b = Math.min(st().doc.lineAt(x.to).to, x.to + 64); let before = st().sliceDoc(a, x.from), after = st().sliceDoc(x.to, b); if (a > line.from) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < st().doc.lineAt(x.to).to) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
+  function around(x) { const line = st().doc.lineAt(x.from), last = st().doc.lineAt(x.to), p = pictureIn(line.text), q = pictureIn(last.text), start = line.from + (p?.a || 0), stop = q ? last.from + q.b : last.to, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64); let before = st().sliceDoc(a, x.from), after = st().sliceDoc(x.to, b); if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {

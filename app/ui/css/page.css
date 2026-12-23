@@ -111,7 +111,7 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .reader-place { height: 100%; }
 .reader-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s-2); text-align: center; color: var(--ground-ink); opacity: 0; animation: wait-seen .3s .35s forwards; } @keyframes wait-seen { to { opacity: 1; } }
 .wait-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; max-width: 24em; text-wrap: balance; } .wait-whose { font-family: var(--f-text); font-style: italic; font-size: var(--t-3); opacity: .75; }
-.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(1px * var(--ax-scale, 1)); }
+.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
 .reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); -webkit-mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); overflow: hidden auto; overflow-anchor: none; outline: none; }
 body.quiet .reading-host > .page-run { --m: linear-gradient(transparent, #000 var(--page-fade, 30px), #000 calc(100% - var(--page-fade, 30px)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }   /* the bar is away: the words end softly there too */
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; }

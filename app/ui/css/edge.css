@@ -1,0 +1,46 @@
+/* The edge of days (js/edge.js), and a page on an earlier day (js/places/days.js), which is otherwise css/versions.css. */
+.edge { display: flex; flex-direction: column; min-height: 0; position: relative; font: var(--t-2)/1 var(--f-label); color: var(--eg-soft, var(--ground-soft)); font-variant-numeric: lining-nums tabular-nums; --eg-names: calc(38 * var(--u)); --eg-days: calc(38 * var(--u)); }
+.eg-unit { position: absolute; visibility: hidden; width: calc(100 * var(--u)); }
+.eg-now { display: flex; align-items: center; height: calc(34 * var(--u)); color: var(--eg-ink, var(--ground-ink)); }
+.eg-now b { font-weight: inherit; width: calc(var(--eg-names) + var(--eg-days)); flex: none; }
+.eg-now[hidden], .eg-beneath[hidden] { display: none; }
+.eg-line { display: flex; align-items: center; min-width: 0; flex: 1; --eg-tone: currentColor; }
+.eg-line i { display: block; height: 1px; min-width: calc(2 * var(--u)); background: color-mix(in srgb, var(--eg-tone) 55%, transparent); }
+.eg-line u { display: block; height: calc(100% + 1px); min-width: calc(4 * var(--u)); margin-left: auto; background: var(--eg-tone); }
+.eg-line s { display: block; height: 0; min-width: calc(5 * var(--u)); border-top: 1px dotted var(--eg-tone); }
+.eg-list { position: relative; flex: 1; min-height: 0; overflow: hidden; outline-offset: calc(4 * var(--u)); cursor: default; user-select: none; }
+.eg-row { position: absolute; inset-inline: var(--eg-names) 0; display: grid; grid-template-columns: var(--eg-days) minmax(0, 1fr); align-items: center; align-content: start; }
+.eg-name { display: none; grid-column: 2; font: var(--t-2)/calc(19 * var(--u)) var(--f-you); color: var(--eg-ink, var(--ground-ink)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eg-row.named .eg-name { display: block; }
+.eg-beneath { position: absolute; inset-inline: calc(var(--eg-names) + var(--eg-days)) 0; overflow: auto; }
+.eg-row b { font-weight: inherit; }
+.eg-row:is(.close, .again) b { visibility: hidden; }
+.eg-row.gone { display: none; }
+.eg-row:hover { color: var(--eg-ink, var(--ground-ink)); }
+.eg-row.open { color: var(--eg-ink, var(--ground-ink)); margin-left: calc(-7 * var(--u)); padding-left: calc(7 * var(--u)); }
+.eg-row.open b { visibility: visible; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); }
+.eg-row.open .eg-line i { height: calc(2 * var(--u)); }
+.eg-row[aria-selected=true] .eg-line i { height: calc(3 * var(--u)); background: var(--accent); }
+.eg-month { position: absolute; left: 0; transform: translateY(-50%); pointer-events: none; }
+.eg-month.year { color: var(--eg-ink, var(--ground-ink)); }
+
+.page.two.days { grid-template-columns: minmax(0, 1fr) calc(230 * var(--u)); padding-right: var(--edge); }
+.page.days > :is(.tw-head, .tw-tops, .tw) { grid-column: 1; }
+.page.days :is(.tw-head, .tw-tops, .tw-text) { width: auto; margin-inline: var(--edge) var(--s-6); }
+.page.days.alone .tw-tops { grid-template-columns: 1fr; }
+.page.days .tw-tops:empty { display: none; }
+.dy-side { grid-column: 2; grid-row: 1 / -1; display: flex; flex-direction: column; gap: var(--s-3); min-height: 0; padding-bottom: var(--s-4); }
+.dy-side .edge { flex: 1; }
+.dy-side > .dy-forget { align-self: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.dy-side > .dy-forget:hover { color: var(--ground-ink); }
+.dy-ask { border-top: 2px solid var(--accent); padding-top: var(--s-3); font: var(--t-3)/1.45 var(--f-text); color: var(--ground-ink); }
+.dy-ask p { margin: 0 0 var(--s-2); } .dy-ask .mbt:first-of-type { margin-left: calc(-1 * var(--s-3)); }
+.eg-list:focus-visible { outline: none !important; box-shadow: none !important; }
+.eg-list:focus-visible .eg-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
+.page.days.alone .tw-same { color: var(--ground-ink); }
+/* in the daybook: near a day, in the place of its weekday, so that no day grows by it */
+.db-day > :first-child:has(> .db-then), .db-date > span:has(.db-then) { position: relative; }
+.db-then { position: absolute; right: var(--s-4); padding: calc(7 * var(--u)) 0; white-space: nowrap; font: var(--t-1)/normal var(--f-label); color: var(--ink-soft); text-decoration: none; opacity: 0; }
+.db-day:is(:hover, :focus-within) .db-then { opacity: 1; }
+.db-date .db-then { right: 0; top: calc(-7 * var(--u)); } .db-day:is(:hover, :focus-within) .db-date > span:has(.db-then) { color: transparent; }
+.db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }

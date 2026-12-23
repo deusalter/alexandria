@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 import { serveStatic } from './static.mjs';
 import {
-  cancelDeferredTempCleanup,
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
@@ -14,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -31,6 +31,7 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import { closeErrands } from './agents/errands.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -41,6 +42,7 @@ import {
   recordArchiveActivity,
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
+import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -67,8 +69,11 @@ function resolveServerToken(explicitToken) {
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
+  if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
+  if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
+  if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
@@ -193,12 +198,14 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
-            parsedUrl.pathname !== '/api/discoveries/activity';
+            parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/connections/while-writing';
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
             recordArchiveActivity(resolvedArchiveDir);
+            noteCheckActivity(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
@@ -299,7 +306,7 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
-  await ensureArchiveLayout(resolvedArchiveDir, { deferTempCleanup: true });
+  await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -326,13 +333,16 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    shutdownAllOcrWorkers();
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
+    stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -368,15 +378,17 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
-      cancelDeferredTempCleanup(resolvedArchiveDir);
       closeEventStreams(resolvedArchiveDir);
+      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
+          await errandsClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
+          await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
           releaseIndexOnce();
