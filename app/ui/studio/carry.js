@@ -4,75 +4,90 @@
 // And a footnote whose number stays is never cut with the hidden end of its chapter.
 import { ChangeSet, EditorState } from '../vendor/codemirror/state.js';
 import { copied, indexAt, section, sections, structural } from './text.js';
-import { footnotes, gapBefore } from './sides.js';
+import { gapBefore } from './sides.js';
+import { lines } from './setting.js';
 
-const REF = /\[\^([^\]\s]+)\](?!:)/g, ANY = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:/;
-const idOf = (line) => DEF.exec(line)?.[1], goesOn = (line) => /^(\t| {2,})\S/.test(line || '');   // goesOn: a footnote of several paragraphs
-const refs = (text) => { const out = new Set(); if (text.includes('[^')) for (const l of text.split('\n')) if (!DEF.test(l)) for (const m of l.matchAll(REF)) out.add(m[1]); return out; };
-const defs = (text) => { const out = new Map(); if (text.includes(']:')) for (const l of text.split('\n')) { const id = idOf(l); if (id && !out.has(id)) out.set(id, l.slice(l.indexOf(']:') + 2).trim()); } return out; };
+const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:/, slice = (doc, a, b) => doc.sliceString(a, b, '\n');
 const free = (used) => { let k = 1; while (used.has(String(k))) k++; used.add(String(k)); return String(k); };
-const several = (doc, at, end) => { for (let l = doc.lineAt(at); l.to < end;) { l = doc.line(l.number + 1); if (l.text.trim()) return goesOn(l.text); } return false; };
+const sign = (note, id) => `[^${id}${note.slice(note.indexOf(']:'))}`, renamed = (text, as) => text.replace(REF, (m, id) => (as.has(id) ? `[^${as.get(id)}]` : m));
+// The footnotes of a text, each with the paragraphs that go on it, and the ids of the numbers in the rest of it.
+// loose: a line stands right under it that may be its own or not. Such a one is never moved.
+export function apart(text) {
+  const notes = [], shown = new Set(); if (!text.includes('[^')) return { notes, shown }; let at = 0, open = null, gap = false;
+  for (const l of text.split('\n')) {
+    const id = DEF.exec(l)?.[1], to = at + l.length;
+    if (id) { notes.push(open = { id, from: at, to }); gap = false; } else if (!l.trim()) gap = true; else if (open && /^(\t| {2,})/.test(l)) { open.to = to; gap = false; }
+    else { if (open && !gap) open.loose = true; open = null; for (const m of l.matchAll(REF)) shown.add(m[1]); }
+    at = to + 1;
+  }
+  for (const n of notes) n.text = text.slice(n.from, n.to); return { notes, shown };
+}
 
 // ---- out: the chosen words, and after them the words of their footnotes ----
 export function leaving(text, state) {
   const { ranges, main: r } = state.selection; if (!text.includes('[^') || ranges.length > 1) return copied(text);
   const first = indexAt(state, r.from), last = indexAt(state, r.to), used = new Set(), notes = []; let out = '';
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
-    const s = section(state, i), all = s.kind === 'chapter' ? footnotes(state, s) : { no: new Map(), defs: new Map() }, other = new Map();
-    let part = first === last ? text : state.sliceDoc(Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = refs(part), lines = part.split('\n');
-    if (lines.length > 1) part = lines.filter((l, k) => { const id = idOf(l); return !id || here.has(id) || !all.no.has(id) || goesOn(lines.slice(k + 1).find((x) => x.trim())); }).join('\n');   // chosen unseen, and its number was not
-    const own = defs(part);
-    for (const id of new Set([...here, ...own.keys()])) { if (used.has(id)) other.set(id, free(new Set([...used, ...here, ...own.keys(), ...other.values()]))); used.add(other.get(id) || id); }
-    if (other.size) part = part.replace(ANY, (m, id) => (other.has(id) ? `[^${other.get(id)}]` : m));
-    for (const id of here) if (!own.has(id) && all.defs.has(id)) notes.push(`[^${other.get(id) || id}]: ${all.defs.get(id).text}`);
-    out += copied(part);
+    const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), as = new Map();
+    let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
+    for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + part.slice(n.to + 1);   // chosen unseen, and its number was not
+    const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
+    for (const id of ids) { if (used.has(id)) as.set(id, free(new Set([...used, ...ids, ...as.values()]))); used.add(as.get(id) || id); }
+    for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, as.get(id) || id)); }
+    out += copied(as.size ? renamed(part, as) : part); if (i < last && own.notes.length && !part.slice(own.notes.at(-1).to).trim()) out += '\n';   // the next name does not run on from a footnote
   }
-  return notes.length ? out.replace(/\n+$/, '') + '\n\n' + notes.join('\n') : out;
+  const end = /\n*$/.exec(out)[0]; return notes.length ? out.slice(0, out.length - end.length) + '\n\n' + notes.join('\n') + end : out;
 }
 
 // ---- in: what to do about footnotes that came with words put in at a..b of a chapter that is now body..end ----
-// Their words are taken from where they came (more) and go to the chapter's end (notes). One of several paragraphs, or
-// one that is there twice, stays as it came. -> the ids of the numbers that stand in the chapter then.
-function settle(doc, a, b, { body, end }, more, notes) {
-  const text = doc.sliceString(a, b, '\n'), around = doc.sliceString(body, a, '\n') + '\n' + doc.sliceString(b, end, '\n'), there = refs(around), its = refs(text), had = defs(around), as = new Map(), lines = text.split('\n'), ids = lines.map(idOf); let at = a;
-  const rows = lines.map((l, i) => { const id = ids[i], one = id && its.has(id) && ids.indexOf(id) === ids.lastIndexOf(id) && !goesOn(lines.slice(i + 1).find((x) => x.trim())), r = { l, from: at, to: at + l.length, id: one ? id : null }; at += l.length + 1; return r; });
-  const used = new Set([...there, ...had.keys(), ...its, ...ids.filter(Boolean)]);
-  for (const r of rows) if (r.id) {
-    const words = r.l.slice(r.l.indexOf(']:') + 2); if (!there.has(r.id) && had.get(r.id) === words.trim()) { as.set(r.id, r.id); continue; }   // moved within its chapter: its words are there already
-    const id = there.has(r.id) || had.has(r.id) ? free(used) : r.id; as.set(r.id, id); notes.push(`[^${id}]:${words}`);
+// Their words are taken from where they came (more) and go to the chapter's end (notes), and the rest stands as if they
+// had not been there. One that is there twice stays as it came. came gets the ids of those that came.
+// -> the ids of the numbers in the chapter then.
+function settle(doc, a, b, { body, end }, more, notes, came) {
+  const text = slice(doc, a, b), its = apart(text), around = apart(slice(doc, body, a) + '\n' + slice(doc, b, end)), own = new Map(around.notes.toReversed().map((n) => [n.id, n.text])), as = new Map();
+  const come = its.notes.filter((n) => its.shown.has(n.id) && !n.loose && its.notes.filter((x) => x.id === n.id).length === 1), used = new Set([...around.shown, ...own.keys(), ...its.shown, ...its.notes.map((n) => n.id)]); let lead = 0;
+  for (const n of come) {
+    if (!around.shown.has(n.id) && own.get(n.id)?.trimEnd() === n.text.trimEnd()) as.set(n.id, n.id);              // moved within its chapter: its words are there already
+    else { as.set(n.id, used.has(n.id) && (around.shown.has(n.id) || own.has(n.id)) ? free(used) : n.id); notes.push(sign(n.text, as.get(n.id))); }
+    let { from, to } = n; if (from === lead) { while (text[to] === '\n') to++; lead = to; } else while (text[from - 1] === '\n') from--; more.push({ from: a + from, to: a + to });
   }
-  if (!as.size) return new Set([...there, ...its]);
-  let tail = rows.length; while (tail > 1 && (rows[tail - 1].id || !rows[tail - 1].l.trim())) tail--; if (!rows.slice(tail).some((r) => r.id)) tail = rows.length;   // the last ones, with the empty lines before them
-  rows.slice(0, tail).forEach((r, i) => {
-    if (r.id) more.push({ from: r.from, to: r.to + 1 }); else if (!ids[i]) for (const m of r.l.matchAll(REF)) if (as.has(m[1]) && as.get(m[1]) !== m[1]) more.push({ from: r.from + m.index + 2, to: r.from + m.index + 2 + m[1].length, insert: as.get(m[1]) });
-  });
-  const shut = rows[tail - 1].to; let stop = b; if (b < end && doc.sliceString(b, b + 1) !== '\n') while (stop > shut && doc.sliceString(stop - 1, stop) === '\n') stop--;   // a paragraph put before another keeps its line
-  if (shut < stop) more.push({ from: shut, to: stop }); return new Set([...there, ...[...its].map((id) => as.get(id) || id)]);
+  for (const m of text.matchAll(REF)) if (as.has(m[1]) && as.get(m[1]) !== m[1] && !its.notes.some((n) => m.index >= n.from && m.index < n.to)) more.push({ from: a + m.index + 2, to: a + m.index + 2 + m[1].length, insert: as.get(m[1]) });
+  for (const n of its.notes) came.add(as.get(n.id) || n.id); return new Set([...around.shown, ...[...its.shown].map((id) => as.get(id) || id)]);
 }
 
 // ---- and gone ----
+// Footnotes that stand one under the other are a run: what is left of it stays a run, and nothing of it leaves no gap.
+function runs(text, notes) { const out = []; for (const n of notes) { const last = out.at(-1)?.at(-1); if (last && !text.slice(last.to, n.from).trim()) out.at(-1).push(n); else out.push([n]); } return out; }
+function without(text, run, goes, at, more) {
+  if (run.every(goes)) { let { from } = run[0]; while (text[from - 1] === '\n') from--; if (from < run.at(-1).to) more.push({ from: at + from, to: at + run.at(-1).to }); return; }
+  let kept = false; run.forEach((n, i) => { if (!goes(n)) kept = true; else more.push(kept ? { from: at + run[i - 1].to, to: at + n.to } : { from: at + n.from, to: at + run[i + 1].from }); });
+}
+// Where the caret would stand in a footnote's hidden line (Ctrl End), it stands at the end of what shows before it.
+function seen(tr) {
+  const { empty, head } = tr.newSelection.main; if (!tr.selection || !empty || !DEF.test(tr.newDoc.lineAt(head).text)) return tr;
+  const x = lines(tr.startState, head, head).findLast((l) => !l.hidden); return x ? [tr, { selection: { anchor: x.line.to }, sequential: true }] : tr;
+}
 // Runs when everything else has had its say about a change, and adds to it, so one undo takes all of it back.
 export const follow = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || tr.annotation(structural) || !['input', 'delete', 'move'].some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.note') || tr.isUserEvent('delete.note')) return tr;
+  if (!tr.docChanged) return seen(tr); if (tr.annotation(structural) || !['input', 'delete', 'move'].some((e) => tr.isUserEvent(e)) || tr.isUserEvent('input.note') || tr.isUserEvent('delete.note')) return tr;
   const st = tr.startState, cut = [], put = [];
   tr.changes.iterChanges((from, to, a, b, ins) => { if (to > from && st.sliceDoc(from, to).includes('[^')) cut.push([from, to]); if (ins.length > 5 && /(^|\n)\[\^[^\]\s]+\]:/.test(ins.toString())) put.push([a, b]); });
   if (!cut.length && !put.length) return tr;
   const doc = tr.newDoc, more = [], ends = [];
   for (const s of sections(st)) {
-    const at = { body: tr.changes.mapPos(s.body, -1), end: tr.changes.mapPos(s.end, 1) }, came = put.filter(([a, b]) => a >= at.body && b <= at.end), gone = cut.filter(([from, to]) => from < s.end && to > s.body); if (s.kind !== 'chapter' || (!came.length && !gone.length)) continue;
-    const notes = [], kept = []; let left = null; for (const [a, b] of came) left = settle(doc, a, b, at, more, notes);
-    if (gone.length) {
-      const now = doc.sliceString(at.body, at.end, '\n'), had = defs(now), { no, defs: was } = footnotes(st, s); left ||= refs(now);
-      for (const [id, d] of was) {
-        if (!no.has(id) || several(st.doc, d.to, s.end)) continue; const taken = gone.some(([from, to]) => from < d.to && to > d.from);
-        if (left.has(id)) { if (taken && !had.has(id)) kept.push(`[^${id}]: ${d.text}`); }                            // its number stays
-        else if (!taken) more.push({ from: Math.max(at.body, tr.changes.mapPos(d.from, 1) - 1), to: tr.changes.mapPos(d.to, -1) });   // its last number went
-      }
+    const at = { body: tr.changes.mapPos(s.body, -1), end: tr.changes.mapPos(s.end, 1) }, came = put.filter(([a, b]) => a >= at.body && b <= at.end), gone = cut.some(([from, to]) => from < s.end && to > s.body); if (s.kind !== 'chapter' || (!came.length && !gone)) continue;
+    const kept = [], notes = [], had = new Set(); let left = null; for (const [a, b] of came) left = settle(doc, a, b, at, more, notes, had);
+    if (gone) {
+      const was = apart(slice(st.doc, s.body, s.end)), text = came.reduce((t, [a, b]) => t.slice(0, a - at.body) + t.slice(a - at.body, b - at.body).replace(/[^\n]/g, 'x') + t.slice(b - at.body), slice(doc, at.body, at.end)), now = apart(text); left ||= now.shown;   // what came has been seen to
+      for (const n of now.notes) had.add(n.id);
+      for (const n of was.notes) if (was.shown.has(n.id) && left.has(n.id) && !had.has(n.id)) { had.add(n.id); kept.push(n.text); }      // its number stays
+      const goes = (n) => was.shown.has(n.id) && !left.has(n.id) && !n.loose;   // its last number went
+      for (const run of runs(text, now.notes)) if (run.some(goes)) without(text, run, goes, at.body, more);
     }
     if (kept.length || notes.length) ends.push({ ...at, notes: [...kept, ...notes] });
   }
   if (!more.length && !ends.length) return tr;
   const first = ChangeSet.of(more, doc.length), text = first.apply(doc), caret = first.mapPos(tr.newSelection.main.head, -1);
-  const last = ends.map(({ body, end, notes }) => { const at = first.mapPos(end, 1); return { from: at, insert: (caret === at ? '\n\n' : gapBefore(text, first.mapPos(body, -1), at)) + notes.join('\n') }; });   // where you write on is never the footnote's line
+  const last = ends.map(({ body, end, notes }) => { const at = first.mapPos(end, 1); return { from: at, insert: (caret === at && !text.lineAt(at).text.trim() ? '\n\n' : gapBefore(text, first.mapPos(body, -1), at)) + notes.join('\n') }; });   // where you write on is never the footnote's line
   return [tr, { changes: first, sequential: true }, { changes: last, sequential: true }];
 });

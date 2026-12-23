@@ -8,7 +8,7 @@ import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
 import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 
-const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
+const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
 // Citations that print as notes are counted with them. Kept until the text changes, or how the citations print.
 const known = new WeakMap();
@@ -23,7 +23,7 @@ export const numberOf = (id, pos, state, printed) => { const s = section(state, 
 // What parts one more footnote from the end of its chapter.
 export function gapBefore(doc, body, end) {
   if (end === body) return ''; const last = doc.lineAt(end), before = last.number > 1 ? doc.line(last.number - 1) : null;
-  return last.text.trim() ? (DEF.test(last.text) ? '\n' : '\n\n') : before.from < body || !before.text.trim() || DEF.test(before.text) ? '' : '\n';
+  return last.text.trim() ? (DEF.test(last.text) ? '\n' : '\n\n') : last.text ? '\n' : before.from < body || !before.text.trim() || DEF.test(before.text) ? '' : '\n';
 }
 const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 
