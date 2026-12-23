@@ -52,8 +52,9 @@ function drawHead() {
   drawnFor = state.route.hash;
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
-  document.getElementById('places').replaceChildren(...PLACES.map(p =>
+  const bar = document.getElementById('places'), now = h('nav', null, PLACES.map(p =>
     here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
+  if (bar.innerHTML !== now.innerHTML || (!on && bar.contains(document.activeElement))) bar.replaceChildren(...now.childNodes); // the same bar is not said again
   if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;

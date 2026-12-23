@@ -681,7 +681,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind .sh-title[data-long=very] { font-size: var(--t-4); line-height: var(--l-4); }
 input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
-input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
+input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .sh-title[hidden] { display: none; }
 .sh-blank .sh-foot { grid-template-areas: "title acts" "say acts"; }
 .sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
