@@ -171,6 +171,21 @@ export async function entriesForRules(archiveDir, rules) {
 }
 
 /**
+ * For an entry the index knows by its file `rel` and an `id`: the id it has now, and the rule that keeps it from
+ * agents, if one does. The index follows the files a moment later, so a rule about either id counts. A file that is
+ * gone, or is a copy of another by now, is known to no rule, so nobody is told of it: its id is null.
+ */
+export function entriesAsked(exclusions, archiveMap) {
+  const given = archiveMap?.entries?.given;
+  const idOf = new Map([...(given || [])].map(([id, { file }]) => [`memory/yours/${file}`, id]));
+  const rule = (id) => matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap);
+  return (rel, id) => {
+    const now = idOf.get(rel) || (given && rel.startsWith('memory/yours/') ? null : id);
+    return { id: now, hit: now && (rule(now) || (now !== id && rule(id)) || null) };
+  };
+}
+
+/**
  * Derive candidate work IDs from a text ID string, handling:
  *   t-<slug>-<n>         -> w-<slug>
  *   t-<slug>-pre-<n>     -> w-<slug>
@@ -652,6 +667,7 @@ export async function getArchiveSensitivity(archiveDir) {
  *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
  *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
  *   While that file cannot be found, the rule holds for all of that day that you did not open;
+ * - an entry that says no date, when there is a rule for a day that names no file and that no entry has;
  * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
@@ -669,6 +685,9 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
   if (mine) {
     const its = !mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long);
     if (its) return its;
+    // It had the day on which it was read once. A mark on an id that no entry has may be its own.
+    const lost = mine.undated && items.find((x) => /^h-\d{4}-\d{2}-\d{2}(-|$)/.test(x.ref) && !x.files && !files.has(x.ref) && !carried.has(x.ref));
+    if (lost) return lost;
   }
   const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && (id === x.was || id.startsWith(`${x.was || x.ref}-`))) || null);
   const first = besides?.get(ref);

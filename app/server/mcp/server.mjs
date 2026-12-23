@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { loadArchive, getTextById, getWorkById } from '../archive.mjs';
-import { retainArchiveIndex, releaseArchiveIndex } from '../index-db.mjs';
+import { memoryEntries, releaseArchiveIndex, retainArchiveIndex, withArchiveIndex } from '../index-db.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import {
   normalizeAgentId,
@@ -15,6 +15,7 @@ import {
   retractMemoryEntry,
   getExclusions,
   entriesForRules,
+  entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
   isMemoryEntryExcluded,
@@ -391,13 +392,18 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     if (ftsKinds.length > 0) {
       const refused = new Set();
+      const entry = entriesAsked(exclusions, archiveMap);
+      const nowOf = new Map();
       // Asked before anything is read, so a private book takes no place from the others.
       const mayRead = (r) => {
         const meta = r.kind === 'book' ? { workId: r.work_id, textId: r.text_id, kind: 'text' }
           : r.kind === 'manuscript' ? { manuscriptId: r.work_id, kind: 'chapter' }
             : r.kind === 'note' ? { workId: r.work_id, textId: r.text_id, kind: 'note' } : { kind: 'memory' };
-        const ref = r.kind === 'book' ? r.text_id : r.entity_id;
-        const ex = matchExclusion(exclusions, ref, meta, archiveMap) ||
+        const own = r.kind === 'memory' ? entry(String(r.ref_key).replace(/^mem-file:/, ''), r.entity_id) : null;
+        const ref = own ? own.id : r.kind === 'book' ? r.text_id : r.entity_id;
+        if (!ref) return false;
+        if (own) nowOf.set(r.entity_id, ref);
+        const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
           (r.kind === 'note' && r.block_id ? matchExclusion(exclusions, r.block_id, { workId: r.work_id, textId: r.text_id }, archiveMap) : null);
         if (!ex) return true;
         const named = r.kind === 'book' ? ex.ref : ref;
@@ -422,7 +428,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         } else if (f.kind === 'manuscript') {
           checkAndPush({ ...common, manuscriptId: f.workId, kind: 'manuscript', provenance: 'human', title }, { manuscriptId: f.workId, kind: 'chapter' });
         } else {
-          checkAndPush({ ...common, kind: 'memory', provenance: f.voice || 'human', title: [f.date, f.title].filter(Boolean).join(' · ') || f.ref }, { kind: 'memory' });
+          const now = nowOf.get(f.ref) || f.ref;
+          checkAndPush({ ...common, ref: now, kind: 'memory', provenance: f.voice || 'human', title: [f.date, f.title].filter(Boolean).join(' · ') || now }, { kind: 'memory' });
         }
       }
     }
@@ -729,9 +736,12 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
 
     // 5. Personal memory
-    const mem = archive.memories.find((m) => m.id === ref);
-    if (mem) {
-      const ex = matchExclusion(exclusions, mem.id, { kind: 'memory' }, archiveMap);
+    const asked = entriesAsked(exclusions, archiveMap);
+    const own = await withArchiveIndex(resolvedArchiveDir, (idx) => memoryEntries(idx.db)
+      .map(({ rel_path: rel, m }) => ({ m, now: asked(rel, m.id) })).find(({ now }) => now.id === ref));
+    if (own) {
+      const mem = { ...own.m, id: own.now.id };
+      const ex = own.now.hit;
       if (ex) return await blockAndLog(mem.id, ex, 'This memory is marked private and will not be sent to agents.');
       const body = (Array.isArray(mem.text) ? mem.text : []).join('\n\n');
       await recordOutbound(resolvedArchiveDir, {
