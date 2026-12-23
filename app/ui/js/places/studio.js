@@ -83,8 +83,11 @@ export function mount(main, route, shell) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
+    const from = document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen()) it.studio.focus(); });
+    // It takes the keyboard when it is ready, unless you have gone to something else meanwhile: what you press is meant for that.
+    const gone = (e) => e && e !== from && !e.contains(it.host) && !it.host.contains(e);
+    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   return {
