@@ -48,7 +48,7 @@ export function makePress(o) {
     asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
   }
   const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
-  function become(id) { if (id === form().id) return; leave(); kept.format = id; store.set('press', kept); draw(); info = null; say.textContent = ''; load(); }
+  function become(id) { if (id === form().id) return; leave(); kept.format = id; store.set('press', kept); draw(); stage = info = null; say.textContent = ''; load(); }
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
   function signed() { const name = by.value.trim(); if (signing) return signing; if (name === (ms.byline || '')) return Promise.resolve(true); signing = (async () => { try { await o.sign(name); ms.byline = name; if (!dead) load(); return true; } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; return false; } finally { signing = null; } })(); return signing; }
@@ -56,12 +56,13 @@ export function makePress(o) {
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
-  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
-  const back = (p) => { if (p.page) return p.page; if (p.i != null && info.starts[p.i]) { const from = info.starts[p.i].page, to = info.starts[p.i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
-  const leave = () => { if (info) left.set(ms.id + ' ' + form().id, { place: place(), close, side }); };
+  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
+  const back = (p) => { if (p.page) return p.page; const same = info.starts[p.i]?.title === p.title ? p.i : info.starts.findIndex((s) => s.title === p.title), i = same < 0 ? p.i : same;   // a chapter may have come before it since
+    if (i != null && info.starts[i]) { const from = info.starts[i].page, to = info.starts[i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
+  const leave = () => { if (info) left.set(ms.id + ' ' + form().id, { place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting); hold.after(sheet); return; }
-    const mine = ++coming, here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    const mine = ++coming, here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage?.spot : here?.spot, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
     const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
@@ -69,9 +70,9 @@ export function makePress(o) {
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); ruler(); tell(); under.hidden = false;
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) s.near(true, spot.x, spot.y); ruler(); tell(); under.hidden = false;
       if (/^The pages/.test(say.textContent)) say.textContent = '';
-    } catch (e) { if (dead || mine !== coming) return; next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
+    } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
   const still = () => o.still() ? 0 : 420;
   function turn(n, turned = still()) { if (!stage) return; n = Math.max(1, Math.min(info.count, n)); at = n; stage.show(n, { turn: turned }); tell(); if (close && !lies(side)) look(true, 1 - side); }
