@@ -232,7 +232,7 @@ try {
       await p.addStyleTag({ content: '#head * { color: transparent !important; } #head *::after { background: none !important; }' });
       const picture = (await p.screenshot({ animations: 'disabled' })).toString('base64');
       told.push(...await p.evaluate(async ({ words, picture, at }) => {
-        const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + picture)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0);
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(picture), (x) => x.charCodeAt(0))])), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0);
         const light = (rgb) => rgb.map((x) => ((x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0.05);
         return words.map(({ word, box, ink }) => {
           const d = c.getImageData(...box).data; let least = 99;
