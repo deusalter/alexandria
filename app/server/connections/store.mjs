@@ -266,7 +266,7 @@ async function loadIndexedEntries(archiveDir) {
     files = names.filter((n) => DISCOVERY_FILE_RE.test(n));
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      const empty = { sorted: [], counts: { new: 0, kept: 0, contested: 0, dismissed: 0 }, byFile: new Map(), dirMtimeMs: 0 };
+      const empty = { sorted: [], counts: { new: 0, kept: 0, contested: 0, dismissed: 0 }, byFile: new Map(), unreadable: new Map(), dirMtimeMs: 0, lookedAt: 0 };
       memoryCache.set(resolvedRoot, empty);
       return empty;
     }
@@ -277,26 +277,30 @@ async function loadIndexedEntries(archiveDir) {
   const fileSet = new Set(files);
   const cached = memoryCache.get(resolvedRoot);
 
-  // Fast path: warm in-memory cache matches directory mtime and file list
-  if (cached && cached.byFile.size === files.length && cached.dirMtimeMs === dirMtimeMs) {
+  let stats = null;
+  let lookedAt = 0;
+  // Fast path: warm in-memory cache matches directory mtime and file list. A file that can't be read is known too.
+  const known = (f) => cached.byFile.get(f) || cached.unreadable.get(f);
+  if (cached && cached.byFile.size + cached.unreadable.size === files.length && cached.dirMtimeMs === dirMtimeMs) {
     let allPresent = true;
     for (const f of files) {
-      if (!cached.byFile.has(f)) { allPresent = false; break; }
+      if (!known(f)) { allPresent = false; break; }
     }
     if (allPresent) {
       if (files.length <= DIRECT_STAT_THRESHOLD || performance.now() - cached.lookedAt > LOOKED_MS) {
-        const stats = await statEntriesInBatches(discDir, files);
+        lookedAt = performance.now();
+        stats = await statEntriesInBatches(discDir, files);
         let dirty = false;
         for (let i = 0; i < files.length; i++) {
           const st = stats[i];
-          const entry = cached.byFile.get(files[i]);
-          if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
+          const entry = known(files[i]); // gone when it was thrown away meanwhile
+          if (!st || !entry || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
             dirty = true;
             break;
           }
         }
         if (!dirty) {
-          cached.lookedAt = performance.now();
+          cached.lookedAt = lookedAt;
           return cached;
         }
       } else {
@@ -330,8 +334,11 @@ async function loadIndexedEntries(archiveDir) {
   }
 
   let indexMutated = byFile.size !== files.length || diskDirMtimeMs !== dirMtimeMs;
-  const lookedAt = performance.now();
-  const stats = await statEntriesInBatches(discDir, files);
+  if (!stats) {
+    lookedAt = performance.now();
+    stats = await statEntriesInBatches(discDir, files);
+  }
+  const unreadable = new Map();
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -350,15 +357,18 @@ async function loadIndexedEntries(archiveDir) {
     if (isValidStoredDiscovery(doc)) {
       byFile.set(f, summarizeForIndex(doc, st.mtimeMs, st.size));
       indexMutated = true;
-    } else if (existing) {
-      byFile.delete(f);
-      indexMutated = true;
+    } else {
+      unreadable.set(f, { mtimeMs: st.mtimeMs, size: st.size });
+      if (existing) {
+        byFile.delete(f);
+        indexMutated = true;
+      }
     }
   }
 
   const sorted = [...byFile.values()].sort(compareSummaryDesc);
   const counts = computeCounts(sorted);
-  const state = { sorted, counts, byFile, dirMtimeMs, lookedAt };
+  const state = { sorted, counts, byFile, unreadable, dirMtimeMs, lookedAt };
   memoryCache.set(resolvedRoot, state);
 
   if (indexMutated && files.length > 0) {

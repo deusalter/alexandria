@@ -406,6 +406,47 @@ async function run() {
       assert.equal(rebuilt.counts.kept, 76);
     });
 
+    await check('a discovery thrown away while the files are looked at does not break the list, and one that cannot be read is not read each time', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-disc-race-'));
+      const real = { stat: fs.stat, readFile: fs.readFile };
+      try {
+        const discDir = path.join(dir, 'discoveries');
+        await fs.mkdir(discDir, { recursive: true });
+        const example = JSON.parse(await fs.readFile(path.join(tmpScale, 'discoveries', 'd-0001.json'), 'utf8'));
+        for (const n of [1, 2, 3]) await fs.writeFile(path.join(discDir, `d-000${n}.json`), JSON.stringify({ ...example, id: `d-000${n}`, n }));
+        assert.equal((await listDiscoveries(dir)).total, 3);
+        let go, reached;
+        const held = new Promise((r) => { go = r; }), looking = new Promise((r) => { reached = r; });
+        let holding = 3;
+        fs.stat = async (p, ...rest) => {
+          const st = await real.stat(p, ...rest);
+          if (/d-000\d\.json$/.test(String(p)) && holding > 0) { holding -= 1; reached(); await held; }
+          return st;
+        };
+        const list = listDiscoveries(dir);
+        await looking;
+        holding = 0;
+        await trashDiscovery(dir, 'd-0002');
+        go();
+        await list;
+        fs.stat = real.stat;
+        assert.deepEqual((await listDiscoveries(dir)).items.map((d) => d.id).sort(), ['d-0001', 'd-0003']);
+
+        await fs.writeFile(path.join(discDir, 'd-0004.json'), '{"id": "d-0004", ');
+        assert.equal((await listDiscoveries(dir)).total, 2);
+        let read = 0;
+        fs.readFile = (p, ...rest) => { if (/d-000\d\.json$/.test(String(p))) read += 1; return real.readFile(p, ...rest); };
+        assert.equal((await listDiscoveries(dir)).total, 2);
+        assert.equal(read, 0, 'Nothing has changed, so nothing is read');
+        fs.readFile = real.readFile;
+        await fs.writeFile(path.join(discDir, 'd-0004.json'), JSON.stringify({ ...example, id: 'd-0004', n: 4 }));
+        assert.equal((await listDiscoveries(dir)).total, 3, 'Mended by hand, it is there again');
+      } finally {
+        Object.assign(fs, real);
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
     // 6. Refused pairs are never re-judged on subsequent open searches, and unsupported live agents never consume ceiling
     await check('refused pairs are not repeated on subsequent lookForDiscovery calls and refused live agents consume zero ceiling', async () => {
       const date = '2026-12-23';
