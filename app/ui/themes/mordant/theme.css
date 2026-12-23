@@ -85,6 +85,12 @@ html[data-theme=mordant] .mk-agent[data-agent=claude]::before { background-image
 html[data-theme=mordant] .mk-agent[data-agent=codex]::before { background-image: repeating-linear-gradient(0deg, color-mix(in srgb, #fff 7%, transparent) 0 1px, transparent 1px 4px); }
 html[data-theme=mordant] .mk-agent[data-agent=antigravity]::before { filter: url(#edge-blot); inset: -4px; }
 html[data-theme=mordant] .mk-agent .label, html[data-theme=mordant] .mk-agent .mk-name { color: inherit; }
+/* at the foot of a narrow window it is written on the paper itself, with the ground as a stain at its side */
+html[data-theme=mordant] .desk-dock > .mk-agent { --on-agent: var(--ink); }
+html[data-theme=mordant] .desk-dock > .mk-agent::before { inset: 4px auto 4px -6px; width: 9px; }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent { --ag: color-mix(in srgb, var(--p-claude) 60%, var(--g-claude)); }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent[data-agent=codex] { --ag: color-mix(in srgb, var(--p-codex) 60%, var(--g-codex)); }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent[data-agent=antigravity] { --ag: color-mix(in srgb, var(--p-antigravity) 60%, var(--g-antigravity)); }
 html[data-theme=mordant] .mk-agent.mk-inferred::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 4px; border-bottom: 1px dotted color-mix(in srgb, var(--on-agent) 60%, transparent); }
 html[data-theme=mordant] .gloss .gt { font-weight: 500; }
 html[data-theme=mordant] .mk-agent[data-agent=codex] { font-size: 13px; }
@@ -272,3 +278,6 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-under { position: absolute; left: 0; top: calc(-3 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); z-index: 1; } .m-under[hidden] { display: none; }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
+
+/* People: the lines are the vines here */
+html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
