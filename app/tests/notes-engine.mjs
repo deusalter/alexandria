@@ -37,7 +37,7 @@ import {
   getNotesPrivacy,
   readPrivacyDoc,
 } from '../server/notes/privacy.mjs';
-import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteJson, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 
 let failed = 0;
 
@@ -1424,6 +1424,35 @@ async function run() {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
+    });
+    await check('a quoted front matter value on two lines is escaped by a rename like one on a single line', async () => {
+      const md = "---\na: 'begins\n  and [[Old]] ends'\nb: \"begins\n  [[Old]]\"\nc: plain words\n  'tis [[Old]]\nd: [[Old]]\n---\nBody.\n";
+      const out = rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: `O'Malley "x"` } : null)).content;
+      assert.ok(out.includes(`and [[O''Malley "x"]] ends'`), out);
+      assert.ok(out.includes(`[[O'Malley \\"x\\"]]"`), out);
+      assert.ok(out.includes(`d: [[O'Malley "x"]]`), out);
+    });
+
+    await check('a stray apostrophe in one property reaches nothing below it', async () => {
+      const to = (md) => rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: "O'Neil" } : null)).content;
+      for (const above of ["title: 'Tis the season", "title: The season\n  - 'tis here", "a:\n  b: 'twas\n  c: it's"]) {
+        const sent = to(`---\n${above}\nrelated: "[[Old]]"\nplain: [[Old]]\nlast: the dogs'\n---\nBody.\n`);
+        assert.ok(sent.includes(`related: "[[O'Neil]]"\nplain: [[O'Neil]]`), sent);
+      }
+      const found = parseMarkdown("---\ntitle: 'Tis\nrelated: '[[It''s]]'\n---\n").links.map((l) => l.target);
+      assert.deepEqual(found, ["It's"]);
+    });
+
+    await check('a file another program makes while a new note is written out is not replaced', async () => {
+      const other = path.join(tmpArchive, 'memory', 'notes', 'Raced.md');
+      setAtomicFsHooks({ sync: async (fh) => { await fsp.writeFile(other, 'theirs'); await fh.sync(); } });
+      try {
+        await assert.rejects(createNote(tmpArchive, { path: 'Raced.md', content: 'mine' }), (err) => err.statusCode === 409);
+      } finally {
+        resetAtomicFsHooks();
+      }
+      assert.equal(await fsp.readFile(other, 'utf8'), 'theirs');
+      assert.deepEqual((await fsp.readdir(path.dirname(other))).filter((name) => name.endsWith('.tmp')), []);
     });
   } finally {
     closeNoteIndex(tmpArchive);
