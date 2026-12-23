@@ -168,7 +168,7 @@ function read(agent) {
   const end = line => {
     reading.delete(agent);
     if (line) toast(line, 6000);
-    if (here()) redraw();
+    if (here()) redraw({ waits: true });
   };
   reading.set(agent, it);
   redraw();
@@ -392,6 +392,7 @@ function one(page, c, ctx) {
       class: 'mk-you',
       placeholder: 'What is so?',
       'aria-label': 'What is so instead',
+      'data-unsent': '',
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
@@ -462,7 +463,7 @@ function one(page, c, ctx) {
           'div',
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
-          (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
+          (c.findings || []).map(f => h('p', { class: 'cm-found' }, typeof f === 'object' ? [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ') : f)),
           (c.sources || []).map(s =>
             h(
               'p',

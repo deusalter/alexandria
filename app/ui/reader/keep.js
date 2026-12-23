@@ -6,6 +6,7 @@ const QUIET = 8000, ARRIVES = 2500, held = (id) => 'alexandria.unsaved-notes ' +
 const sending = new Set();   // saves on their way, also those of a book you have just left
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
 const ours = new Map();      // the last revision of each note that this window itself has put into the archive
+const flying = new Set();    // what has been sent and not been answered: the archive may have it already
 const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
 let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
@@ -46,8 +47,11 @@ export function makeKeep(ctx) {
     return null;
   }
   // Of a chapter that is opened again: the new notes of this window that the archive does not have yet.
-  const drafts = (textId) => (local ? allEntries(local) : []).map((x) => x.w).filter((w) => w.from === me && w.textId === textId && !w.conflict && String(w.id).startsWith('draft-') && w.note?.trim());
-  const arrived = (a) => { if (a?.id && a.rev) ours.set(a.id, a.rev); }, own = (a) => !!a?.rev && ours.get(a.id) === a.rev;   // own: what the archive has came from here, so nothing has changed elsewhere
+  const drafts = (textId) => (local ? allEntries(local) : []).map((x) => x.w).filter((w) => w.from === me && (!textId || w.textId === textId) && !w.conflict && String(w.id).startsWith('draft-') && w.note?.trim());
+  const arrived = (a) => { if (a?.id && a.rev) ours.set(a.id, a.rev); };
+  function fly(asked) { const answer = asked.then((r) => { arrived(r?.annotation); return r; }); flying.add(answer); answer.finally(() => flying.delete(answer)).catch(() => {}); return answer; }
+  // What the archive has came from here, so nothing has changed elsewhere. An answer may still be on its way back.
+  async function own(a) { const is = () => ours.get(a.id) === a.rev; if (!a?.rev) return false; if (!is() && flying.size) await Promise.race([Promise.allSettled([...flying]), wait(20000)]); return is(); }
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
   // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back, and
@@ -68,21 +72,26 @@ export function makeKeep(ctx) {
       const theirs = w.from !== me, whose = { theirs, was: w.id };   // was: the name it had here before the archive gave it one
       if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push({ ...a, ...whose }); continue; }   // it arrived while we waited
       const was = now.get(w.id) || same(there);
+      if (!w.note && !was) { if (dropEntry(local, key)) ctx.unsaved?.(); continue; }   // emptied, and gone since
       // It waits for your choice. So it is never sent, only shown beside what the archive has now.
-      if (w.conflict && was && was.note !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
+      if (w.conflict && was && (was.note || '') !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
+      const send = (asked) => theirs ? asked : fly(asked);
       try {
         let a = was;
-        if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
-        if (a.note !== w.note) {
-          const patchRev = (was && w.rev) || a.rev, patch = (rev) => ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(rev ? { rev } : {}) });
-          const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && w.from === me && !w.conflict && own(cur) && still()) return patch(cur.rev); throw e; });   // its own later words; those of another window wait for you
-          a = res.annotation || { ...a, note: w.note, kind: 'note' };
+        if (!was) a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key }))).annotation;
+        if ((a.note || '') !== w.note) {
+          const kind = w.note ? 'note' : 'mark', id = a.id;
+          const patch = (rev) => send(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, ...(rev ? { rev } : {}) })).catch(async (e) => {
+            const cur = e.status === 409 && e.data?.annotation; if (cur && cur.rev !== rev && !theirs && !w.conflict && await own(cur) && still()) return patch(cur.rev); throw e;   // its own later words; those of another window wait for you
+          });
+          a = (await patch((was && w.rev) || a.rev)).annotation || { ...a, note: w.note, kind };
         }
         if (!theirs) arrived(a); now.set(a.id, a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push({ ...a, ...whose });
         if (still() && dropEntry(local, key)) ctx.unsaved?.();
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) {
           now.set(e.data.annotation.id, e.data.annotation); ctx.remember?.('change', e.data.annotation);   // what the archive has now is what stands beside yours
+          if (!w.note && !w.conflict) { if (still() && dropEntry(local, key)) ctx.unsaved?.(); done.push({ ...e.data.annotation, ...whose }); continue; }   // you emptied it, and there are other words in it now: they stand
           if (still() && !w.conflict && keepEntry(local, key, { ...w, conflict: true })) ctx.unsaved?.();
           done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
         } else {
@@ -92,5 +101,5 @@ export function makeKeep(ctx) {
     }
     return { done, refused };
   }
-  return { put, drop, find, words: (id) => ownEntry(id)?.note, drafts, arrived, own, during, recover, name: mine };
+  return { put, drop, find, words: (id) => ownEntry(id)?.note, drafts, fly, own, during, recover, name: mine };
 }

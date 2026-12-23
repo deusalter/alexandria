@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
 import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
@@ -29,18 +30,16 @@ async function entryHead(filePath) {
   try {
     file = await fs.open(filePath, 'r');
     const { bytesRead, buffer } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    const HEAD = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/;
-    const start = buffer.toString('utf8', 0, bytesRead);
-    let head = HEAD.exec(start);
-    if (!head && bytesRead === HEAD_BYTES && /^\uFEFF?---\r?\n/.test(start)) head = HEAD.exec(await fs.readFile(filePath, 'utf8'));
-    const field = (re) => {
-      const m = head && re.exec(head[1]);
-      return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null;
-    };
+    const text = (raw) => raw.replace(/^\uFEFF/, '');
+    let start = text(buffer.toString('utf8', 0, bytesRead));
+    // The head may be longer than what was read.
+    if (bytesRead === HEAD_BYTES && /^---\r?\n/.test(start) && !/\n---\r?\n/.test(start)) start = text(await fs.readFile(filePath, 'utf8'));
+    const { fm } = parseFrontMatter(start);
+    const said = (key) => (typeof fm[key] === 'string' && fm[key] ? fm[key] : null);
     return {
-      id: field(/^id[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
-      date: field(/^date[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
-      title: field(/^title[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
+      id: said('id'),
+      date: said('date'),
+      title: typeof fm.title === 'string' ? fm.title : null,
       day: todayIso((await file.stat()).mtime),
     };
   } catch {
@@ -141,7 +140,7 @@ export async function idsOfEntries(dirAbs) {
     const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
     const date = said || dated?.[1] || day || todayIso();
-    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title || stem(name), 'entry')}` });
+    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
   for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
@@ -169,15 +168,22 @@ export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slic
  * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
  * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
  * its number, it is a chapter itself.
+ *
+ * Beside a chapter that the app named, `01-quay 2.md` is a copy. Beside a file that you put there, `Rome 2.md` is
+ * another one of yours.
  */
 export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
-  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  if (!m) {
+    const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    return yours ? null : copy;
+  }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
   const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
   const n = numberOf(named);
   const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
-    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+    && !copyOfChapter(s, siblingNames));
   const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
   return {
