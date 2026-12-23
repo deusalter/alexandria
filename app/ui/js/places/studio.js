@@ -45,6 +45,11 @@ function syncLive(force = false) {
 on('search:open', () => syncLive());
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
+// Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
+on('elsewhere', ({ changes, own }) => {
+  const id = now?.studio.id;
+  if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
+});
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
 const remarks = id => answersFor(to => {
@@ -85,15 +90,19 @@ export function mount(main, route, shell) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
+    const from = document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen()) it.studio.focus(); });
+    // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
+    const gone = (e) => e && e !== from && !e.contains(it.host);
+    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   return {
     get page() { return it.page; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
-    // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
+    // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
+      it.studio.book?.reader?.follow?.();
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },

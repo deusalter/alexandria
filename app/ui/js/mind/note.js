@@ -5,12 +5,12 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { ask, b, fileName, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
-import { renderEmbed } from './embed.js';
+import { placeIn, renderEmbed } from './embed.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -79,7 +79,7 @@ export async function note(P, at) {
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : '') : '#',
+        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
         onclick: path
           ? null
           : e => {
@@ -90,15 +90,15 @@ export async function note(P, at) {
       shown,
     );
   };
-  async function follow(target, l) {
-    // a link typed a moment ago, or to a note that does not exist yet
+  async function follow(target, l, from = P.path) {
+    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
     await save();
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: P.path });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from });
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        folder = to.includes('/') ? parent(to) : P.folder;
+        folder = to.includes('/') ? parent(to) : from === P.path ? P.folder : parent(from);
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
       go(toNote(made.note.path));
@@ -108,6 +108,7 @@ export async function note(P, at) {
   }
   const ctx = {
     link,
+    follow,
     tag: t =>
       h(
         'button',
@@ -221,7 +222,7 @@ export async function note(P, at) {
       learn(s.note);
       aside.say(s.note);
     } catch (e) {
-      if (e.status !== 409 && e.status !== 404) {
+      if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         timer = setTimeout(save, 4000);
         return;
@@ -237,6 +238,30 @@ export async function note(P, at) {
       }
     }
   }
+  /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
+     words you chose are in what changed. What is not saved yet meets it in write(). */
+  let later = null;
+  async function catchUp() {
+    clearTimeout(later);
+    if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
+    let now;
+    try {
+      now = (await ask('/api/notes/file', { path: P.path })).note;
+    } catch (e) {
+      return; // it is gone: yours stays on the page, and is kept when you write in it
+    }
+    if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));
+    mtime = now.mtimeMs;
+    rev = now.rev || null;
+    saved = body.text();
+    learn(now);
+    aside.say(now);
+  }
+  P.follow = () => inTurn(catchUp);
+  P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');
@@ -297,12 +322,6 @@ export async function note(P, at) {
     replace(toNote(P.path));
     P.redrawColumn(true);
   }
-  const fileName = s =>
-    s
-      .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^\.+|[. ]+$/g, '');
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
     let name = title.value.trim().replace(/\s+/g, ' ');
@@ -345,11 +364,15 @@ export async function note(P, at) {
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
-      mtime = now.mtimeMs;
-      rev = now.rev || null;
-      // A link to itself is renamed too: take that over, unless you have written more since.
-      if (now.content !== saved && body.text() === saved) body.set(now.content);
-      saved = now.content;
+      const same = now.content === saved;
+      // What the file says now is taken over (a link to itself is renamed too), unless you have written more since.
+      // Then the next save must not take that text for one you have seen: it finds it, and puts yours beside it.
+      if (same || body.text() === saved) {
+        mtime = now.mtimeMs;
+        rev = now.rev || null;
+        if (!same) body.set(now.content);
+        saved = now.content;
+      }
     } catch (e) {
       if (title.value === asked) title.value = stem(P.path);
       fit();
@@ -420,8 +443,13 @@ export async function note(P, at) {
   const aside = margin(P, n, scroll, body.el);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
-    const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
-    if (t) t.scrollIntoView();
+    const t = placeIn(body.el, body.text(), at);
+    for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
+    if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
+    if (t && at.startsWith('^')) {
+      t.classList.add('arrived'); // in the middle of the page nothing else says which it is
+      setTimeout(() => t.classList.remove('arrived'), 1400);
+    }
   }
   P.stop.push(async () => {
     clearTimeout(timer);

@@ -1,6 +1,6 @@
 /* The daybook: your days, newest first, with what you wrote beside a book standing on the day you wrote it.
    Today is always open. An older day opens for writing where you press it, on the words exactly as its file has them. */
-import { A, AGENTS, agentName, api, refresh } from '../archive.js';
+import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
@@ -56,8 +56,7 @@ async function send(k) {
     await api('PUT', place(k.id), { body: text, was: k.was });
     k.was = text;
     k.late = false;
-    const m = A.get(k.id);
-    if (m) m.text = text.split(/\r?\n\s*\r?\n/).filter(p => p.trim());
+    putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed');
   } catch (e) {
     if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
@@ -505,18 +504,6 @@ function writeToday(P, has) {
   });
   return h('div', { class: 'db-new' }, box, names);
 }
-/** Puts the cursor where today is written. */
-export function toToday(P) {
-  const box = P.leaf.querySelector('.today .db-write, .today .md-edit');
-  P.leaf.querySelector('.db').scrollTop = 0;
-  if (box) return box.focus();
-  const page = P.leaf.querySelector('.today .sheet');
-  if (!page) return;
-  const end = page.querySelector('button.sheet-end');
-  if (end) end.click();
-  else page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-}
-
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
   const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
