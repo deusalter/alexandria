@@ -168,7 +168,7 @@ export async function lookUp(archiveDir, asked) {
     if (other.entries.length) { word = hyphened; result = other; }
   }
   // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
-  if (builtIn && !result.entries.length && isLatin(keyOf(joined, 'la'))) {
+  if (builtIn && !result.entries.length && isLatin(keyOf(joined.replace(/^['’‘]+|['’‘]+$/g, ''), 'la'))) {
     language = languageOf('la');
     builtIn = false;
     result = await meanings(joined);
