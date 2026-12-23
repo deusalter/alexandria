@@ -31,20 +31,20 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), z = grown(shown), gap = GAP * z;
     // A long footnote does not take the margin until it is asked for.
-    for (const it of shown) if (it.kind === 'book' && !it.open && tall(it) > LONG * z) fold(it, true);
+    shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > LONG * z).forEach((it) => fold(it, true));
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
-    for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
     const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; } return floor - gap; };
     measure(); let end = stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again.
     const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR * z);
     if (crowded()) {
-      for (const it of shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h)) {
-        fold(it, true); it._h = tall(it); end = stack();
-        if (!crowded()) break;
-      }
+      // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
+      const may = shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
+      let n = 0; do { if (n < may.length) may[n]._h = low[n]; end = stack(); } while (++n < may.length && crowded());
+      may.slice(n).forEach((it) => fold(it, false));
     }
     // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
@@ -64,18 +64,18 @@ function drawTethers(P, body, col, view, z) {
   const svg = P.tethers; svg.replaceChildren(); for (const e of P.col.querySelectorAll('.blk.told')) e.classList.remove('told');
   svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
-  const page = view ? { left: view.left, right: view.right } : col;
+  const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   for (const it of P.items.right) {
-    if (!it._shown || it.kind !== 'yours') continue;
+    if (!it._shown || it.kind !== 'yours' || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     // On a spread a line from the left page would cross the right one: that note answers to a number instead.
     if (view?.spread && it._ar.left < view.middle) continue;
-    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11 * z, 'you');
+    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, it._top + 11 * z, 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { it.anchor?.closest?.('.blk')?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
-    line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    line(from.get(it).right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
