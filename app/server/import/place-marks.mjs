@@ -7,8 +7,8 @@ import path from 'node:path';
 import { atomicWriteFile, readJsonIfExists } from '../fs-atomic.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
-/** What a paragraph says, as the Reader has it: a verse is its lines. */
-export const wordsOf = (b) => (Array.isArray(b?.lines) ? b.lines.map((l) => (typeof l === 'string' ? l : l?.text || '')).join('\n') : String(b?.text || ''));
+/** What a paragraph says, as the Reader has it: a verse is its lines, and a printed note its paragraphs. */
+export const wordsOf = (b) => { const many = b?.lines || b?.paragraphs; return Array.isArray(many) ? many.map((l) => (typeof l === 'string' ? l : l?.text || '')).join('\n') : String(b?.text || ''); };
 
 export async function chaptersIn(dir) {
   const names = (await fs.readdir(dir).catch(() => [])).filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -33,11 +33,11 @@ async function eachMark(archiveDir, id, change) {
 
 /** What a book says, to look a mark's words up in. */
 function look(texts) {
-  const all = texts.flatMap((t) => [...t.blocks, ...(t.footnotes || [])].map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b) })).filter((b) => b.id && b.words)), by = new Map(all.map((b) => [b.id, b]));
+  const said = (part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b) })).filter((b) => b.id && b.words)), all = said('blocks'), by = new Map([...said('footnotes'), ...all].map((b) => [b.id, b]));
   const startIn = (b, quote, start) => (b.words.startsWith(quote, start) ? start : b.words.indexOf(quote));
   return {
     has: (at, quote) => !!by.get(at)?.words.includes(quote),
-    /** Every place these words stand in, but no more than two are looked for. */
+    /** Every place these words stand in, the printed notes left out, but no more than two are looked for. */
     places(quote) { const out = []; for (const b of all) for (let i = b.words.indexOf(quote); i >= 0; i = b.words.indexOf(quote, i + 1)) { out.push({ textId: b.textId, target: b.id, start: i }); if (out.length > 1) return out; } return out; },
     place: (at, quote, start) => { const b = by.get(at); return { textId: b.textId, target: at, start: startIn(b, quote, start) }; },
   };

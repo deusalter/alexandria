@@ -15,14 +15,14 @@ export function followed(r) {
   return r;
 }
 
-/** The place you were at in each book, and your bookmarks. */
+/** The place you were at in each book, the chapter you read last, and your bookmarks. A paragraph that is nowhere any more is the beginning of its chapter. */
 function places() {
-  const now = p => { const to = p && (p.block ? nowAt(p.block) : nowAt(p.textId)); return to ? { ...p, ...(p.block ? { block: to } : {}), textId: to.split(':')[0] } : p; };
+  const now = p => { const at = p?.block && nowAt(p.block), chapter = at ? at.split(':')[0] : nowAt(p?.textId); return chapter ? { ...p, ...(p.block ? at ? { block: at } : { block: null, at: 0 } : {}), textId: chapter } : p; };
+  const follow = key => { const was = store.get(key, null), to = typeof was === 'string' ? nowAt(was) || was : now(was); if (to !== was) store.set(key, to); };
   for (const { id, moved } of A.works) if (moved) {
-    const place = store.get('place.' + id, null), marks = store.get('bookmarks.' + id, []), last = store.get('last.' + id, null);
-    if (now(place) !== place) store.set('place.' + id, now(place));
+    const marks = store.get('bookmarks.' + id, []); follow('place.' + id); follow('last.' + id);
     if (marks.some(m => now(m) !== m)) store.set('bookmarks.' + id, marks.map(now));
-    if (nowAt(last)) store.set('last.' + id, nowAt(last));
   }
+  follow('last.reader'); follow('visiting');
 }
 export function placesFollow() { places(); on('archive:changed', places); }

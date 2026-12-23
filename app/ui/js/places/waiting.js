@@ -51,7 +51,7 @@ export function mountWaiting(page, app) {
   page.append(h('div', { class: 'lib-lead' }, title, h('div', { class: 'lib-do' }, line.el, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))),
     h('div', { class: 'wait-body' }, shelf, words));
 
-  const inHand = () => books.find(b => b.id === ctx.selected), here = b => { const w = b.matchedWorkId && A.get(b.matchedWorkId); return w && like(w, b) ? w : null; };
+  const inHand = () => books.find(b => b.id === ctx.selected), here = b => { const w = b.matchedWorkId && A.get(b.matchedWorkId); return w && (b.source === 'yours' || like(w, b)) ? w : null; };
 
   /** The one in hand is one of yours after all. */
   async function match(b, w) {

@@ -122,6 +122,24 @@ await check('the same file, after the book went to the trash and an import that 
   assert.equal((await chapters(dir, work.id)).length, 4); await hold('read in again'); await restoreWork(dir, trashId || (await fs.readdir(path.join(dir, 'trash', 'books')))[0]); await hold('brought back');
 });
 
+await check('a printed note keeps its number when another comes before it and when a word in it is mended, and a mark in it stays there', async () => {
+  const LAMPS = 'The lamps were lit with whale oil until the spring of that year.', PILOTS = 'The pilots were paid by the tide, and not by the day, untill 1870.', tide = (first, second) => ['Tides', [`${TIDES[1][0]}${first}`, `${TIDES[1][1]}[[${LAMPS}]]`, `${TIDES[1][2]}[[${second}]]`]];
+  const dir = await archive(), work = await bring(dir, epub([tide('', PILOTS)])), notesOf = async () => (await chapters(dir, work.id))[0].footnotes, was = await notesOf(); assert.equal(was.length, 2);
+  const line = JSON.stringify({ id: 'a-001', workId: work.id, textId: was[0].id.split(':')[0], target: was[0].id, start: 4, end: 9, quote: LAMPS.slice(4, 9) }) + '\n'; await fs.mkdir(path.join(dir, 'notes'), { recursive: true }); await fs.writeFile(marksFile(dir, work.id), line);
+  await bring(dir, epub([tide('[[Printed each December by the harbour office.]]', PILOTS.replace('untill', 'until'))]), { replaceWorkId: work.id }); const now = await notesOf(), says = (list, words) => list.find((f) => f.paragraphs.join(' ').includes(words))?.id;
+  assert.equal(now.length, 3); for (const words of ['whale oil', 'paid by the tide']) assert.equal(says(now, words), says(was, words), words); assert.ok(!was.some((f) => f.id === says(now, 'each December')), 'the new one has the number of another');
+  const called = (await chapters(dir, work.id))[0].blocks.flatMap((b) => (b.refs || []).map((r) => r.id)); assert.deepEqual([...called].sort(), now.map((f) => f.id).sort(), 'each is called where it stands'); assert.equal(await fs.readFile(marksFile(dir, work.id), 'utf8'), line);
+  // Words of the text that a note says too are still to be found in one place.
+  const texts = [{ id: 't-n-1', title: 'One', blocks: [{ id: 't-n-1:2', kind: 'p', text: 'He lit the lamps.' }], footnotes: [{ id: 't-n-1:fn1', paragraphs: ['“lit the lamps”: with oil.'] }] }], file = marksFile(dir, 'w-n');
+  await fs.writeFile(file, JSON.stringify({ id: 'a-1', textId: 't-n-1', target: 't-n-1:1', start: 3, end: 16, quote: 'lit the lamps' }) + '\n'); assert.deepEqual(await placeMarks(dir, 'w-n', texts), { moved: 1, waiting: 0 }); assert.equal((await marksOf(dir, 'w-n'))[0].target, 't-n-1:2');
+});
+
+await check('brought back beside the one that is here now, a book has no more to do with where paragraphs of the other went', async () => {
+  const dir = await archive(), work = await bring(dir, epub(FIRST)); await bring(dir, epub(CHANGED), { replaceWorkId: work.id }); assert.ok((await details(dir, work.id)).moved);
+  const { id: trashId } = await trashWork(dir, work.id); await fs.mkdir(path.join(dir, 'books', work.id)); await fs.writeFile(path.join(dir, 'books', work.id, 'meta.json'), JSON.stringify({ id: work.id, title: 'Another', textIds: [] }));
+  const { work: copy } = await restoreWork(dir, trashId); assert.notEqual(copy.id, work.id); assert.equal((await details(dir, copy.id)).moved, undefined);
+});
+
 await check('a book that is new here has the numbers it always had, and one kept beside another has its own', async () => {
   const dir = await archive(), work = await bring(dir, epub(FIRST)), was = await chapters(dir, work.id), other = await bring(dir, epub([NOTE, ...FIRST]), { forceNewId: true });
   assert.notEqual(other.id, work.id); const ids = (await chapters(dir, other.id)).map((t) => t.id); assert.ok(ids.every((id) => id.startsWith(other.id.replace(/^w-/, 't-') + '-'))); assert.deepEqual(await chapters(dir, work.id), was);
