@@ -75,7 +75,11 @@ export const blockAt = (node) => (node?.nodeType === 1 ? node : node?.parentElem
 const LETTER = /[\p{L}\p{M}\p{N}]/u, UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 export function nearWord(text, at, grow) {
   const inWord = (i) => i > 0 && i < text.length && [i - 1, i].every((j) => (LETTER.test(text[j]) || (/['’]/.test(text[j]) && LETTER.test(text[j - 1] || '') && LETTER.test(text[j + 1] || ''))) && !UNSPACED.test(text[j]));
-  let a = at, b = at; while (inWord(a)) a--; while (inWord(b)) b++; return at - a < b - at || (grow < 0 && at - a === b - at) ? a : b;
+  let a = at, b = at; while (inWord(a)) a--; while (inWord(b)) b++; const to = at - a < b - at || (grow < 0 && at - a === b - at) ? a : b;
+  // A word that is left out takes along the space and the signs between it and the first or last word that stays.
+  let i = to; if (grow < 0 && to > at) { while (i < text.length && !LETTER.test(text[i])) i++; while (i > to && /[“‘«‹„‚(\[{¿¡]/.test(text[i - 1])) i--; }
+  else if (grow > 0 && to < at) { while (i > 0 && !LETTER.test(text[i - 1])) i--; while (i < to && /[”’»›)\]}.,;:!?…]/.test(text[i])) i++; }
+  return i;
 }
 export function wholeWords(text, start, end) { if (!/\s/.test(text.slice(start, end))) return [start, end]; const from = nearWord(text, start, -1), to = nearWord(text, end, 1); return from < to ? [from, to] : [start, end]; }
 // What is selected, block by block, in the book's own offsets. Whitespace at either end is not part of it.

@@ -32,7 +32,9 @@ await t.together([
   }),
   () => check('→ and ← turn a page while the text scrolls, as Page Down and Page Up do', async () => {
     const p = await t.page(M + '37'), top = () => p.evaluate(() => Math.round(document.querySelector('.page-run').scrollTop)); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
-    await press(p, 'ArrowRight'); await settle(p); equal(await top(), one, 'on'); await press(p, 'ArrowLeft'); await settle(p); equal(await top(), none, 'and back'); await press(p, 'Shift+ArrowRight'); await settle(p); equal(await top(), none, 'with Shift it is for choosing words'); await p.close();
+    await press(p, 'ArrowRight'); await settle(p); equal(await top(), one, 'on'); await press(p, 'ArrowLeft'); await settle(p); equal(await top(), none, 'and back'); await press(p, 'Shift+ArrowRight'); await settle(p); equal(await top(), none, 'with Shift it is for choosing words');
+    for (const [wide, goes] of [[100, one], [900, none]]) { await p.evaluate((w) => { document.querySelector('.try-table')?.remove(); const f = Object.assign(document.createElement('figure'), { className: 'blk table try-table', tabIndex: 0 }); f.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 300px'; f.innerHTML = `<div style="width: ${w}px">1</div>`; AX.state.page.col.append(f); f.focus({ preventScroll: true }); }, wide); await press(p, 'ArrowRight'); await settle(p); equal(await top(), goes, 'in a table ' + wide + ' wide'); if (goes) { await press(p, 'ArrowLeft'); await settle(p); } }
+    await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
