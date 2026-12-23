@@ -36,6 +36,9 @@ const checks = [
   () => check('one press goes back to the line, and the caret stays in the writing after Esc', async () => {
     const { p } = await open(`It was said “${WORDS}”${marker()}.`); await p.click('.ed-from'); await shown(p, BLOCK); await p.keyboard.press('Escape'); await within(() => p.evaluate(() => AX.state.page.view.hasFocus), 'back in the writing');
   }),
+  () => check('Sources open beside the page and leave the mark of a quotation in sight', async () => {
+    const { p } = await open(`“${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.click('.read-foot >> text=Sources'); await p.waitForSelector('.src-panel:not([hidden])'); const [ends, mark] = await p.evaluate(() => [document.querySelector('.src-panel').getBoundingClientRect().right, document.querySelector('.ed-from').getBoundingClientRect().left]); ok(ends > 200 && mark >= ends, `the panel ends at ${ends}, the mark begins at ${mark}`);
+  }),
   () => check('words that are not the book’s are shown, with the book’s own; put right only when you say so, and undone', async () => {
     const text = `It was said “this invention of yours will create forgetfulness”${marker()}.`, { p, file } = await open(text); await p.waitForSelector('.ed-unlike'); equal(await p.locator('.quote-offer:visible').count(), 0, 'quiet until you go there'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); equal(await p.textContent('.quote-book mark'), 'discovery', 'the word'); equal(file(), text, 'nothing changed by itself');
     await p.click('.quote-offer >> text=Put right'); await within(() => file().includes(WORDS), 'the book’s'); await p.waitForSelector('.ed-unlike', { state: 'detached' }); await p.keyboard.press('Control+z'); await within(() => file() === text, 'yours again');
