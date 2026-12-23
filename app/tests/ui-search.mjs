@@ -245,6 +245,30 @@ try {
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
     await page.keyboard.press('Escape');
   });
+  await runner.check('what you marked or noted in any book stands under Marked, with its book and chapter, and opens there', async () => {
+    const made = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Cordwainers', author: 'Ann Last', chapters: [{ title: 'Awls', body: ['First a plain paragraph.', 'The tumblers of the lock were filed by hand.'] }, { title: 'Lasts', body: ['Another one.'] }] }), 'cord.epub');
+    const textId = made.texts[0], chapter = await (await fetch(srv.baseUrl + '/api/texts/' + textId, { headers: srv.headers })).json(), block = (chapter.text || chapter).blocks.find((b) => b.text.includes('tumblers'));
+    const start = block.text.indexOf('tumblers'), { annotation } = await post('/api/annotations', { textId, block: block.id, start, end: start + 'tumblers of the lock'.length, quote: 'tumblers of the lock', kind: 'mark' });
+    const beside = block.text.indexOf('filed by hand');
+    await post('/api/annotations', { textId, block: block.id, start: beside, end: beside + 'filed by hand'.length, quote: 'filed by hand', kind: 'note', note: 'Ask the locksmith.' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
+    await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
+    ok(mine >= 0, found.join(' / '));
+    ok(!found.some((r) => r.startsWith('In books | ')), 'the passage comes again under In books: ' + found.join(' / '));
+    await page.locator('#finder .fi-chips').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
+    await page.locator('#finder .fi-chips').getByText('Everything').click();
+    await waitForCondition(async () => (await page.locator('.fi-see mark.hl').count()) === 1 && /tumblers of the lock were filed/.test(await seen()), 'it is not shown in its paragraph, painted');
+    ok((await page.locator('.fi-see mark.hl').innerText()) === 'tumblers of the lock', 'other words are painted');
+    ok(!(await under().then(async () => { await type('cordwainers'); return under(); })).some((r) => r.startsWith('Marked | ')), 'a book’s title brings its marks');
+    await type('tumblers'); await page.keyboard.press('Enter');
+    await page.waitForSelector(`.book mark.hl[data-a~="${annotation.id}"]`);
+    ok((await page.evaluate(() => location.hash)).startsWith('#reader/' + textId), await page.evaluate(() => location.hash));
+    await type('locksmith');
+    ok((await under()).some((r) => r.startsWith('Marked | Ask the locksmith. Your note, The Cordwainers, Awls')), 'your note in the margin is not found: ' + (await under()).join(' / '));
+    await waitForCondition(async () => /Ask the locksmith\.\s+The tumblers of the lock were filed by hand/.test(await seen()), 'your note does not stand over the words: ' + (await seen()));
+    await page.keyboard.press('Escape');
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
