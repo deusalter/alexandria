@@ -97,7 +97,7 @@ await check('old verb forms, endings and the table’s broken lines do not lead 
 });
 
 await check('old forms, old spellings and elisions are read', () => {
-  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
+  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ["tow'rds", 'towards'], ["med'cine", 'medicine'], ["o'ercometh", 'overcome'], ['a-begging', 'beg'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
     assert.ok(answered(word).includes(`>${of}`), `${word}: ${answered(word)}`);
   }
   for (const word of ['whilst', 'shew', 'connexion', 'colour', 'gaol', 'thee', 'quoth', 'wist']) {
@@ -115,6 +115,21 @@ await check('Webster gives the old senses and the small words, with its quotatio
   for (const word of ['the', 'which', 'unless', 'bank', 'went']) {
     for (const entry of lookup(word)) assert.ok([WORDNET, WEBSTER].includes(entry.source), `${word}: ${entry.source}`);
   }
+});
+
+await check('a word written small is not answered with an abbreviation or a name, unless there is nothing else', () => {
+  const words = (word) => lookup(word).map((e) => e.word), first = (word) => lookup(word)[0];
+  assert.deepEqual(words("'tis"), ['It', 'Is']);
+  for (const [word, never] of [['doth', 'DO'], ['’twas', 'IT'], ['kings', 'King']]) assert.ok(!words(word).includes(never), `${word}: ${words(word)}`);
+  for (const [word, last] of [['it', 'IT'], ['us', 'US'], ['me', 'ME'], ['who', 'WHO'], ['or', 'OR'], ['sat', 'Sat'], ['aids', 'AIDS'], ['led', 'LED']]) { assert.notEqual(first(word).word, last, word); assert.equal(words(word).at(-1), last, word); }
+  for (const word of ['US', 'IT', 'Turkey', 'Polish', 'Paris']) assert.equal(first(word).word, word);
+  assert.equal(first('nasa').word, 'NASA');
+});
+
+await check('the small words are answered as what they mostly are', () => {
+  const says = (word) => { const [entry] = lookup(word); assert.equal(entry.source, WEBSTER, word); return entry.texts[0]; };
+  for (const [word, kind] of [['thee', /^pron\./], ['ye', /^pron\./], ['thou', /^pron\./], ['he', /^pron\./], ['in', /^prep\./], ['at', /^prep\./], ['with', /^prep\./], ['the', /^definite article/], ['not', /^adv\./], ['ho', /interj\./], ['do', /^v\. t\. or auxiliary/], ['will', /^v\. t\. & auxiliary/], ['can', /\[imp\. Could/]]) assert.match(says(word), kind, word);
+  assert.equal(lookup('mine').some((e) => e.source === WORDNET), true, 'and the pit is there too');
 });
 
 await check('what is not there is said to be not there', () => {
@@ -223,6 +238,17 @@ try {
     assert.equal(body.found, false);
     assert.deepEqual(body.entries, []);
     assert.ok(body.places.some((p) => p.textId === 't-lantern-1'), JSON.stringify(body.places));
+  });
+
+  await check('Latin in an English book is looked up as Latin, and a word that neither knows is not', async () => {
+    const at = 'workId=w-lantern&textId=t-lantern-1';
+    for (const word of ['peccata', 'natura', 'meus']) {
+      const { body } = await get(`lookup?word=${word}&${at}`);
+      assert.deepEqual([body.language, body.dictionary, body.found], [{ code: 'la', name: 'Latin' }, false, false], word);
+    }
+    for (const word of ['corpus', 'amor']) assert.deepEqual([(await get(`lookup?word=${word}&${at}`)).body].map((b) => [b.language.code, b.found]), [['en', true]], word);
+    assert.deepEqual([(await get(`lookup?word=corpusants&${at}`)).body].map((b) => [b.language.code, b.dictionary, b.found]), [['en', true, false]]);
+    assert.equal((await get('lookup?word=peccata&workId=w-pain&textId=t-pain-1')).body.language.code, 'fr', 'a French book is not asked for its Latin');
   });
 
   await check('the other places are yours, a handful, and not the chapter you are reading', async () => {

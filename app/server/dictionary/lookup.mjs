@@ -5,7 +5,8 @@ import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
 import { lookup } from './english.mjs';
-import { lookupYours } from './yours.mjs';
+import { isLatin } from './latin.mjs';
+import { keyOf, lookupYours } from './yours.mjs';
 
 const PLACES = 5;
 const ALL_PLACES = 200;
@@ -153,9 +154,9 @@ async function placesOf(archiveDir, forms, here, all) {
 const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
 
 export async function lookUp(archiveDir, asked) {
-  const language = await passageLanguage(archiveDir, asked);
+  let language = await passageLanguage(archiveDir, asked);
   const [joined, hyphened] = spellings(asked.word);
-  const builtIn = language.code === 'en';
+  let builtIn = language.code === 'en';
   const meanings = async (word) => {
     const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
     return { ...yours, entries: [...(builtIn ? lookup(word) : []), ...yours.entries] };
@@ -165,6 +166,12 @@ export async function lookUp(archiveDir, asked) {
   if (!result.entries.length && hyphened) {
     const other = await meanings(hyphened);
     if (other.entries.length) { word = hyphened; result = other; }
+  }
+  // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
+  if (builtIn && !result.entries.length && isLatin(keyOf(joined, 'la'))) {
+    language = languageOf('la');
+    builtIn = false;
+    result = await meanings(joined);
   }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };

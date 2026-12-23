@@ -67,6 +67,15 @@ function packedHeadwords(key) {
   return [];
 }
 
+let names = null;
+/** Whether this word (as yours.mjs spells it) is Latin, as a headword or a form of one. */
+export function isLatin(key) {
+  if (headwords(key).length) return true;
+  const packed = table();
+  if (names?.of !== packed) names = { of: packed, all: new Set(packed.all('lemmas')) };
+  return names.all.has(key);
+}
+
 /** The headwords `key` (a Latin word as yours.mjs spells it) may be a form of, the likeliest first. */
 export function headwords(key) {
   const extra = EXTRA.get(key);

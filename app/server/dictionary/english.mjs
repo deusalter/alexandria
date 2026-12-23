@@ -94,6 +94,14 @@ function keysFor(dict, asked, allowCompound = true) {
   return { own, lemmas: found };
 }
 
+/** What Webster's entry begins with where the word holds a sentence together: "prep.", "pers. pron.", "definite article". */
+const HOLDS = /^[a-z .,&]{0,40}\b(?:pron|prep|conj|interj)\.|^(?:in)?definite article/i;
+const VERBS = new Set('be am is are was were have has had do does did can could may might shall should will would must ought dare need'.split(' '));
+/** An entry nobody means: long dead, a note of music, a spelling. */
+const SIDE = /^.{0,60}(?:\[Obs|\bobs\. form|\(Mus\.\)|\bWot not|old method of printing|first letter of|pseudonym)/s;
+/** In what order Webster's entries of one spelling are read: "thee" is a pronoun before it is a verb of four hundred years ago. */
+const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^.{0,80}(?:auxiliary|\[imp\. Could)/s.test(text) ? 0 : /^(?:v\.|imp\.)/.test(text) ? 1 : 2) : pos.includes('f') || HOLDS.test(text) ? 0 : 2);
+
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled) {
   const { wordnet, webster } = dict.meta.sources;
@@ -114,7 +122,7 @@ function entriesAt(dict, key, spelled) {
       }),
     })),
   }));
-  const kept = dict.find('webster', key) || [];
+  const kept = (dict.find('webster', key) || []).slice().sort((a, b) => rank(key, a) - rank(key, b));
   // Webster gives a word an entry for each part of speech: they are read as one, in the book's order.
   const old = [];
   for (const [word, text] of kept) {
@@ -122,8 +130,9 @@ function entriesAt(dict, key, spelled) {
     if (same) same.texts.push(text);
     else old.push({ word, source: webster.name, texts: [text] });
   }
-  // "may" and "will" are verbs that hold a sentence up before they are a month or a testament.
-  return kept.some(([, , pos]) => pos.includes('f')) ? [...old, ...first] : [...first, ...old];
+  // "may" and "will" are verbs that hold a sentence up before they are a month or a testament, and "he" is no letter.
+  const letters = spelled.length > 1 && first[0]?.word === spelled && spelled === spelled.toUpperCase(); // "US", in capitals
+  return !letters && kept.some((e) => e[2].includes('f') || rank(key, e) === 0) ? [...old, ...first] : [...first, ...old];
 }
 
 /**
@@ -133,8 +142,13 @@ function entriesAt(dict, key, spelled) {
 export function lookup(spelled) {
   const dict = book();
   const { own, lemmas } = keysFor(dict, fold(spelled));
-  return [
+  const entries = [
     ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
     ...lemmas.flatMap((key) => entriesAt(dict, key, key).map((entry) => ({ ...entry, form: spelled }))),
   ];
+  // Written small, "it" is not information technology and "sat" is no Saturday: a name or an abbreviation comes last,
+  // and as the word that this is a form of it does not come at all, unless there is nothing else.
+  const name = (entry) => entry.groups && entry.word !== entry.word.toLowerCase() && entry.word !== spelled;
+  const small = /^[^\p{L}]*\p{Ll}/u.test(spelled) ? entries.filter((entry) => !name(entry)) : [];
+  return small.length ? [...small, ...entries.filter((entry) => name(entry) && !entry.form)] : entries;
 }
