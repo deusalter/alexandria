@@ -5,6 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { mount as allDays, named } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -16,6 +17,7 @@ const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
+  if (!route.arg) return allDays(main, route, ctx); // every page at once
   const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
   let path = asked.includes('/') ? asked : null, yours = null; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
@@ -28,6 +30,7 @@ export function mount(main, route, ctx) {
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
   const home = () => (all?.currentExists && all.openRoute) || '#human-memory';
   function name() {
+    if (all.domain === 'manuscript') return named({ domain: all.domain, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
     return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
@@ -166,10 +169,11 @@ export function mount(main, route, ctx) {
     }
     list = changes(all);
     if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, all.currentExists ? 'Back to the page' : 'Notes'));
-    const first = list.find(v => v.id === want) || list[0];
+    // A copy like the one before it has no line of its own: the line it belongs to is the one where those words began.
+    const nth = new Map(all.versions.map((v, i) => [v.id, i])), first = (nth.has(want) && list.find(v => nth.get(v.id) >= nth.get(want))) || list[0];
     strip?.destroy();
     strip = edge(list.map(v => ({ key: v.id, at: v.source === 'snapshot' ? v.day + 'T' + (new Date(v.at).toTimeString().slice(0, 8)) : v.at, words: v.words })), { chosen: first.id, choose, now: all.currentExists ? all.currentWords : null });
-    side.replaceChildren(strip.el, ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
+    side.replaceChildren(strip.el, h('a', { class: 'mbt dy-forget', href: '#days' }, 'All pages'), ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
     await choose(first.id, given);
     if (!gone && !page.contains(document.activeElement)) side.querySelector('.eg-list').focus({ preventScroll: true });
   }
