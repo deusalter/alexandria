@@ -11,7 +11,7 @@ export async function found(q) {
 }
 
 /** o: { path or null for a new one, called: the name a new one begins with, at: a heading, top: how far it was turned,
-    named(path): it has a file, or another name; says(line, name): what the line above it says, and what it is called;
+    named(path): it has a file, or another name; rests(): you have turned it; says(line, name): what the line above it says, and what it is called;
     to(path, at): a link to a note was followed; none(): it is not here any more;
     seek(words): a tag was pressed } */
 export function open(place, o) {
@@ -23,6 +23,7 @@ export function open(place, o) {
   // Its name is not said twice: while the title is in sight, the line above it says where the note is.
   let seen = true;
   const say = () => {
+    if (!page.isConnected) return; // something else stands there by now
     const name = P.path ? stem(P.path) : P.called || 'New note';
     o.says(seen ? P.folder.split('/').pop() || 'Notes' : name, name);
   };
@@ -35,15 +36,19 @@ export function open(place, o) {
     const above = end.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop + parseFloat(getComputedStyle(s).paddingBottom);
     s.style.setProperty('--rest', Math.max(0, Math.floor(s.clientHeight - above)) + 'px');
   });
-  say();
   place.replaceChildren(page);
+  say();
+  let rest = 0;
   const ready = note(P, o.at).then(() => {
     const s = scroll();
-    if (!s) return;
+    if (!s) return void (leaf.tabIndex = 0); // a picture, or a canvas
     s.tabIndex = 0;
-    sight.observe(s.querySelector('.ns-title'));
-    for (const x of [s, s.querySelector('.sheet')]) room.observe(x);
+    // A PDF has a title and pages, and no words of yours.
+    const title = s.querySelector('.ns-title'), words = s.querySelector('.sheet');
+    if (title) sight.observe(title);
+    if (words) for (const x of [s, words]) room.observe(x);
     if (o.top && !o.at) s.scrollTop = o.top;
+    s.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.rests, 400); }, { passive: true });
   });
   leaf.addEventListener(
     'click',
@@ -69,10 +74,12 @@ export function open(place, o) {
     busy: () => !!document.querySelector('.sheet-links'),
     /** Where it begins, or in a new one its first empty line. */
     write: () => P.words?.start(),
-    close: () => P.words?.close(),
+    /** What you were writing in it is let go; a name you had not finished is the old one again. */
+    close: () => P.leave?.(),
     reads: x => x === scroll(),
-    focus: () => ready.then(() => page.isConnected && (P.path ? scroll()?.focus({ preventScroll: true }) : P.called ? P.words?.start() : leaf.querySelector('.ns-title')?.focus())),
+    focus: () => ready.then(() => page.isConnected && (P.path ? (scroll() || leaf).focus({ preventScroll: true }) : P.called ? P.words?.start() : leaf.querySelector('.ns-title')?.focus())),
     destroy() {
+      clearTimeout(rest);
       sight.disconnect();
       room.disconnect();
       for (const stop of P.stop) stop(); // the last words are saved

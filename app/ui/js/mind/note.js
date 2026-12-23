@@ -359,14 +359,18 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
+  /** The name it had, before you wrote another. */
+  function unnamed() {
+    title.value = P.path ? stem(P.path) : '';
+    fit();
+  }
   title.addEventListener('input', fit);
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
-      title.value = P.path ? stem(P.path) : '';
-      fit();
+      unnamed();
       title.blur();
     }
   });
@@ -418,6 +422,7 @@ export async function note(P, at) {
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el);
   P.words = body;
+  P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
