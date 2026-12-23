@@ -1,7 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
-import { differing, directionOf } from '../js/script.js';
+import { canRun, differing, directionOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -115,7 +115,7 @@ export function setBlock(b, o = {}) {
     el = put(h('p', { class: 'blk' + (/^[“‘"'«]/.test(text) ? ' quoted' : '') }));
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
-  const lang = b.lang || o.way?.lang, dir = b.dir || o.way?.dir; if (lang) el.lang = lang; if (dir) el.dir = dir;
+  const lang = b.lang || o.way?.lang, dir = b.dir && canRun(b.dir, wordsOf(b)) ? b.dir : o.way?.dir; if (lang) el.lang = lang; if (dir) el.dir = dir;
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'table' || kind === 'image' || kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
