@@ -232,7 +232,11 @@ async function behaves(name) {
       await still();
       must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
     }
-    if (name === 'pixelfield') must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+    if (name === 'pixelfield') {
+      must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+      const over = await page.evaluate(() => graph().__pf.overNotes());
+      must(over?.length === 0, `${over} on the page of your notes`);
+    }
     if (name === 'planet') {
       const [ring, crossed] = await page.evaluate(() => {
         const ring = graph().__planet.S.ringed;

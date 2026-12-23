@@ -4,8 +4,9 @@
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
-   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free) */
-export const page = ({ eye, clouds, ink, bring }) => (notes) => {
+   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
+   lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
+export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const { count, folders, x, y, r, seen } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
@@ -33,11 +34,8 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
   function lay(all, z) {
     laid = z; measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
     sheet = room(all, z); const gap = 20 / z, names = folders.map((f) => f.name), across = (c) => (sheet.w - gap * (c - 1)) / c;
-    let cols = Math.max(1, Math.min(4, folders.length, Math.round(Math.sqrt(folders.length * sheet.w / sheet.h)))), px = 25, head, wide, lines;
+    let cols, px, head, wide, lines;
     const heading = (size) => { px = size; head = px * 1.08 / z; wide = across(cols); lines = names.map((n) => inLines(n, px, wide * z)); };
-    // fewer columns rather than names in pieces; and smaller names rather than a page that is all names
-    while (cols > 1 && names.filter((n) => wideAt(n, 21) > across(cols) * z).length > names.length / 4) cols--;
-    heading(names.every((n) => wideAt(n, 25) <= across(cols) * z) ? 25 : 21);
     const set = (u, put) => {
       const tall = new Array(cols).fill(0);
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
@@ -51,12 +49,21 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
       }
       return Math.max(...tall);
     };
-    while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
-    let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
-    unit = lo; heads = []; sheet.h = set(unit); set(unit, true); // as tall as what is written on it, and in the middle of its place
+    // As many columns as let your notes be largest, but no more than the names have room for; and smaller names rather than a page that
+    // is all names. Then the page is as tall as what is written on it, in the middle of its place.
+    const most = Math.max(1, Math.min(4, folders.length)); let best = null;
+    for (cols = 1; cols <= most; cols++) {
+      if (cols > 1 && names.filter((n) => wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
+      heading(names.every((n) => wideAt(n, 25) <= across(cols) * z) ? 25 : 21); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+      const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
+    }
+    cols = best.cols; heading(best.px); unit = best.u; heads = []; sheet.h = best.tall; set(unit, true);
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
+  const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
+  lies?.(() => sheet && paper(eye()));
   const plates = new Map(); document.fonts?.load(`20px ${HAND}`).then((got) => { if (got.length && sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
     const key = text + px + colour; let c = plates.get(key); if (c) return c;
