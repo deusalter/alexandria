@@ -36,6 +36,13 @@ test('a long name ends where it can be said to end, else after a word', () => {
   assert.equal(fitName('A very long sentence — with a dash in the middle of it and more', 32), 'A very long sentence');
   assert.equal(fitName('Mr. Dombey and the Incredible Long Name That Goes On And On', 32), 'Mr. Dombey and the Incredible…');
 });
+test('a question stays a question, and no name ends in half a title of a person', () => {
+  assert.equal(fitName('What Is an American? Letters from a Farmer in Pennsylvania', 30), 'What Is an American?');
+  assert.equal(fitName('Westward Ho! or, The Voyages and Adventures of Sir Amyas Leigh', 16), 'Westward Ho!');
+  assert.equal(fitName('Moby-Dick; or, The Whale', 14), 'Moby-Dick');
+  assert.equal(fitName('The Strange Case of Dr. Jekyll and Mr. Hyde', 40), 'The Strange Case of Dr. Jekyll and…');
+  assert.equal(fitName('Conversations of the late Prof. Dr. Heidenreich', 36), 'Conversations of the late…');
+});
 test('a place in a text stays, as it tells two of them apart', () => {
   const [a, b] = [12, 13].map(n => fitName(`Rise O Days from Your Fathomless Deeps and Then Some · ¶${n}`, 40));
   assert.ok(a.endsWith(' · ¶12') && b.endsWith(' · ¶13'), a);
