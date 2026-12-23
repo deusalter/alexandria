@@ -1141,8 +1141,8 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
-/** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
-const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
+/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::words' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
 
 /**
  * Writes the lines of both into the file, which held `seen` when they were first looked at. When something was saved there

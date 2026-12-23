@@ -55,6 +55,7 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
+  if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
   if (top === 'books' && parts.length > 1) return (await titleOf(id)) || plain(id);
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
