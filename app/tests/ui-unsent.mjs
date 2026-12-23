@@ -10,13 +10,16 @@ const refuse = (p, status = 500) => p.route(DRAFT, (r) => r.request().method() =
 const leave = async (p) => { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); };
 const says = (p) => p.waitForFunction(() => { const e = document.getElementById('unsent'); return !e.hidden && e.getBoundingClientRect().width > 0 && e.textContent; }).then((x) => x.jsonValue()), quiet = (p) => p.waitForFunction(() => document.getElementById('unsent').hidden);
 const nothingLeft = (p) => p.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved')));
+/** What a screen reader is told from now on. */
+const listen = (p) => p.evaluate(() => { const say = document.getElementById('say'); window.heard = []; new MutationObserver(() => { if (say.textContent) heard.push(say.textContent); }).observe(say, { childList: true, characterData: true, subtree: true }); });
+const hears = (p, words, n = 1) => p.waitForFunction(([words, n]) => heard.filter((x) => x.startsWith(words)).length === n, [words, n]);
 const within = async (what, name) => { for (let i = 0; i < 300; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
 
 const checks = [
   () => check('the Studio left with words the archive would not take: the bar says so, and they arrive while you are elsewhere', async () => {
     const a = await t.archive(), p = await open(a, await t.context(), `studio/${t.MS}/01`); await studio(p); await refuse(p); await type(p, 'Nobody spoke.', ' Not a word.'); await p.waitForFunction(() => /Not saved/.test(document.querySelector('.read-status').textContent)); ok(await p.isHidden('#unsent'), 'said once: the Studio says it itself');
-    await leave(p); equal(await says(p), 'Not saved', 'in the bar'); equal(await p.getAttribute('#unsent', 'href'), '#studio/' + t.MS, 'and leads to it'); ok(!a.files()['01'].includes('Not a word'), 'not there yet');
-    await p.unroute(DRAFT); await within(() => a.files()['01'].endsWith('Nobody spoke. Not a word.'), 'in the file'); await quiet(p); await nothingLeft(p); equal(await p.evaluate(() => AX.state.route.surface), 'library', 'you are where you were');
+    await listen(p); await leave(p); equal(await says(p), 'Not saved', 'in the bar'); await hears(p, 'Not saved. '); equal(await p.getAttribute('#unsent', 'href'), '#studio/' + t.MS, 'and leads to it'); ok(!a.files()['01'].includes('Not a word'), 'not there yet');
+    await p.unroute(DRAFT); await within(() => a.files()['01'].endsWith('Nobody spoke. Not a word.'), 'in the file'); await quiet(p); await nothingLeft(p); await hears(p, 'Saved.'); equal(await p.evaluate(() => heard.map((x) => x.split('.')[0]).join()), 'Library,Not saved,Saved', 'said aloud, each once'); equal(await p.evaluate(() => AX.state.route.surface), 'library', 'you are where you were');
   }),
   () => check('the window closed with them: they are sent when it opens again, in any place, and can still be undone', async () => {
     const a = await t.archive(), c = await t.context(); let p = await open(a, c, `studio/${t.MS}/01`); await studio(p); await refuse(p); await type(p, 'Nobody spoke.', ' Not a word.'); await p.waitForFunction(() => /Not saved/.test(document.querySelector('.read-status').textContent)); await leave(p); await says(p); await p.close();
@@ -33,11 +36,12 @@ const checks = [
     await leave(p); await says(p); let tries = 0; p.on('request', (r) => { if (/\/draft$/.test(r.url()) && r.method() === 'PUT') tries++; }); await p.waitForTimeout(3500); equal(tries, 0, 'not again'); equal(await says(p), 'Not saved', 'and it still says so');
   }),
   () => check('while the archive goes on refusing, each attempt sends the words once, and what was changed elsewhere becomes one version', async () => {
-    const a = await t.archive(), p = await open(a, await t.context(), `studio/${t.MS}/01`); await studio(p); await refuse(p); await type(p, 'Nobody spoke.', ' Mine.'); await p.waitForFunction(() => /Not saved/.test(document.querySelector('.read-status').textContent)); await leave(p); await says(p); fs.writeFileSync(a.file(1), 'Theirs.');
+    const a = await t.archive(), p = await open(a, await t.context(), `studio/${t.MS}/01`); await studio(p); await refuse(p); await type(p, 'Nobody spoke.', ' Mine.'); await p.waitForFunction(() => /Not saved/.test(document.querySelector('.read-status').textContent)); await listen(p); await leave(p); await says(p); await hears(p, 'Not saved. '); fs.writeFileSync(a.file(1), 'Theirs.');
     const asked = []; p.on('request', (r) => { if (/\/draft$/.test(r.url())) asked.push(r.method()); }); for (let i = 1; i <= 3; i++) { await p.evaluate(() => dispatchEvent(new Event('online'))); await within(() => asked.filter((x) => x === 'PUT').length >= i, 'attempt ' + i); await p.waitForTimeout(300); }
+    equal(await p.evaluate(() => heard.filter((x) => x.startsWith('Not saved')).length), 1, 'said once, not at every attempt');
     // An attempt asks, then sends. The first may have asked before we listened.
     ok(!/PUT,PUT/.test(asked), 'one PUT each time: ' + asked); equal((await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere').length, 1, 'one version');
-    await p.unroute(DRAFT); await p.evaluate(() => dispatchEvent(new Event('online'))); await within(() => a.files()['01'].endsWith('Mine.'), 'and yours arrives'); await p.waitForFunction(() => document.getElementById('unsent').textContent === 'Both texts kept');
+    await p.unroute(DRAFT); await p.evaluate(() => dispatchEvent(new Event('online'))); await within(() => a.files()['01'].endsWith('Mine.'), 'and yours arrives'); await p.waitForFunction(() => document.getElementById('unsent').textContent === 'Both texts kept'); await hears(p, 'Both texts kept. ');
   }),
 ];
 const lane = async () => { for (let c; (c = checks.shift());) await c(); };
