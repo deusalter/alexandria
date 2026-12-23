@@ -1297,8 +1297,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         if (!last || last.tagName !== 'P') return;
         const bounds = typeAreaBoundsFor(closedSheet);
         const lineStep = Math.max(12, parseFloat(getComputedStyle(last).lineHeight) || 18);
+        const fullLines = Math.floor((bounds.height + 0.5) / lineStep);
+        const fullGap = Math.max(0, bounds.height - fullLines * lineStep);
         const gap = bounds.bottom - last.getBoundingClientRect().bottom;
-        if (gap >= lineStep * 0.6 && gap <= lineStep * 1.45) {
+        const extraShort = gap - fullGap;
+        if (extraShort >= lineStep * 0.6 && extraShort <= lineStep * 1.45) {
           versoSpreadShortfall = gap;
         }
       };
