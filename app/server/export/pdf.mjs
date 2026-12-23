@@ -226,6 +226,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.usedFootnoteLabels?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
         out = out.replace(/ +$/, '');
@@ -788,9 +789,34 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     if (node.tagName === 'PRE') {
       const codeEl = node.querySelector('code');
       if (!codeEl) return { action: 'moveAll' };
-      const rawLines = (codeEl.textContent || '').split('\\n');
-      if (rawLines.length <= 1) return { action: 'moveAll' };
+      let rawLines = (codeEl.textContent || '').split('\\n');
       const origText = codeEl.textContent;
+      // One line that wraps to more than a whole empty sheet is cut too, between words where it can be.
+      if (forceSplit) {
+        const fits = (text) => { codeEl.textContent = text; return node.getBoundingClientRect().bottom <= maxBottom + 0.5; };
+        const line = rawLines[0];
+        if (!fits(line)) {
+          let lo = 1, hi = line.length - 1, cut = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (fits(line.slice(0, mid))) { cut = mid; lo = mid + 1; }
+            else hi = mid - 1;
+          }
+          const space = line.lastIndexOf(' ', cut - 1);
+          if (space > 0 && space > cut - 120) cut = space + 1;
+          if (cut > 0) {
+            codeEl.textContent = line.slice(0, cut);
+            const restPre = document.createElement('pre');
+            restPre.className = 'flow-block code-cont';
+            const restCode = document.createElement('code');
+            restCode.textContent = [line.slice(cut), ...rawLines.slice(1)].join('\\n');
+            restPre.appendChild(restCode);
+            return { action: 'split', restEl: restPre };
+          }
+        }
+        codeEl.textContent = origText;
+      }
+      if (rawLines.length <= 1) return { action: 'moveAll' };
       let lo = forceSplit ? 1 : 2;
       let hi = rawLines.length - 1;
       let best = 0;
@@ -2192,7 +2218,9 @@ export function choosePlaywrightLaunchCandidates({ executablePath } = {}) {
   ];
 }
 
-function raceWithDeadline(promise, { deadline, signal, crashPromise }) {
+export function raceWithDeadline(promise, { deadline, signal, crashPromise }) {
+  // It may still fail after the time is up, when nobody is waiting for it: that must not bring the server down.
+  Promise.resolve(promise).catch(() => {});
   if (signal?.aborted) return Promise.reject(pdfAbortedError(signal.reason));
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(pdfTimeoutError());
