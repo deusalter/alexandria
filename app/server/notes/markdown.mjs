@@ -215,13 +215,15 @@ function parseYamlScalar(raw) {
       if (quote) {
         if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
           cur += ch + inner[++i];
+        } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+          cur += ch + inner[++i]; // two of them are one apostrophe
         } else if (ch === quote) {
           cur += ch;
           quote = null;
         } else {
           cur += ch;
         }
-      } else if ((ch === '"' || ch === "'") && !cur.trim()) {
+      } else if ((ch === '"' || ch === "'") && /(^|[{:,])\s*$/.test(cur)) {
         quote = ch; // one inside an item is an apostrophe
         cur += ch;
       } else if (ch === ',') {
@@ -254,7 +256,7 @@ function wholeLists(lines) {
       if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
       else if (c === '[') depth++;
       else if (c === ']') depth--;
-      starts = c === '[' || c === ',';
+      starts = '[,{:'.includes(c);
     }
     return [depth, quote, starts];
   };

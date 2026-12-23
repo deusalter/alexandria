@@ -435,7 +435,7 @@ function splitYamlInlineList(raw) {
         if (ch === quote) quote = null;
         cur += ch;
       }
-    } else if ((ch === "'" || ch === '"') && !cur.trim()) {
+    } else if ((ch === "'" || ch === '"') && /(^|[{:,])\s*$/.test(cur)) {
       quote = ch; // one inside an item is an apostrophe
       cur += ch;
     } else if (ch === ',') {
@@ -466,7 +466,7 @@ function wholeLists(lines) {
       if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
       else if (c === '[') depth++;
       else if (c === ']') depth--;
-      starts = c === '[' || c === ',';
+      starts = '[,{:'.includes(c);
     }
     return [depth, quote, starts];
   };
