@@ -184,7 +184,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // elsewhere meanwhile, a quick note for one, goes under it.
   const address = location.hash,
     held = cursor === address,
-    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : fresh.making || held || fresh.text.trim()) ? fresh : null;
   const writing = !book && only !== 'notes',
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
   if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
