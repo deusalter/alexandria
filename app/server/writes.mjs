@@ -19,8 +19,11 @@ import {
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
 import { noteIds } from './note-ids.mjs';
+import { formerFiles } from './manuscripts/former-files.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { isKeptFromObsidian } from './sync/pages.mjs';
+import { takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -652,7 +655,10 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     let restoredObj = parsed;
     let restoredRaw = entry.raw;
     if (existing) {
-      const freshId = await nextAnnotationId(archiveDir);
+      // It is named after the id it had, so that it stays private when it was.
+      let freshId;
+      do freshId = `${id}-${crypto.randomBytes(3).toString('hex')}`;
+      while (await findAnnotationFile(archiveDir, freshId));
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
@@ -747,6 +753,7 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
         e.isFile() &&
         e.name.toLowerCase().endsWith('.md') &&
         !isSyncTempFile(e.name) &&
+        !isKeptFromObsidian(e.name) &&
         parseConflictFilename(e.name, msFileNames, { allowAmbiguous: true }) === null
     )
     .map((e) => e.name)
@@ -881,6 +888,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
+      ...formerFiles(existing, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,
@@ -1113,33 +1121,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   });
 }
 
-async function scanExistingMemoryIds(yourDir) {
-  const entries = await listDirEntries(yourDir);
-  const existingIds = new Set();
-  const existingFiles = new Set();
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    existingFiles.add(entry.name);
-    const filePath = safeResolve(yourDir, entry.name);
-    try {
-      const raw = await fs.readFile(filePath, 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-      if (fmMatch) {
-        const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
-        if (idMatch) {
-          let val = idMatch[1].trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          if (val) existingIds.add(val);
-        }
-      }
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
-  }
-  return { existingIds, existingFiles };
+async function scanExistingMemoryIds(archiveDir, yourDir) {
+  const existingFiles = new Set((await listDirEntries(yourDir)).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name));
+  return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
 export async function createMemoryEntry(archiveDir, body) {
@@ -1166,10 +1150,12 @@ export async function createMemoryEntry(archiveDir, body) {
     typeof body.kind === 'string' && body.kind.trim()
       ? body.kind.trim()
       : 'journal';
+  const links = Array.isArray(body.links) ? body.links.map(String) : [];
+  const motifs = Array.isArray(body.motifs) ? body.motifs.map(String) : [];
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-    const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
+    const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
     const slug = slugify(title, 'entry');
 
@@ -1203,6 +1189,8 @@ export async function createMemoryEntry(archiveDir, body) {
       `date: ${date}`,
       `title: ${yamlScalar(title)}`,
       `kind: ${yamlScalar(kind)}`,
+      ...(links.length ? ['links:', ...links.map((x) => `  - ${JSON.stringify(x)}`)] : []),
+      ...(motifs.length ? ['motifs:', ...motifs.map((x) => `  - ${JSON.stringify(x)}`)] : []),
       '---',
       '',
       '',
@@ -1222,8 +1210,8 @@ export async function createMemoryEntry(archiveDir, body) {
       text: paragraphs,
       source: filename,
       voice: 'human',
-      links: Array.isArray(body.links) ? body.links.map(String) : [],
-      motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
+      links,
+      motifs,
       words,
     };
 

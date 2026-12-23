@@ -10,6 +10,7 @@ import {
 } from './sources.mjs';
 import {
   createResearchNote,
+  isReworded,
   getProject,
   getResearchNote,
   listResearchNotes,
@@ -19,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId } from './util.mjs';
+import { assertSafeId, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -128,9 +129,10 @@ function syntheticCslFromWorkMeta(workId, meta) {
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  if (meta?.short && meta.short !== meta.title) item['title-short'] = meta.short;
   const authors = parsePerson(meta?.author);
   if (authors.length) item.author = authors;
+  const short = shortTitleAlone(meta?.short, meta?.title, authors);
+  if (short && short !== meta.title) item['title-short'] = short;
   const editors = parsePerson(meta?.editor);
   if (editors.length) item.editor = editors;
   const translators = parsePerson(meta?.translator);
@@ -171,7 +173,7 @@ async function resolveProjectStyle(archiveDir, project, requestedStyle) {
 
 function shortTitleForTable(cslItem) {
   const explicit = cslItem?.['title-short'];
-  if (explicit && String(explicit).trim()) return String(explicit).trim();
+  if (explicit && String(explicit).trim()) return shortTitleAlone(explicit, cslItem.title, cslItem.author);
   const raw = String(cslItem?.title || cslItem?.id || '').trim();
   if (!raw) return '';
   const beforeColon = raw.split(/[:;]/)[0].trim() || raw;
@@ -375,6 +377,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       body: note.body || '',
       status: note.status || 'verified',
       proposedBy: note.proposedBy || null,
+      ...(isReworded(note) ? { reworded: true } : {}),
       claimId,
       relation: primaryLink.relation || 'context',
       quote: primaryLink.quote || '',
@@ -673,11 +676,13 @@ export async function fillTableCell(archiveDir, projectId, input) {
   let end = Number.isInteger(input.end) ? input.end : null;
   let page = input.page != null && String(input.page).trim() ? String(input.page).trim() : '';
 
-  if (textId && blockId) {
+  if (blockId) {
     const loaded = await loadBookBlock(archiveDir, { workId, textId, blockId });
     if (!loaded || !loaded.exists) {
-      throw httpError(404, `Passage block "${blockId}" not found in "${textId}".`);
+      throw httpError(404, `Passage block "${blockId}" not found in "${textId || row.rowKey}".`);
     }
+    textId = loaded.textId;
+    blockId = loaded.blockId;
     const located = locateVerbatimQuote(loaded.text, quote, start, end);
     if (!located) {
       throw httpError(400, 'The quoted passage does not appear verbatim in that block.');
@@ -689,9 +694,9 @@ export async function fillTableCell(archiveDir, projectId, input) {
   } else if (!quote) {
     throw httpError(400, 'Provide a verbatim quote (or textId, blockId, start, and end).');
   } else if (workId && row.readable) {
-    const found = await locateQuoteInBook(archiveDir, workId, quote);
+    const found = await locateQuoteInBook(archiveDir, workId, quote, textId);
     if (!found) {
-      throw httpError(400, 'The quoted passage does not appear verbatim in this book.');
+      throw httpError(400, `The quoted passage does not appear verbatim in ${textId ? 'that chapter' : 'this book'}.`);
     }
     textId = found.textId;
     blockId = found.blockId;
@@ -816,7 +821,8 @@ async function loadBookBlock(archiveDir, { workId, textId, blockId }) {
   return { ...base, block };
 }
 
-async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
+/** Where a quotation stands in a book, or in one chapter of it: in the text first, and only then in a footnote. */
+async function locateQuoteInBook(archiveDir, workId, candidateQuote, onlyTextId = null) {
   const textDir = safeResolve(archiveDir, 'books', workId, 'text');
   let entries = [];
   try {
@@ -828,11 +834,13 @@ async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
     return null;
   }
   const slugPart = workId.replace(/^w-/, '');
+  let inFootnote = null;
   for (let fi = 0; fi < entries.length; fi++) {
     const ch = await readJsonIfExists(safeResolve(textDir, entries[fi]), null);
     if (!ch || !Array.isArray(ch.blocks)) continue;
     const chNum = ch.n != null ? ch.n : fi + 1;
     const textId = ch.id || `t-${slugPart}-${chNum}`;
+    if (onlyTextId && textId !== onlyTextId) continue;
     for (let bi = 0; bi < ch.blocks.length; bi++) {
       const b = ch.blocks[bi];
       if (!b) continue;
@@ -852,8 +860,25 @@ async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
         };
       }
     }
+    const footnotes = !inFootnote && Array.isArray(ch.footnotes) ? ch.footnotes : [];
+    for (let ni = 0; ni < footnotes.length && !inFootnote; ni++) {
+      const note = footnotes[ni];
+      if (!note) continue;
+      const text = Array.isArray(note.paragraphs) ? note.paragraphs.map(String).join('\n\n') : String(note.text || '');
+      const located = locateVerbatimQuote(text, candidateQuote);
+      if (located) {
+        inFootnote = {
+          textId,
+          blockId: note.id || `${textId}:fn${ni + 1}`,
+          quote: located.quote,
+          start: located.start,
+          end: located.end,
+          page: pageLabelOfBlock(note, located.start),
+        };
+      }
+    }
   }
-  return null;
+  return inFootnote;
 }
 
 async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { bookTitle = '', exclusions = null, archiveMap = null } = {}) {
@@ -1372,6 +1397,7 @@ export async function runTableProposals(
           const out = await streamAgentReply({
             agent: plan.agent,
             prompt: cell.prompt,
+            typed: cell.questionTitle,
             archiveDir,
             signal: controller.signal,
             useMcp: false,
@@ -1572,7 +1598,7 @@ function provenanceTag(entry) {
 function entryNoteLabel(entry) {
   if (!entry?.title || entry.title.trim() === String(entry.quote || '').trim()) return '';
   const noteText = entry.title.trim();
-  if (!entry.proposedBy) return noteText;
+  if (!entry.proposedBy || entry.reworded) return noteText;
   const who = AGENT_DISPLAY_NAME[entry.proposedBy] || entry.proposedBy;
   return `${who}: ${noteText}`;
 }
