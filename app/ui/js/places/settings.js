@@ -75,7 +75,7 @@ function agents(host) {
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'see-row' }, said)));
+    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
     list.append(at); return { id, said, at };
   });
   wide('While you write', writing);

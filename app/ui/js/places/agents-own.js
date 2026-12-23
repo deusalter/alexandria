@@ -30,7 +30,7 @@ function row(id, el) {
   // The arrows only move from word to word here: connecting takes a while, so it waits until you press.
   const pick = choice(name + ' in its own window', WHERE, '', () => {});
   pick.addEventListener('click', e => { const b = e.target.closest('[role=radio]'); if (b) choose(b.dataset.id); });
-  el.classList.add('own-agent'); el.querySelector('.see-row').append(said, pick); el.lastChild.append(under);
+  el.classList.add('own-agent'); el.querySelector('.own-row').append(said, pick); el.lastChild.append(under);
   let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false; // now: what the server says of this agent; fresh: it was told just now
   const folders = () => (now.projects.length ? now.projects : had.get(id) || []);
 
