@@ -389,6 +389,14 @@ export function movedRules({ items, allow }, fromRel, toRel, isFolder) {
   return { items: list(items), allow: list(allow) };
 }
 
+/** New rules for the copies that a sync program made of the note `from`, when its own rule goes elsewhere with it. */
+export function copiesLeft({ items, allow }, from, rels) {
+  const said = new Set([...items, ...allow].map((x) => x.ref.toLowerCase()));
+  return rels
+    .filter((rel) => !said.has(`note:${rel}`.toLowerCase()) && originalsOfNote(rel).some((r) => r.toLowerCase() === from.toLowerCase()))
+    .map((rel) => ({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() }));
+}
+
 /**
  * Update explicit privacy rules when a note or folder is renamed/moved so
  * exclusions stay attached to the moved content.
@@ -414,13 +422,8 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     const from = `note:${fromRel}`.toLowerCase();
     if (!isFolder && doc.items.some((x) => x.ref.toLowerCase() === from)) {
       const folder = path.posix.dirname(fromRel);
-      const said = new Set([...items, ...allow].map((x) => x.ref.toLowerCase()));
-      for (const name of await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => [])) {
-        const rel = folder === '.' ? name : `${folder}/${name}`;
-        if (said.has(`note:${rel}`.toLowerCase())) continue;
-        if (!originalsOfNote(rel).some((r) => `note:${r}`.toLowerCase() === from)) continue;
-        items.push({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() });
-      }
+      const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+      items.push(...copiesLeft({ items, allow }, fromRel, names.map((name) => (folder === '.' ? name : `${folder}/${name}`))));
     }
 
     items.sort((a, b) => a.ref.localeCompare(b.ref));

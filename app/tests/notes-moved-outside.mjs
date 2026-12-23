@@ -61,9 +61,10 @@ const are = (wanted, what) => until(async () => {
   for (const rel of Object.keys(wanted)) got[rel] = !(await isNoteAllowedForAgents(dir, rel));
   assert.deepEqual(got, wanted);
 }, what);
+const prints = async () => JSON.parse(await fs.readFile(path.join(dir, '.alexandria', 'note-prints.json'), 'utf8'));
 /** The app remembers what the private notes hold a moment after they are marked. */
 const known = (...rels) => until(async () => {
-  const { files } = JSON.parse(await fs.readFile(path.join(dir, '.alexandria', 'note-prints.json'), 'utf8'));
+  const { files } = await prints();
   for (const rel of rels) assert.equal((await fs.stat(at(rel))).size, files[rel]?.size, rel);
 }, 'Remembered');
 
@@ -108,7 +109,7 @@ try {
     await known('V/Elsewhere/Going.md');
     await ask('POST', '/api/notes/move', { from: 'V/Elsewhere/Going.md', to: 'V/Gone.md' });
     await put('V/Short.md', 'seven');
-    await until(async () => assert.ok(JSON.parse(await fs.readFile(path.join(dir, '.alexandria', 'note-prints.json'), 'utf8')).seen.includes('V/Short.md')), 'Seen');
+    await until(async () => assert.ok((await prints()).seen.includes('V/Short.md')), 'Seen');
     await are({ 'V/Gone.md': false, 'V/A copy.md': false, 'V/Short.md': false }, 'Moved in the app');
   });
 
@@ -153,6 +154,73 @@ try {
     await move('Moved', 'V/Night');
     await open();
     await are({ 'Overnight.md': true, 'V/Night/Deep/Down.md': true, 'V/Open.md': false }, 'After the start');
+  });
+  await check('a note taken out of a private folder into an open one takes nothing else along', async () => {
+    await put('Private/Diary.md', 'the diary');
+    await put('Public/Page.md', 'the page');
+    await are({ 'Public/Page.md': false }, 'New');
+    await shut('note-folder:Private');
+    await known('Private/Diary.md');
+    await move('Private/Diary.md', 'Public/Diary.md');
+    await are({ 'Public/Diary.md': true, 'Public/Page.md': false, 'Private/New.md': true }, 'Taken out, and its folder is still there');
+    await known('Public/Diary.md');
+    await put('Private/Second.md', 'the second');
+    await known('Private/Second.md');
+    await move('Private/Second.md', 'Public/Second.md');
+    await fs.rmdir(at('Private'));
+    await are({ 'Public/Second.md': true, 'Public/Page.md': false }, 'Taken out, and its folder is gone');
+  });
+
+  await check('what you opened stays open under its next names, also when it was the only private one', async () => {
+    await put('Shelf/Lone.md', 'the lone one');
+    await are({ 'Shelf/Lone.md': false }, 'New');
+    await shut('note:Shelf/Lone.md');
+    await known('Shelf/Lone.md');
+    await move('Shelf/Lone.md', 'Shelf/Second name.md');
+    await are({ 'Shelf/Second name.md': true }, 'Renamed');
+    await known('Shelf/Second name.md');
+    await ask('DELETE', '/api/privacy/exclusions?ref=note:Shelf/Second name.md');
+    await until(async () => assert.ok((await prints()).open['Shelf/Second name.md']), 'Known as opened');
+    for (const [from, to] of [['Second', 'Third'], ['Third', 'Fourth']]) {
+      await move(`Shelf/${from} name.md`, `Shelf/${to} name.md`);
+      await until(async () => assert.ok((await prints()).seen.includes(`Shelf/${to} name.md`)), 'Seen');
+      await are({ [`Shelf/${to} name.md`]: false }, `Opened, then ${to}`);
+    }
+  });
+
+  await check('other kinds of files, copies of a sync program, and a note laid over another one', async () => {
+    await put('Kinds/Board.canvas', 'the board');
+    await put('Kinds/Long.markdown', 'the long one');
+    await put('Kinds/Secret.md', 'the secret');
+    await put("Kinds/Secret (Ann's conflicted copy 2026-01-01).md", 'the copy');
+    await put('Kinds/Plain.md', 'something plain');
+    await put('Drawn/Only.canvas', 'the drawing');
+    for (const ref of ['note:Kinds/Board.canvas', 'note:Kinds/Long.markdown', 'note:Kinds/Secret.md', 'note-folder:Drawn']) await shut(ref);
+    await known('Kinds/Board.canvas', 'Kinds/Long.markdown', 'Kinds/Secret.md', "Kinds/Secret (Ann's conflicted copy 2026-01-01).md", 'Drawn/Only.canvas');
+    await until(async () => assert.ok((await prints()).seen.includes('Kinds/Plain.md')), 'Seen');
+    await move('Kinds/Board.canvas', 'Kinds/Table.canvas');
+    await move('Kinds/Long.markdown', 'Kinds/Long.md');
+    await move('Drawn', 'Painted');
+    await are({ 'Kinds/Table.canvas': true, 'Kinds/Long.md': true, 'Painted/Only.canvas': true }, 'Other kinds');
+    await move('Kinds/Secret.md', 'Kinds/Plain.md');
+    await are({ 'Kinds/Plain.md': true, "Kinds/Secret (Ann's conflicted copy 2026-01-01).md": true }, 'Laid over an open one; the copy stays behind');
+  });
+
+  await check('other words and another name at once, and a short note', async () => {
+    await put('Quick/Plan.md', 'the plan');
+    await fs.writeFile(at('Quick/Key.md'), 'Key 12\n');
+    await put('Quick/Free.md', 'the free one');
+    await shut('note:Quick/Plan.md');
+    await shut('note:Quick/Key.md');
+    await known('Quick/Plan.md', 'Quick/Key.md');
+    await move('Quick/Key.md', 'Quick/Lock.md');
+    await are({ 'Quick/Lock.md': true, 'Quick/Free.md': false }, 'A short one');
+    await known('Quick/Lock.md');
+    await srv.close();
+    await fs.appendFile(at('Quick/Plan.md'), 'And more.\n');
+    await move('Quick/Plan.md', 'Quick/Idea.md');
+    await open();
+    await are({ 'Quick/Idea.md': true, 'Quick/Free.md': false }, 'Both at once');
   });
 } finally {
   await srv?.close().catch(() => {});

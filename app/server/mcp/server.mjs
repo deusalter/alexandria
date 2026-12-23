@@ -323,7 +323,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const exclusions = await getExclusions(resolvedArchiveDir);
     // Nobody can say which entries are private: then all are, for now.
     if (!known) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:memory', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('h-')) });
-    if (!knownNotes) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:notes', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('note')) });
+    if (!knownNotes) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('note')) });
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
     }
