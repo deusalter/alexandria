@@ -230,10 +230,13 @@ try {
     await page.keyboard.press('Escape');
     await first.waitFor();
     must((await settings()).asks && !sent.length, 'leaving the question answered it');
+    const held = () => page.evaluate(() => document.activeElement.textContent);
+    must((await held()) === 'Look between them', `after Esc the keyboard is on: ${await held()}`);
     await page.click('text=Look between them');
     await page.locator('.asking').getByRole('button', { name: 'No', exact: true }).click();
     await first.waitFor();
     must((await settings()).asks && (await settings()).mode === 'off' && !sent.length, 'a no was not kept to');
+    must((await held()) === 'Look between them', `after No the keyboard is on: ${await held()}`);
     await page.locator('text=Look between them').focus();
     await page.keyboard.press('Enter');
     await question.waitFor();
@@ -263,8 +266,15 @@ try {
     await page.waitForSelector('.asking');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.join:not(.asking) .th-title');
-    await page.click('.fd-look [aria-haspopup=menu]');
-    await page.locator('.mind-menu').getByText('A few a day').click();
+    const menu = page.locator('.fd-look [aria-haspopup=menu]'),
+      pick = async name => (await menu.click(), page.locator('.mind-menu').getByText(name, { exact: true }).click());
+    must(/^Off/.test(await menu.innerText()), 'it says it is on, and nothing is sent');
+    await pick('A few a day');
+    await page.waitForSelector('.asking');
+    await pick('Off');
+    await page.waitForSelector('.join:not(.asking) .th-title');
+    must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'Off was not kept');
+    await pick('A few a day');
     await page.click('.asking >> text=Yes');
     await page.waitForSelector('.join:not(.asking) .th-title');
     const now = await call('GET', '/api/discoveries/settings');

@@ -4,7 +4,7 @@
      #discovery/new|kept|contested|dismissed    all of a kind, as an index
      #discovery/look       choose where to look */
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { question as mayRead, yes } from '../discoveries-yes.js';
+import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
@@ -212,6 +212,12 @@ function ask(mode, then = null) {
   asking = { at: state.route.arg, mode, then };
   redraw();
 }
+/** The question goes, and the keyboard is where it was asked from. */
+function unask() {
+  asking = null;
+  redraw();
+  if (document.activeElement === document.body) document.querySelector('.choosing .th-acts .main, .fd-look button')?.focus({ preventScroll: true });
+}
 const lookWhenAsked = () => (known.settings?.mode === 'off' ? setMode({ mode: 'ask' }) : null);
 async function setMode(change) {
   const was = known.settings;
@@ -303,6 +309,11 @@ const failed = () =>
 
 function foot(kind, middle, offered = false) {
   const s = known.settings || {};
+  const turn = m => {
+    if (m !== 'off' && mustAsk()) return ask(m);
+    if (asking) unask();
+    return setMode({ mode: m });
+  };
   const mode =
     s.mode &&
     h(
@@ -314,13 +325,13 @@ function foot(kind, middle, offered = false) {
         'aria-expanded': 'false',
         onclick: e =>
           openMenu(e.currentTarget, [
-            ...Object.keys(MODES).map(m => ({ label: MODES[m], on: s.mode === m, act: () => (m !== 'off' && mustAsk() ? ask(m) : setMode({ mode: m })) })),
+            ...Object.keys(MODES).map(m => ({ label: MODES[m], on: modeNow(s) === m, act: () => turn(m) })),
             ...(lookers().length > 1
               ? [null, ...lookers().map(a => ({ label: agentName(a), on: s.agent === a, act: () => setMode({ agent: a }) }))]
               : []),
           ]),
       },
-      MODES[s.mode],
+      MODES[modeNow(s)],
       h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
     );
   return h(
@@ -810,11 +821,12 @@ function question(page) {
     Q.answered = true;
     if (say) {
       await setMode({ mode: Q.mode, yes: yes(s) });
-      if (mustAsk()) return ask(Q.mode, Q.then);
+      if (mustAsk() && asking === Q && here()) return ask(Q.mode, Q.then);
     }
-    asking = null;
     if (!say && s.mode !== 'off') await setMode({ mode: 'off' });
-    else redraw();
+    if (asking !== Q) return; // you have gone on meanwhile: what you answered is kept, and nothing pulls you back
+    if (!here()) return void (asking = null);
+    unask();
     if (say) Q.then?.();
   };
   page.append(
@@ -833,10 +845,7 @@ function question(page) {
     foot(null),
   );
   page.querySelector('#may-look').focus({ preventScroll: true }); // the next Tab is Yes; Enter alone answers nothing
-  onKey(['Escape'], () => {
-    asking = null;
-    redraw();
-  });
+  onKey(['Escape'], unask);
 }
 /** While an agent looks, the pages it is reading lie open. */
 function look(page) {

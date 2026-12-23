@@ -164,9 +164,9 @@ const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']
 export function discoveries(host) {
   let s = null;
   const draw = held => {
-    const mode = s.asks && s.mode !== 'off' ? null : s.mode; // turned on once, but not for this agent or this much: nothing is sent
-    const answer = h('div', { class: 'choice' + (mode ? '' : ' open'), role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: (mode ?? 'off') === id ? 0 : -1, onclick: () => { if (mode !== id) set(id); } }, label)));
+    const mode = looks.modeNow(s);
+    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
     roam(answer, () => {});
     host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, looks.statement(s)), answer));
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
