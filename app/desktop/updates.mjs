@@ -422,6 +422,7 @@ async function fetchAndVerify({
   onProgress = null,
   maxBytes = MAX_DOWNLOAD_BYTES,
   stallMs = STALL_MS,
+  signal = null, // you no longer want it
 }) {
   const safeName = sanitizeAssetFilename(assetName);
   if (!safeName) {
@@ -450,7 +451,7 @@ async function fetchAndVerify({
       method: 'GET',
       redirect: 'follow',
       headers: { 'User-Agent': `Alexandria/${currentVersion}` },
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      signal: AbortSignal.any([AbortSignal.timeout(CHECK_TIMEOUT_MS), ...(signal ? [signal] : [])]),
     });
     if (!sumRes.ok) {
       throw new Error(`Could not fetch the release checksum file (server returned ${sumRes.status}).`);
@@ -496,7 +497,7 @@ async function fetchAndVerify({
       method: 'GET',
       redirect: 'follow',
       headers: { 'User-Agent': `Alexandria/${currentVersion}` },
-      signal: stop.signal,
+      signal: AbortSignal.any([stop.signal, ...(signal ? [signal] : [])]),
     });
     if (!res.ok) {
       throw new Error(`Download failed (server returned ${res.status}).`);
@@ -612,6 +613,7 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
   let file = null; // its installer, downloaded and verified
   let checking = null;
   let taking = null;
+  let leaving = null; // stops the download that is on its way
   let opening = null;
 
   const state = () => ({
@@ -649,6 +651,7 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
 
   async function fetchIt(it) {
     set({ phase: 'downloading', percent: 0 });
+    const enough = leaving = new AbortController();
     try {
       const got = await downloadAndVerifyUpdate({
         assetUrl: it.asset.url,
@@ -658,6 +661,7 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
         feedUrl: it.feedUrl,
         destDir: dir,
         currentVersion: version,
+        signal: enough.signal,
         onProgress: ({ percent }) => set({ phase: 'downloading', percent }),
       });
       file = { ...got, version: it.latestVersion };
@@ -665,8 +669,9 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
       await tidyUpdates(dir, { upTo: it.latestVersion, keep: got.fileName });
       return { ok: true, version: it.latestVersion, fileName: got.fileName, isPortable: Boolean(it.isPortable) };
     } catch (err) {
-      set({ phase: 'available', message: err.message });
-      return { ok: false, error: err.message };
+      const stopped = enough.signal.aborted;
+      set({ phase: 'available', message: stopped ? '' : err.message });
+      return { ok: false, stopped, error: err.message };
     }
   }
 
@@ -699,6 +704,12 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
       if (!state().canTake) return { ok: false, error: 'Check for a new version first.' };
       taking ||= fetchIt(known).finally(() => { taking = null; });
       return taking;
+    },
+    /** What has come so far is thrown away. */
+    async stop() {
+      if (!taking) return;
+      leaving?.abort();
+      await taking;
     },
     /** Opened only when you ask, and only if it is still the file that was verified. */
     async open() {

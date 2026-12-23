@@ -53,6 +53,7 @@ const desktopApi = Object.freeze({
   },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
+  stopUpdate: () => ipcRenderer.invoke('desktop:stop-update'),
   openDownloadedUpdate: () => ipcRenderer.invoke('desktop:open-downloaded-update'),
   getUpdateState: () => ipcRenderer.invoke('desktop:get-update-state'),
   onUpdateState: (listener) => {

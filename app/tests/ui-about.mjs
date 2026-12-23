@@ -54,11 +54,11 @@ await runner.check('about: the row about new versions keeps the keyboard, forget
       const heard = new Set(), it = { phase: 'idle', percent: null, message: '', version: null, size: null, canTake: false, isPortable: false, releaseUrl: null }, pressed = [];
       const press = (name) => () => new Promise((done) => { pressed.push(name); window.answer = (next) => { Object.assign(it, next); heard.forEach((f) => f({ ...it })); done({ ...it }); }; });
       window.pressed = pressed; window.tell = (next) => { Object.assign(it, next); heard.forEach((f) => f({ ...it })); };
-      window.alexandriaDesktop = { getUpdateState: async () => ({ ...it }), onUpdateState: (f) => { heard.add(f); return () => heard.delete(f); }, checkForUpdates: press('check'), downloadUpdate: press('take'), openDownloadedUpdate: press('open') };
+      window.alexandriaDesktop = { getUpdateState: async () => ({ ...it }), onUpdateState: (f) => { heard.add(f); return () => heard.delete(f); }, checkForUpdates: press('check'), downloadUpdate: press('take'), stopUpdate: press('stop'), openDownloadedUpdate: press('open') };
     });
     const page = await context.newPage(); await page.goto(server.authUrl);
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
-    const go = (hash) => page.evaluate((to) => { window.location.hash = to; }, hash), button = page.locator('.set-about button.word'), said = page.locator('.set-about [role=status]');
+    const go = (hash) => page.evaluate((to) => { window.location.hash = to; }, hash), button = page.locator('.set-about button.word').first(), said = page.locator('.set-about [role=status]');
     const says = async (label, words) => { await page.waitForFunction((t) => document.querySelector('.set-about button.word')?.textContent === t, label, { timeout: patient(10000) }); assert.equal(await said.textContent(), words, label); };
     const kept = async (when) => assert.equal(await button.evaluate((b) => b === document.activeElement), true, 'the keyboard is on the button ' + when);
     await go('#settings/about'); await says('Check for a new version', '');
@@ -66,9 +66,11 @@ await runner.check('about: the row about new versions keeps the keyboard, forget
     await page.evaluate(() => window.answer({ phase: 'available', version: '0.9.0', size: 118e6, canTake: true })); await says('Update to 0.9.0', '118 MB'); await kept('when it is told');
     await page.keyboard.press('Enter'); await page.evaluate(() => window.tell({ phase: 'downloading', percent: 12 })); await says('Downloading 0.9.0…', '12%'); await kept('while it comes');
     await go('#library'); await page.waitForSelector('.set-about', { state: 'detached' }); await page.evaluate(() => window.tell({ percent: 40 })); await go('#settings/about'); await says('Downloading 0.9.0…', '40%');
+    const stop = page.locator('.set-about button.word', { hasText: 'Stop' }); await stop.focus(); await page.keyboard.press('Enter'); await kept('when it is stopped'); await page.evaluate(() => window.answer({ phase: 'available', percent: null })); await says('Update to 0.9.0', '118 MB'); assert.equal(await stop.count(), 0, 'nothing to stop');
+    await button.click(); await page.evaluate(() => window.tell({ phase: 'downloading', percent: 3 })); await says('Downloading 0.9.0…', '3%');
     const wrong = 'The download stopped. Check your internet connection and try again. '.repeat(3).trim(); await page.evaluate((message) => window.answer({ phase: 'available', message }), wrong); await says('Update to 0.9.0', wrong);
     const room = await said.evaluate((s) => { const r = s.getBoundingClientRect(), l = s.closest('.set-line').getBoundingClientRect(); return [r.height > 30, Math.min(r.top - l.top, l.bottom - r.bottom) >= 7]; }); assert.deepEqual(room, [true, true], 'two lines, clear of the rules above and below');
-    await button.click(); await page.evaluate(() => window.answer({ phase: 'ready', message: '' })); await says('Open installer', '0.9.0'); await button.click(); assert.deepEqual(await page.evaluate(() => window.pressed), ['check', 'take', 'take', 'open'], 'each press once, and none by itself');
+    await button.click(); await page.evaluate(() => window.answer({ phase: 'ready', message: '' })); await says('Open installer', '0.9.0 downloaded'); assert.equal(await said.evaluate((s) => getComputedStyle(s.querySelector('.sr-only')).width === '1px'), true, 'the word is for the ear'); await button.click(); assert.deepEqual(await page.evaluate(() => window.pressed), ['check', 'take', 'stop', 'take', 'take', 'open'], 'each press once, and none by itself');
     await page.evaluate(() => window.answer({ phase: 'idle', version: null, message: 'Up to date.' })); await says('Check for a new version', 'Up to date.'); await go('#library'); await page.waitForSelector('.set-about', { state: 'detached' }); await go('#settings/about'); await says('Check for a new version', '');
   } finally { await browser.close(); await server.stop(); }
 });
