@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
+import { writeImportedWork } from '../server/import/common.mjs';
 import { updateWorkMeta, findDuplicateWork, trashWork, restoreWork } from '../server/import/works.mjs';
 
 let failed = 0;
@@ -570,6 +572,84 @@ async function run() {
       assert.equal(delRes.json?.ok, true);
       assert.equal(delRes.json?.workId, 'w-damaged-meta');
       assert.equal(await pathExists(damagedDir), false);
+    });
+    // A replace takes a while. What happens to the book meanwhile must hold.
+    const written = (id, words, midway, more = {}) => {
+      let ran = false;
+      const text = {
+        filename: `${id}--ch1.json`,
+        get data() {
+          if (!ran) midway?.();
+          ran = true;
+          return { id: `${id}--ch1`, workId: id, blocks: [{ type: 'p', text: words }] };
+        },
+      };
+      return writeImportedWork(tmpArchive, {
+        workMeta: { id, title: 'As Imported', author: 'Ada Writer', textIds: [`${id}--ch1`] },
+        sourceBuffer: Buffer.from(words),
+        sourceExt: '.md',
+        builtTexts: [text],
+        ...more,
+      });
+    };
+    const bookFile = (id, ...rest) => path.join(tmpArchive, 'books', id, ...rest);
+    const readMeta = async (id) => JSON.parse(await fs.readFile(bookFile(id, 'meta.json'), 'utf8'));
+
+    await check('A title and cover you change while a book is being replaced are kept', async () => {
+      await written('w-mid-edit', 'first words');
+      let patched;
+      await written('w-mid-edit', 'second words', () => {
+        const meta = JSON.parse(fsSync.readFileSync(bookFile('w-mid-edit', 'meta.json'), 'utf8'));
+        fsSync.writeFileSync(bookFile('w-mid-edit', 'cover.png'), 'MY-PICTURE');
+        fsSync.writeFileSync(
+          bookFile('w-mid-edit', 'meta.json'),
+          JSON.stringify({ ...meta, title: 'My Title', cover: { file: 'cover.png' }, coverCustom: true })
+        );
+      }, {
+        // Asked for during the swap itself: it waits, and lands on the new book.
+        onCommit: () => { patched = updateWorkMeta(tmpArchive, 'w-mid-edit', { note: 'MY-NOTE' }); },
+      });
+      await patched;
+      const meta = await readMeta('w-mid-edit');
+      assert.equal(meta.title, 'My Title');
+      assert.equal(meta.note, 'MY-NOTE');
+      assert.equal(await fs.readFile(bookFile('w-mid-edit', 'cover.png'), 'utf8'), 'MY-PICTURE');
+      assert.equal(await fs.readFile(bookFile('w-mid-edit', 'source.md'), 'utf8'), 'second words');
+    });
+
+    await check('A book moved to the trash while it is being replaced stays there', async () => {
+      await written('w-mid-trash', 'first words');
+      const aside = path.join(tmpArchive, 'trash', 'w-mid-trash-aside');
+      await fs.mkdir(path.dirname(aside), { recursive: true });
+      await assert.rejects(
+        written('w-mid-trash', 'second words', () => fsSync.renameSync(bookFile('w-mid-trash'), aside)),
+        /moved to the trash/
+      );
+      assert.equal(await pathExists(bookFile('w-mid-trash')), false);
+      assert.equal(await fs.readFile(path.join(aside, 'source.md'), 'utf8'), 'first words');
+    });
+
+    await check('A replace that stopped half way is put right when the app starts', async () => {
+      const staging = path.join(tmpArchive, '.alexandria', 'import-staging');
+      await fs.mkdir(staging, { recursive: true });
+      // Stopped between the two renames: the only copy of the book is in staging.
+      await written('w-lost', 'the only copy');
+      await fs.rename(bookFile('w-lost'), path.join(staging, 'prev-w-lost-1700000000000-abcd'));
+      // Stopped after them: the new book is in place, and the old one still holds a file of yours.
+      await written('w-done', 'new words');
+      const old = path.join(staging, 'prev-w-done-1700000000000-ef01');
+      await fs.mkdir(old, { recursive: true });
+      await fs.writeFile(path.join(old, 'mine.txt'), 'KEEP-THESE-WORDS');
+
+      await srv.close();
+      srv = await bootServer(tmpArchive);
+
+      assert.equal(await fs.readFile(bookFile('w-lost', 'source.md'), 'utf8'), 'the only copy');
+      assert.equal((await readMeta('w-lost')).title, 'As Imported');
+      const keptAt = path.join(tmpArchive, 'trash', 'replaced', 'w-done-1700000000000-ef01', 'mine.txt');
+      assert.equal(await fs.readFile(keptAt, 'utf8'), 'KEEP-THESE-WORDS');
+      assert.equal(await pathExists(old), false);
+      assert.equal(await fs.readFile(bookFile('w-done', 'source.md'), 'utf8'), 'new words');
     });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
