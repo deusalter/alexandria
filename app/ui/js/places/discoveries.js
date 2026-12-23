@@ -458,9 +458,9 @@ function one(page, d) {
         ? h(
             'div',
             { class: 'fd-step' },
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, '←'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, arrow('back')),
             h('a', { class: 'mbt', href: '#discovery/' + d.status, title: 'All of them' }, `${i + 1} of ${same.length}`),
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, '→'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, arrow('on')),
           )
         : null,
     ),

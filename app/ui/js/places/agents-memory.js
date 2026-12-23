@@ -6,6 +6,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
+import { arrow } from '../menu.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
 import { announce, linkTo, toast } from '../pieces.js';
@@ -508,8 +509,8 @@ function one(page, c, ctx) {
         ? h(
             'div',
             { class: 'fd-step' },
-            b('←', () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
-            b('→', () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
+            b(arrow('back'), () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
+            b(arrow('on'), () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
           )
         : h('span'),
       h('span'),

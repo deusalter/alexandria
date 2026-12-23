@@ -17,8 +17,9 @@ export function closeMenu(focus = true) {
   return true;
 }
 
-/** The arrow of a button that opens a menu. It is drawn: no face of the app has the letter, so it looked different on every computer. */
-export const arrow = () => h('i', { class: 'arrow', 'aria-hidden': 'true' });
+/** The arrow of a button that opens a menu, or goes 'back' or 'on'. It is drawn: not every face of the app has the letter, so it looked
+    different on every computer. */
+export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'aria-hidden': 'true' });
 
 /** Opens a menu at a button; the same button closes it again.
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
