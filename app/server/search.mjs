@@ -1007,16 +1007,18 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
   };
 }
 
-/** The chapters whose book's title or author has a typed word, while neither their own words nor their title has any. */
+/** The chapters whose book's title or author has a typed word, while neither their own words nor a title of their
+    own has any. A title page, called as the book is, has no title of its own. */
 function namedOnly(idx, parsed) {
   const any = [...parsed.phrases.map((p) => `"${p.words.join(' ')}"${p.prefix ? '*' : ''}`), ...parsed.terms.map((t) => `"${t.word}"${t.prefix ? '*' : ''}`)].join(' OR ');
   try {
     // CROSS JOIN: the text index first, or every chapter of the library is asked about one by one.
-    const named = idx.db.prepare(`SELECT d.doc_id, d.subtitle FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
+    const named = idx.db.prepare(`SELECT d.doc_id, d.title, d.subtitle FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
       WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${any})`);
     if (!named.length) return new Set();
     const said = new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{content} : (${any})`).map((r) => r.rowid));
-    return new Set(named.filter((r) => !said.has(r.doc_id) && !findMatchRangesInText(r.subtitle || '', parsed).length).map((r) => r.doc_id));
+    const itsOwn = (r) => !normalizeSimple(r.subtitle || '').includes(normalizeSimple(String(r.title).split(' · ')[0])) && findMatchRangesInText(r.subtitle || '', parsed).length > 0;
+    return new Set(named.filter((r) => !said.has(r.doc_id) && !itsOwn(r)).map((r) => r.doc_id));
   } catch {
     return new Set();
   }

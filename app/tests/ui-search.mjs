@@ -256,7 +256,7 @@ try {
     await page.keyboard.press('Escape');
   });
   await runner.check('a book found by its title stands once, not chapter by chapter', async () => {
-    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Quernstones', author: 'Ida Mill', chapters: Array.from({ length: 12 }, (_, i) => ({ title: 'Part ' + (i + 1), body: [i === 3 ? 'A quernstones story is told here.' : 'Grain and water.'] })) }), 'quern.epub');
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Quernstones', author: 'Ida Mill', chapters: Array.from({ length: 12 }, (_, i) => ({ title: i ? 'Part ' + (i + 1) : 'QUERNSTONES', body: [i === 3 ? 'A quernstones story is told here.' : 'Grain and water.'] })) }), 'quern.epub');
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
     const got = await type('quernstones');
     ok(got.filter((r) => /Quernstones/.test(r)).length === 2 && /^Quernstones Ida Mill/.test(got[0]), 'not the book and the one passage that says it: ' + got.join(' / '));
