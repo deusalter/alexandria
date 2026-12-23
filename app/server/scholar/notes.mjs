@@ -406,6 +406,7 @@ function normalizePassageLinks(links) {
     if (raw.workId) item.workId = assertSafeId(String(raw.workId).trim(), 'link workId');
     if (raw.textId) item.textId = assertSafeId(String(raw.textId).trim(), 'link textId');
     if (raw.blockId) item.blockId = String(raw.blockId).trim();
+    if (raw.blockId && raw.endBlockId) item.endBlockId = String(raw.endBlockId).trim(); // the paragraph `end` is counted in, when it is another
     if (raw.sourceId) item.sourceId = assertSafeId(String(raw.sourceId).trim(), 'link sourceId');
     if (raw.page != null && String(raw.page).trim() !== '') item.page = String(raw.page).trim();
     if (typeof raw.start === 'number' && Number.isInteger(raw.start) && raw.start >= 0) item.start = raw.start;
