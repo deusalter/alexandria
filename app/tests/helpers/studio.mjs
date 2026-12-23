@@ -18,7 +18,7 @@ export async function openStudio() {
       const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), chapters = (ms?.chapters || []).map(({ text, ...c }) => ({ ...c, file: `${nn(c.n)}-${slug(c.title) || 'untitled'}.md`, text }));
       if (ms) { fs.mkdirSync(at, { recursive: true }); for (const c of chapters) fs.writeFileSync(path.join(at, c.file), c.text); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: ms.kind || 'novel', parts: ms.parts || [], chapters: chapters.map(({ text, ...c }) => ({ id: `${MS}/${nn(c.n)}`, ...c })) }, null, 2)); }
       const srv = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(srv); for (const c of browser.contexts()) await authenticateContext(c, srv);
-      const files = () => Object.fromEntries(fs.readdirSync(at).filter((f) => f.endsWith('.md')).map((f) => [f.slice(0, 2), fs.readFileSync(path.join(at, f), 'utf8')]));
+      const files = () => { for (let n = 0; ; n++) try { return Object.fromEntries(fs.readdirSync(at).filter((f) => f.endsWith('.md')).map((f) => [f.slice(0, 2), fs.readFileSync(path.join(at, f), 'utf8')])); } catch (e) { if (e.code !== 'ENOENT' || n > 4) throw e; } };   // a chapter may be moved while they are read
       return { dir, at, base: srv.baseUrl, files, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')), file: (n) => path.join(at, fs.readdirSync(at).find((f) => f.startsWith(nn(n)))),
         api: async (method, url, body) => { const r = await fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return r.json(); } };
     },
