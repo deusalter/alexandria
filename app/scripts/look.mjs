@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import * as filled from './look-full.mjs';
 import { planOf } from './look-on-github.mjs';
 
 const app = process.cwd(), plan = planOf(process.argv.slice(2), app), out = path.resolve(plan.out || 'pictures'), GITHUB = !!process.env.GITHUB_ACTIONS;
@@ -25,19 +26,24 @@ fs.mkdirSync(out, { recursive: true });
 
 // ---------- archives ----------
 const archives = new Map();
-function archive(kind) {
-  if (archives.has(kind)) return archives.get(kind);
+const archive = (kind) => { if (!archives.has(kind)) archives.set(kind, made(kind)); return archives.get(kind); };
+async function made(kind) {
   const dir = path.join(temp, kind), seed = (...args) => { const r = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir, ...args], { cwd: app, encoding: 'utf8' }); if (r.status) throw new Error(`no archive: ${r.stdout}${r.stderr}`); };
   fs.mkdirSync(dir);
   if (/^\d/.test(kind)) seed('--books', String(parseInt(kind, 10))); else if (kind !== 'empty') seed();
-  archives.set(kind, dir);
+  if (kind === 'full') {
+    await filled.files(dir, app);
+    const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+    for (const line of await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers })) say(`     the full archive lacks ${line}`);
+    await srv.stop(false);
+  }
   return dir;
 }
 const servers = new Map();
 /** The app over one of the archives; with a script, over a copy nobody else has. */
 async function serve(kind) {
-  if (!script) { if (!servers.has(kind)) servers.set(kind, startRealServer({ archiveDir: archive(kind), keepArchive: true })); return { srv: await servers.get(kind), done() {} }; }
-  const dir = fs.mkdtempSync(path.join(temp, 'own-')); fs.cpSync(archive(kind), dir, { recursive: true });
+  if (!script) { if (!servers.has(kind)) servers.set(kind, archive(kind).then((archiveDir) => startRealServer({ archiveDir, keepArchive: true }))); return { srv: await servers.get(kind), done() {} }; }
+  const dir = fs.mkdtempSync(path.join(temp, 'own-')); fs.cpSync(await archive(kind), dir, { recursive: true });
   await script.prepare?.(dir);
   const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
   return { srv, async done() { await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } };
@@ -133,7 +139,7 @@ const browser = await chromium.launch({
 try {
   const all = plan.sheets.flatMap((s) => s.shots), quick = all.filter((s) => !s.place.startsWith('graph')), graphs = all.filter((s) => s.place.startsWith('graph'));
   const work = async (list, jobs) => { const rest = [...list]; await Promise.all(Array.from({ length: jobs }, async () => { while (rest.length) await take(rest.shift()); })); };
-  for (const kind of new Set(all.map((s) => s.archive))) archive(kind);
+  for (const kind of new Set(all.map((s) => s.archive))) await archive(kind);
   await work(quick, Number(process.env.ALEX_LOOK_JOBS) || (GITHUB ? os.cpus().length : 1));
   await work(graphs, GITHUB ? 2 : 1); // without a graphics card one of them takes all the cores it is given
   for (const s of plan.sheets) await sheet(s);
