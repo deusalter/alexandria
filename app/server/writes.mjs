@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { noteIds } from './note-ids.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 
@@ -291,8 +292,7 @@ const restoredTrash = new Map();
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
-  let maxNum = 0;
-  const seen = new Set();
+  const used = [];
 
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
@@ -305,23 +305,10 @@ async function nextAnnotationId(archiveDir) {
       throw err;
     }
     for (const { obj } of readJsonlLines(raw)) {
-      if (!obj || typeof obj.id !== 'string') continue;
-      seen.add(obj.id);
-      const m = /^a-(\d+)$/i.exec(obj.id);
-      if (m) {
-        const num = Number(m[1]);
-        if (Number.isFinite(num) && num > maxNum) maxNum = num;
-      }
+      if (obj) used.push(obj.id);
     }
   }
-
-  let next = maxNum + 1;
-  let candidate = `a-${String(next).padStart(3, '0')}`;
-  while (seen.has(candidate)) {
-    next += 1;
-    candidate = `a-${String(next).padStart(3, '0')}`;
-  }
-  return candidate;
+  return noteIds(used)();
 }
 
 async function findAnnotationFile(archiveDir, id) {
@@ -424,7 +411,7 @@ export async function createAnnotation(archiveDir, body) {
       note: body.note != null ? String(body.note) : '',
       motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
       links: Array.isArray(body.links) ? body.links.map(String) : [],
-      // The id is given again after a note is removed, and may change in a sync. This never does.
+      // The id may change in a sync. This never does.
       uids: [crypto.randomUUID()],
     };
 
@@ -561,9 +548,6 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
 
     const removedRaw = items[index].raw;
     items.splice(index, 1);
-    // The next note may be given this id.
-    const here = `${path.resolve(archiveDir)}\n`;
-    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
     let trashPath = null;
     if (items.length === 0) {

@@ -20,6 +20,7 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
@@ -1603,7 +1604,6 @@ async function readJsonlFile(filePath) {
 async function scanExistingImportState(archiveDir) {
   const seenKeys = new Set();
   const seenExact = new Set();
-  let maxAnnNum = 0;
   const seenAnnIds = new Set();
 
   const notesDir = safeResolve(archiveDir, 'notes');
@@ -1622,11 +1622,6 @@ async function scanExistingImportState(archiveDir) {
       if (!obj || typeof obj !== 'object') continue;
       if (typeof obj.id === 'string') {
         seenAnnIds.add(obj.id);
-        const m = /^a-(\d+)$/i.exec(obj.id);
-        if (m) {
-          const n = Number(m[1]);
-          if (Number.isFinite(n) && n > maxAnnNum) maxAnnNum = n;
-        }
       }
       if (typeof obj.importKey === 'string' && obj.importKey) {
         seenKeys.add(obj.importKey);
@@ -1686,17 +1681,7 @@ async function scanExistingImportState(archiveDir) {
     }
   }
 
-  const allocAnnotationId = () => {
-    let next = maxAnnNum + 1;
-    let cand = `a-${String(next).padStart(3, '0')}`;
-    while (seenAnnIds.has(cand)) {
-      next++;
-      cand = `a-${String(next).padStart(3, '0')}`;
-    }
-    maxAnnNum = next;
-    seenAnnIds.add(cand);
-    return cand;
-  };
+  const allocAnnotationId = noteIds(seenAnnIds);
 
   const allocWaitingId = () => {
     let next = maxWaitNum + 1;
