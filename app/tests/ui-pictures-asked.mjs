@@ -164,6 +164,67 @@ try {
     await shows(MADE.title, 'cloisonne');
   });
 
+  await runner.check('a look an agent gave to one graph does not keep you from another', async () => {
+    const choose = async name => {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      return shows(name, name === 'Cloisonné' ? 'cloisonne' : 'murmuration');
+    };
+    await choose('Cloisonné');
+    await direct([
+      {
+        agent: 'claude-code',
+        verb: 'graph.direct',
+        params: { list: [{ verb: 'light', target: { all: true }, params: { weather: 'rain' } }] },
+      },
+    ]);
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status === 'applied');
+    await choose('Murmuration');
+    await page.reload();
+    await shows('Murmuration', 'murmuration');
+    must(/Step back/.test(await choose('Cloisonné')), 'the look it gave has gone from its graph');
+    await choose('Murmuration');
+    await page.evaluate(() => (location.hash = '#graph/pictures'));
+    await page.click('.pictures[data-ready] .sh[data-here] >> text=Wear');
+    must(!/Step back/.test(await shows(MADE.title, 'cloisonne')), 'what you put on is signed by an agent');
+  });
+
+  await runner.check('thrown away, a picture an agent put on is off the graph, and Undo puts it on', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Murmuration');
+    await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    must(/Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed');
+    await page.evaluate(() => (location.hash = '#graph/pictures'));
+    await page.waitForSelector('.pictures[data-ready]');
+    await page.waitForTimeout(760);
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => (location.hash = '#graph'));
+    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'its agent still signs it');
+    await page.click('#toast button');
+    await shows(MADE.title, 'cloisonne');
+  });
+
+  await runner.check('from the Library, an agent knows what is kept, and can put it on', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Murmuration');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`).then(() => page.reload());
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.waitForFunction(async () => (await import('/ui/js/mind/compositions.js')).known().length);
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await page.fill('.dl-line', 'paint my graph like the sea');
+    await page.keyboard.press('Enter');
+    const { to, state } = await asked(1);
+    must(to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass', `${to}: ${JSON.stringify(state.pictures)}`);
+    await says({
+      say: 'This one is of the sea.',
+      scope: 'shell',
+      do: [{ verb: 'graph.wear', target: {}, params: { id: 'embers-under-glass' } }],
+    });
+    must(/Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not put on');
+  });
+
   await runner.check('what Codex paints is signed Codex, above and at the foot', async () => {
     const before = await page.evaluate(() => window.asked.length);
     await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'low water' } }]);
