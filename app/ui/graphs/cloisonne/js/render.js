@@ -2,6 +2,7 @@
 // HDR target with a small bloom, tonemapped composite.
 
 import { beginPrograms, withConstants } from '../../programs.js';
+import { LAST_YEAR } from '../../years.js';
 import { wardrobe, dress, tiesOf, TIES } from '../../composed.js';
 const TEXW = 2048;
 
@@ -452,9 +453,9 @@ void main(){
     float ignite = smoothstep(0.0, 0.48, lit) * (1.0 - smoothstep(0.52, 1.0, lit)) * decor;
     vec3 litGlow = col * 1.12 + (base + vec3(0.32, 0.28, 0.18)) * ignite * 0.45;
     col = mix(frosted, litGlow, lit);
-  } else if (!plain && uYear < 2026.8){
+  } else if (!plain && uYear < ${LAST_YEAR}.8){
     // already-lit panes during a relight sweep shine slightly crisper against frosted future panes
-    col *= 1.0 + 0.12 * (1.0 - smoothstep(2026.2, 2026.8, uYear));
+    col *= 1.0 + 0.12 * (1.0 - smoothstep(${LAST_YEAR}.2, ${LAST_YEAR}.8, uYear));
   }
   // ---- the agent's arrangement (presentation only): plating, lantern, and whole-window cathedral/rain light
   vec4 ar = arrT(c);
