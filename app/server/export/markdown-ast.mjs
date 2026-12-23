@@ -1062,7 +1062,42 @@ export function parseMarkdown(raw, { smartTypography = true, pictures = null } =
     footnotes.set(label, parseBlocksFromLines(fnText.split('\n'), { smartTypography }));
   }
 
-  return { blocks, footnotes };
+  return { blocks, footnotes: foldNestedNotes(footnotes) };
+}
+
+const NOTE_MARKS = ['*', '\u2020', '\u2021', '\u00a7'];
+const noteMark = (n) => ({
+  type: 'superscript',
+  children: [{ type: 'text', text: NOTE_MARKS[n % 4].repeat(Math.floor(n / 4) + 1) }],
+});
+
+// Word and print cannot hang a note on a note. One referred to from inside another is set after it,
+// in the same note, under a mark of its own; `folds` on the note lists the labels it took in.
+function foldNestedNotes(footnotes) {
+  const out = new Map();
+  for (const [label, blocks] of footnotes) {
+    const folds = [];
+    const copy = (value) => {
+      if (Array.isArray(value)) return value.map(copy);
+      if (!value || typeof value !== 'object') return value;
+      if (value.type === 'footnoteRef' && value.label !== label && footnotes.has(value.label)) {
+        if (!folds.includes(value.label)) folds.push(value.label);
+        return noteMark(folds.indexOf(value.label));
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copy(v)]));
+    };
+    const whole = copy(blocks);
+    // The list grows while it is read, so a note inside a note inside a note is taken in too.
+    for (let n = 0; n < folds.length; n++) {
+      const [first, ...rest] = copy(footnotes.get(folds[n]));
+      const lead = [noteMark(n), { type: 'text', text: ' ' }];
+      if (first?.type === 'paragraph') whole.push({ ...first, inlines: [...lead, ...first.inlines] }, ...rest);
+      else whole.push({ type: 'paragraph', inlines: lead }, ...(first ? [first] : []), ...rest);
+    }
+    whole.folds = folds;
+    out.set(label, whole);
+  }
+  return out;
 }
 
 /**
