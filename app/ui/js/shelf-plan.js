@@ -39,10 +39,10 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1) {
     const top = Math.min((air < 100 ? 560 : 420) * u, rowH - growth - base), k = top / 250;
-    let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity, owed = null;
+    let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
     for (const g of sets) {
-      let first = true;
+      const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
       for (const b of g.books) {
         const face = mode === 'faces' || facing.has(b.id);
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
@@ -60,22 +60,18 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
         }
         const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
-        if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
+        if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else x += gap;
         // A group that runs on is named again only in a row that would otherwise name nothing.
-        const runsOn = first && b !== g.books[0] && !owed;
-        if (runsOn) row.later = g.name;
-        if (first && !runsOn && g.name) owed = g.name;
-        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + nameWide(owed) + 14 * u; owed = null; };
-        if (first && owed && x > named) call(x);
+        if (first && b !== g.books[0]) row.later = g.name;
+        else if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
         first = false;
         row.books.push({ id: b.id, x, w, h, px, lines, face });
         x += w; row.end = row.runs.at(-1).end = x;
-        if (owed && x > named + nameWide(owed)) call(named); // the name before it was in the way: a little further on
       }
     }
     for (const r of rows) { if (r.later && !r.names.length) r.names.push({ x: 0, name: r.later }); delete r.later; }
-    return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => r.end || 0)) };
+    return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
   }
 
   if (books.length <= 6) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1) return p; }
