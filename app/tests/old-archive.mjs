@@ -28,3 +28,4 @@ try {
   console.log('PASS an old archive opens with every entry');
 } catch (e) { console.log('FAIL old archive: ' + e.message); process.exitCode = 1; }
 finally { fs.rmSync(dir, { recursive: true, force: true }); }
+console.log(`failed: ${process.exitCode ? 1 : 0}`);
