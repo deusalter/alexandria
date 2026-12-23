@@ -120,8 +120,8 @@ try {
     const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
     await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
     await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line');
-    const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }]].map(cannotBeFound); });
-    ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them.', said.join(' | '));
+    const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }], [{ ...one, name: 'Old laptop, books from the years in Lisbon and after' }], [one, one, one]].map(cannotBeFound); });
+    ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them. | “Old laptop, books from the…on and after” cannot be found. 1 book waits for it. | 3 folders cannot be found. 3 books wait for them.', said.join(' | '));
   });
   await runner.check('when the disk is back they go on by themselves, and the line goes', async () => {
     await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
