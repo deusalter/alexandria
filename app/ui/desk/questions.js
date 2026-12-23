@@ -26,7 +26,7 @@ export function tree(notes) {
 const memory = new Map(); // which claim was open, for each piece
 export function focusQuestion(msId, qId, cId = null) { if (msId && qId) memory.set(msId, { q: qId, c: cId ?? null }); }
 const tables = new Map(); // where you were in the table, for each piece
-const queues = new Map(), unsent = new Map(); // what is still being kept, and what could not be, when you have already left the page
+const queues = new Map(), unsent = new Map(), refused = new Set(); // what is still being kept; what waits for its line, when you have already left it; and which of that was tried and could not be kept
 
 // o: { host, api, ms?: { id, title }, projectId?: string, bookOf(textId or workId) -> name, draftTitle?(msId) -> title|null, store, works, chapter(textId), agentName, go(hash), toast(text, undo) }
 export async function makeQuestions(o) {
@@ -62,17 +62,18 @@ export async function makeQuestions(o) {
   }
 
   // Words that could not be kept wait for their line to be on the page again.
-  const hold = (t, v) => { if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
+  const mine = (key) => scopeId + ' ' + key;
+  const hold = (t, v) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
 
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); t.defaultValue = n.title; let was = n.title;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; after?.(v); change(n, { title: v }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; refused.delete(mine(t.dataset.key)); after?.(v); change(n, { title: v }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; };
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; refused.delete(mine(t.dataset.key)); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -108,7 +109,7 @@ export async function makeQuestions(o) {
   function draw() {
     const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd];
     drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; else lost.set(k.key, k.value); }
-    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); if (!say.textContent) tell('It could not be kept.'); } }
+    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); if (refused.has(mine(key)) && !say.textContent) tell('It could not be kept.'); } }
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
   }
   function lay() {

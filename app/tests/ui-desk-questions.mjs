@@ -57,6 +57,12 @@ try {
     for (slow of [0, 300]) { const words = 'Waits ' + slow; await p.fill('.new-supports', words); await p.press('.new-supports', 'Enter'); const said = () => p.waitForFunction(() => /disk is full/.test(document.querySelector('.ask-say').textContent)); if (!slow) await said(); await go('They did'); if (slow) await p.waitForTimeout(600); equal(await p.inputValue('.new-supports'), '', 'not under another claim'); await go('Another claim'); equal(await p.inputValue('.new-supports'), words, 'there again, after ' + slow); }
     await p.unrouteAll({ behavior: 'wait' }); await p.press('.new-supports', 'Enter'); await until(() => notes().some((f) => f.includes('Waits 300')), 'it was not kept');
   });
+  await check('a title that is kept, or still being kept, is not said to have failed', async () => {
+    const go = (name) => p.click(`.ask-side .ask-c:has-text("${name}")`), said = () => p.textContent('.ask-say'), title = '.ask-claim .big'; await go('Another claim'); await p.fill(title, ' Another claim holds. '); await p.press(title, 'Enter'); await until(() => notes().some((f) => f.includes('Another claim holds.')), 'it was not kept');
+    await go('They did'); await go('Another claim'); ok(!/could not/.test(await said()), 'kept, with a space at its end: ' + await said());
+    let on; const held = new Promise((x) => { on = x; }); await p.route('**/notes/**', async (r) => { if (r.request().method() !== 'GET') await held; await r.continue(); });
+    await p.fill(title, 'Another claim stands.'); await p.press(title, 'Enter'); await go('They did'); await go('Another claim'); const slow = await said(); on(); await until(() => notes().some((f) => f.includes('Another claim stands.')), 'it was not kept'); await p.unrouteAll({ behavior: 'wait' }); ok(!/could not/.test(slow), 'still being kept: ' + slow);
+  });
   await check('it is found from the page you write on', async () => {
     await p.evaluate(() => { location.hash = '#studio'; }); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Alt+c'); await p.click('.pp-out >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
   });
