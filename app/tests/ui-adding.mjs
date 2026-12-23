@@ -62,6 +62,7 @@ try {
     await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
     await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” is not there\. \d+ wait for it\.\s+Stop$/, 'the line');
     fs.renameSync(shelf + ' away', shelf); await waitForCondition(async () => !await line.isVisible() && (await works()).length === before + 30, 'they do not come', 40000);
+    await page.waitForTimeout(500); // the batch is over, and you saw it here
   });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
