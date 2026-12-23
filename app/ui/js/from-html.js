@@ -3,7 +3,7 @@
 // Nothing in it is run, shown or fetched: it is only read.
 const SKIP = /^(STYLE|SCRIPT|HEAD|TITLE|META|LINK|NOSCRIPT|TEMPLATE|SVG|IMG|PICTURE|VIDEO|AUDIO|IFRAME|OBJECT|BUTTON|INPUT|SELECT|TEXTAREA|CANVAS|XML)$/i;
 const BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|HEADER|FOOTER|ASIDE|NAV|FIGURE|FIGCAPTION|ADDRESS|PRE|DL|DT|DD|FORM|FIELDSET|DETAILS|SUMMARY|CENTER|TBODY|THEAD|TFOOT|TR|TD|TH|CAPTION|BODY)$/;
-const BREAK = /^(\*\s?\*\s?\*|#)$/, MARKDOWN = /^#{1,6} \S|\[\^[^\]\s]+\]|\[\[[^\]\n]+\]\]|(?<![*\\\p{L}\p{N}])\*{1,3}[^\s*][^*\n]*\*|^\s*```|^> \S/mu;
+const BREAK = /^(\*\s?\*\s?\*|#)$/, MARKDOWN = /^#{1,6} \S|<!--|\[(?:[^[\]\n]*\s)?-?@[^\s[\]]|\[\^[^\]\s]+\]|\[\[[^\]\n]+\]\]|(?<![*\\\p{L}\p{N}])\*{1,3}[^\s*][^*\n]*\*|^\s*```|^> \S/mu;
 const style = (el, name) => el.style?.getPropertyValue(name) || '', raw = (el) => el.getAttribute('style') || '';
 const px = (v) => { const m = /^(-?[\d.]+)(pt|px|in|cm|mm|em|rem)?/.exec(v); return m ? m[1] * ({ pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, em: 16, rem: 16 }[m[2]] || 1) : 0; };
 const left = (el) => px(style(el, 'margin-left') || style(el, 'margin-inline-start'));
