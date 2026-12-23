@@ -108,16 +108,6 @@ try {
     await save(long); await p.evaluate(async ([id, at]) => { const { store } = await import('/ui/js/store.js'); store.set('place.' + id, { n: 1, kind: 'chapter', at }); }, [ms.id, long.length + 40]); await waitForCondition(() => p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.refresh(); return a.A.manuscripts[0].chapters[0].rawText.includes('the day after'); }), 'the long sentence did not come', 20000, 300);
     await look('mordant', ['writing', 'reading']); const shown = await text(p, '.mn-writing .mn-words'); assert.ok(long.endsWith(shown) && /^\S+ .{60,}/.test(shown), shown); await p.context().close();
   });
-  await runner.check('beside a long find your sentence still stands on the page, and a book of Mordant stands whole, with its plant', async () => {
-    const id = `t-${work.id.slice(2)}-1`, first = await (await fetch(`${srv.baseUrl}/api/texts/${id}`, { headers: srv.headers })).json(), blocks = (first.text || first).blocks.filter((b) => b.kind !== 'h');
-    const node = (b) => ({ ref: b.id, start: 0, end: b.text.length, quote: b.text, role: '' }), words = (n) => 'One keeps what the other lets go of, and says so. '.repeat(n).trim();
-    put('discoveries/d-002.json', { id: 'd-002', date: '2027-03-04', agent: 'claude', kind: 'resonance', title: 'Long', thesis: words(5), explanation: '', strength: .8, status: 'new', motifs: [], answers: [], wrongIf: '', nodes: blocks.slice(0, 2).map(node) });
-    const p = await start('2027-03-04T11:00:00Z', '#library'); await waitForCondition(() => p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.refresh(); return a.A.discoveries.length === 2; }), 'the find did not come');
-    await p.evaluate(async () => { const { store } = await import('/ui/js/store.js'), { setTheme } = await import('/ui/js/themes.js'); await (setTheme || AX.userSetTheme)('mordant', { quiet: true });
-      store.set('morning', { page: { day: '2027-03-04', lead: 'writing', side: 'l', order: ['reading', 'found', 'question'], found: 'd-002', question: 'h-2027-03-03' }, past: [] }); location.hash = '#morning'; }); await stands(p); await p.waitForSelector('.mn-plate.is-set [data-over]', { state: 'attached' });
-    const r = await p.evaluate(() => { const el = document.querySelector('.mn-plate:has([data-over])'), book = el.querySelector('[data-over]'), box = el.getBoundingClientRect(), b = book.getBoundingClientRect(), over = Number(book.dataset.over), s = document.querySelector('.mn-sheet'); return { over, top: b.top - over * b.height / book.offsetHeight - box.top, foot: box.bottom - b.bottom, found: document.querySelector('.mn-found .mn-thought').textContent.length, scrolls: s.scrollHeight - s.clientHeight }; });
-    assert.ok(r.over > 8, 'no plant grows on it'); assert.ok(r.top >= 0 && r.foot >= 0, 'cut off: ' + JSON.stringify(r)); assert.ok(r.found > 200 && r.scrolls <= 1, 'pushed off the page: ' + JSON.stringify(r)); await p.context().close();
-  });
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);

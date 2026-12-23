@@ -24,7 +24,6 @@ function plate(work) {
   const room = () => ({ row: shelf.clientHeight, case: shelf.clientHeight }), noop = () => {};
   const ctx = { all: [work], works: [work], groups: [{ name: '', ids: [work.id] }], selected: null, matches: null, plate: true, select: noop, open: noop, room, onMode: noop, index: () => 0 };
   // A theme draws a book with air around it, for a shelf. It is given more room than there is, and what it drew is brought down to it.
-  // data-over says how far something of the book stands above it.
   el._draw = () => {
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
     new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true });
@@ -33,7 +32,7 @@ function plate(work) {
   el._settle = () => {
     const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
     stage.style.transform = '';
-    const r = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), over = Number(book.dataset.over) || 0, b = { left: r.left, top: r.top - over, width: r.width, height: r.height + over }, s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
+    const b = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
     const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = (low ? H * .97 - b.height * k : H * .05) - (b.top - s.top) * k;
     stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; el.classList.add('is-set');
   };
@@ -117,8 +116,7 @@ export function mount(main, route, ctx) {
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
-    const set = full => { sheet.classList.toggle('is-full', full); fit(lead); return sheet.scrollHeight <= sheet.clientHeight + 1; };
-    keepSettled(sheet, () => { set(false) || set(true); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
+    keepSettled(sheet, () => { fit(lead); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 

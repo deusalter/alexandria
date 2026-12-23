@@ -53,8 +53,6 @@
 .mn-rest .mn-reading .mn-plate { flex: 0 0 calc(150 * var(--u)); height: calc(210 * var(--u)); } .mn-text { flex: 1; min-width: 0; }
 .mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }
 
-/* Where what leads would be pushed off the page, what is longest gets the width. */
-.is-full .mn-rest { gap: var(--s-5); } .is-full .mn-rest .mn-found { flex-grow: 2.1; } .is-full .mn-rest .mn-writing { flex-grow: .65; } .is-full .mn-rest .mn-reading { gap: var(--s-4); } .is-full .mn-rest .mn-plate { flex-basis: calc(112 * var(--u)); height: calc(168 * var(--u)); } .is-full .mn-rest .mn-thought { margin-block: var(--s-2); }
 .mn-rest[data-count="1"] { font-size: var(--t-4); } .mn-rest[data-count="1"] .mn-it { max-width: 44em; } .mn-rest[data-count="1"] .mn-question .mn-words, .mn-rest[data-count="1"] .mn-writing .mn-words { font-size: var(--t-5); }
 
 /* Three things beside a book: what was found has a column, the other two share one. */
