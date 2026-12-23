@@ -143,7 +143,7 @@ function stand(o) {
 }
 /** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
 function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller');
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
@@ -260,6 +260,7 @@ export function openAsk() {
   const o = begin(about);
   findWho(o);
   o.view.focus(draft);
+  requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */

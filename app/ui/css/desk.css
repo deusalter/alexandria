@@ -65,8 +65,9 @@ html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .rea
 body.only-page, body.only-page #main, .desk-host.only { background: var(--leaf) !important; }
 body.only-page :is(#head > :not(#stamp), #ornament, #two), .desk-host.only > :is(.read-foot, .read-thread, .thread-label), .desk-host.only :is(.furniture, .note-layer, .near, .near-thread), .desk-host.only .desk-sides::before, .desk-host.only .desk-sides::after, .desk-host.only:not(.aside) :is(.margin > :not(.dlg, .summon), .desk-dock:not(:has(.dlg, .summon))), .desk-host.only .tethers, .desk-host.only .ed-mark, .desk-host.only .ed-from { visibility: hidden; }
 body.only-page #head, body.only-page #head::after { background: none; border-color: transparent; box-shadow: none; } .desk-host.only .read-foot.saying .read-status { visibility: visible; } .desk-host.only.aside .margin > :not(:focus-within, .dlg, .summon) { opacity: 0; pointer-events: none; }
-.desk-host.only { --page-fade: 44px; }   /* EDGE in ui/studio/index.js keeps your line clear of it */
-html .desk-host.only > .page.writing-page:not(:has(> .desk-days:not([hidden]), > .desk-then:not([hidden]))) { --m: linear-gradient(transparent, #000 var(--page-fade), #000 calc(100% - var(--page-fade)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+html .desk-host.only { --page-fade: 44px; } html .desk-host.only > .page.writing-page { --fade-top: var(--page-fade); }   /* EDGE in ui/studio/index.js keeps your line clear of it */
+html .desk-host.only:has(.dlg, .margin > .summon) { --page-fade: 18px; } html .desk-host.only:has(> .page > .desk-days:not([hidden]), > .page > .desk-then:not([hidden])) { --page-fade: 0px; }   /* what you called for is not in it */
+html body.only-page .page.writing-page::before, html body.only-page .page.writing-page::after { display: none; }
  .desk-host.only .cm-scroller { scrollbar-color: transparent transparent; } .desk-host.only [data-label]::before, .desk-host.only .unnamed[data-name]::after { color: transparent; }
 .only-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

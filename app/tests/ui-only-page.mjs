@@ -36,6 +36,9 @@ const checks = [
       if (how === 'key') await p.keyboard.press('Alt+a'); else { await p.keyboard.press('Control+k'); await p.waitForFunction(() => document.activeElement.tagName === 'INPUT'); await p.keyboard.type('Ask an agent'); await p.waitForFunction(() => /Ask an agent/.test(document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.textContent || '')); await p.keyboard.press('Enter'); }
       await asks(); await p.keyboard.type('Is this too long?'); equal(await p.inputValue('.dlg .dl-line').then((x) => x.endsWith('Is this too long?')), true, how); equal(await text(), before, 'the manuscript is as it was'); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await only(p); await p.waitForFunction(() => AX.state.page.view.hasFocus);
     }
+    // Asked at the foot of the page it is brought up, whole and out of the soft edge
+    await p.evaluate(() => { const v = AX.state.page.view, s = v.scrollDOM, r = s.getBoundingClientRect(), pos = v.posAtCoords({ x: r.left + r.width / 2, y: r.bottom - 60 }, false); v.dispatch({ selection: { anchor: pos, head: pos + 6 } }); }); await p.keyboard.press('Alt+a'); await asks();
+    await p.waitForFunction(() => { const d = document.querySelector('.dlg'), r = d.getBoundingClientRect(), page = document.querySelector('.writing-page').getBoundingClientRect(), fade = parseFloat(getComputedStyle(document.querySelector('.desk-host')).getPropertyValue('--page-fade')); return d.querySelector('.dl-who').getClientRects().length && r.bottom <= page.bottom - fade && r.top >= page.top + fade; }); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' });
     await p.keyboard.press('Escape'); await only(p, false); equal(a.files()['01'], was);
   }),
   () => check('an open panel and a message come through: the panel stands again after it, and trouble with saving is told in it', async () => {
