@@ -1,6 +1,6 @@
 /* Search: everything you have, by its name and by the words in it, and everything you can do. The hits are at the
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
-import { showLastAnswer } from './ask.js';
+import { showLastAnswer, showQuestion } from './ask.js';
 import { A, agentName, api, date, hasWords } from './archive.js';
 import { emit, on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
@@ -40,11 +40,11 @@ function gather() {
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
-  for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...paras(x.text || x.summary), ...(x.findings || []).map(String)] });
+  for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...[...new Set([x.claim, x.text || x.summary])].filter(t => t !== (x.title || x.claim || x.question)).flatMap(paras), ...(x.findings || []).map(String)] });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
-  for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([agentName(s.agent), date(s.date)]), hash: s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, agent: s.agent, text: paras(s.response) });
+  for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([agentName(s.agent), date(s.date)]), hash: s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), agent: s.agent, text: paras(s.response) });
   for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
-  return out.filter(x => x.hash);
+  return out.filter(x => x.hash || x.run);
 }
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
@@ -66,7 +66,7 @@ async function chapters(words, signal) {
 }
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
-  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
+  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
   const loose = termsOf(words).map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
@@ -266,7 +266,7 @@ function open(x) {
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
-  if (x.run) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back);
   else { go(x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }

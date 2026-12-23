@@ -11,7 +11,7 @@ import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
 import { agentGloss } from './page.js';
 import { announce, toast } from './pieces.js';
-import { go, lastText } from './router.js';
+import { go, hrefFor, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
@@ -398,7 +398,7 @@ function openThread(s, el) {
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
-    ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+    ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);
   if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
@@ -452,12 +452,19 @@ function remember(o) {
 export async function showLastAnswer() {
   const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
   if (!saved) return;
-  const hash = last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : '');
+  await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
+}
+/** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
+export async function showQuestion(id) {
+  const saved = A.get(id), { ref, textId } = (saved || {}).anchor || {}, about = A.typeOf(textId) === 'chapter' ? textId : ref;
+  if (saved) await openAt((A.typeOf(about) === 'work' ? '#library/' + about : about && hrefFor(about)) || state.route.hash, saved);
+}
+async function openAt(hash, saved) {
   if (state.route.hash !== hash) go(hash);
   if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
     const { route } = state;
     await state.place.arriving;
     if (state.route !== route) return; // you have gone elsewhere
   }
-  openThread({ ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } }, null);
+  openThread(saved, null);
 }

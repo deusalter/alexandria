@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Search finds what you can do and what was asked, wherever it was asked: adding books, a question about no chapter,
+// what an agent's memory claims under its title, a phrase in curly quotes. And its bar stands in the margin.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, pageErrors = [];
+const srv = await startRealServer(), browser = await launchBrowser();
+const post = async (at, body, method = 'POST') => { const r = await fetch(srv.baseUrl + at, { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(at + ': ' + await r.text()); return r.json(); };
+const put = (at, text) => { const file = path.join(srv.archiveDir, at); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+const book = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Long Quay', author: 'Ada Wick', chapters: [{ title: 'One', body: Array.from({ length: 40 }, (_, i) => `Paragraph ${i} speaks of a lantern on the quay, and of the men who carried it there every evening of the winter. ${'They came along the wall in twos, saying little, and set it down where the steps begin. '.repeat(4)}`) }] }), 'quay.epub');
+const work = book.work.id;
+const { manuscript } = await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
+await post(`/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'First', text: 'The rope froze.' }, 'PUT');
+await post('/api/notes/file', { path: 'Coast/Ebb.md', content: 'The ebb carries the boats out past the mole.\n' });
+const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
+asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
+asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
+put('memory/agents/claude/understanding.jsonl', JSON.stringify({ id: 'cl-u-01', date: '2026-01-02', title: 'How you read the sea', claim: 'You return to the binnacle in every winter.', text: 'Four books say so.' }) + '\n');
+
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
+page.on('pageerror', (e) => pageErrors.push(e.message));
+const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
+const at = () => page.evaluate(() => location.hash);
+
+try {
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings`, { waitUntil: 'load' }); await page.waitForSelector('.page.settings');
+  const text = await page.evaluate(() => ALEXANDRIA.manuscripts[0].chapters[0].id);
+  asked('s-3', 'Is the hawser too much?', { textId: text, quote: '' }, 'studio');
+  await page.waitForFunction(() => ALEXANDRIA.summons.length === 3);
+
+  await runner.check('a question is found whatever it was about: it opens beside that, or where you are', async () => {
+    const opened = async (q, word) => { ok(new RegExp(word).test((await type(q))[0]), `${q}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); await page.waitForSelector('.dlg >> text=Because the winter was long.'); };
+    await opened('halyard', 'Which halyard was it'); ok(await at() === '#settings', 'it leads away: ' + await at());
+    ok(await page.locator('.dl-title').isHidden(), 'it is said to be about: ' + await page.locator('.dl-title').innerText()); await page.keyboard.press('Escape');
+    await opened('bosun', 'Who paid the bosun'); ok(await at() === '#library/' + work, 'not at its book: ' + await at()); ok(/Long Quay/.test(await page.locator('.dl-title').innerText()), 'its book is not named'); await page.keyboard.press('Escape');
+    await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
+    await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
+  });
+  await runner.check('what an agent claims is found under its title', async () => {
+    const r = await type('binnacle'); ok(/binnacle.*How you read the sea/.test(r[0] || ''), r.join(' / ') || 'nothing');
+  });
+  await runner.check('a phrase in curly quotes is a phrase in your notes too', async () => {
+    ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(!r.some((x) => /Ebb/.test(x)), 'any words are a phrase: ' + r.join(' / '));
+  });
+  await runner.check('the bar beside a long passage stands in the margin, and Open ends where Close does', async () => {
+    await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
+    const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
+    ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+  });
+  await runner.check('books are added from Search, wherever you are, and you stay there', async () => {
+    ok(/^Add books/.test((await type('add bo'))[0]), (await rows()).join(' / '));
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await chooser.setFiles({ name: 'added.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(createSampleEpub({ title: 'The Added Book', author: 'Nell Marsh' })) });
+    await page.waitForSelector('#toast >> text=1 book added.', { timeout: 12000 }).catch(async () => { throw new Error('it is not said: ' + await page.locator('#toast').textContent()); }); ok(await at() === '#settings', 'it leads away: ' + await at());
+    ok(/^The Added Book/.test((await type('added book'))[0]), (await rows()).join(' / ')); await page.keyboard.press('Escape');
+  });
+  await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
+} finally { await browser.close(); await srv.stop(); }
+process.exit(runner.finish() ? 1 : 0);
