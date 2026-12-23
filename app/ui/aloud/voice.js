@@ -19,8 +19,8 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     if (!synth || !Say) return done(false); const own = () => voicesFor(all()).length > 0; if (own()) return done(true);
     const come = () => { if (!own()) return; synth.removeEventListener?.('voiceschanged', come); clearTimeout(late); done(true); }, late = setTimeout(() => { synth.removeEventListener?.('voiceschanged', come); known = null; done(false); }, 4000); synth.addEventListener?.('voiceschanged', come);
   });
-  const tongue = () => para?.tongue ?? tongueOf('', text?.lang), voices = () => voicesFor(all(), tongue());
-  const chosen = () => { const l = voices(), w = wish().voices[tongue() || 'any']; return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || l[0] || null; };
+  const tongue = () => para?.tongue ?? tongueOf('', text?.lang), voices = (lang = tongue()) => voicesFor(all(), lang);
+  const chosen = (lang = tongue()) => { const l = voices(lang), w = wish().voices[lang || 'any']; return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || l[0] || null; };
 
   // The sentences that have something to say.
   const parts = (x, lang) => sentences(x.text, x.lang || lang).filter((s) => /[\p{L}\p{N}]/u.test(plain(x.text, s.start, s.end, x.skip, x.verse).say));
@@ -89,7 +89,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   function pause() { if (!on) return; on = false; silence(); keep(); tell('state'); }
   function resume() { if (on || !text) return; on = true; if (going) return tell('state'); way = 1; tell('state'); if (list.length) speak(); else read(text, place, from); }
   function stop() { if (!text) return; on = false; silence(); keep(); text = para = place = word = null; list = []; tell('state'); }
-  function set({ voice, ...change }) { const w = wish(); store.set('aloud', { ...w, ...change, ...(voice && { voices: { ...w.voices, [tongue() || 'any']: voice } }) }); tell('wish'); if (on && list.length) speak(); }
+  function set({ voice, lang = tongue(), ...change }) { const w = wish(); store.set('aloud', { ...w, ...change, ...(voice && { voices: { ...w.voices, [lang || 'any']: voice } }) }); tell('wish'); if (on && list.length) speak(); }
 
   window.addEventListener?.('pagehide', () => silence());
   const me = {
