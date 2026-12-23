@@ -275,6 +275,24 @@ export function picturesPlace(main, graph) {
       forgive();
       paint({ agent, graph, wish: wish.trim(), from: over });
     }
+    /** Before the first time: what will be sent, as it is, and your yes. */
+    function consent(m) {
+      if (who.dataset.doing === `asks ${m.asks}`) return;
+      who.dataset.doing = `asks ${m.asks}`;
+      if (m.asks === true) return (who.replaceChildren(), acts.replaceChildren(stop(m, 'Stop')));
+      const yes = h('button', { type: 'button', class: 'mbt main', onclick: () => m.send() }, 'Send it');
+      who.replaceChildren(
+        h(
+          'p',
+          { role: 'status' },
+          `This picture of your graph${m.names ? ', with the titles in it,' : ''} will be sent to ${agentName(m.agent)}.`,
+        ),
+        yes,
+      );
+      acts.replaceChildren(stop(m, 'Not now'));
+      if (at === BLANK) yes.focus({ preventScroll: true });
+    }
+    const stop = (m, word) => h('button', { type: 'button', class: 'mbt sh-stop', onclick: () => m.stop() }, word);
     function draw_() {
       const m = making && !making.failed ? making : null,
         on = m ? m.from : over;
@@ -293,17 +311,18 @@ export function picturesPlace(main, graph) {
             a = i * 2.39996;
           washes.append(h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } }));
         }
-        draft.hidden = !m.draft;
-        if (m.draft && draft.src !== m.draft) draft.src = m.draft;
-        draft.dataset.look = m.look;
+        const pic = m.asks || m.draft;
+        draft.hidden = typeof pic !== 'string';
+        if (!draft.hidden && draft.src !== pic) draft.src = pic;
+        draft.dataset.look = m.asks ? 'whole' : m.look;
+        if (m.asks) return consent(m);
         const doing = m.draft ? 'looks at it' : 'is painting';
         if (who.dataset.doing !== doing + m.agent)
           who.replaceChildren(
             h('p', { role: 'status' }, h('span', { class: 'mk-name', 'data-agent': m.agent }, agentName(m.agent)), ` ${doing}`),
           );
         who.dataset.doing = doing + m.agent;
-        if (!acts.querySelector('.sh-stop'))
-          acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-stop', onclick: () => m.stop() }, 'Stop'));
+        if (acts.textContent !== 'Stop') acts.replaceChildren(stop(m, 'Stop'));
         return;
       }
       delete who.dataset.doing;

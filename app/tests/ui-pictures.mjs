@@ -83,9 +83,30 @@ try {
     await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
   });
 
-  await runner.check('an agent gets your wish and the picture, is told why something was refused, and sees what it made', async () => {
+  await runner.check('before an agent is sent your graph for the first time, you see the picture that goes, and may say no', async () => {
     await page.fill('.sh-blank input.sh-title', 'warm, like the end of a fire');
-    await page.click('.sh-who button[data-agent=claude]');
+    for (const answer of ['Not now', 'Send it']) {
+      await page.click('.sh-who button[data-agent=claude]');
+      await page.waitForFunction(() => document.activeElement.textContent === 'Send it');
+      must(
+        /titles in it, will be sent to Claude Code/.test(await page.locator('.sh-who').innerText()),
+        'it does not say what goes to whom',
+      );
+      const whole = await page.evaluate(async () => {
+        const img = document.querySelector('.sh-draft');
+        await img.decode();
+        const { filter, scale } = getComputedStyle(img);
+        return `${img.naturalWidth} ${filter} ${scale} ${window.asked.length}`;
+      });
+      must(/^1280 none (1|none) 0$/.test(whole), `its width, blur, scale, and what was sent before your yes: ${whole}`);
+      await page.click(`.sh-blank >> text=${answer}`);
+      if (answer === 'Send it') continue;
+      await page.waitForFunction(() => document.querySelectorAll('.sh-who button').length === 2);
+      must((await page.inputValue('.sh-blank input.sh-title')) === 'warm, like the end of a fire', 'your words are gone');
+    }
+  });
+
+  await runner.check('an agent gets your wish and the picture, is told why something was refused, and sees what it made', async () => {
     const first = await asked(1);
     must(first.agent === 'claude' && first.graph === 'cloisonne' && /end of a fire/.test(first.wish), JSON.stringify(first).slice(0, 200));
     must(first.picture.startsWith('/9j/') && !first.nameless, 'it was not shown the graph');
@@ -210,6 +231,7 @@ try {
       n = await page.evaluate(() => window.asked.length);
     await page.fill('.sh-blank input.sh-title', 'the sea at night');
     await page.click('.sh-who button[data-agent=antigravity]');
+    await page.click('.sh-blank >> text=Send it');
     await asked(n + 1);
     await page.click('.sh-stop');
     await page.waitForSelector('.sh-blank:not([data-making])');
