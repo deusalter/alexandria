@@ -16,7 +16,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
@@ -2210,7 +2210,8 @@ async function restorePageVersionUnlocked(
 
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
-  await atomicWriteFile(targetAbs, loaded.buf);
+  const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
+  await atomicWriteFile(targetAbs, back);
 
   return {
     ok: true,
@@ -2219,7 +2220,7 @@ async function restorePageVersionUnlocked(
     versionId,
     checkpointId,
     trashedPath,
-    newRev: contentRevision(loaded.buf),
+    newRev: contentRevision(back),
   };
 }
 

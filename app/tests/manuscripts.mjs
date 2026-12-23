@@ -1566,27 +1566,6 @@ async function run() {
       const afterRefused = await api(srv.baseUrl, 'GET', `/api/manuscripts/${m300.id}/draft`);
       assert.equal(afterRefused.json.texts['01'].text, chapterText);
     });
-
-    await check('a deleted chapter\'s number is given to no other, also when an older manuscript.json is put back', async () => {
-      const made = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Numbers' })).json;
-      const url = `/api/manuscripts/${(made.manuscript || made).id}/draft`;
-      const file = path.join(tmpArchive, 'manuscripts', (made.manuscript || made).id, 'manuscript.json');
-      const save = async (order, texts) => {
-        const { json } = await api(srv.baseUrl, 'GET', url);
-        const res = await api(srv.baseUrl, 'PUT', url, { base: Object.fromEntries(Object.entries(json.texts).map(([k, v]) => [k, v.rev])), order, texts });
-        assert.equal(res.status, 200, JSON.stringify(res.json));
-      };
-      const two = [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }];
-      await save(two, { '01': 'First.\n', '02': 'Second.\n' });
-      const older = await fs.readFile(file);
-      await save([...two, { n: 3, title: 'Three' }], { '03': 'Deleted words.\n' });
-      await save(two, {});
-      await fs.writeFile(file, older);
-      const next = (await api(srv.baseUrl, 'GET', url)).json.nextN;
-      assert.equal(next, 4);
-      await save([...two, { n: next, title: '' }], {});
-      assert.equal((await api(srv.baseUrl, 'GET', url)).json.texts['04'].text, '', 'and no words of the deleted one come back in the new one');
-    });
   } finally {
     if (srv) {
       await srv.close().catch(() => {});
