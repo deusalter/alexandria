@@ -1,7 +1,8 @@
 /* One of your notes beside something else you write (the Studio's page): read there and written there as in Notes, and
    saved in the same way. mind/note.js draws it; here it gets a place of its own, and what leads out of it stays there. */
 import { h } from '../dom.js';
-import { ask, HOME, isNote, parent, stem } from './folders.js';
+import { on } from '../bus.js';
+import { ask, HOME, isNote, ofNotes, parent, stem } from './folders.js';
 import { note } from './note.js';
 
 /** Your notes that have these words, by name first and then by what they say; without words, the last ones written on. */
@@ -36,6 +37,8 @@ export function open(place, o) {
     const above = end.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop + parseFloat(getComputedStyle(s).paddingBottom);
     s.style.setProperty('--rest', Math.max(0, Math.floor(s.clientHeight - above)) + 'px');
   });
+  // Written elsewhere, it follows, as in Notes.
+  P.stop.push(on('elsewhere', ({ changes }) => P.path && (!changes || changes.some(c => ofNotes(c) && c.relPath === P.path)) && P.follow?.()));
   place.replaceChildren(page);
   say();
   let rest = 0;
