@@ -116,7 +116,7 @@ export function makeSides(o) {
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
   }
   // In a window too narrow for margins a mark stands beside the words an agent spoke about. Pressed, what it said stands at the foot.
-  const spots = new Map(), marks = h('div'), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null, under = new Set(), seated = null; // talked: the conversation that stands open; under: what stood at the foot before
+  const spots = new Map(), marks = h('div', { class: 'said-spots' }), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null, under = new Set(), seated = null; // talked: the conversation that stands open; under: what stood at the foot before
   function tell(id) { if (id) { const here = document.activeElement; if (talked) o.letGo?.(); o.clear?.(); if (here?.matches('.said-spot')) here.focus({ preventScroll: true }); under = new Set(o.dock.children); } told = id; place(); }
   // The foot begins between two lines of the page, and the words it is about stand above it.
   function seat() {
