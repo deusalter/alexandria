@@ -351,7 +351,7 @@ try {
     const drawing = page.frames().find(x => x.url().includes('/graphs/'));
     await drawing.evaluate(() => {
       const to = i => ({ id: String(i), kind: 'cites', by: 'book', why: null, discovery: null, to: { id: 'x-' + i, title: 'Tide ' + i, kind: 'note', by: 'you' } });
-      parent.postMessage({ type: 'graph.select', node: { id: 'x-0', title: 'Tides', kind: 'note', by: 'you', tied: 9, ties: [to(1), to(2)] } }, '*');
+      window.parent.postMessage({ type: 'graph.select', node: { id: 'x-0', title: 'Tides', kind: 'note', by: 'you', tied: 9, ties: [to(1), to(2)] } }, '*');
     });
     await page.waitForSelector('.gc-ties button >> text=Tide 2');
     await page.locator('.gc-ties button').first().focus();
