@@ -40,14 +40,11 @@ export function assertValidUnicode(str, label = 'Text') {
   }
 }
 
+/** Whether the app itself would give a draft's folder this name. A person may put any other folder beside them. */
+export const isManuscriptId = (msId) => typeof msId === 'string' && /^ms-[a-z0-9-]+$/i.test(msId);
+
 export function assertManuscriptId(msId) {
-  if (
-    typeof msId !== 'string' ||
-    !/^ms-[a-z0-9-]+$/i.test(msId) ||
-    msId.includes('..')
-  ) {
-    throw httpError(400, 'Invalid manuscript id.');
-  }
+  if (!isManuscriptId(msId)) throw httpError(400, 'Invalid manuscript id.');
   return msId;
 }
 
