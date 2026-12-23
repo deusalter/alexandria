@@ -16,7 +16,7 @@ const inPage = () => {
   const PARTS = new Set(['main', 'navigation', 'complementary', 'region', 'dialog', 'alertdialog', 'form', 'group', 'list', 'listbox', 'menu', 'tablist', 'tabpanel', 'radiogroup', 'toolbar', 'application', 'article', 'figure', 'search', 'banner']);
   const tidy = s => String(s || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
   const words = [];
-  let within = [], at = null, last = '';
+  let within = [], at = null, last = '', on = null; // on: what the thing you stand on points at
   const shown = el => el.getClientRects().length > 0 && !el.closest('[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden';
   const partsOf = el => {
     const out = [];
@@ -37,8 +37,9 @@ const inPage = () => {
     if (el.disabled || aria('disabled') === 'true') state.push('unavailable');
     const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : '';
     const by = aria('describedby');
-    const more = by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
-    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more].filter(Boolean).join(', ');
+    const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
+    const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
+    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {
     if (!el || el === document.body) return;
@@ -47,7 +48,8 @@ const inPage = () => {
     within = [...now, el];
     at = el;
     last = about(el);
-    words.push({ kind: 'focus', text: [...entered, last].join(' › ') });
+    on = document.getElementById(el.getAttribute('aria-activedescendant') || '');
+    words.push({ kind: 'focus', text: [...entered, last, on ? about(on) : ''].filter(Boolean).join(' › ') });
   };
   addEventListener('focusin', e => focused(e.target), true);
 
@@ -74,7 +76,7 @@ const inPage = () => {
       }
       for (const n of m.addedNodes) if (n.nodeType === 1) for (const r of [n, ...n.querySelectorAll('*')]) if (r.matches(LIVE) && r !== region) heard.set(r, { fresh: true, added: [] });
     }
-    if (pointed) words.push({ kind: 'focus', text: about(pointed) });
+    if (pointed && pointed !== on) words.push({ kind: 'focus', text: about((on = pointed)) });
     // The thing you stand on opened, was pressed, or has another name now.
     if (at && at === document.activeElement && !at.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(at.tagName)) {
       const now = about(at);
