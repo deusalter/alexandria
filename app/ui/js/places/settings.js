@@ -79,7 +79,7 @@ function agents(host) {
   });
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
   wide('While you write', writing);
-  const own = wide('In their own windows', () => {}); own.classList.add('own-line'); own.hidden = true;
+  const own = wide('Outside Alexandria', () => {}); own.classList.add('own-line'); own.hidden = true;
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));

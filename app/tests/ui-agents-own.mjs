@@ -33,7 +33,7 @@ try {
   await check('it is off until you say so, it says what would be read, and only agents that are here have a row', async () => {
     fresh(); await start();
     equal(await page.locator('.own-agent').evaluateAll(all => all.map(x => [x.dataset.agent, x.querySelector('[aria-checked=true]').textContent])), [['claude', 'Off'], ['codex', 'Off']], 'Rows');
-    equal(await page.locator('.own-reads').textContent(), '3 books, 2 notes (1 private folder kept back)', 'What would be read'); equal(asked, [], 'Asked for by itself');
+    equal(await page.locator('.own-reads').textContent(), 'When you ask them in their own windows, may they read your archive? 3 books, 2 notes (1 private folder kept back)', 'What would be read'); equal(asked, [], 'Asked for by itself');
   });
 
   await check('in these projects asks for a folder first, and Escape asks for nothing', async () => {
@@ -51,6 +51,8 @@ try {
     fail = null; asked = []; await field.fill('D:\\Work\\Thesis'); await page.keyboard.press('Enter'); await at('claude', 'In these projects');
     equal(asked, [['POST', 'connect', { agent: 'claude', scope: 'projects', projects: ['D:\\Work\\Thesis'] }]], 'Asked for'); equal(await folders('claude'), ['Thesis'], 'Folders');
     ok(!await own('claude').getByRole('alert').count(), 'the old reason still stands there'); await at('codex', 'Off');
+    // A window that is open already does not see the archive: said once, when it was connected, and not when you come back.
+    equal(await page.locator('.own-said').allTextContents(), ['From the next window you open', ''], 'Said of the new connection');
   });
 
   await check('folders are added and removed one by one, and with the last one it is off', async () => {

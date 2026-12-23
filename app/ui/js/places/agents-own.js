@@ -18,7 +18,7 @@ export function ownWindows(host, ids, gone) {
   host.append(reads, ...rows.map(r => r.el));
   api('GET', '/api/mcp/external').then(got => {
     if (!got.available) { gone(); return; }
-    reads.textContent = got.readable.summary;
+    reads.replaceChildren('When you ask them in their own windows, may they read your archive? ', h('span', null, got.readable.summary));
     rows.forEach(r => r.take(got));
   }).catch(e => { reads.textContent = e.message; });
 }
@@ -29,7 +29,7 @@ function row(id) {
   const pick = choice(name + ' in its own window', WHERE, '', () => {});
   pick.addEventListener('click', e => { const b = e.target.closest('[role=radio]'); if (b) choose(b.dataset.id); });
   const el = h('div', { class: 'own-agent', 'data-agent': id }, h('div', { class: 'see-row' }, h('span', { class: 'see-agent voice', 'data-agent': id }, name), said, pick), under);
-  let now = null, asking = false, typed = '', wrong = '', notes = []; // now: what the server says of this agent
+  let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false; // now: what the server says of this agent; fresh: it was told just now
   const folders = () => (now.projects.length ? now.projects : had.get(id) || []);
 
   function take(got) { now = got.agents.find(a => a.id === id); if (!now) { el.remove(); return; } going.get(id)?.done.then(settle); draw(); }
@@ -42,16 +42,16 @@ function row(id) {
   const connect = (scope, projects) => run('connect', scope, projects);
   const off = () => { if (now.projects.length) had.set(id, now.projects); run('disconnect', 'off', []); };
   function run(way, to, list) {
-    asking = false; wrong = ''; notes = [];
+    asking = false; wrong = ''; notes = []; fresh = false; const before = now.connected ? now : { projects: [] };
     const done = api('POST', '/api/mcp/external/' + way, { agent: id, ...(way === 'connect' ? { scope: to, projects: list } : {}) })
-      .then(got => ({ got }), async e => ({ wrong: e.message, got: await api('GET', '/api/mcp/external').catch(() => null) }))
+      .then(got => ({ got, fresh: way === 'connect' && (!before.connected || list.some(p => !before.projects.includes(p))) }), async e => ({ wrong: e.message, got: await api('GET', '/api/mcp/external').catch(() => null) }))
       .finally(() => going.delete(id));
     going.set(id, { to, folders: list, done }); draw(); done.then(settle);
   }
-  function settle({ got, wrong: why = '' }) {
+  function settle({ got, wrong: why = '', fresh: told = false }) {
     if (got) { now = got.agents.find(a => a.id === id); notes = (got.warnings || []).filter(w => w.agent === id).map(w => w.text); }
     // A folder that could not be used stands in the field again, as you wrote it.
-    wrong = why; asking = !!(why && typed); const here = el.contains(document.activeElement); draw(); if (asking && here) under.querySelector('input').focus(); if (!why) typed = '';
+    wrong = why; fresh = told; asking = !!(why && typed); const here = el.contains(document.activeElement); draw(); if (asking && here) under.querySelector('input').focus(); if (!why) typed = '';
   }
 
   // ---------- its folders ----------
@@ -71,7 +71,7 @@ function row(id) {
   function draw() {
     const on = going.get(id), at = on ? on.to : now.connected ? now.scope : 'off', list = on ? on.folders : now.projects;
     markChoice(pick, at); pick.classList.toggle('is-busy', !!on); pick.querySelectorAll('button').forEach(b => { b.setAttribute('aria-disabled', String(!!on)); });
-    said.textContent = on ? (on.to === 'off' ? 'Switching off…' : 'Connecting…') : '';
+    said.textContent = on ? (on.to === 'off' ? 'Switching off…' : 'Connecting…') : fresh && now.connected ? 'From the next window you open' : ''; // one that is open already does not see it
     const why = on ? '' : wrong || now.problem || '', can = !on, held = under.contains(document.activeElement);
     under.replaceChildren(...[
       ...(at === 'projects' ? list.map(p => h('div', { class: 'see-row', title: p }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, last(p)), h('span', { class: 'see-under' }, inside(p))), can ? word('Remove', () => drop(p), { 'aria-label': `Remove ${last(p)}` }) : null)) : []),
