@@ -305,13 +305,17 @@ async function nextAnnotationId(archiveDir) {
       if (err && err.code === 'ENOENT') continue;
       throw err;
     }
-    for (const { obj } of readJsonlLines(raw)) {
-      if (!obj || typeof obj.id !== 'string') continue;
-      seen.add(obj.id);
-      const m = /^a-(\d+)$/i.exec(obj.id);
-      if (m) {
-        const num = Number(m[1]);
-        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+    for (const { raw: line, obj } of readJsonlLines(raw)) {
+      // A line that is torn keeps its number: a mark made now must not pass for the one that line was.
+      const ids = obj ? [obj.id] : [...line.matchAll(/"id"\s*:\s*"(a-\d+)"/gi)].map((found) => found[1]);
+      for (const id of ids) {
+        if (typeof id !== 'string') continue;
+        seen.add(id);
+        const m = /^a-(\d+)$/i.exec(id);
+        if (m) {
+          const num = Number(m[1]);
+          if (Number.isFinite(num) && num > maxNum) maxNum = num;
+        }
       }
     }
   }
