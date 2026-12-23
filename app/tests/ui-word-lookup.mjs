@@ -81,6 +81,7 @@ try {
     await p.waitForSelector('.way-back');
     equal(await p.locator(panel).count(), 0);
     ok(text.length > 0 && !(await p.evaluate(() => window.AX.state.page.id)).endsWith('moby-dick-1'), 'another chapter is open');
+    await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].some((r) => /^whales?$/i.test(r.toString())));
   });
 
   await check('a Latin word is answered from your Latin dictionary, under the word it is a form of', async () => {

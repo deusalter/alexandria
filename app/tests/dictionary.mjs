@@ -192,6 +192,10 @@ try {
   await book('w-plain', '', [{ blocks: [{ text: 'A plain book.' }] }]);
   await book('w-three', 'eng', [{ lang: 'und', blocks: [{ text: 'A book marked in three letters.' }] }]);
   await book('w-crowd', 'English', [{ blocks: Array.from({ length: 30 }, () => ({ text: 'A gimlet on the bench.' })) }, { blocks: [{ text: 'The gimlet again.' }] }]);
+  await book('w-thicket', 'English', [{ blocks: Array.from({ length: 250 }, () => ({ text: 'A bramble in the lane.' })) }]);
+  await book('w-hedge', 'English', [{ blocks: [{ text: 'One bramble by the gate.' }] }]);
+  await fs.mkdir(safeResolve(archiveDir, 'memory', 'notes'), { recursive: true });
+  await fs.writeFile(safeResolve(archiveDir, 'memory', 'notes', 'walk.md'), 'I tore my sleeve on a bramble today.\n');
 
   await check('the language is the passage’s: its block, then its chapter, then its book', async () => {
     const at = (workId, n, block) => passageLanguage(archiveDir, { workId, textId: `t-${workId.slice(2)}-${n}`, blockId: block && `t-${workId.slice(2)}-${n}:${block}` });
@@ -252,6 +256,14 @@ try {
     const all = (await get('lookup?word=gimlet&workId=w-lantern&textId=t-lantern-1&places=all')).body;
     assert.deepEqual([all.places.length, all.more], [31, undefined]);
     assert.deepEqual(all.places.map((p) => p.blockId), [...Array.from({ length: 30 }, (_, i) => `t-crowd-1:${i + 1}`), 't-crowd-2:1'], 'every paragraph, in the order of the book');
+  });
+
+  await check('a long book cannot crowd your notes and other books out of all the places', async () => {
+    const { places, more } = (await get('lookup?word=bramble&places=all')).body;
+    assert.deepEqual([places.length, more], [200, true]);
+    const others = places.filter((p) => p.workId !== 'w-thicket');
+    assert.ok(others.some((p) => p.workId === 'w-hedge'), JSON.stringify(others));
+    assert.ok(others.some((p) => p.kind !== 'passage'), 'the note is there: ' + JSON.stringify(others));
   });
 
   await check('a word cut at a line end keeps its hyphen only if it needs one', async () => {

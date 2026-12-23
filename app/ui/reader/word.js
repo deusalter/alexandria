@@ -51,7 +51,8 @@ export function makeWord(o) {
     article.querySelector('.lw-foot').prepend(more);
   }
 
-  const place = (hit) => h('button', { type: 'button', class: 'pp-row words', onclick: () => { close(true); o.go(hit); } },
+  // The words as they stand at the place are lit when you get there: "whale" may have been met as "whales".
+  const place = (hit) => h('button', { type: 'button', class: 'pp-row words', onclick: () => { const met = hit.snippet?.find(([, match]) => match)?.[0] || field.value; close(true); o.go(hit, met.trim()); } },
     h('span', { class: 'pp-line' }, (hit.snippet || []).map(([text, match]) => (match ? h('b', null, text) : text))),
     h('span', { class: 'lw-where' }, hit.title || ''));
 
@@ -77,7 +78,7 @@ export function makeWord(o) {
     const entries = answer.entries.map(meaning), places = answer.places || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
-      answer.more && !all ? h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places') : null] : [];
+      !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
     const held = all ? list.scrollTop : 0;
     list.replaceChildren(...[...none(answer), ...entries, ...skipped, ...elsewhere].filter(Boolean));
     for (const article of entries) fold(article);

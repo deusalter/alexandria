@@ -84,26 +84,35 @@ const once = (hits) => [...new Map(hits.map((hit) => [idOf(hit), hit]).reverse()
 
 /**
  * Search gives one passage of each chapter; a book can be asked for all of them. Every paragraph of yours that holds
- * one of the words, a book at a time and in the book's own order; no further than the book that passes `enough`.
+ * one of the words, a book at a time and in the book's own order. Where there are more than `most`, they are shared
+ * out in turn, so that one long book does not crowd out your notes and your other books.
  */
-async function everyPlace(archiveDir, asked, found, elsewhere, enough) {
+async function everyPlace(archiveDir, asked, found, elsewhere, most) {
   const books = new Map(); // a book, or a single note or chapter of yours → its places
   for (const hit of found) {
     const id = hit.kind === 'passage' && hit.workId ? hit.workId : idOf(hit);
     if (!books.has(id)) books.set(id, { hit, places: [] });
     books.get(id).places.push(hit);
   }
-  const out = [];
-  for (const [id, { hit, places }] of books) {
-    if (out.length > enough) break;
-    if (hit.kind !== 'passage' || !hit.workId) { out.push(...places); continue; }
+  let cut = books.size > most; // more than can each be given a place
+  const lists = [];
+  for (const [id, { hit, places }] of [...books].slice(0, most)) {
+    if (hit.kind !== 'passage' || !hit.workId) { lists.push(once(places)); continue; }
     const whole = [];
     for (const q of asked) {
-      whole.push(...(await searchArchive(archiveDir, { q, kind: ['passage'], workId: id, order: 'reading', limit: 1000 })).hits.filter(elsewhere));
+      const answer = await searchArchive(archiveDir, { q, kind: ['passage'], workId: id, order: 'reading', limit: 1000 });
+      cut ||= answer.total > 1000;
+      whole.push(...answer.hits.filter(elsewhere));
     }
-    out.push(...once(whole).sort((a, b) => String(a.blockId).localeCompare(String(b.blockId), 'en', { numeric: true })));
+    lists.push(once(whole).sort((a, b) => String(a.blockId).localeCompare(String(b.blockId), 'en', { numeric: true })));
   }
-  return once(out);
+  const share = lists.map(() => 0);
+  for (let left = most, gave = true; left && gave;) {
+    gave = false;
+    lists.forEach((list, i) => { if (left && share[i] < list.length) { share[i] += 1; left -= 1; gave = true; } });
+  }
+  cut ||= lists.some((list, i) => share[i] < list.length);
+  return { places: lists.flatMap((list, i) => list.slice(0, share[i])), more: cut };
 }
 
 /** Other places the word stands, leaving out the chapter you are reading: a handful, or with `all` every one. */
@@ -126,13 +135,14 @@ async function placesOf(archiveDir, forms, here, all) {
   // A few are taken in turn from each word asked for.
   const turns = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, i) => lists.map((list) => list[i])).flat().filter(Boolean);
   if (all) {
-    const out = await everyPlace(archiveDir, asked, turns, elsewhere, most);
-    return { places: out.slice(0, most), more: out.length > most };
+    // A common word's passages can fill the whole ranking, so what you wrote yourself is asked for by itself too.
+    for (const q of asked) turns.push(...(await searchArchive(archiveDir, { q, kind: ['note', 'manuscript', 'memory'], limit: most })).hits.filter(elsewhere));
+    return everyPlace(archiveDir, asked, turns, elsewhere, most);
   }
   const out = once(turns);
   const places = out.slice(0, most);
   // A word met in few chapters may still stand in them more often than once each.
-  const more = out.length > most || (await everyPlace(archiveDir, asked, turns, elsewhere, places.length)).length > places.length;
+  const more = out.length > most || (await everyPlace(archiveDir, asked, turns, elsewhere, places.length)).more;
   return { places, more };
 }
 

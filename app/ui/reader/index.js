@@ -143,7 +143,11 @@ export function mount(host, route, ctx) {
     for (const b of flow.active?.blocks.values() || []) for (const m of b.el._text?.matchAll(whole) || []) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); }
   };
   const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit,
-    go: (hit) => (hit.kind === 'passage' && book.chapter(hit.textId) ? jump({ textId: hit.textId, block: hit.block, start: hit.start }) : ctx.go?.(hit.open)),
+    go: async (hit, met) => {
+      if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.open);
+      await jump({ textId: hit.textId, block: hit.block, start: hit.start });
+      lit(met); scroller.addEventListener('pointerdown', () => words?.clear(), { once: true });   // lit until you take hold of the page
+    },
     onClose: (from) => { if (from) refocus(from); } });
   function lookUp(sel) {
     if (!look || !flow.active) return;
