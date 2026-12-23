@@ -101,10 +101,13 @@ function passage() {
     const el = (sel.el && sel.el.isConnected && sel.el) || blockIn(P.col, sel.block) || P.col.querySelector('.live-editor, [data-block], .text-head') || P.col;
     return { ...about(el, String(sel.quote || '').trim(), null, sel.textId), blockId: sel.block || null };
   }
-  // Nothing selected: the paragraph at the top of the window.
-  const scroller = P.col.closest('.scroller'), top = scroller ? scroller.getBoundingClientRect().top : 60;
+  // Nothing selected: the paragraph at the top of the window, on the pages that are open. One that an agent folded to a line
+  // has no words to see: it is asked about only if nothing else is in sight.
+  const scroller = P.col.closest('.scroller'), box = (scroller || document.documentElement).getBoundingClientRect(), top = scroller ? box.top : 60, side = P.col.getBoundingClientRect();
+  const inSight = b => [...b.getClientRects()].some(r => r.bottom > top + 64 && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
   const blocks = [...P.col.querySelectorAll('[data-block]')], long = blocks.filter(b => b.textContent.trim().length > 20);
-  const pool = long.length ? long : blocks, el = pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
+  const pool = long.length ? long : blocks, seen = pool.filter(inSight);
+  const el = seen.find(b => !b.matches('.shut')) || seen[0] || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const phrase = openingPhrase(el);
   return about(el, phrase, rangeOf(el, phrase));
@@ -129,6 +132,7 @@ function unmark(mark) {
 function stand(o) {
   const { P, block } = o.about;
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
+  if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
   if (P) {
     // The conversation may already stand there as a gloss: it opens where it is.
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};

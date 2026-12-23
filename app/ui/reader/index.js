@@ -272,7 +272,14 @@ export function mount(host, route, ctx) {
   // ---- keys ----
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), ...(aloud && { l: () => aloud.press() }), m: () => { if (notes.held) return; const s = notes.current(); if (s) notes.mark(s); }, n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), w: () => lookUp(notes.current()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }); };
-  function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
+  function sentence() {
+    const p = flow.place(), P = flow.active; let el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el, start = p?.block ? p.at || 0 : 0; if (!el) return null;
+    if (el.matches('.shut')) {   // folded to a line by an agent: the next one in sight with its words, or this one is opened
+      const s = scroller.getBoundingClientRect(), c = P.col.getBoundingClientRect(), inSight = (e) => [...e.getClientRects()].some((r) => r.bottom > s.top + 24 && r.top < s.bottom - 24 && r.right > c.left + 1 && r.left < c.right - 1);
+      const next = [...P.blocks.values()].map((x) => x.el).find((e) => e._text && !e.matches('.shut') && inSight(e)); start = 0; if (next) el = next; else P.unshut?.(el.dataset.block);
+    }
+    const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', start) + 1 || el._text.length)), quote = el._text.slice(start, end); return { parts: [{ block: el.dataset.block, el, start, end, quote }], range: rangeOf(el, start, end), quote };
+  }
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {

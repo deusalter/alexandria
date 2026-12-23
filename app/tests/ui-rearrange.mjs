@@ -562,6 +562,75 @@ try {
     await page.unroute('**/api/agents');
   });
 
+  await runner.check('in a folded chapter a question and a note go to words you can see, or open the line they are about', async () => {
+    const text = book('The Salt Road').texts[1], ids = text.blocks.map(b => b.id), kept = ids[10];
+    const fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
+    const unfold = async () => { await page.evaluate(() => window.alexandria.revert()); await page.waitForFunction(() => !document.querySelector('.shut')); };
+    const open = () => page.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block), text.id);
+    /** Asks with nothing chosen. The paragraph asked about has its words on the open page, and the question stands in sight. */
+    const ask = async () => {
+      await page.locator('.shut').first().waitFor();
+      await page.keyboard.press('@');
+      await page.locator('.dlg').waitFor();
+      const now = () => page.evaluate(() => {
+        const q = document.querySelector('.book .asked')?.closest('[data-block]'), d = document.querySelector('.dlg').getBoundingClientRect(), c = q?.closest('.column').getBoundingClientRect();
+        const seen = !!q && !q.matches('.shut') && [...q.getClientRects()].some(r => r.bottom > 0 && r.top < innerHeight && r.left >= c.left - 2 && r.left < c.right);
+        return { block: q?.dataset.block, seen, asking: d.height > 0 && d.top >= 0 && d.top < innerHeight - 40 };
+      });
+      await page.waitForFunction(() => { const q = document.querySelector('.book .asked')?.closest('[data-block]'), d = document.querySelector('.dlg').getBoundingClientRect(); return q && !q.matches('.shut') && d.top >= 0 && d.top < innerHeight - 40; }, null, { timeout: 4000 }).catch(() => null);
+      const got = await now();
+      must(got.seen && got.asking, 'asked out of sight: ' + JSON.stringify(got));
+      await page.keyboard.press('Escape');
+      await page.locator('.dlg').waitFor({ state: 'detached' });
+      return got.block;
+    };
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await fold(kept);
+    must((await ask()) === kept, 'it asks about a line');
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => document.activeElement.closest('.note'));
+    must(await page.evaluate(id => !!document.querySelector(`[data-block="${id}"] mark[data-a~="${document.activeElement.closest('.note').dataset.a}"]`), kept), 'the note is on a line');
+    await page.keyboard.press('Escape');
+    must((await open()).join() === kept, 'a line was opened');
+    await unfold();
+    // With nothing but lines in sight, the one it is about opens.
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await fold(ids.at(-1));
+    const about = await ask();
+    must(about !== ids.at(-1) && (await open()).join() === [about, ids.at(-1)].join(), 'other lines are open: ' + (await open()));
+    await unfold();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // With turned pages it is about the page that is open.
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+    await fold(...ids.filter((_, i) => i % 2));
+    await page.locator('.shut').first().waitFor();
+    await page.evaluate(() => AX.state.page.flow.turn(1));
+    await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2);
+    must((await ask()) !== ids[1], 'it asks about the first page');
+    await unfold();
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    // The note you are writing stays, and so does the whole passage an address names.
+    await at('reader/' + text.id);
+    const note = page.locator('.book .note', { hasText: 'Mine to keep' });
+    await note.locator('.nt').click();
+    await fold(kept);
+    must((await note.isVisible()) && (await note.evaluate(el => el.contains(document.activeElement))) && (await open()).join() === [ids[4], kept].join(), 'the note you write went: ' + (await open()));
+    await page.keyboard.press('Escape');
+    await unfold();
+    await at(`reader/${text.id}?at=${ids[20]}&to=${ids[23]}`);
+    await page.locator(`[data-block="${ids[20]}"]`).waitFor();
+    await fold(kept);
+    must((await open()).join() === [kept, ...ids.slice(20, 24)].join(), 'the passage was shut: ' + (await open()));
+    await unfold();
+    await page.unroute('**/api/agents');
+  });
+
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [
       { name: 'Kept accounts', ids: [book('A Winter Ledger').id] },
