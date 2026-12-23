@@ -34,8 +34,8 @@ async function looksBack(name) {
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
-  page.setDefaultTimeout(+process.env.WAIT || 90000);
-  page.on('pageerror', e => errors.push(e.message));page.on('console', m => process.env.SHOW && console.log(m.text().slice(0, 300)));
+  page.setDefaultTimeout(90000);
+  page.on('pageerror', e => errors.push(e.message));
   try {
     await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2&hour=11`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.graph?.moment && window.graph.resting?.());
@@ -71,7 +71,6 @@ async function looksBack(name) {
       first = await at(1),
       last = await at(days);
     const [begun, more, all] = [await apart(none, first), await apart(first, last), await apart(none, last)];
-    if (process.env.SHOW) console.log(name, { begun, more, all, whole: await apart(last, whole) });
     must(begun > 0.1, `on its first day nothing came: ${begun}`);
     must(more > 0.1, `nothing came after the first day: ${more}`);
     must(all > begun, `no more came than on the first day: ${all}, ${begun}`);
@@ -89,7 +88,7 @@ try {
     await importEpubApi(srv.baseUrl, createSampleEpub({ title, author: `Pilot ${i}`, year: `${1890 + i}` }), `${i}.epub`);
   browser = await launchBrowser();
   desk = await (await browser.newContext()).newPage();
-  for (const name of process.env.ONLY ? [process.env.ONLY] : ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'])
+  for (const name of ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'])
     await runner.check(`${name}: what had come by a day, and all of it again afterwards`, () => looksBack(name));
 } finally {
   if (browser) await browser.close();

@@ -122,7 +122,7 @@ async function wear(composition) {
 }
 
 // ------------------------------------------------------------------ looking back (../../came.js)
-let came = null, whole = null, landAt = 0;   // whole: the land as it is now; landAt: when what stands on it was last set down on it
+let came = null, whole = null, names = null, landAt = 0;   // whole, names: the land as it is now and where its names stand; landAt: when what stands on it was last set down on it
 /** The land of that day rises or sinks at once. What stands on it is set down on it when it rests. */
 function lookBack() {
   if (R.at !== came.at) {
@@ -137,7 +137,7 @@ function setDown() {
   W.er = now ? whole.er : Float32Array.from(whole.er, (e, i) => Math.min(e, eFast(W, W.dir(i))));
   W.heads.forEach((h, k) => { h.e = now ? whole.heads[k] : eFast(W, h.top); });
   W.routes.forEach((r, k) => { const [pe, pass] = whole.roads[k]; r.pe = now ? pe : r.pts.map((d) => eFast(W, d)); if (r.pass) r.pass.e = now ? pass : eFast(W, r.pass.d); r.p3key = null; });
-  if (now) whole = null;
+  if (now) { whole = null; if (names) L.putBack(names); names = null; }
 }
 
 // ------------------------------------------------------------------ boot
@@ -167,7 +167,7 @@ async function boot() {
   await letters;
   L = createLabels($('#labels'), S); L.reserve('caption', $('#caption')); L.reserve('cartouche', $('#cartouche')); L.reserve('vscale', $('#vscale'));
   came = createCame(W.g, sched);
-  came.onChange((what) => { if (what === 'things') { R.comes(came.things); R.at = NaN; } });
+  came.onChange((what) => { if (what === 'things') { R.comes(came.things); R.at = NaN; } else if (came.on) names ??= L.places(); });
   AG = createAgents(agentCtx());
   AG.on(onArrangement);
   resolveReady();

@@ -36,6 +36,7 @@ export function createLabels(host, S) {
   };
   let lastAccepted = [];
   let lastMode = null;
+  let stood = null;          // after looking back: id -> place, where each name stood before
   const stats = { n: 0, minRatio: 99, haloed: 0 };
 
   function el(item) {
@@ -176,7 +177,8 @@ export function createLabels(host, S) {
     const hit = (r) => { for (const o of occ) if (r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
     for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
-    const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
+    const had = stood || shown;
+    const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (had.has(b.id) ? 1.25 : 1)) - (a.pri * (had.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
     const ink = (rec, light, best, halo) => {
       if (rec.light !== light || rec.halo !== halo) { rec.el.classList.toggle('light', light); rec.el.classList.toggle('ink', !light); rec.el.classList.toggle('halo', halo); rec.light = light; rec.halo = halo; }
@@ -196,7 +198,8 @@ export function createLabels(host, S) {
       const e = rec ? rec.el : el(it);
       const m = size(it, e);
       const cands = placements(it, m);
-      const prevPlace = rec && rec.place && it.kind !== 'port' && it.sub !== 'sea' ? rec.place : null;
+      const before = stood ? stood.get(it.id) : rec && rec.place;
+      const prevPlace = before && it.kind !== 'port' && it.sub !== 'sea' ? before : null;
       const prevTag = prevPlace ? prevPlace[2] : undefined;
       const rots = it.sub === 'sea' && it.rot ? [it.rot, 0] : [it.rot || 0];
       let ok = null;
@@ -270,6 +273,7 @@ export function createLabels(host, S) {
       if (rec.op !== op) { rec.el.style.opacity = op; rec.op = op; }
     }
     lastAccepted = [...accepted.keys()];
+    if (made < maxNew) stood = null;
   }
   function massifRect(sx, sy, dx, dy, m) {
     if (dx > 0) return [sx + 8, sy + dy - 1, sx + dx + Math.max(m.nw, m.sw) + 2, sy + dy + m.nh + m.shh + 1];
@@ -320,5 +324,8 @@ export function createLabels(host, S) {
     place, position, knockoutBoxes, count: () => shown.size, stats, shown,
     reserve(name, e) { if (e) reserved.set(name, e); else reserved.delete(name); },
     shownIds: () => lastAccepted,
+    /** Where the names stand, to give back later: they then return to exactly these places if they can. */
+    places: () => new Map([...shown].map(([id, rec]) => [id, rec.place])),
+    putBack: (places) => { stood = places; },
   };
 }
