@@ -807,42 +807,6 @@ async function measureHistoryObjects(archiveDir) {
 }
 
 /**
- * The days that stay under `cap`. The oldest go first, unless more of them stay when instead the days go that
- * alone hold some large file (added one week, gone the next). The newest day and checkpoints never go.
- */
-function fitUnderCap(manifests, cap, measure, objects) {
-  const droppable = (m) => m !== manifests[0] && m.auto && !m.name;
-  const oldestFirst = (list) => {
-    const left = [...list];
-    while (measure(left).bytes > cap) {
-      const at = left.findLastIndex(droppable); // newest first, so the last one is the oldest
-      if (at === -1) break;
-      left.splice(at, 1);
-    }
-    return left;
-  };
-  const holds = (m, obj) => m.files.some((f) => f.obj === obj);
-  const largest = [...objects].sort((a, b) => b[1].size - a[1].size).slice(0, 20).map(([obj]) => obj);
-  let without = manifests;
-  let best = oldestFirst(manifests);
-  for (;;) {
-    let better = null;
-    for (const obj of largest) {
-      const holders = without.filter((m) => holds(m, obj));
-      if (!holders.length || !holders.every(droppable)) continue;
-      const rest = without.filter((m) => !holders.includes(m));
-      const left = oldestFirst(rest);
-      if (left.length > best.length && measure(left).bytes <= cap) {
-        best = left;
-        better = rest;
-      }
-    }
-    if (!better) return best;
-    without = better;
-  }
-}
-
-/**
  * Enforce GFS retention (daily / weekly / monthly) and a hard byte cap (`maxBytes`, counting
  * shared objects across computers ONCE), then garbage-collect unreferenced `history/objects/`.
  */
@@ -938,10 +902,20 @@ async function pruneHistoryUnlocked(
       : 0;
 
   if (effectiveCap > 0 && refInfo.bytes > effectiveCap && keptManifests.length > 1) {
-    const fitted = fitUnderCap(keptManifests, effectiveCap, computeReferencedBytes, objects);
-    toDelete.push(...keptManifests.filter((m) => !fitted.includes(m)));
-    keptManifests = fitted;
-    refInfo = computeReferencedBytes(keptManifests);
+    while (refInfo.bytes > effectiveCap && keptManifests.length > 1) {
+      let dropIdx = -1;
+      for (let i = keptManifests.length - 1; i >= 1; i--) {
+        if (keptManifests[i].auto && !keptManifests[i].name) {
+          dropIdx = i;
+          break;
+        }
+      }
+      // Never delete named/manual/pre-restore checkpoints to satisfy automatic byte cap.
+      if (dropIdx === -1) break;
+      const [dropped] = keptManifests.splice(dropIdx, 1);
+      toDelete.push(dropped);
+      refInfo = computeReferencedBytes(keptManifests);
+    }
   }
 
   const droppedObjRefs = new Set();
