@@ -43,6 +43,23 @@ try {
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
   });
+  await runner.check('a batch whose shelf is still being drawn is not counted into the next one', async () => {
+    let slowly = true; const slow = async (route) => { if (slowly) await new Promise((r) => setTimeout(r, 3000)); await route.continue().catch(() => {}); };
+    await page.locator('#places a[href="#library"]').click(); await page.waitForSelector('.lib-import');
+    await page.evaluate(() => { const t = document.getElementById('toast'); t.hidden = true; t.textContent = ''; window.said = []; window.hearing = new MutationObserver(() => { if (!t.hidden) window.said.push(t.textContent); }); window.hearing.observe(t, { childList: true, attributes: true }); });
+    await page.route('**/api/corpus**', slow);
+    await files.setInputFiles([1, 2, 3].map((n) => put(`Before ${n}.md`, words(`Before ${n}`))));
+    await waitForCondition(async () => (await queue()).length === 0 && !await line.isVisible(), 'not added', 20000);
+    await page.waitForTimeout(500); // the batch is over, and you saw it here
+    await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory'));
+    slowly = false; // what is asked from here on is answered at once
+    await files.setInputFiles(put('After them.md', words('After them')));
+    await waitForCondition(async () => (await page.evaluate(() => window.said)).some((t) => /^1 book added\.$/.test(t)), 'nothing is said of the one', 15000);
+    await page.waitForTimeout(3500); // the slow drawing has ended by now
+    const said = await page.evaluate(() => { window.hearing.disconnect(); return [...new Set(window.said)]; });
+    await page.unroute('**/api/corpus**', slow);
+    ok(!said.some((t) => /[2-9] books added/.test(t)), said.join(' | '));
+  });
   await runner.check('a page you are reading is left alone, with the note you are writing', async () => {
     await page.locator('#places a[href="#reader"]').click(); await page.waitForSelector('.page.reader .blk'); await page.locator('.page.reader .blk').last().dblclick({ position: { x: 30, y: 10 } }); await page.keyboard.press('n'); await page.waitForFunction(() => document.activeElement.classList.contains('nt'));
     await page.keyboard.type('Half a th'); await page.evaluate(() => { document.activeElement.mine = true; }); await files.setInputFiles([1, 2, 3].map((n) => put(`While reading ${n}.md`, words(`While reading ${n}`))));
