@@ -111,7 +111,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
-@media (min-width: 1200px) and (max-width: 1799px) {
+@media (min-width: 1200px) and (max-width: 1539px) {
   body.hand-open .nts { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
   body.hand-open .nt-side { display: none; }
 }
@@ -142,11 +142,15 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .nc-recent h3 { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); margin: 0 0 var(--s-1); }
 .nc-list .nc-recent a { margin-left: calc(-1 * var(--s-3)); }
 .nc-recent small { display: block; font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
-.nc-heads { display: grid; margin: 0 0 var(--s-2); padding-left: var(--s-3); }
+.nc-heads { position: relative; display: grid; margin: 0 0 var(--s-2); padding-left: var(--s-3); }
 .nc-heads button { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); text-align: left; padding: var(--s-1) 0 var(--s-1) var(--s-3); border-left: 1px solid var(--rule); }
 .nc-heads button.deep { padding-left: var(--s-4); }
 .nc-heads button:hover, .nc-heads button.on { color: var(--ground-ink); }
 .nc-heads button.on { border-left-color: var(--accent); }
+.nc-heads button.moving { opacity: .4; }
+.nc-land { position: absolute; left: calc(2 * var(--s-3)); right: 0; margin-top: -1px; border-top: 2px solid var(--accent); pointer-events: none; }
+.nc-land.deep { left: var(--s-5); }
+.nc-land[hidden] { display: none; }
 .nc-list .nc-dir { display: flex; align-items: baseline; gap: var(--s-2); }
 .nc-dir i { flex: 1; border-bottom: 1px dotted var(--ground-soft); opacity: .6; transform: translateY(-.2em); }
 .nc-dir b { font-weight: 400; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; }
@@ -881,8 +885,8 @@ html .dk-pile .leaf p { text-decoration: none; }
 .ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 /* With nothing against it the claim stands nearer the middle of what is there. */
 .claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)) minmax(0, .3fr); }
-/* A note as Search shows it. */
-.fi-note { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
+/* A note as Search shows it: on the ground, and what is drawn in it stands on that too. */
+.fi-note { --leaf: var(--ground); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
 
 /* The room at its sides is for the edge of the label, which lies outside it. */
 .cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
@@ -948,3 +952,27 @@ html .dk-pile .leaf p { text-decoration: none; }
 .det-names { grid-column: 2; }
 .det-row:not(.in) > .det-names { display: none; }
 .det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+
+/* ---------- beside a question ---------- */
+.terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }
+.terms p { margin: 0; }
+.et-rest { opacity: .78; }
+.et-most { font: inherit; color: inherit; padding: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.dl-slip { display: grid; gap: var(--s-2); font: var(--t-2)/1.4 var(--f-label); }
+.dlg .sl-reads { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.sl-what { padding: 0; min-width: 0; text-align: left; white-space: normal; font-weight: 600; }
+.dl-slip .terms { margin: 0; min-height: 1.5em; }
+.sl-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-1); }
+.sl-acts .mbt:disabled { opacity: .45; }
+.du-calls { font: 400 var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.threads g[data-agent=claude] { --thread: var(--p-claude); }
+.threads g[data-agent=codex] { --thread: var(--p-codex); }
+.threads g[data-agent=antigravity] { --thread: var(--p-antigravity); }
+/* In the margin: the objection is a slip of its own, hanging from the claim, in the colour and the letters of whoever makes it. */
+html .gloss > .gx-other.mk-agent[data-agent] { position: relative; box-sizing: border-box; z-index: 1; margin: var(--s-3) calc(-1 * var(--s-2)) 0 var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) calc(var(--s-4) + 2px); font-size: .94em; line-height: 1.45; }
+html[data-theme=mordant] .gloss > .gx-other.mk-agent[data-agent] { margin-bottom: calc(-1 * var(--s-5)); }
+html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline-start: calc(4 * var(--u)) solid var(--a); }
+.gx-other .mk-name { display: block; }
+.gloss a.gloss-toggle { text-decoration: none; }
+.dl-who .dl-two { color: inherit; }
+.dl-who .du-calls { flex-basis: 100%; padding: var(--s-2) 0; color: var(--ink-soft); }
