@@ -415,6 +415,10 @@ canvas.addEventListener('pointerup', (e) => {
     state.vx = state.vy = 0;
   }
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { state.dragging = false; state.vx = state.vy = 0; state.keys.clear(); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('pointerleave', () => { state.mouse = [-1, -1]; state.hoverMoved = false; });
 canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) { if (app) app.opened(s); else flyToCell(s, 1.0); } });
 addEventListener('keydown', (e) => {

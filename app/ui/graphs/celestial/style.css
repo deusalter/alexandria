@@ -15,7 +15,7 @@ body.chart {
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
 body { font-family: "EB Garamond", serif; font-kerning: normal; text-rendering: optimizeLegibility; }
 canvas#gl, canvas#ink, canvas#dissolve { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-canvas#gl { cursor: grab; }
+canvas#gl { cursor: grab; touch-action: none; }
 canvas#gl.dragging { cursor: grabbing; }
 canvas#gl.pointing { cursor: pointer; }
 canvas#ink, canvas#dissolve { pointer-events: none; }
