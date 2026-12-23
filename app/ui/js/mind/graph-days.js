@@ -73,7 +73,14 @@ export function graphDays({ graph, show, letGo, from }) {
           const by = ['claude', 'codex', 'antigravity'].includes(n.provenance) ? n.provenance : null;
           return h(
             'button',
-            { type: 'button', 'data-kind': n.type, 'data-agent': by, 'data-by': n.provenance, onclick: () => show(n.ref || n.id) },
+            {
+              type: 'button',
+              dir: 'auto',
+              'data-kind': n.type,
+              'data-agent': by,
+              'data-by': n.provenance,
+              onclick: () => show(n.ref || n.id),
+            },
             n.label.slice(at < 0 ? 0 : at + 3),
           );
         }),
