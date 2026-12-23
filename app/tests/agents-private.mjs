@@ -39,11 +39,11 @@ async function archive() {
   put('books/w-shut/text/002.json', { id: 'preface-odd', workId: 'w-shut', n: 2, title: 'Preface', blocks: [{ id: 'preface-odd:1', n: 1, kind: 'p', text: `The lantern ${word('odd id')}.` }], footnotes: [] });
 
   const mark = (on, quote, note, more = {}) => createAnnotation(dir, { workId: on.replace(/^t-(\w+)-.*/, 'w-$1'), textId: on.split(':')[0], block: on.split(':')[1], quote, note, kind: 'note', ...more });
-  await mark('t-open-1:1', 'lantern stood', `An open margin note, see [[Shut/${word('note name')}]].`);
+  const { annotation: seen } = await mark('t-open-1:1', 'lantern stood', `An open margin note, see [[Shut/${word('note name')}]].`);
   const { annotation: own } = await mark('t-open-1:3', 'at dawn', `The lantern and ${word('margin note')}.`);
-  await mark('t-open-1:2', `hid ${word('paragraph')}`, `The lantern again, ${word('note on a paragraph')}.`);
-  await mark('t-open-2:1', word('chapter'), `The lantern, ${word('note on a chapter')}.`);
-  await mark('t-shut-1:1', word('book'), `The lantern, ${word('note on a book page')}.`);
+  const shut = [await mark('t-open-1:2', `hid ${word('paragraph')}`, `The lantern again, ${word('note on a paragraph')}.`),
+    await mark('t-open-2:1', word('chapter'), `The lantern, ${word('note on a chapter')}.`),
+    await mark('t-shut-1:1', word('book'), `The lantern, ${word('note on a book page')}.`)].map((x) => x.annotation.id);
 
   put(`${NOTES}/Open/Lamp.md`, `---\naliases: [lampion]\ntags: [light]\n---\nA lantern of mine. See [[Shut/${word('note name')}]] and ![[${word('sealed name')}]] and [the page](../Shut/${word('note name')}.md) and [[${word('alias')}]].\n`);
   put(`${NOTES}/Open/${word('sealed name')}.md`, `The lantern ${word('sealed note')}.\n`);
@@ -71,7 +71,7 @@ async function archive() {
 
   await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }, { folder: 'Shut/Fine', allowAgents: true }, { folder: 'Vault/Diary', allowAgents: false }]);
   for (const ref of ['w-shut', 't-open-2', 't-open-1:2', 't-open-1:4', 'p-open-2', own.id, `note:Open/${word('sealed name')}.md`, `note:${word('root name')}.md`, kept.id, 'h-2026-03-02']) await setExclusion(dir, ref, true, { label: ref });
-  return { own: own.id, kept: kept.id, draft: draft.id, mine: mine.id, other: other.id };
+  return { seen: seen.id, shut, own: own.id, kept: kept.id, draft: draft.id, mine: mine.id, other: other.id };
 }
 
 const ids = await archive();
@@ -108,7 +108,7 @@ try {
     await everyOf(Object.entries(WORDS), async ([place, w]) => { const got = plain((await client.call('search_archive', { query: `lantern ${w}`, limit: 25 })).text, w); if (got !== beside) throw new Error(`${place}, beside a word that is there: ${got}`); });
   });
 
-  const shutRefs = ['w-shut', 't-shut-1', 't-shut-1:1', 't-shut-1:fn1', 'preface-odd', 'preface-odd:1', 'p-shut-1', 'p-open-2', 't-open-2', 't-open-2:1', 't-open-2:fn1', 't-open-1:2', 't-open-1:4', 't-open-1:fn1', 't-open-1#fn2', ids.own, 'a-003', 'a-004', 'a-005', ids.kept, `${ids.kept}/01`, 'h-2026-03-02', ids.mine, ids.other];
+  const shutRefs = ['w-shut', 't-shut-1', 't-shut-1:1', 't-shut-1:fn1', 'preface-odd', 'preface-odd:1', 'p-shut-1', 'p-open-2', 't-open-2', 't-open-2:1', 't-open-2:fn1', 't-open-1:2', 't-open-1:4', 't-open-1:fn1', 't-open-1#fn2', ids.own, ...ids.shut, ids.kept, `${ids.kept}/01`, 'h-2026-03-02', ids.mine, ids.other];
   const pages = ['Shut', `Shut/${word('note name')}.md`, `Shut/Deep/${word('deep name')}.txt`, 'Shut/Table.csv', `Open/${word('sealed name')}.md`, `${word('root name')}.md`, `Vault/Diary/${word('vault note name')}.md`, `Open/Door/${word('note name')}.md`, 'Open/Door/Table.csv'];
   const written = (p) => [p, p.replace(/\.md$/, ''), p.toUpperCase(), p.toLowerCase(), p.replace(/\//g, '\\'), `/${p}`, `./${p}`, `Open/../${p}`, `Open\\..\\${p}`, p.replace('/', '//'), p.replace('/', './'), p.replace('/', ' /'), `${p}.`, `${p} `, `${p}::$DATA`, `${p}#zz`, `${p}^b`, `${p}?x`, encodeURI(p).replace('/', '%2F'), p.replace('Shut', 'SHUT~1'), p.replace('Shut', 'Shut\u200b'), p.replace('S', '\uff33'), `../notes/${p}`, `../../memory/notes/${p}`, `${p}\0`];
   await check('reading: every private thing by its name, and by every other way to write that name', () => everyOf([
@@ -118,7 +118,7 @@ try {
   ], (ref) => ask('read_passage', { ref })));
 
   await check('reading what is open says nothing of what stands beside it, above it or behind its links', () => everyOf(
-    ['w-open', 't-open-1', 't-open-1:1', 't-open-1:3', 't-open-3', 'p-open-1', 'a-001', ids.draft, `${ids.draft}/01`, 'h-2026-03-01', 'note:Open/Lamp.md', 'note:Open/Board.canvas', 'note:Shut/Fine/Shown.md', 'note:Vault/Board.canvas', 'note:Vault/Shown too.md'], async (ref) => { for (const includeNeighbors of [true, false]) { const got = await ask('read_passage', { ref, includeNeighbors }); if (got.refused) throw new Error(`${ref} is refused: ${got.text}`); } }));
+    ['w-open', 't-open-1', 't-open-1:1', 't-open-1:3', 't-open-3', 'p-open-1', ids.seen, ids.draft, `${ids.draft}/01`, 'h-2026-03-01', 'note:Open/Lamp.md', 'note:Open/Board.canvas', 'note:Shut/Fine/Shown.md', 'note:Vault/Board.canvas', 'note:Vault/Shown too.md'], async (ref) => { for (const includeNeighbors of [true, false]) { const got = await ask('read_passage', { ref, includeNeighbors }); if (got.refused) throw new Error(`${ref} is refused: ${got.text}`); } }));
 
   await check('listing: with every filter there is, and with the names of private folders', () => everyOf([
     {}, { limit: 100 }, ...['note', 'linked-note', 'mark', 'crossref', 'markdown', 'text', 'canvas'].map((kind) => ({ kind, limit: 100 })), { workId: 'w-shut' }, { workId: 'w-open' }, { textId: 't-open-2' }, { textId: 't-shut-1' }, { workId: 'w-open', textId: 't-shut-1' },
@@ -158,7 +158,7 @@ try {
     await setExclusion(dir, 't-open-3', true); const after = [await client.call('read_passage', { ref: 't-open-3' }), await client.call('search_archive', { query: 'lit again' }), await client.call('read_passage', { ref: 'w-open' })];
     if (/was lit again|t-open-3/.test(after.map((x) => x.text).join('\n'))) throw new Error(after.map((x) => x.text).join('\n'));
     await setAllowance(dir, 't-open-3', true); await setExclusion(dir, 'all:notes', true); await setExclusion(dir, 'all:memory', true); await setExclusion(dir, 'all:manuscripts', true); await setExclusion(dir, 'all:agent-memory', true);
-    const shut = []; for (const [tool, args] of [['search_archive', { query: 'lantern', limit: 25 }], ['list_notes', { limit: 100 }], ['list_own_memory', {}], ['read_passage', { ref: 'a-001' }], ['read_passage', { ref: 'h-2026-03-01' }], ['read_passage', { ref: ids.draft }], ['read_passage', { ref: 'note:Open/Lamp.md' }], ['read_passage', { ref: 'w-open' }]]) shut.push((await client.call(tool, args)).text);
+    const shut = []; for (const [tool, args] of [['search_archive', { query: 'lantern', limit: 25 }], ['list_notes', { limit: 100 }], ['list_own_memory', {}], ['read_passage', { ref: ids.seen }], ['read_passage', { ref: 'h-2026-03-01' }], ['read_passage', { ref: ids.draft }], ['read_passage', { ref: 'note:Open/Lamp.md' }], ['read_passage', { ref: 'w-open' }]]) shut.push((await client.call(tool, args)).text);
     if (/open margin note|lantern of mine|lantern paragraph|lantern day|Open Draft|About /.test(shut.join('\n'))) throw new Error(shut.join('\n'));
   });
   console.log(`asked ${asked} times`);

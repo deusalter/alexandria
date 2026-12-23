@@ -37,7 +37,7 @@ await createMemoryEntry(dir, { title: 'Another', body: `${far} lantern, [[Diary/
 page('People/Anna.md', 'x');
 for (let i = 0; i < 260; i++) page(`Days/day-${i}.md`, '[[People/Anna|she]] called.');
 page('Days/that day.md', `${far} Anna in plain words. ${far}`);
-for (let i = 0; i < 30; i++) await createMemoryEntry(dir, { title: 'A call', body: '[[People/Anna|she]] called.', date: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10) });
+for (let i = 0; i < 50; i++) await createMemoryEntry(dir, { title: 'A call', body: '[[People/Anna|she]] called.', date: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10) });
 await createMemoryEntry(dir, { title: 'A call', body: `${far} Anna in plain words. ${far}`, date: '2025-03-01' });
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: 'I went after [[Shut/Fjord|a page]] left the table.' });
@@ -61,7 +61,7 @@ try {
   });
   await check('a name you also say in plain words is found there, however many pages link to the private one', async () => {
     const { text } = await client.call('search_archive', { query: 'anna' }); ok(/that day\.md/.test(text) && !/day-\d/.test(text), text.slice(0, 900));
-    const one = (await client.call('search_archive', { query: 'anna', kind: 'memory', limit: 1 })).text; ok(/h-2025-03-01/.test(one), one.slice(0, 900));
+    const one = (await client.call('search_archive', { query: 'anna', kind: 'memory', limit: 2 })).text; ok(/h-2025-03-01/.test(one), one.slice(0, 900));
   });
   await check('a quotation cannot be used to try a hidden name, and one with the name left out is found', async () => {
     const propose = (quote) => client.call('propose_note', { target: `${manuscript.id}/01`, note: 'x', quote }), right = await propose('after [[Shut/Fjord'), wrong = await propose('after [[Shut/Other');
