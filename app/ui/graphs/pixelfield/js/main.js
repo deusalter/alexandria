@@ -603,11 +603,13 @@ function drawFaded(b, x, y, f, v, k = 1, sc = 1) {
 const TITLE_FONT = '"Redaction 35", "Redaction"';
 const LABEL_FONT = '"Departure Mono"';
 let shownLabels = new Set(), lastDeclutter = 0, labelPlan = [];
-function traceOverlap(q, v, sem) {
-  if (!sem || !(sem.routes > 0) || arrQuiet() || selected >= 0 || !AGG.red || !AGG.red.length) return 0;
+const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : tracesUnder(q, v, sem)[0]);
+// the red traces under a box: how many of their pieces touch it, and how long they are in it. Each is one print wide.
+function tracesUnder(q, v, sem) {
+  if (!sem || !(sem.routes > 0) || arrQuiet() || !AGG.red || !AGG.red.length) return [0, 0];
   const minN = sem.routeMinN || 2, pad = v.P >= 4 ? 1 : 2;
   const rx0 = q[0] - pad, ry0 = q[1] - pad, rx1 = q[2] + pad, ry1 = q[3] + pad;
-  let hits = 0;
+  let hits = 0, long = 0;
   for (const p of AGG.red) {
     if (p.n < minN || !p.verts || p.verts.length < 2) continue;
     for (let i = 0; i + 1 < p.verts.length; i++) {
@@ -616,9 +618,11 @@ function traceOverlap(q, v, sem) {
       const lx0 = Math.min(ax, bx), lx1 = Math.max(ax, bx);
       const ly0 = Math.min(ay, by), ly1 = Math.max(ay, by);
       if (lx1 >= rx0 && lx0 <= rx1 && ly1 >= ry0 && ly0 <= ry1) hits++;
+      const ox = Math.min(lx1, q[2]) - Math.max(lx0, q[0]), oy = Math.min(ly1, q[3]) - Math.max(ly0, q[1]);
+      if (ox >= 0 && oy >= 0) long += Math.max(ox, oy, 1);
     }
   }
-  return hits;
+  return [hits, long];
 }
 // Where land is, as the shader draws it, so that a title can step off its own shore: the density on a coarse grid, made once for a
 // layout, and from it how much land there is above and to the left of each place, so that any box is asked with four numbers.
@@ -877,14 +881,16 @@ function drawOverlay(v, sem, now) {
     const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      const ashore = landUnder(q, v, land) > 0, ROAD = 0.02;
-      if (!ashore && roadUnder(q, v, land) <= ROAD) return null;
-      const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
+      const w = q[2] - q[0], h = q[3] - q[1], ROAD = 0.02, BARE = 0.04;
+      const covered = (r) => roadUnder(r, v, land) + tracesUnder(r, v, sem)[1] / (w * h);   // across one trace is bare enough, along one is not
+      const ashore = landUnder(q, v, land) > 0;
+      if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
+      const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
       let roads = true, loose = false;   // whether it keeps off the roads, and whether it may stand about as near to the edge of another shape as to its own
       const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
       const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && roadUnder(o, v, land) > ROAD) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most); };
+      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > ROAD || covered(r) > BARE)) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
@@ -914,7 +920,11 @@ function drawOverlay(v, sem, now) {
       const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
       const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
       const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
-      if (!ashore) { const to = straight(); loose = true; return to || straight() || off(2, around); }   // else the road goes on behind it
+      if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
+        const aside = () => roadUnder(q, v, land) <= ROAD && off(1, (s) => [[q[0], q[1] - s], [q[0], q[1] + s]]), to = aside() || straight();
+        loose = true;
+        return to || aside() || straight() || off(2, around);
+      }
       const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
       const to = steps(); roads = false;
       return to || steps() || least();
