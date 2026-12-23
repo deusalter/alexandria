@@ -184,7 +184,9 @@ let typed = '', only = 'all', terms = [], rows = [], shown = 0, chosen = 0; // w
 let soon = 0; // the list is a moment behind the typing
 /** Brings the list up to what is typed, now: a key pressed straight after typing is about the new list. */
 function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host.hidden) look(); }
-const text = (s, most, by = terms) => marked(s, by, most).map(([t, is]) => (is ? h('mark', null, t) : t));
+const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
+/** A passage on its one line: what was found is in view, also where the line is short. */
+const inLine = s => { const wide = list.clientWidth, some = marked(s, terms, 150, wide < 480 ? Math.round(wide / 24) : 0); return [some.length && !s.startsWith(some[0][0]) ? '…' : '', ...painted(some)]; };
 
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms;
@@ -223,7 +225,7 @@ function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
-    const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, text(x.line, 150)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
+    const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, inLine(x.line)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
     list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),

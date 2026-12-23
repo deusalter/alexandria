@@ -75,6 +75,24 @@ try {
     const r = await page.evaluate(() => { const a = document.querySelector('#finder [aria-selected=true]').getBoundingClientRect(), b = document.querySelector('.fi-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }); ok(r, 'it is out of sight');
     ok(/lantern/.test(await seen()), 'it is not shown');
   });
+  await runner.check('in the smallest window everything is inside it, and what was found shows in its line', async () => {
+    const was = page.viewportSize(), wrong = [];
+    for (const size of [{ width: 600, height: 800 }, { width: 600, height: 480 }]) {
+      await page.setViewportSize(size); await type('lantern'); await type('quay'); await page.waitForSelector('.fi-line mark'); await page.waitForSelector('.fi-see .fi-text');
+      wrong.push(...await page.evaluate(async (at) => {
+        const html = document.documentElement, theme = html.dataset.theme, out = [], box = (e) => e.getBoundingClientRect();
+        for (const t of [...document.querySelectorAll('link[href*="themes/"]')].map((l) => /themes\/([\w-]+)\/theme\.css/.exec(l.getAttribute('href'))?.[1]).filter(Boolean)) {
+          html.dataset.theme = t; await document.fonts.ready; await new Promise((r) => requestAnimationFrame(r)); const see = document.querySelector('.fi-see');
+          for (const e of document.querySelectorAll('.fi-field, .fi-field .word:not([hidden]), .fi-chips [role=radio], .fi-body > *')) if (box(e).right > innerWidth) out.push(`${t} ${at}: ${e.className} ${e.textContent.slice(0, 12)} ends at ${Math.round(box(e).right)}`);
+          for (const e of see.querySelectorAll('.fi-go button')) if (box(e).right > box(see).left + see.clientLeft + see.clientWidth + .5) out.push(`${t} ${at}: ${e.textContent} is cut`);
+          const lines = [...document.querySelectorAll('.fi-line')].slice(0, 8), hidden = lines.filter((l) => !l.querySelector('mark') || box(l.querySelector('mark')).right > box(l).right - 8); if (!lines.length || hidden.length) out.push(`${t} ${at}: ${hidden.length} of ${lines.length} lines do not show it: ${hidden[0]?.textContent}`);
+          if (box(see).height < 150) out.push(`${t} ${at}: ${box(see).height} for the passage`);
+        }
+        html.dataset.theme = theme; return out;
+      }, `${size.width}x${size.height}`));
+    }
+    await page.setViewportSize(was); ok(!wrong.length, wrong.join('; '));
+  });
   await runner.check('Enter straight after typing opens what was typed, not what was there before', async () => {
     await type('field notes'); await page.locator('#finder input').evaluate((i) => { i.value = 'cafe'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
