@@ -769,6 +769,49 @@ async function run() {
       }
     });
 
+    await check('a try that fails never widens what an agent may read, and says which folder is gone', async () => {
+      const gone = path.join(rootTmp, 'gone-project');
+      // Its program refuses the new entry, refuses to let go of the old one, or fails once and only then.
+      for (const refused of ['add', 'remove']) {
+        await fs.mkdir(gone);
+        let refuses = false;
+        setExternalMcpExecHook(async ({ action }) => (refuses && action === refused ? { code: 1, stdout: '', stderr: 'No.' } : { code: 0, stdout: '', stderr: '' }));
+        try {
+          await connectExternalAgent(archiveDir, 'codex', { scope: 'all' });
+          await connectExternalAgent(archiveDir, 'claude', { projects: [allowedProject, gone] });
+          const { projects } = (await getExternalMcpConfig(archiveDir)).agents.claude;
+          refuses = true;
+          await assert.rejects(connectExternalAgent(archiveDir, 'claude'), /No\./);
+          const kept = (await getExternalMcpConfig(archiveDir)).agents.claude;
+          assert.deepEqual([kept.connected, kept.scope, kept.projects], [false, 'projects', projects], refused);
+          refuses = false;
+          const { config } = await connectExternalAgent(archiveDir, 'claude');
+          assert.deepEqual([config.agents.claude.connected, config.agents.claude.scope, config.agents.claude.projects], [true, 'projects', projects], refused);
+          assert.equal(evaluateExternalAccess(config, os.tmpdir(), 'claude').allowed, false, 'A folder that was never allowed');
+          // Told only that it is projects, it keeps its own list too, not the one at the top.
+          await setExternalMcpConfig(archiveDir, { projects: [allowedProject, gone, rootTmp] });
+          assert.deepEqual((await connectExternalAgent(archiveDir, 'claude', { scope: 'projects' })).config.agents.claude.projects, projects);
+          await fs.rmdir(gone);
+          if (refused === 'add') {
+            refuses = true;
+            await assert.rejects(connectExternalAgent(archiveDir, 'claude', { projects: [allowedProject] }), /No\. .*gone-project.* may still list/);
+            // Narrowed while it is not connected, it is narrowed all the same.
+            await connectExternalAgent(archiveDir, 'claude', { scope: 'all' }).catch(() => {});
+            await changeExternalLimits(archiveDir, { scope: 'projects', projects: [allowedProject] });
+            refuses = false;
+            const last = (await connectExternalAgent(archiveDir, 'claude')).config.agents.claude;
+            assert.deepEqual([last.scope, last.projects.length], ['projects', 1]);
+          }
+        } finally {
+          refuses = false;
+          await disableExternalMcp(archiveDir);
+          resetExternalMcpExecHook();
+          await fs.rm(gone, { recursive: true, force: true });
+        }
+        assert.deepEqual((await getExternalMcpConfig(archiveDir)).agents, {}, 'Off leaves nothing');
+      }
+    });
+
     await check('a first connection that fails leaves access off, also when the limits were changed meanwhile, unless you switched it on', async () => {
       for (const patch of [{ projects: [allowedProject] }, { enabled: true }]) {
         let started;

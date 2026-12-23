@@ -215,7 +215,7 @@ function limitsAfter(reg, patch, shared) {
   return { scope, projects: own ? reg.projects : shared.projects };
 }
 
-/** limitsFor: the agents for which the person changed the limits themselves. They hold from this moment. */
+/** limitsFor: the agents for which the person changed the limits themselves. They hold from this moment, also for one that is remembered but not connected. */
 export async function setExternalMcpConfig(archiveDir, patch = {}, { validateProjects = false, limitsFor = [] } = {}) {
   let normalizedPatchProjects = null;
   if (patch.projects !== undefined) {
@@ -252,7 +252,7 @@ export async function setExternalMcpConfig(archiveDir, patch = {}, { validatePro
       }
     }
     if (limitsFor.length) {
-      next.agents = Object.fromEntries(Object.entries(next.agents).map(([id, reg]) => [id, reg.connected && limitsFor.includes(id)
+      next.agents = Object.fromEntries(Object.entries(next.agents).map(([id, reg]) => [id, limitsFor.includes(id)
         ? { ...reg, ...limitsAfter(reg, patch, next) }
         : reg]));
     }
@@ -801,8 +801,8 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
     if (!current.enabled || !reg?.connected) return { config: current, launcher: null, warnings: [] };
   }
   const own = current.agents[agent];
-  if (onlyIfOn || (own?.connected && scope === undefined && projects === undefined)) {
-    // Connected once more without a word about limits, it keeps its own.
+  if (own && projects === undefined && (scope === undefined || scope === own.scope)) {
+    // Connected once more without a word about limits, it keeps its own, also when the last try failed.
     scope = own.scope;
     projects = own.scope === 'projects' ? own.projects : undefined;
   }
@@ -875,9 +875,10 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
     const left = [];
     for (const at of placed) if (!isGone(await cli('remove', at, by))) left.push(at);
     placed = left;
-    if (left.length) await writeDown({ problem });
+    // One that had limits before does not lose them with the failure: the next try may not give it more.
+    if (left.length || own) await writeDown({ problem });
     else await setExternalMcpConfig(archiveDir, { agents: { [agent]: null } });
-    throw res.statusCode ? res : httpError(502, problem);
+    throw httpError(res.statusCode || 502, [problem, ...warnings.map((w) => w.text)].join(' '));
   }
 
   const others = VALID_AGENTS.some((id) => id !== agent && current.agents[id]?.connected);
