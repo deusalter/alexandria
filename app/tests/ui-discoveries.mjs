@@ -308,6 +308,20 @@ try {
     await page.waitForSelector('.ix-row');
   });
 
+  await runner.check('in a narrow window everything at the foot is still in it', async () => {
+    const was = items;
+    items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
+    await page.setViewportSize({ width: 683, height: 800 }); // half of a common screen
+    await at('discovery');
+    await page.waitForSelector('.fd-step');
+    const last = await page.locator('.fd-look > :last-child').boundingBox();
+    must(last.x + last.width <= 683, `Look now ends at ${last.x + last.width} in a window of 683`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    items = was;
+    await at('discovery');
+    await page.waitForSelector('.fd-foot');
+  });
+
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
     await page.click('text=Look now');
     await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();

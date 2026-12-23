@@ -486,7 +486,8 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
 .fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; }
-.fd-what { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+@media (max-width: 999px) { .fd-kinds ~ .fd-look .fd-what { display: none; } } /* what can be pressed comes first */
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
@@ -824,6 +825,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices.none { align-content: center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
+.voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
 /* one claim */
 .claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }

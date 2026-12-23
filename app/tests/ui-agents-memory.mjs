@@ -60,6 +60,10 @@ try {
     await at('agent-memory');
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
+    await page.setViewportSize({ width: 600, height: 800 }); // the narrowest window: the buttons stand apart, each with all of its words
+    const [one, two] = await page.locator('.vc .big').evaluateAll(all => all.map(e => ({ ...e.getBoundingClientRect().toJSON(), cut: e.scrollWidth - e.clientWidth })));
+    must(two.left - one.right >= 8 && one.cut < 2 && two.cut < 2, `one button lies over the other: ${JSON.stringify([one, two])}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('.vc[data-agent=claude] >> text=Let it get to know you');
     must(
       /notes, journal entries and drafts will be sent to Claude Code/.test(await page.textContent('.vc-ask p')),
@@ -330,7 +334,7 @@ try {
     must(await inSight('.cm-mid .th-acts'), 'it cannot be answered');
     must((await page.textContent('.cm-mid .th-acts .on')) === 'Not so', 'what you said is not shown');
     await page.click('.cm-sure button');
-    must(await page.isVisible('.cm-why >> text=You kept three more in May.'), 'it does not say what changed its mind');
+    must((await page.locator('.cm-why').textContent()) === 'You kept three more in May.', 'it does not say what changed its mind, and only that');
     await page.click('.th-acts >> text=Not so');
     await page.waitForSelector('.cm-slip textarea');
     must(await inSight('.cm-slip .th-acts'), 'your answer cannot be saved');

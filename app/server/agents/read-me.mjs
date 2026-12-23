@@ -463,7 +463,6 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         kind: about === 'you' ? 'understanding' : 'hypothesis',
         sure,
         evidence: validEvidence,
-        note: 'Observed during Read me.',
       });
       const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());
