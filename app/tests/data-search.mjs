@@ -388,6 +388,15 @@ async function run() {
         assert.ok(hit.snippet.some(([, isMatch]) => isMatch), `Expected highlighted match snippet for ${word}`);
       }
 
+      // Greek without its accents, Arabic and Hebrew without their vowel signs, ё as е: found, and marked as they are written.
+      await authFetch(`${base}/api/memory`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-23', title: 'Signs', body: 'Ἐν ἀρχῇ ἦν ὁ λόγος. هٰذَا كِتَابٌ قَدِيمٌ. שָׁלוֹם עֲלֵיכֶם. Зелёная ёлка.' }) });
+      for (const [asked, said] of [['αρχη', 'ἀρχῇ'], ['ΛΟΓΟΣ', 'λόγος'], ['"ην ο λογος"', 'ἦν ὁ λόγος'], ['كتاب', 'كِتَابٌ'], ['"كتاب قديم"', 'كِتَابٌ قَدِيمٌ'], ['כִּתוב', null], ['שלום', 'שָׁלוֹם'], ['елка', 'ёлка'], ['иод', null]]) {
+        const res = await (await authFetch(`${base}/api/search?q=${encodeURIComponent(asked)}`)).json();
+        const hit = (res.hits || []).find((h) => h.title === 'Signs');
+        assert.equal(hit ? hit.snippet.filter(([, m]) => m).map(([s]) => s).join('|') : null, said, asked);
+      }
+
       // Contraction "don't" must highlight "don't" as a phrase and never highlight standalone "t"
       const dontRes = await (await authFetch(`${base}/api/search?q=${encodeURIComponent("don't")}`)).json();
       assert.ok(dontRes.total >= 1, "Expected hit for don't");
