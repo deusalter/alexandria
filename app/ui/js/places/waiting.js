@@ -11,7 +11,7 @@ import { behind, back, go, openTarget } from '../router.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 
-const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise' };
+const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise', koreader: 'KOReader', 'apple-books': 'Apple Books', 'moon-reader': 'Moon+ Reader', hypothesis: 'Hypothesis', calibre: 'Calibre' };
 const url = '/api/import/highlights/waiting';
 
 /** How many words of title and author two books share. */

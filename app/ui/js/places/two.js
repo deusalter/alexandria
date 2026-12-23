@@ -161,6 +161,7 @@ function one(page, id, chosenId, note) {
     askedId = null; chosen = null; follows = true; wholeQuestion = false;
     replace('#two/' + id);
     take(r);
+    fetchIt(); // what you took meanwhile may have come first, without your reply in it
   });
   const again = () => goOn({}).catch(sorry);
 
@@ -240,6 +241,7 @@ function one(page, id, chosenId, note) {
   let drawn = '';
   function draw() {
     const top = rows.scrollTop,
+      read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
@@ -251,6 +253,8 @@ function one(page, id, chosenId, note) {
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
     );
+    if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
+    fold();
     spread.classList.toggle('whole', whole);
     middle.hidden = whole;
     rows.replaceChildren(
@@ -320,10 +324,14 @@ function one(page, id, chosenId, note) {
         () => {},
       );
   }
-  function settle() {
-    if (!spread.isConnected || !book) return;
+  /** Whether there is more of the question than is shown. */
+  function fold() {
     const q = head.querySelector('.du-q');
     head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight <= q.clientHeight + 4;
+  }
+  function settle() {
+    if (!spread.isConnected || !book) return;
+    fold();
     if (book.view) settleLeaf(book);
     else book.settle?.();
     tie();
