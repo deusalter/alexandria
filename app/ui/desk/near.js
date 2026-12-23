@@ -58,6 +58,11 @@ export function makeNear(room) {
   function leave() { clearTimeout(timer); here = null; quiet = false; halt(); drop(); }
   // Its end is that of its words: Enter takes a space after them away, and what stood behind the space would be on the new line.
   const map = (p, u) => { if (p) { const end = p.from + u.startState.sliceDoc(p.from, p.to).trimEnd().length; p.from = u.changes.mapPos(p.from, 1); p.to = Math.max(p.from, u.changes.mapPos(end, -1)); } };
+  // Parted by an empty line, it is the part that has most of its words.
+  function parted(p, state) {
+    const text = state.sliceDoc(p.from, p.to), parts = [...text.matchAll(/(?:[^\n]*\S[^\n]*(?:\n|$))+/g)]; if (parts.length < 2) return; const its = wordsOf(p.text), much = (m) => [...wordsOf(m[0])].filter((w) => its.has(w)).length;
+    const m = parts.reduce((best, x) => (much(x) > much(best) ? x : best)); p.from += m.index; p.to = p.from + m[0].trimEnd().length;
+  }
   // Your sentence keeps its place while you write around it, and is let go once it says something else.
   function moved(u) { const s = it?.said; if (!s) return; const from = u.changes.mapPos(s.from, 1), to = u.changes.mapPos(s.to, -1); it.said = u.state.sliceDoc(from, Math.max(from, to)) === s.words ? { ...s, from, to } : null; }
   // Whether you are in the paragraph it is about, or have gone on writing into the one directly after it.
@@ -69,7 +74,7 @@ export function makeNear(room) {
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
     if (!on()) { if (here || stand || flight) leave(); return; }
-    if (u.docChanged) { map(here, u); for (const x of [stand, flight]) if (x) { map(x.p, u); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } } moved(u); typed = performance.now(); }
+    if (u.docChanged) { map(here, u); for (const x of [stand, flight]) if (x) { map(x.p, u); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } parted(x.p, u.state); } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
@@ -141,7 +146,7 @@ export function makeNear(room) {
   function still() { quiet = !stand?.went; }
   function later() { still(); if (quiet) halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
-  function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
+  function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; still(); back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
   function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; if (it.asks) { later(); return true; } away = put(away, it); still(); drop(); return true; }
