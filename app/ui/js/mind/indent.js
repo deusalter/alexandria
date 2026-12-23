@@ -21,7 +21,11 @@ export function deeper(text, a, b, back) {
   const first = lines[i],
     above = lines.slice(0, i).findLast(l => l.item && l.in <= first.in),
     over = lines.slice(0, i).findLast(l => l.item && l.in < first.in);
-  while (z + 1 < lines.length && (lines[z + 1].in > first.in || (!lines[z + 1].item && lines[z + 1].s.trim()))) z++;
+  for (let k = z + 1; k < lines.length; k++) {
+    if (!lines[k].s.trim()) continue; // what hangs on it may stand after an empty line
+    if (lines[k].in <= first.in && (lines[k].item || k > z + 1)) break;
+    z = k;
+  }
   const from = first.at,
     to = lines[z].at + lines[z].s.length,
     stay = { from, to, words: text.slice(from, to), a, b };
@@ -36,7 +40,11 @@ export function deeper(text, a, b, back) {
     let lead = /^\s*/.exec(l.s)[0],
       rest = l.s.slice(lead.length);
     if (!l.s.trim()) return l.s;
-    if (back) for (let k = by; k > 0 && lead; lead = lead.slice(1)) k -= lead[0] === '\t' ? 4 : 1;
+    if (back) {
+      let k = by;
+      for (; k > 0 && lead; lead = lead.slice(1)) k -= lead[0] === '\t' ? 4 : 1;
+      lead = ' '.repeat(Math.max(0, -k)) + lead; // a part of a tab stays
+    }
     else lead = put + lead;
     if (l.in === first.in && /^\d/.test(l.item || '')) rest = rest.replace(/^\d+/, ++n);
     return lead + rest;
