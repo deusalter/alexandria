@@ -176,6 +176,7 @@ function saveState(drawn = true) {
       at: e.at || '',
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
+      ...(e.chosen ? { chosen: true } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
       ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
       ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
@@ -333,7 +334,7 @@ function derive(upto) {
     // What is shown in the Graph: the last of these says it. A look out of the graph's own list takes the picture off.
     if (d.verb === 'graph.wear') { st.graph = null; delete st.by.graph; }
     if (d.verb === 'layout.arrange' && t.region === 'graph') delete st.laid.worn;
-    if (ownLook(e)) st.laid.worn = { id: null, graph: e.graph, by: a };
+    if (ownLook(e) && !e.chosen) st.laid.worn = { id: null, graph: e.graph, by: a };
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
     if (d.verb === 'graph.wear' && !p.id) p.graph = (st.laid.worn || worn())?.graph; // it is the same graph, without
     if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
@@ -520,6 +521,7 @@ hand.direct = function (list) {
         saveState();
       });
       results.push({ n: null, batch: null, status: 'applied', said: `${agentName(AGENT_ALIAS[d.agent])} paints your graph`, why: null, shellRefused: null });
+      painting = true;
       continue;
     }
     hand.log.push(e);
@@ -532,7 +534,8 @@ hand.direct = function (list) {
   if (to) laid.from = state.route.hash;
   if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
-  apply(derive(), { noRender: !!(to || from) });
+  const only = painting && !hand.log.some(x => x.batch === batchId); // you are where it is painted already
+  apply(derive(), { noRender: !!(to || from || only) });
   saveState();
   if (to) go(to);
   else if (from) backTo(from);
@@ -761,6 +764,21 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   });
   if (any) { apply(derive(), opts); saveState(); }
 };
+/** You chose what the Graph shows. That comes before the pictures and the graphs agents chose; what one did to the look of a
+    graph stays on that graph, and no longer says which one is shown. */
+hand.graphChosen = function () {
+  let any = false;
+  for (const e of hand.log) {
+    if (e.status !== 'applied' && e.status !== 'sent') continue;
+    if (e.d.verb === 'graph.wear' || (e.d.verb === 'layout.arrange' && e.d.target?.region === 'graph')) {
+      e.status = 'superseded';
+      e.statusNote = STATUS.superseded;
+    } else if (ownLook(e) && !e.chosen) e.chosen = true;
+    else continue;
+    any = true;
+  }
+  if (any) { apply(derive(), { noRender: true }); saveState(); }
+};
 hand.applyView = function (name) {
   const v = hand.views.find(x => x.name === name); if (!v) return;
   effectiveActive().forEach(x => { x.status = 'stepped-back'; });
@@ -891,6 +909,7 @@ hand.start = function () {
         at: e.at || '',
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
+      ...(e.chosen ? { chosen: true } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),
         ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
         ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),

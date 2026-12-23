@@ -324,6 +324,7 @@ function filterShellVocabForClient(vocab, state) {
   for (const [vn, vs] of Object.entries(vocab.verbs || {})) {
     if (WHEN_SUPPORTED.has(vn)) {
       if (!(supported && supported.has(vn))) continue;
+      if (vn === 'graph.wear' && !state.pictures?.length) continue; // none is kept
       if (ARCHIVE_VERB_CLAUSES[vn]) enabledArchiveClauses.push(ARCHIVE_VERB_CLAUSES[vn]);
     }
     filteredVerbs[vn] = vs;
@@ -866,6 +867,7 @@ function sanitizeStateForPrivacy(state, exclusions, archiveMap) {
     return { cleanState: state, excludedRefs: [] };
   }
   const cleanState = { ...state };
+  delete cleanState.pictures; // a painting can have its title from something that is private now
   const excludedRefs = [];
   const checkExcl = (ref, meta) => {
     if (!ref) return false;
@@ -1155,7 +1157,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         activeScope === 'shell' &&
         d &&
         typeof d.verb === 'string' &&
-        ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+        WHEN_SUPPORTED.has(d.verb.trim()) &&
         !(supportedSet && supportedSet.has(d.verb.trim()))
       ) {
         unsupportedRefused.push({

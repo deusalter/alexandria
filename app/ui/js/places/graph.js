@@ -193,14 +193,13 @@ function shows(c, src) {
   if (pic) veil.append(pic);
   return pic;
 }
-const mine = () => ['graph.wear', 'layout.arrange'].forEach(verb => hand.userSuperseded(verb, verb === 'graph.wear' ? null : 'graph', { noRender: true }));
 function takesOff() {
-  mine();
+  hand.graphChosen();
   wear(null);
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  mine();
+  hand.graphChosen();
   wear(c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
@@ -318,7 +317,7 @@ const drawings = () => {
     on: g.id === cur,
     act: () => {
       store.set('graph.' + state.theme, g.id);
-      mine(); // your choice comes before an agent's
+      hand.graphChosen();
       if (worn()) wear(null);
       redraw({ keepScroll: false });
     },
