@@ -196,7 +196,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .db-text .sheet > * + *, .mind .db-text p + p { margin-top: .7em; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
 .db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
-.db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
+.db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); text-wrap: pretty; }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
 .nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: center; gap: var(--s-3); }
@@ -518,6 +518,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
+.mbt > .n:not(:empty) { margin-left: .3em; } /* a space at the end of the word does not count there */
 .fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; }
 .fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
 /* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
