@@ -936,19 +936,43 @@ async function main() {
       assert.ok(sTwoRow.includes('AdaLovelace') && sTwoRow.includes('GraceHopper') && sTwoRow.includes('AlanTuring'), 'All linked names in 2-row table must survive');
 
       // (a2) Two-row page-layout frame table (no nested table) still unwraps into separate essay paragraphs
+      //      even when followed by a copyright footer, intro paragraphs, <nav>, or hidden text outside the table.
       const essayBr = Array.from({ length: 10 }, (_, i) => `EssayPara${i} ${p30}`).join('<br><br>');
-      const twoRowFrameHtml = `<html><head><title>Old Two Row Layout</title></head><body><table>
-        <tr><td><a href="/">Home</a></td><td><img src="/b.gif" alt="banner"></td></tr>
-        <tr><td><a href="/1">One</a><br><a href="/2">Two</a><br><a href="/3">Three</a></td><td>${essayBr}</td></tr>
-      </table></body></html>`;
+      const twoRowFrameHtml = `<html><head><title>Old Two Row Layout</title></head><body>
+        <nav>${Array.from({ length: 14 }, (_, i) => `<a href="/n${i}">NavLink${i}</a>`).join(' ')}</nav>
+        <p>${p30}</p><p>${p30}</p>
+        <table>
+          <tr><td><a href="/">Home</a></td><td><img src="/b.gif" alt="banner"></td></tr>
+          <tr><td><a href="/1">One</a><br><a href="/2">Two</a><br><a href="/3">Three</a></td><td>${essayBr}</td></tr>
+        </table>
+        <p><small>Copyright 1998-2004 the author. All rights reserved. No part of this essay may be reproduced without written permission. Please send comments by electronic mail.</small></p>
+        <div style="display:none">${p30} ${p30}</div>
+      </body></html>`;
       const rTwoRowFrame = await importWebPage(dir, 'https://example.org/two-row-layout', {
         _prefetchedHtmlBuffer: Buffer.from(twoRowFrameHtml, 'utf8'),
         _prefetchedFinalUrl: 'https://example.org/two-row-layout',
       });
       const chTwoRowFrame = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowFrame.work.id, 'text', '001.json'), 'utf8'));
-      assert.ok(!chTwoRowFrame.blocks.some((b) => b.type === 'table'), 'Two-row page-layout table must unwrap instead of staying one table block');
+      assert.ok(!chTwoRowFrame.blocks.some((b) => b.type === 'table'), 'Two-row page-layout table must unwrap even with footer/nav/intro/hidden text outside');
       const paraCountFrame = chTwoRowFrame.blocks.filter((b) => b.type === 'para').length;
       assert.ok(paraCountFrame >= 10, `Expected >= 10 essay paragraphs from two-row layout frame, got ${paraCountFrame}`);
+
+      // (a3) Headerless 2-row data table that makes up most of an <article> still stays a table keeping linked names
+      const twoRowMostArtHtml = `<html><head><title>Data Table Article</title></head><body><article>
+        <h1>Directory</h1><p>Short introduction to the entries below.</p>
+        <table>
+          <tr><td>Name AdaLovelace</td><td>${essayBr}</td></tr>
+          <tr><td><a href="/a">AdaLovelace</a>, <a href="/b">GraceHopper</a>, <a href="/c">AlanTuring</a></td><td>Short summary.</td></tr>
+        </table>
+      </article></body></html>`;
+      const rTwoRowMost = await importWebPage(dir, 'https://example.org/two-row-most-article', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowMostArtHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-most-article',
+      });
+      const chTwoRowMost = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowMost.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chTwoRowMost.blocks.some((b) => b.type === 'table'), 'Headerless 2-row data table inside <article> must stay a table even when most of the page');
+      const sTwoRowMost = JSON.stringify(chTwoRowMost.blocks);
+      assert.ok(sTwoRowMost.includes('GraceHopper') && sTwoRowMost.includes('AlanTuring'), 'Linked names must survive in 2-row article data table');
 
       // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
       const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
@@ -985,6 +1009,9 @@ async function main() {
           <div id="sidebar" class="widget-wrap"><div>
             <p>SIDEBAR_JUNK_MUST_DROP ${p30} ${p30} ${p30}</p><p>${p30} ${p30}</p><p>${p30} ${p30}</p>
           </div></div>
+          <div class="sidebar wrap"><div>
+            <p>SIDEBAR_WRAP_JUNK_DROP ${p30} ${p30} ${p30}</p><p>${p30} ${p30}</p><p>${p30} ${p30}</p>
+          </div></div>
         </div>
       </body></html>`;
       const rInnerSidebar = await importWebPage(dir, 'https://example.org/inner-sidebar', {
@@ -994,6 +1021,7 @@ async function main() {
       const chInnerSidebar = JSON.parse(await fs.readFile(path.join(dir, 'books', rInnerSidebar.work.id, 'text', '001.json'), 'utf8'));
       const txtInnerSidebar = chInnerSidebar.blocks.map((b) => b.text || '').join('\n');
       assert.ok(!txtInnerSidebar.includes('SIDEBAR_JUNK_MUST_DROP'), '#sidebar.widget-wrap inside content-area must be stripped');
+      assert.ok(!txtInnerSidebar.includes('SIDEBAR_WRAP_JUNK_DROP'), '.sidebar.wrap inside content-area must be stripped');
 
       // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately,
       //     and a meta description / HTML comment / data-charset mentioning shift_jis never garbles UTF-8.
@@ -1009,9 +1037,11 @@ async function main() {
 
       const fakeCharsetUtf8 = `<!doctype html><html><head>
         <!-- <meta charset="shift_jis"> -->
+        <title>Why <meta charset="shift_jis"> fails</title>
+        <script>const ex = '<meta charset="shift_jis">';</script>
         <meta name="description" content="Why charset=shift_jis breaks your site">
         <meta data-charset="shift_jis">
-        <title>UTF8 Safe</title>
+        <link rel="help" title='<meta charset="shift_jis">' href="/help">
       </head><body><article>${repeatP(10)}<p>The café served naïve readers well.</p></article></body></html>`;
       const rUtf8Safe = await importWebPage(dir, 'https://example.org/utf8-meta-mention', {
         _prefetchedHtmlBuffer: Buffer.from(fakeCharsetUtf8, 'utf8'),
