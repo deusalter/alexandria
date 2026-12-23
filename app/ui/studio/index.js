@@ -20,6 +20,7 @@ import { begin } from './begin.js';
 import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
+import { announce, quoted } from '../js/dom.js';
 
 const REST = 2400, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
@@ -140,7 +141,7 @@ export function mount(host, route, ctx) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); at = Math.max(at, s.body); let insert = '“' + text + '”';
     if (long) { at = Math.max(s.body, st().doc.lineAt(at).to); const before = st().sliceDoc(Math.max(s.body, at - 2), at), after = st().sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => l.trim() ? '> ' + l : '>').join('\n') + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else if (/[\p{L}\p{N},;:.]/u.test(st().sliceDoc(Math.max(s.body, at - 1), at))) insert = ' ' + insert;
-    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus();
+    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); announce('Quoted ' + quoted(text));
   }
 
   // An agent may open the contents, or close them.
@@ -180,8 +181,16 @@ export function mount(host, route, ctx) {
   }
 
   // ---- opening it ----
+  // A title is a line like any other to a screen reader, so arriving on one says which it is.
+  let titled = null;
+  function sayTitle() {
+    const head = st().selection.main.head, s = section(st(), indexAt(st(), head)), on = view.hasFocus && s && head >= s.name && head <= s.head ? s.kind + s.n : null;
+    if (on && on !== titled) announce((essay ? 'Heading' : s.kind === 'part' ? 'Part title' : 'Chapter title') + (s.title.trim() ? '' : ', empty'));
+    titled = on;
+  }
   function update(u) {
     if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
+    if ((u.selectionSet || u.focusChanged) && view) queueMicrotask(() => !dead && view && sayTitle());
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }

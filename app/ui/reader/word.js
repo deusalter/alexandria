@@ -2,13 +2,14 @@
 // contents do, over the left margin, and covers none of the text. Everything in it comes from a dictionary or from
 // your archive, so it is all set as text.
 import { h } from './set.js';
+import { announce } from '../js/dom.js';
 
 // o: { host, api(method, url), width(), go(hit), light(word), onClose(from) }
 export function makeWord(o) {
   let open = false, asked = 0, passage = {}, from = null;
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count', role: 'status' });
-  const list = h('div', { class: 'pp-list lw-list', tabindex: '-1' });
+  const list = h('div', { class: 'pp-list lw-list', tabindex: '-1', role: 'group', 'aria-label': 'Meanings' });
   const el = h('aside', { class: 'page-panel even word-panel', 'aria-label': 'Look up', hidden: true }, h('div', { class: 'pp-top' }, field, language), list); o.host.append(el);
 
   const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
@@ -84,6 +85,16 @@ export function makeWord(o) {
     for (const article of entries) fold(article);
     list.scrollTop = held;
     if (all) list.querySelectorAll('.pp-row')[5]?.focus({ preventScroll: true });
+    else announce(told(answer));
+  }
+
+  // The first meaning and how many there are; the whole of it is in the panel.
+  function told(answer) {
+    const [first] = answer.entries, meanings = answer.entries.flatMap((e) => (e.groups ? e.groups.flatMap((g) => g.senses) : e.texts));
+    if (!first) return [...list.querySelectorAll('.lw-none, .lw-how')].map((x) => x.textContent).join(' ');
+    const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : list.querySelector('.lw-text')?.textContent;
+    const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
+    return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
   }
 
   async function ask(all = false) {

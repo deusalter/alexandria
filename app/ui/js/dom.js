@@ -26,6 +26,25 @@ export function picture(src, attrs) {
   if (load) load(img, src); else img.src = src;
   return img;
 }
+let sayTimer = null;
+/** Speaks once, politely, to screen readers through the always-mounted status region. Nothing is drawn. */
+export function announce(msg) {
+  const el = document.getElementById('say');
+  const text = String(msg || '').replace(/\s+/g, ' ').trim();
+  if (!el || !text) return;
+  clearTimeout(sayTimer);
+  if (el.textContent === text) {
+    el.textContent = '';
+    sayTimer = setTimeout(() => { el.textContent = text; }, 20);
+  } else {
+    el.textContent = text;
+  }
+}
+/** Some of your words or a book's, short enough to hear, in quotation marks. */
+export function quoted(words, most = 90) {
+  const text = String(words || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  return '“' + (text.length > most ? text.slice(0, most).replace(/\s+\S*$/, '') + ' …' : text) + '”';
+}
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
 export const curly = s => String(s ?? '').replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘').replace(/'/g, '’');

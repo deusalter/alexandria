@@ -1,27 +1,15 @@
 /* Pieces every place shares: a short message, an empty place, a place's title, a link to anything in the
    archive, a list that rests on whole rows, and an agent's confidence. */
 import { A, provLabel } from './archive.js';
-import { h } from './dom.js';
+import { h, announce } from './dom.js';
 import { openMenu } from './menu.js';
 import { PLACES, hrefFor } from './router.js';
 
+export { announce };
+
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null;
-/** Speaks once, politely, to screen readers through the always-mounted status region. */
-export function announce(msg) {
-  const el = document.getElementById('say');
-  const text = String(msg || '').replace(/\s+/g, ' ').trim();
-  if (!el || !text) return;
-  clearTimeout(sayTimer);
-  if (el.textContent === text) {
-    el.textContent = '';
-    sayTimer = setTimeout(() => { el.textContent = text; }, 20);
-  } else {
-    el.textContent = text;
-  }
-}
-
+let toastTimer = null;
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };

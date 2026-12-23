@@ -4,6 +4,7 @@ import { h } from './set.js';
 import { SHY } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
+import { quoted } from '../js/dom.js';
 
 const EDIT = '[contenteditable], input, textarea, select', AGAIN = [3000, 8000, 20000, 60000];
 // What the archive said when it refused, in front of what became of the words.
@@ -38,6 +39,7 @@ export function makeNotes(o) {
   function item(page, m) {
     const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', spellcheck: 'true' }, m.note);
+    if (m.quote) words.setAttribute('aria-description', 'On ' + quoted(m.quote, 70));
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
     const it = { el, find, anchor: find(), last: () => [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
@@ -302,7 +304,7 @@ export function makeNotes(o) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
     for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
-    try { for (const [page, m] of made) await create(page, m, ''); } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
+    try { for (const [page, m] of made) await create(page, m, ''); return true; } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
     if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();

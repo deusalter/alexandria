@@ -254,7 +254,7 @@ function look(afresh = true) {
   if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
-  const held = afresh ? null : list.querySelector('[aria-selected=true]');
+  const held = list.querySelector('[aria-selected=true]');
   if (held) [...list.children].forEach(x => x !== held && x.remove()); else list.replaceChildren();
   list.setAttribute('aria-busy', String(asked.get(typed) === null));
   if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
@@ -264,8 +264,9 @@ function look(afresh = true) {
 /** held stands before the new rows: it takes the place of the one that is the same, or goes. */
 function keep(held) {
   const same = list.querySelector(`.fi-hit:not([aria-selected=true])[data-i="${chosen}"]`);
-  if (!same || same.id !== held.id || same.innerHTML !== held.innerHTML || same.className !== held.className) { held.remove(); return; }
+  if (!same || same.id !== held.id || same.textContent !== held.textContent || same.className !== held.className || same.dataset.agent !== held.dataset.agent) { held.remove(); return; }
   while (held.nextSibling !== same) list.insertBefore(held.nextSibling, held);
+  held.replaceChildren(...same.childNodes); // the letters marked in it are those you have typed now
   same.remove();
 }
 /** Draws the next rows, as far as they are wanted. */

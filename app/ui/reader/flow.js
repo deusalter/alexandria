@@ -1,6 +1,7 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
+import { nameOf } from './book.js';
 import { hyphenatorFor } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move } from './margin.js';
@@ -92,7 +93,7 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title, way: differing([title], own)[0] }); P.title = title;
+    const head = setOpening({ label: chapter.label ?? inf.label, title, way: differing([title], own)[0] }); P.title = title; col.setAttribute('aria-label', nameOf({ label: chapter.label ?? inf.label, title }) || 'The page');
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
