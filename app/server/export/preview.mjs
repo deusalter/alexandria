@@ -4,7 +4,7 @@
  * the text of the Markdown. The result is one HTML page for a frame, which answers through window.stage:
  *   ready            -> { count, single, starts: [{ title, page }], over, warnings }
  *   show(page, how)  shows the opening that page is in; how: { turn: ms }
- *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy)
+ *   near(yes, x, y)  close enough to read, around that point; pan(dx, dy); spot: that point now, or null
  */
 import { around, facesFor } from '../../ui/js/faces.js';
 import crypto from 'node:crypto';
@@ -59,7 +59,7 @@ window.stage = (() => {
   }
   addEventListener('resize', fit);
   const ready = (async () => { await document.fonts.ready; book = await lay(); fit(); return { count: book.count, single: !!book.single, starts: book.starts || [], over: book.over || 0, folios: book.folios || null, warnings: window.__ALEX_WARNINGS__ || [] }; })();
-  return { ready, show, pair, get at() { return at; }, near(yes, x = .5, y = .3) { near = yes ? { x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); } };
+  return { ready, show, pair, get at() { return at; }, get spot() { return near && { ...near }; }, near(yes, x = .5, y = .3) { near = yes ? { x, y } : null; fit(); }, pan(dx, dy) { if (!near) return; near.x += dx / (book.w * (book.single ? 1 : 2) * scale); near.y += dy / (book.h * scale); fit(); } };
 })();
 `;
 // Sheets the paginator has made. label: what each says its number is.
