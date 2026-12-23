@@ -648,6 +648,7 @@ export async function restoreArchiveToDay(
       await forgetRestoreRules(base, journal.rulesToForget);
       await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
       await fs.unlink(jPath).catch(() => {});
+      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
 
       await refreshLiveIndexes(base);
       notifyArchiveChanged(base, {
