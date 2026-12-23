@@ -62,7 +62,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 
 /* Margins */
 .book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
-.book .margin.right > * { left: 0; right: 0; }
+.book .margin.right > *, .book .margin.left > .fnote { left: 0; right: 0; } .book .margin.left > .fnote { color: inherit; }   /* on a spread, the book's notes to the left page: in the ink of what they stand on */
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
 .book .note-conflict { margin-top: var(--s-2); padding-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; }

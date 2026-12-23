@@ -522,6 +522,7 @@ html[data-theme=habitus] .margin.left > .summon {
   left: 8px;
   right: 20px;
 }
+html[data-theme=habitus] .margin.left > .fnote { right: 28px; }
 @media (max-width: 1500px) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon {

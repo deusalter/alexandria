@@ -101,6 +101,7 @@ html[data-theme=zwischenraum] .mk-agent {
   border: 1px solid #353430;
 }
 html[data-theme=zwischenraum] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=zwischenraum] .margin.left > .fnote .fnmark { color: #e2705a; } /* a number of the book on the dark ground */
 html[data-theme=zwischenraum] .margin.left > .dlg { box-sizing: border-box; padding-right: calc(16 * var(--u)); } /* clear of the page's edge */
 html[data-theme=zwischenraum] .mk-agent::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px;

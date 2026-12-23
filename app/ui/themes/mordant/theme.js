@@ -35,7 +35,7 @@ kit.registerTheme({
   slots: {
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'agent-memory', 'library'].includes(ctx.surface)) washes(el); },
-    // Page furniture: one vine down the outside of your margin, a leaf at every note you wrote.
+    // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.
     furniture(el, ctx) {
       const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine
       const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();
@@ -56,8 +56,8 @@ kit.registerTheme({
       for (let y = head; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
-      const vine = x0, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
-        if (it._top == null) return; const y = top + (it._top + 10) * z;
+      const vine = x0, foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
+        if (it._top == null) return; const y = top + (it._top + 10) * z; if (y > foot) return;   // the margin scrolls: that one is not in sight
         const reach = Math.min(14 * z, Math.max(6 * z, vine - marginRight - 6 * z));
         into.append(svg('path', { d: `M${x0},${y + 18 * z} Q${x0 - reach * .3},${y + 4 * z} ${x0 - reach},${y}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
         if (pageR.width - vine >= 12 * z) {
@@ -67,7 +67,7 @@ kit.registerTheme({
       if (P.layer) { // the text runs under the vine: the leaves go with it, and each keeps its colour
         const s = svg('svg', { class: 'm-leaves' }); P.layer.append(s); let n = 0;
         P.onNotes = () => { const l = P.notes(); for (const it of l) it.leaf ??= n++; s.replaceChildren(); leaves(s, l, vine - (bodyR.left - pageR.left), 0); };
-      } else leaves(g, P.items.right || [], vine, top);
+      } else leaves(g, (P.items.right || []).filter((it) => it.el.parentNode === P.right), vine, top);
       // the crown at the head of the reading: one flower per reading of this book, kept clear of the window edge
       const n = 5;
       const cMax = pageR.width - 24 * z;

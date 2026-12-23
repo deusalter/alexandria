@@ -1,5 +1,5 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
-// the left, in every layout. Items never overlap. When they would be pushed far from their lines, they fold instead.
+// the left, in every layout; only on a spread the book's notes to the left page stand beside it, as in a printed book. Items never overlap. When they would be pushed far from their lines, they fold instead.
 const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 230;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
@@ -19,18 +19,21 @@ export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fo
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
-  const height = view ? view.bottom - body.top : Infinity;
+  const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
+  // read everything first, write afterwards
+  for (const side of ['left', 'right']) for (const it of P.items[side]) {
+    if (it.el.classList.contains('under')) continue;
+    const r = topOf(it); it._ar = r;
+    it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
+    it._y = r ? r.top - body.top : 0; if (!it._shown) it._top = null;   // what stands on another sheet has no place here
+    all[it.kind === 'book' && it._shown && view?.spread && r.left < view.middle ? 'left' : side].push(it);
+  }
+  for (const side of ['left', 'right']) for (const it of all[side]) if (it.el.parentNode !== P[side]) move(P[side], it.el);
   for (const side of ['left', 'right']) {
-    const items = P.items[side].filter((it) => !it.el.classList.contains('under')), off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
-    // read everything first, write afterwards
-    for (const it of items) {
-      const r = topOf(it); it._ar = r;
-      it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
-      it._y = r ? r.top - body.top : 0;
-    }
+    const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), z = grown(shown), gap = GAP * z;
-    // A long footnote does not take the margin until it is asked for.
+    // A long footnote does not take the margin until it is asked for, whatever room there is.
     shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > LONG * z).forEach((it) => fold(it, true));
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
@@ -42,9 +45,10 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR * z);
     if (crowded()) {
       // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
-      const may = shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
+      const may = shown.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
       let n = 0; do { if (n < may.length) may[n]._h = low[n]; end = stack(); } while (++n < may.length && crowded());
-      may.slice(n).forEach((it) => fold(it, false));
+      may.filter((it, i) => i >= n || whole[i] - low[i] < 12 * z).forEach((it) => fold(it, false));   // a short one folds away nothing: it would only look cut
+      measure(); end = stack();
     }
     // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
