@@ -407,7 +407,7 @@
         }
       },
       "requiresAnyParam": false,
-      "notes": "Only one mask is active at a time (later mask replaces earlier). Nothing is removed; outside ink is Bayer-thinned. main.js clamps keep to [0.05, 0.9], while design/shell/js/graph-looks.js validateList refuses keep < 0.1. No-op if target does not resolve."
+      "notes": "Only one mask is active at a time (later mask replaces earlier). Nothing is removed; outside ink is Bayer-thinned. main.js clamps keep to [0.05, 0.9], while ui/js/graph-looks.js refuses keep < 0.1. No-op if target does not resolve."
     },
     "frame": {
       "description": "Draws quiet 1-px corner brackets (styled per agent) and an optional signed caption slip around a motif or record.",

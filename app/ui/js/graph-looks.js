@@ -93,7 +93,7 @@ function validateList(gid, list) {
       return;
     }
     if (vl === 'mask' && typeof p.keep === 'number' && (!isFinite(p.keep) || p.keep < 0.1 || p.keep > 1.0)) {
-      refused.push({ index, verb, reason: `Mask keep ${p.keep} is below the 0.1 legibility floor.` });
+      refused.push({ index, verb, reason: p.keep > 1 ? `Mask keep ${p.keep} is above 1, which is all of it.` : `Mask keep ${p.keep} is below the 0.1 legibility floor.` });
       return;
     }
   });
