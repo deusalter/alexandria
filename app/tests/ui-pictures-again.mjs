@@ -152,6 +152,36 @@ try {
       [...document.querySelectorAll('.sh:not([data-here]) .sh-foot')].map(f => getComputedStyle(f).opacity),
     );
     must(others.length && others.every(o => o === '0'), `the words of the others stand there as well: ${others}`);
+    // Whatever stands there: the largest titles, over as many words as an agent may give, where the letters are large.
+    for (const theme of ['engine', 'lucubration', 'zwischenraum', 'mordant', 'tacet']) {
+      await page.evaluate(
+        t => window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: t }, reason: 'You asked for it.' }]),
+        theme,
+      );
+      await page.waitForFunction(
+        t => document.documentElement.dataset.theme === t && document.querySelector('.pictures[data-ready]'),
+        theme,
+      );
+      await middle(LONG.title);
+      const [over, moves] = await page.evaluate(async () => {
+        const foot = document.querySelector('.sh[data-here] .sh-foot'),
+          title = foot.querySelector('.sh-title'),
+          was = [title.textContent, title.dataset.long];
+        await document.fonts.ready;
+        title.textContent = 'What the Lamp on the Bar Leaves';
+        delete title.dataset.long;
+        dispatchEvent(new Event('resize'));
+        const over = foot.getBoundingClientRect().bottom - document.querySelector('.sheets').getBoundingClientRect().bottom;
+        [title.textContent, title.dataset.long] = was;
+        dispatchEvent(new Event('resize'));
+        return [over, ['.sh-pic', '.sh-foot'].map(s => getComputedStyle(document.querySelector(s)).animationName)];
+      });
+      must(over <= 0, `in ${theme} the words end ${Math.round(over)} px below the sheets`);
+      must(
+        moves.every(m => m === 'none'),
+        `in ${theme} the sheets move for someone who asked for no motion: ${moves}`,
+      );
+    }
     await page.setViewportSize({ width: 900, height: 560 });
   });
 
@@ -181,6 +211,25 @@ try {
     await page.waitForSelector('.pictures[data-ready] .sh-blank[data-here] .sh-failed');
     must((await page.inputValue('.sh-blank input.sh-title')) === 'a storm', 'the wish has gone');
     await page.fill('.sh-blank input.sh-title', '');
+  });
+
+  await runner.check('you are told of one that failed while you looked at another picture, and are taken to your wish', async () => {
+    await wishes('a frost');
+    await paints(null, async () => {
+      await page.waitForTimeout(760); // a key soon after another is taken for typing
+      await page.keyboard.press('ArrowRight');
+      await middle(LONG.title);
+    });
+    await until('the word of it', () => /reached its limit/.test(document.getElementById('toast').textContent));
+    await page.click('#toast button');
+    await page.waitForSelector('.sh-blank[data-here] .sh-failed');
+    await page.fill('.sh-blank input.sh-title', '');
+    const why = await page.evaluate(async () =>
+      (await import('/ui/js/mind/compositions.js'))
+        .takeIn(new File(['{"graph":"toString","title":"Bad"}'], 'bad.json'))
+        .catch(e => e.message),
+    );
+    must(why === 'That file is not a picture of a graph.', `a file that is none is taken for one: ${why}`);
   });
 
   await runner.check('arrows go from graph to graph, and the keyboard stays there', async () => {
