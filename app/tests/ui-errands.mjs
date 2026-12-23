@@ -260,7 +260,10 @@ try {
     equal(res.status, 202, 'Sent');
     await waitForCondition(async () => (await errandsNow()).some(e => e.isNew), 'it does not come back');
     await open('#discovery');
-    await page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]').click();
+    const way = page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]');
+    const gap = await way.evaluate(a => { const word = document.createRange(); word.setStart(a.firstChild, 0); word.setEnd(a.firstChild, 'Errands'.length); return a.querySelector('.n').getBoundingClientRect().left - word.getBoundingClientRect().right; });
+    ok(gap >= 2, `The number stands ${gap} px from the word`);
+    await way.click();
     await page.locator('.ea-row').first().waitFor();
     equal(await page.locator('.ea-row').evaluateAll(all => all.map(r => [r.querySelector('.ea-q').textContent, r.classList.contains('new')])), [['Was anybody told?', true], ['And who saw it?', false], ['Who put the lamp out?', false]], 'The list');
     await page.locator('.ea-q').first().click();
