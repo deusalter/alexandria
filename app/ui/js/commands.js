@@ -29,6 +29,8 @@ const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' &&
 // The app's letter commands are held with Alt. On a Mac, Option is how letters are typed (ç ł ś, @ on a German keyboard),
 // so there they are held with ⌃⌘. What is held, how it is written and what a screen reader hears are all decided here.
 const macs = ['D', 'F', 'Q']; // ⌃⌘ with these is the Mac's own: look up a word, full screen, lock the screen
+/** What the Keys page says of them while you type. A Mac's signs, such as / and @, have no ⌃⌘ form. */
+export const whileTyping = () => (mac ? ['⌃⌘ + letter', `While you type, but not ${macs.join(' ')}`] : ['Alt + key', 'While you type']);
 /** The letter or figure of an "Alt" command, or ''. Never with Ctrl or AltGr down: that is somebody typing ł or @. */
 export function altKey(e) {
   if (e.getModifierState?.('AltGraph') || !(mac ? e.ctrlKey && e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey)) return '';
