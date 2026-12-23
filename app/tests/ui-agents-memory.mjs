@@ -124,6 +124,11 @@ try {
       'wrong sides',
     );
     must((await page.textContent('.cm-side.l .ev-note')) === 'You marked it twice.', 'its own words are missing');
+    const own = await page.evaluate(() => {
+      const { paddingLeft, borderBottomWidth } = getComputedStyle(document.querySelector('.cm-side.l .ev-note'));
+      return [paddingLeft, borderBottomWidth];
+    });
+    must(own.every(x => x === '0px'), `its own words stand like a field to write in: ${own}`);
     must((await page.locator('.claim .threads g').count()) === 3, 'three threads');
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: under the claim
     await page.waitForFunction(() => {
