@@ -108,11 +108,11 @@ try {
     const from = told.length;
     setAtomicFsHooks({ rename: async (src, dst) => {
       await fs.rename(src, dst);
-      if (dst === one.file) await fs.writeFile(dst, 'It rained, says somebody else.\n');
+      if (dst === two.file) await fs.writeFile(dst, 'It rained, says somebody else.\n');
     } });
-    await write(one, 'window-a', 'It rained, says the window.');
-    assert.ok(await until(() => who(one.id, from).length > 0), 'told');
-    assert.deepEqual([...new Set(who(one.id, from))], ['another program']);
+    await write(two, 'window-a', 'It rained, says the window.');
+    assert.ok(await until(() => who(two.id, from).length > 0), 'told');
+    assert.deepEqual([...new Set(who(two.id, from))], ['another program']);
   });
 
   await check('what a window writes by itself is told with its name, so that it need not read it again', async () => {
