@@ -661,7 +661,8 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-say { grid-area: say; margin-top: var(--s-2); justify-self: start; color: var(--ground-ink); }
 /* As large as the page, whatever size a theme gives an agent beside a text. */
 .pictures .sh .sh-say.mk-agent[data-agent] { font-size: var(--t-3); line-height: var(--l-3); }
-html[data-theme=mordant] .sh-say { padding: var(--s-2) var(--s-4); } /* it stands on a ground of its own */
+html:is([data-theme=mordant], [data-theme=zwischenraum]) .sh-say { padding: var(--s-2) var(--s-4); } /* it stands on a ground of its own */
+html[data-theme=habitus] .sh-say.mk-agent { padding: var(--s-4) var(--s-4) var(--s-3) var(--s-5); }
 .sh-say p { margin: 0; display: inline; }
 .sh-say .mk-name { margin-inline-end: var(--s-3); }
 .sh-acts { grid-area: acts; display: flex; align-items: center; gap: var(--s-1); padding-top: var(--s-2); height: fit-content; color: var(--ground-ink); }
