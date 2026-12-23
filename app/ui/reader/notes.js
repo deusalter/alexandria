@@ -110,25 +110,31 @@ export function makeNotes(o) {
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
     const useNewer = () => { if (m.draft) return discard(page, m); m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
-    let choosing = false;
     const keepBoth = async () => {
-      if (choosing) return;
-      choosing = true;
-      const mine = m._words.innerText.replace(/\n$/, '');
+      if (m.choosing) return;
+      const written = () => m._words.innerText.replace(/\n$/, ''), mine = written();
       if (!mine.trim()) return useNewer();
+      m.choosing = true;
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
-      try { await create(page, extra, mine); } catch (e) { choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
-      flow().add(page, 'right', item(page, extra)); useNewer();
+      try { await create(page, extra, mine); } catch (e) { m.choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
+      // What you typed while it was on its way is yours too: it goes on in your note, and never over the newer one.
+      const later = m._words ? written() : mine, typing = m._words === document.activeElement;
+      flow().add(page, 'right', item(page, extra));
+      if (later !== mine) extra._keepKey = safe.put(extra.id, { ...text(extra), textId: page.id, note: later, ...(extra.rev ? { rev: extra.rev } : {}) });
+      useNewer(); m.choosing = false;
+      if (later === mine) return;
+      extra._words.textContent = later; save(page, extra, later, !typing); flow().settle(page);
+      if (typing) { extra._words.focus({ preventScroll: true }); getSelection().selectAllChildren(extra._words); getSelection().collapseToEnd(); }
     };
-    const replaceMine = () => { m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
+    const replaceMine = () => { if (m.choosing) return; m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
     hostEl.append(h('div', { class: 'note-conflict', role: 'region', 'aria-label': 'Changed elsewhere' },
       h('div', { class: 'nc-head' }, 'Changed elsewhere'),
       h('div', { class: 'nc-body' }, m.note || '(emptied)'),
       h('div', { class: 'nc-acts' },
         h('button', { type: 'button', onclick: keepBoth }, 'Keep both'),
         h('button', { type: 'button', onclick: replaceMine }, 'Keep mine'),
-        h('button', { type: 'button', onclick: useNewer }, 'Use newer'))));
+        h('button', { type: 'button', onclick: () => { if (!m.choosing) useNewer(); } }, 'Use newer'))));
     if (!opts.quiet) o.say('This note changed elsewhere. Both versions are kept here.');
     flow().settle(page);
   }
