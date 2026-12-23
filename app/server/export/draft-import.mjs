@@ -352,6 +352,40 @@ function findDescendants(nodes, targetLocalName, out = []) {
   return out;
 }
 
+/** Where the text points again to a note it has (Word's NOTEREF), it is that note's reference once more, not a number. */
+function readNoteCrossReferences(bodyNodes) {
+  const refOf = new Map(), open = new Set();
+  const find = (nodes) => {
+    for (const node of nodes) {
+      const name = localName(nodeTag(node) || '');
+      if (name === 'bookmarkStart') open.add(getAttr(node, 'name'));
+      else if (name === 'footnoteReference' || name === 'endnoteReference') {
+        for (const mark of open) refOf.set(mark, node);
+        open.clear();
+      } else find(nodeChildren(node));
+    }
+  };
+  find(bodyNodes);
+  if (!refOf.size) return;
+  const target = (instruction) => refOf.get(/^\s*NOTEREF\s+"?([^\s"\\]+)/i.exec(instruction)?.[1]);
+  const kind = (run) => getAttr(findChild(nodeChildren(run), 'fldChar'), 'fldCharType');
+  const put = (nodes) => {
+    for (let i = 0; i < nodes.length; i++) {
+      if (localName(nodeTag(nodes[i]) || '') === 'fldSimple') {
+        const ref = target(getAttr(nodes[i], 'instr') || '');
+        if (ref) nodes[i] = { 'w:r': [ref] };
+      } else if (kind(nodes[i]) === 'begin') {
+        let end = i + 1;
+        while (end < nodes.length && !['begin', 'end'].includes(kind(nodes[end]))) end += 1;
+        const ref = kind(nodes[end]) === 'end' && target(nodes.slice(i, end).flatMap((n) => findChildren(nodeChildren(n), 'instrText')).map((n) => collectPlainText(nodeChildren(n))).join(''));
+        if (ref) nodes.splice(i, end - i + 1, { 'w:r': [ref] });
+      }
+      put(nodeChildren(nodes[i]));
+    }
+  };
+  put(bodyNodes);
+}
+
 function hasDescendant(nodes, targetNames) {
   const list = Array.isArray(nodes) ? nodes : [];
   for (const node of list) {
@@ -1526,6 +1560,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const docRels = parseDocxRels(zip, 'word/_rels/document.xml.rels');
   const notesMap = parseDocxNotes(zip, styles, numbering);
 
+  readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
 

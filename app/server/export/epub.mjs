@@ -578,6 +578,7 @@ ${bodyHtml}
 function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {} }) {
   const footnotes = []; // { num, blocks }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks) => {
     const num = footnotes.length + 1;
@@ -592,6 +593,7 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
     footnotes,
     pictures,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
@@ -640,8 +642,9 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       if (allowFootnotes) {
         ctx.usedFootnoteLabels?.add(node.label);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const num = ctx.addFootnote(fnBlocks);
-        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        const again = ctx.numberOf.get(node.label), num = again || ctx.addFootnote(fnBlocks);
+        ctx.numberOf.set(node.label, num);
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref"${again ? '' : ` id="fnref-${num}"`} href="#fn-${num}">${num}</a></sup>`;
         if (inLink && deferredNotes) deferredNotes.push(mark);
         else out += mark;
       } else {
