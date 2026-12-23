@@ -575,7 +575,7 @@ let late = Q.get('theme') === 'night' && !Q.has('sun');
 const hourNow = () => (late && !made ? 1 : 0), moodNow = () => (hourNow() ? 'gloaming' : 'dusk');
 let hour = hourNow();
 const FIRST = MOODS[moodNow()];
-const WX = { ...WX0, sunAdj: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
+const WX = { ...WX0, sunAdj: 0, ember: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
 let sunEl = mix(SUN0, LATE, hour), night = 0;
 
 const relZ = () => cam.zoom / fitZoom;
@@ -848,7 +848,7 @@ function render() {
   gl.uniform1f(pComp.u.uCloud, ui.deco ? WX.cloud : 0); gl.uniform1f(pComp.u.uHaze, WX.haze); gl.uniform1f(pComp.u.uWind, WX.wind);
   gl.uniform1f(pComp.u.uWater, 1);
   gl.uniform1f(pComp.u.uGlint, ui.deco ? WX.glint : 0); gl.uniform1f(pComp.u.uLights, ui.deco ? WX.lights : 0);
-  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0);
+  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0); gl.uniform1f(pComp.u.uEmber, WX.ember);
   gl.uniform3fv(pComp.u.uSun, skySun);
   gl.uniform3fv(pComp.u.uSkyTop, WX.top); gl.uniform3fv(pComp.u.uSkyLow, WX.low); gl.uniform3fv(pComp.u.uCloudWarm, WX.warm);
   gl.uniform3fv(pComp.u.uWaterDeep, WX.deep); gl.uniform3fv(pComp.u.uGlintCol, WX.glintCol);
@@ -2675,7 +2675,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour, reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour

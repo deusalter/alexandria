@@ -659,7 +659,7 @@ precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uSky, uAbs;
 uniform highp int uOne;   // always 1 (../../programs.js)
-uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora;
+uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora, uEmber;
 uniform vec2 uRes;
 uniform vec3 uWB, uSun, uSkyTop, uSkyLow, uCloudWarm, uWaterDeep, uGlintCol;
 uniform vec3 uFwd, uRight, uUp;
@@ -690,6 +690,13 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
   float sunVis = clamp(1.0 + uSun.y * 6.5, 0.0, 1.0);
   float sunFan = pow(toSun, 4.2) * exp(-max(rd.y, 0.0) * 6.0) * sunVis;
   sky += uCloudWarm * sunFan * (0.34 + 0.18 * uGlint) * (1.0 - uMist * 0.55);
+  // the last of the day: an ember line along the hills, and slate blue standing over it, as light as the sky was there
+  if (uEmber > 0.0) {
+    float up = smoothstep(0.0, 0.075, rd.y);
+    vec3 slate = mix(vec3(0.64, 0.95, 1.58), vec3(0.48, 0.92, 1.86), smoothstep(0.06, 0.42, rd.y));
+    sky = mix(sky, dot(sky, vec3(0.28, 0.52, 0.20)) * slate * (1.0 + 0.05 * up), up * 0.9 * uEmber);
+    sky += uCloudWarm * exp(-max(rd.y, 0.0) * 60.0) * (0.35 + 0.65 * toSun * toSun) * 0.45 * uEmber;
+  }
   // subtle physical crepuscular dusk rays fanning upward from behind the western hills
   if (sunVis > 0.08 && uCloud > 0.12 && uMist < 0.7 && rd.y > 0.0) {
     vec2 sunTan = vec2(-uSun.z, uSun.x);
