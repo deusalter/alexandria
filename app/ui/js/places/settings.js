@@ -11,7 +11,8 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent, writing } from './agents-see.js';
+import { ownReads, ownWindows } from './agents-own.js';
+import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -73,21 +74,21 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
+  const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
-    return { id, said, what };
+    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
+    list.append(at); return { id, said, at };
   });
-  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
   wide('While you write', writing);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
-    const a = found.find(x => x.id === id);
-    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
-    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
-  })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  api('GET', '/api/agents').then(found => {
+    const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
+    rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
+    if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
+  }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
 
 // ---------- archive ----------
