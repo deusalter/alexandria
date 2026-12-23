@@ -1119,6 +1119,28 @@ try {
       `Expected Chapter 2 to be a heading block: ${JSON.stringify(allTidalBlocks.map((b) => ({ kind: b.kind, text: b.text })))}`
     );
 
+    // 11a2. Mid-sentence page wrap starting with "Section 4. Table 2 gives..." must NOT split into a heading
+    const midSentPdf = buildPdf({
+      info: { Title: 'Mid Sentence Section' },
+      pages: [
+        {
+          ops: [
+            { text: 'The complete annual schedule is summarized in the appendix, which you can find in', x: 72, yTop: 80, size: 11, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'Section 4. Table 2 gives the totals for each of the Northern', x: 72, yTop: 80, size: 11, font: 'F1' },
+            { text: 'Districts, and the rest follows from them.', x: 72, yTop: 95, size: 11, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const midSentRes = await importPdfBuffer(tmpDir, midSentPdf, 'mid-sent.pdf');
+    const midSentCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', midSentRes.work.id, 'text', '001.json'), 'utf8'));
+    assert.ok(!midSentCh.blocks.some((b) => b.kind === 'h' && /Section 4/.test(b.text)), `Mid-sentence "Section 4." falsely turned into heading: ${JSON.stringify(midSentCh.blocks)}`);
+    assert.ok(midSentCh.blocks.some((b) => /find in Section 4\. Table 2/.test(b.text)), `Mid-sentence paragraph split across page break: ${JSON.stringify(midSentCh.blocks)}`);
+
     // 11b. CJK line-wrap joins without inserting a Latin space, while Korean Hangul keeps its space
     const cjkJoined = joinLinesIntoParagraph([
       { text: '日本語の文章は行の途中で改行されても余分な', page: 1, pageLabel: '1', em: [], strong: [], supers: [] },
@@ -1131,18 +1153,23 @@ try {
     ], new Set(), false);
     assert.equal(koJoined.text, '한국어 문장은 줄바꿈에서 공백을 유지합니다.');
 
-    // 11c. Compound line-break hyphens (e.g. sequence-aligned, fine-tuned, attention-based) keep hyphen;
-    //      ordinary broken words (un-aligned, algo-rithm) de-hyphenate cleanly.
+    // 11c. Compound line-break hyphens (e.g. sequence-aligned, fine-tuned) keep hyphen;
+    //      ordinary broken words (otherwise, likewise, candidate, validate, mandate, unaligned, algorithm) de-hyphenate cleanly.
     const hyphPdf = buildPdf({
-      info: { title: 'Compound Hyphen Study' },
+      info: { Title: 'Compound Hyphen Study' },
       pages: [
         {
           ops: [
             { text: 'The sequence-', x: 72, yTop: 80, size: 11, font: 'F1' },
             { text: 'aligned encoder and fine-', x: 72, yTop: 95, size: 11, font: 'F1' },
             { text: 'tuned model remain un-', x: 72, yTop: 110, size: 11, font: 'F1' },
-            { text: 'aligned with the old algo-', x: 72, yTop: 125, size: 11, font: 'F1' },
-            { text: 'rithm in practice.', x: 72, yTop: 140, size: 11, font: 'F1' },
+            { text: 'aligned; other-', x: 72, yTop: 125, size: 11, font: 'F1' },
+            { text: 'wise and like-', x: 72, yTop: 140, size: 11, font: 'F1' },
+            { text: 'wise each candi-', x: 72, yTop: 155, size: 11, font: 'F1' },
+            { text: 'date will vali-', x: 72, yTop: 170, size: 11, font: 'F1' },
+            { text: 'date the man-', x: 72, yTop: 185, size: 11, font: 'F1' },
+            { text: 'date with the algo-', x: 72, yTop: 200, size: 11, font: 'F1' },
+            { text: 'rithm cleanly.', x: 72, yTop: 215, size: 11, font: 'F1' },
           ],
         },
       ],
@@ -1152,11 +1179,14 @@ try {
     const hyphText = hyphCh.blocks.map((b) => b.text).join(' ');
     assert.ok(hyphText.includes('sequence-aligned'), `Expected sequence-aligned hyphen kept: ${hyphText}`);
     assert.ok(hyphText.includes('fine-tuned'), `Expected fine-tuned hyphen kept: ${hyphText}`);
-    assert.ok(hyphText.includes('unaligned') && hyphText.includes('algorithm'), `Expected unaligned & algorithm joined: ${hyphText}`);
+    for (const w of ['unaligned', 'otherwise', 'likewise', 'candidate', 'validate', 'mandate', 'algorithm']) {
+      assert.ok(hyphText.includes(w), `Expected ordinary word "${w}" joined without hyphen: ${hyphText}`);
+    }
 
-    // 11d. Noisy PDF Info metadata (arXiv ID / internal code W:CAR:MP:FP) falls back to page-1 title & Unknown author
+    // 11d. Noisy PDF Info metadata (capitalized /Title /Author: arXiv ID, W:CAR:MP:FP, Administrator) falls back cleanly,
+    //      while real hyphenated titles like "Step-by-Step" and "State-of-the-Art" are preserved.
     const noisyMetaPdf = buildPdf({
-      info: { title: 'arXiv:1706.03762v7 [cs.CL] 2 Aug 2023', author: 'W:CAR:MP:FP' },
+      info: { Title: 'arXiv:1706.03762v7 [cs.CL] 2 Aug 2023', Author: 'W:CAR:MP:FP' },
       pages: [
         {
           ops: [
@@ -1170,28 +1200,56 @@ try {
     assert.equal(noisyRes.work.title, 'Attention Is All You Need', `Expected page-1 title over arXiv id, got: ${noisyRes.work.title}`);
     assert.equal(noisyRes.work.author, 'Unknown', `Expected Unknown over internal code W:CAR:MP:FP, got: ${noisyRes.work.author}`);
 
-    // 11e. RTL mirrored brackets & Arabic look-alike glyph normalization (safe for Persian/Urdu)
+    const hyphenTitlePdf = buildPdf({
+      info: { Title: 'Step-by-Step', Author: 'Administrator' },
+      pages: [
+        {
+          ops: [
+            { text: 'A practical manual for building small mechanical clocks at home.', x: 72, yTop: 90, size: 11, font: 'F1' },
+          ],
+        },
+      ],
+    });
+    const hyphenTitleRes = await importPdfBuffer(tmpDir, hyphenTitlePdf, 'generic-file.pdf');
+    assert.equal(hyphenTitleRes.work.title, 'Step-by-Step', `Hyphenated title "Step-by-Step" must be kept, got: ${hyphenTitleRes.work.title}`);
+    assert.equal(hyphenTitleRes.work.author, 'Unknown', `Generic author "Administrator" must become Unknown, got: ${hyphenTitleRes.work.author}`);
+
+    // 11e. RTL mirrored brackets (multiple pairs + logical Hebrew list marker untouched) & Arabic look-alike normalization
     const mirroredRtlItems = [
-      { str: ')', x: 196, width: 4 },
-      { str: 'العربية', x: 141, width: 55 },
-      { str: '(', x: 137, width: 4 },
-      { str: ']', x: 118, width: 4 },
-      { str: '١', x: 112, width: 6 },
-      { str: '[', x: 108, width: 4 },
+      { str: ')', x: 260, width: 4 },
+      { str: 'ألف', x: 230, width: 30 },
+      { str: '(', x: 226, width: 4 },
+      { str: 'و', x: 212, width: 8 },
+      { str: ')', x: 200, width: 4 },
+      { str: 'باء', x: 170, width: 30 },
+      { str: '(', x: 166, width: 4 },
+      { str: ']', x: 146, width: 4 },
+      { str: '١', x: 140, width: 6 },
+      { str: '[', x: 136, width: 4 },
     ].map((g) => ({ ...g, x1: g.x + g.width, y: 120, height: 12, fontName: 'f1', dir: 'rtl' }));
     const mirroredLine = buildLineFromItems(mirroredRtlItems, new Map(), 1, 0, [0, 612]);
-    assert.ok(mirroredLine.text.includes('(العربية)') && mirroredLine.text.includes('[١]'), `RTL brackets not mirrored: ${mirroredLine.text}`);
+    assert.ok(
+      mirroredLine.text.includes('(ألف)') && mirroredLine.text.includes('(باء)') && mirroredLine.text.includes('[١]'),
+      `Multiple RTL brackets scrambled: ${mirroredLine.text}`
+    );
 
-    const arPages = [{ lines: [{ text: 'كتابة ھذھ الجملة بالعربیة والکلمات' }] }];
+    const hebrewLogicalItems = [
+      { str: 'א) ראה גם (בעמוד', x: 120, width: 120, x1: 240, y: 120, height: 12, fontName: 'f1', dir: 'rtl' },
+    ];
+    const hebrewLine = buildLineFromItems(hebrewLogicalItems, new Map(), 1, 0, [0, 612]);
+    assert.equal(hebrewLine.text, 'א) ראה גם (בעמוד', `Logical Hebrew list marker + wrapping paren scrambled: ${hebrewLine.text}`);
+
+    const arPages = [{ lines: [{ text: 'كتابة ھذھ الجملة بالعربیة علی والکلمات' }] }];
     normalizeArabicLookalikesInPages(arPages, 'ar');
-    assert.equal(arPages[0].lines[0].text, 'كتابة هذه الجملة بالعربية والكلمات');
+    assert.equal(arPages[0].lines[0].text, 'كتابة هذه الجملة بالعربية علی والكلمات');
     const faPages = [{ lines: [{ text: 'کتاب فارسی برای پژوهش و گفتار' }] }];
-    normalizeArabicLookalikesInPages(faPages, 'en'); // even without lang tag, پ/گ prevents normalizing Persian
+    normalizeArabicLookalikesInPages(faPages, 'en');
     assert.equal(faPages[0].lines[0].text, 'کتاب فارسی برای پژوهش و گفتار');
 
-    // 11f. Multi-line footnote continuation with slightly taller URL/code line does not truncate
+    // 11f. Cross-page footnote continuation (BERT footnote 4 pattern: ends hyphenated on page 1, continues at foot of page 2)
+    //      plus same-page continuation with slightly taller URL/code line.
     const fnContPdf = buildPdf({
-      info: { title: 'Footnote Continuation Study' },
+      info: { Title: 'Footnote Continuation Study' },
       pages: [
         {
           ops: [
@@ -1199,7 +1257,13 @@ try {
             { text: '1', x: 482, yTop: 96, size: 7, font: 'F1' },
             { text: 'Another line of ordinary body prose filling the upper portion of the page cleanly.', x: 72, yTop: 116, size: 11, font: 'F1' },
             { text: '1', x: 72, yTop: 686, size: 6.5, font: 'F1' },
-            { text: 'Code and models are available at the public repository:', x: 80, yTop: 690, size: 9, font: 'F1' },
+            { text: 'We note that in the literature the bidirectional Trans-', x: 80, yTop: 690, size: 9, font: 'F1' },
+          ],
+        },
+        {
+          ops: [
+            { text: 'Page two continues the main body discussion of masked language modeling tasks.', x: 72, yTop: 100, size: 11, font: 'F1' },
+            { text: 'former is often referred to as a Transformer encoder in practice:', x: 80, yTop: 690, size: 9, font: 'F1' },
             { text: 'https://example.org/models/bert-base-uncased for replication.', x: 80, yTop: 714, size: 10.2, font: 'F1' },
           ],
         },
@@ -1209,15 +1273,19 @@ try {
     const fnContCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', fnContRes.work.id, 'text', '001.json'), 'utf8'));
     assert.ok(fnContCh.footnotes && fnContCh.footnotes.length >= 1, 'Expected footnote extracted');
     const fnJoined = fnContCh.footnotes[0].paragraphs.join(' ');
-    assert.ok(fnJoined.includes('https://example.org/models/bert-base-uncased'), `Footnote continuation truncated: ${fnJoined}`);
+    assert.ok(fnJoined.includes('bidirectional Transformer is often referred'), `Cross-page footnote continuation missed: ${fnJoined}`);
+    assert.ok(fnJoined.includes('https://example.org/models/bert-base-uncased'), `Taller URL continuation truncated: ${fnJoined}`);
+    const bodyAll = fnContCh.blocks.map((b) => b.text).join(' ');
+    assert.ok(!bodyAll.includes('former is often referred'), `Cross-page footnote leaked into page 2 body: ${bodyAll}`);
 
-    // 11g. Narrow-margin repeated display heading and repeated bottom "Note:" table note are preserved
+    // 11g. Narrow-margin unseparated bold heading & repeated bottom "Note:" table note are preserved,
+    //      while larger (13pt) standalone top page numbers and separated running heads are still stripped.
     const narrowPdf = buildPdf({
-      info: { title: 'Narrow Margin Tables' },
+      info: { Title: 'Narrow Margin Tables' },
       pages: [1, 2, 3].map((p) => ({
         ops: [
-          { text: 'Schedule Summary', x: 72, yTop: 42, size: 14, font: 'F2' },
-          { text: `Page ${p} body explanation describing the annual schedule thresholds in full detail.`, x: 72, yTop: 72, size: 11, font: 'F1' },
+          { text: 'Schedule Summary', x: 72, yTop: 42, size: 11, font: 'F2' },
+          { text: `Page ${p} body explanation describing the annual schedule thresholds in full detail.`, x: 72, yTop: 55, size: 11, font: 'F1' },
           { text: 'Note: See instructions for line 12 before rounding.', x: 72, yTop: 730, size: 9, font: 'F1' },
         ],
       })),
@@ -1228,8 +1296,23 @@ try {
       const ch = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', narrowRes.work.id, 'text', `${tid.split('-').pop().padStart(3, '0')}.json`), 'utf8'));
       narrowText += '\n' + ch.blocks.map((b) => b.text).join('\n');
     }
-    assert.ok(narrowText.includes('Schedule Summary'), `Narrow-margin display heading stripped: ${narrowText}`);
+    assert.ok(narrowText.includes('Schedule Summary'), `Narrow-margin heading stripped: ${narrowText}`);
     assert.ok(narrowText.includes('Note: See instructions for line 12'), `Repeated table note stripped as running footer: ${narrowText}`);
+
+    const largeRunHeadPdf = buildPdf({
+      info: { Title: 'The Voyage of the Kestrel' },
+      pages: [1, 2, 3, 4].map((p) => ({
+        ops: [
+          { text: `${p}`, x: 520, yTop: 42, size: 13, font: 'F1' },
+          { text: 'The Voyage of the Kestrel', x: 72, yTop: 42, size: 13, font: 'F1' },
+          { text: `Body prose on page ${p} describing the harbor channel and lighthouse lamps clearly.`, x: 72, yTop: 84, size: 11, font: 'F1' },
+        ],
+      })),
+    });
+    const lrhRes = await importPdfBuffer(tmpDir, largeRunHeadPdf, 'kestrel.pdf');
+    const lrhCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', lrhRes.work.id, 'text', '001.json'), 'utf8'));
+    const lrhText = lrhCh.blocks.map((b) => b.text).join('\n');
+    assert.ok(!lrhText.includes('The Voyage of the Kestrel'), `13pt separated running head leaked into text: ${lrhText}`);
   });
 } finally {
   closeArchiveIndex(tmpDir);

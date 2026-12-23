@@ -171,21 +171,30 @@ function parsePdfMetadata(metaObj, filename) {
       .filter(Boolean);
   };
 
-const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+|[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,})$/i;
-const NOISY_PDF_AUTHOR_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+|[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}|[a-z][a-z0-9._-]*\d+[a-z0-9._-]*)$/;
+  const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
+  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s);
+  const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
+  const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
+  const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
 
   let rawTitle = collapseProseWhitespace(info.Title || xmpStr(getXmp('dc:title', 'pdf:title')) || '');
-  // Ignore generic placeholder titles, arXiv identifiers, internal production codes, or raw filenames with extensions so page-1 heading can shine.
+  // Ignore generic placeholder titles, arXiv identifiers, internal production codes (e.g. W:CAR:MP:FP), or raw filenames with extensions so page-1 heading can shine.
   if (
     !rawTitle ||
     NOISY_PDF_TITLE_RE.test(rawTitle) ||
+    isInternalCode(rawTitle) ||
     /\.(?:pdf|tex|dvi|docx?|rtf|ps)$/i.test(rawTitle)
   ) {
     rawTitle = '';
   }
 
   let rawAuthor = collapseProseWhitespace(info.Author || xmpStr(getXmp('dc:creator', 'pdf:author')) || '');
-  if (rawAuthor && NOISY_PDF_AUTHOR_RE.test(rawAuthor)) {
+  if (
+    rawAuthor &&
+    (NOISY_PDF_AUTHOR_GENERIC_RE.test(rawAuthor) ||
+      NOISY_PDF_AUTHOR_HANDLE_RE.test(rawAuthor) ||
+      isInternalCode(rawAuthor))
+  ) {
     rawAuthor = '';
   }
   const rawLang = collapseProseWhitespace(info.Language || xmpStr(getXmp('dc:language')) || '');
@@ -697,43 +706,27 @@ function normalizeArabicPresentationForms(str) {
   return str.replace(ARABIC_PRES_FORMS_RE, (m) => m.normalize('NFKC'));
 }
 
-// Mirror unmatched visual-order RTL bracket pairs (e.g. ")العربية(" -> "(العربية)", "]١[" -> "[١]")
-// while leaving logically ordered balanced pairs untouched. Always 1-to-1 so inline span offsets stay exact.
+// Mirror adjacent visual-order reversed RTL bracket pairs (e.g. ")ألف( و )باء(" -> "(ألف) و (باء)", "]١[" -> "[١]")
+// while leaving logically ordered pairs and Hebrew list markers ("א) ראה גם (בעמוד") untouched. Always 1-to-1.
 function mirrorVisualRtlBrackets(str) {
   if (!/[()[\]{}\u00AB\u00BB\u2039\u203A]/.test(str)) return str;
-  const chars = [...str];
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let out = str;
   for (const [open, close] of RTL_BRACKET_PAIRS) {
-    let depth = 0;
-    const unmatchedCloses = [];
-    const unmatchedOpens = [];
-    for (let i = 0; i < chars.length; i++) {
-      if (chars[i] === open) {
-        depth++;
-        unmatchedOpens.push(i);
-      } else if (chars[i] === close) {
-        if (depth > 0) {
-          depth--;
-          unmatchedOpens.pop();
-        } else {
-          unmatchedCloses.push(i);
-        }
-      }
-    }
-    let oi = 0;
-    for (const ci of unmatchedCloses) {
-      while (oi < unmatchedOpens.length && unmatchedOpens[oi] < ci) oi++;
-      if (oi < unmatchedOpens.length) {
-        chars[ci] = open;
-        chars[unmatchedOpens[oi]] = close;
-        oi++;
-      }
-    }
+    const o = esc(open);
+    const cl = esc(close);
+    const re = new RegExp(
+      `(^|[\\s\\u060C؛،.:\\-–—(\\[{«])${cl}([^${o}${cl}]*[\\u0590-\\u08FF\\u0660-\\u0669\\u06F0-\\u06F9][^${o}${cl}]*)${o}(?=$|[\\s\\u060C؛،.:\\-–—)\\]}»])`,
+      'g'
+    );
+    out = out.replace(re, (_, pre, inner) => `${pre}${open}${inner}${close}`);
   }
-  return chars.join('');
+  return out;
 }
 
-// Normalize Windows PDF font ToUnicode Arabic look-alike glyphs (ھ/ی/ک -> ه/ي/ك)
+// Normalize Windows PDF font ToUnicode Arabic look-alike glyphs (ھ -> ه, ک -> ك, non-final ی -> ي)
 // strictly on Arabic documents that contain no Persian/Urdu-specific letters.
+// Final ی is left alone so words like على ("on") are not turned into علي.
 export function normalizeArabicLookalikesInPages(pages, language) {
   if (language && /^(?:fa|ur|ps|sd|ckb|ku)$/i.test(language)) return;
   let hasArabic = false;
@@ -754,7 +747,7 @@ export function normalizeArabicLookalikesInPages(pages, language) {
       if (line.text && /[\u06BE\u06CC\u06A9]/.test(line.text)) {
         line.text = line.text
           .replace(/\u06BE/g, '\u0647')
-          .replace(/\u06CC/g, '\u064A')
+          .replace(/\u06CC(?=[\u0621-\u064A])/g, '\u064A')
           .replace(/\u06A9/g, '\u0643');
       }
     }
@@ -1190,16 +1183,26 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
         const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
         const isVeryEdge = l.y <= pg.height * 0.095;
-        // Never strip display headings (>= 1.15x body) or non-separated bold body headings on narrow margins as running heads
-        const isDisplayHeading =
-          l.height >= medBodySize * 1.15 ||
-          (l.allBold && !isSmaller && !isSeparated && !isExplicit && l.height >= medBodySize * 0.98);
+        const isStandaloneNum = Boolean(extractStandalonePageNumber(l.text));
+        // On narrow margins (unseparated, left-aligned, not a page number or explicit running head),
+        // never strip a larger or bold heading via the isVeryEdge fallback.
+        const isNarrowMarginHeading =
+          !isStandaloneNum &&
+          !isExplicit &&
+          !isSeparated &&
+          !isCentered &&
+          !isSmaller &&
+          (l.height >= medBodySize * 1.15 || (l.allBold && l.height >= medBodySize * 0.98));
         // Reject prose dialogue/sentences at normal body size & normal line spacing on narrow margins!
         const looksLikeBodyProse =
-          !isSeparated && !isSmaller && !isCentered && !isExplicit &&
+          !isSeparated && !isSmaller && !isCentered && !isExplicit && !isStandaloneNum &&
           (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
 
-        if (!isDisplayHeading && !looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+        if (
+          !isNarrowMarginHeading &&
+          !looksLikeBodyProse &&
+          (isStandaloneNum || isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))
+        ) {
           topCands.add(l);
         }
       }
@@ -1329,10 +1332,21 @@ function looksLikeNonFootnoteContent(fullText, restText) {
 // Extract bottom-of-page smaller-font footnotes from each page.
 // Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
 // or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
-function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
+function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null) {
   const lowerY = pg.height * 0.72;
   const maxFnSize = bodyFontSize * 0.88;
   const maxSupFnSize = bodyFontSize * 0.92;
+
+  const prevFnText = prevPageLastFn && prevPageLastFn.paragraphs?.length
+    ? prevPageLastFn.paragraphs[prevPageLastFn.paragraphs.length - 1]
+    : '';
+  const prevFnEndedHyphen = Boolean(prevFnText && /\p{L}[-\u2010\u2011]$/u.test(prevFnText) && !/--$/.test(prevFnText));
+  const prevFnUnfinished = Boolean(
+    prevPageLastFn &&
+      Array.isArray(prevPageLastFn._rawLines) &&
+      prevFnText &&
+      (prevFnEndedHyphen || !/[.!?]["'”’)\]]*$/.test(prevFnText))
+  );
 
   // Collect all superscript marks appearing mid-line in body text on this page
   const pageBodyMarks = new Set();
@@ -1396,6 +1410,10 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
   const footnotes = [];
   let activeFn = null;
   let activeCol = null;
+  let crossPageContActive = false;
+  let crossPageContCol = null;
+  let crossPageContLines = [];
+  let crossPageUsed = false;
 
   for (let i = 0; i < pg.lines.length; i++) {
     const line = pg.lines[i];
@@ -1403,6 +1421,8 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
     const fnStart = isFootnoteStartLine(line, prevLine, Boolean(activeFn && activeCol === line.col));
 
     if (fnStart) {
+      crossPageContActive = false;
+      crossPageContCol = null;
       const bodyText = line.text.slice(fnStart.bodyStartOffset).trim();
       const shift = fnStart.bodyStartOffset;
       activeFn = {
@@ -1422,6 +1442,41 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
       activeCol = line.col;
       continue;
     }
+
+    // Cross-page footnote continuation: if the previous page's last footnote ended mid-sentence or hyphenated,
+    // attach leading smaller-font continuation lines in the bottom footnote band of this page back onto it.
+    if (
+      prevFnUnfinished &&
+      !activeFn &&
+      !crossPageUsed &&
+      line.y >= lowerY &&
+      line.height <= maxSupFnSize &&
+      !CAPTION_START_RE.test(line.text) &&
+      !looksLikeNonFootnoteContent(line.text, line.text)
+    ) {
+      const hasVerticalGap = !prevLine || prevLine.col !== line.col || line.y - prevLine.y >= bodyFontSize * 1.45;
+      if (hasVerticalGap && (/^\p{Ll}/u.test(line.text) || prevFnEndedHyphen)) {
+        crossPageContActive = true;
+        crossPageContCol = line.col;
+        crossPageUsed = true;
+        crossPageContLines.push({ ...line, supers: [] });
+        continue;
+      }
+    }
+
+    if (
+      crossPageContActive &&
+      line.col === crossPageContCol &&
+      line.y >= lowerY &&
+      line.height <= Math.min(bodyFontSize * 1.05, Math.max(maxSupFnSize, crossPageContLines[0].height * 1.15)) &&
+      !CAPTION_START_RE.test(line.text) &&
+      line.y - crossPageContLines[crossPageContLines.length - 1].y <= bodyFontSize * 2.5
+    ) {
+      crossPageContLines.push({ ...line, supers: [] });
+      continue;
+    }
+    crossPageContActive = false;
+    crossPageContCol = null;
 
     const maxContHeight = activeFn
       ? Math.min(bodyFontSize * 1.05, Math.max(maxSupFnSize, activeFn.lines[0].height * 1.15))
@@ -1443,6 +1498,16 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
     bodyLines.push(line);
   }
 
+  if (crossPageContLines.length > 0 && prevPageLastFn && Array.isArray(prevPageLastFn._rawLines)) {
+    prevPageLastFn._rawLines.push(...crossPageContLines);
+    const rejoined = joinLinesIntoParagraph(prevPageLastFn._rawLines, documentHyphenWords, false);
+    prevPageLastFn.paragraphs = [rejoined.text];
+    if (rejoined.em.length) prevPageLastFn.em = rejoined.em;
+    else delete prevPageLastFn.em;
+    if (rejoined.strong.length) prevPageLastFn.strong = rejoined.strong;
+    else delete prevPageLastFn.strong;
+  }
+
   // Join lines inside each extracted footnote with proper hyphenation handling.
   const builtFootnotes = footnotes.map((fn) => {
     const joined = joinLinesIntoParagraph(fn.lines, documentHyphenWords, false);
@@ -1453,6 +1518,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
       paragraphs: [joined.text],
       ...(joined.em.length ? { em: joined.em } : {}),
       ...(joined.strong.length ? { strong: joined.strong } : {}),
+      _rawLines: fn.lines,
     };
   });
 
@@ -1477,17 +1543,14 @@ function collectDocumentHyphenWords(pages) {
 }
 
 const KEEP_HYPHEN_SUFFIXES = new Set([
-  'aligned', 'based', 'driven', 'aware', 'specific', 'oriented', 'level', 'wise',
-  'tuned', 'trained', 'weighted', 'shot', 'dimensional', 'scale', 'term', 'known',
-  'encoded', 'decoded', 'mapped', 'only', 'free', 'ready', 'safe', 'shaped',
-  'handed', 'order', 'series', 'alone', 'depth', 'date', 'written', 'readable',
-  'sensitive', 'agnostic', 'invariant', 'dependent', 'preserving', 'guided',
-  'assisted', 'powered', 'enabled', 'friendly', 'centric', 'focused',
+  'aligned', 'based', 'driven', 'aware', 'specific', 'oriented', 'level',
+  'tuned', 'trained', 'weighted', 'dimensional', 'scale',
+  'encoded', 'decoded', 'mapped', 'agnostic', 'invariant', 'preserving',
 ]);
 const BOUND_HYPHEN_PREFIXES = new Set([
-  'un', 'in', 'im', 'ir', 'il', 're', 'de', 'ex', 'en', 'em', 'be', 'al', 'ad', 'ab',
-  'co', 'con', 'com', 'dis', 'mis', 'per', 'pre', 'pro', 'sub', 'sup', 'tra', 'trans',
-  'int', 'inter', 'intra', 'over', 'under', 'out', 'fore', 'for',
+  'un', 'in', 'im', 'ir', 'il', 're', 'de', 'ex', 'en', 'em', 'be', 'al', 'ad', 'ab', 'at',
+  'co', 'con', 'com', 'dis', 'mis', 'mal', 'non', 'per', 'pre', 'pro', 'sub', 'sup', 'tra', 'trans',
+  'int', 'inter', 'intra', 'over', 'under', 'out', 'fore', 'for', 'up', 'down', 'mid', 'ec', 'multi',
 ]);
 const CJK_NO_SPACE_END_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60]$/;
 const CJK_NO_SPACE_START_RE = /^[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60]/;
@@ -1638,10 +1701,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   }
   headingBuckets.sort((a, b) => b - a);
 
+  const TOC_DOT_LEADER_RE = /\.{3,}|\.\s+\.\s+\./;
   const EXPLICIT_CHAPTER_HEADING_RE =
     /^(?:(?:chapter|part|book|section|act|scene)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*[:.\-–—]\s*\S.*)?|(?:prologue|epilogue|preface|foreword|afterword|interlude|appendix(?:\s+[a-z0-9]+)?)(?:\s*[:.\-–—]\s*\S.*)?)$/i;
 
-  const headingLevelForLine = (line, prevLine, nextLine) => {
+  const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
     const text = line.text;
     if (!text || text.length > 160) return 0;
     if (CAPTION_START_RE.test(text)) return 0;
@@ -1655,10 +1719,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
     }
 
+    const prevPageEndedClean =
+      !prevPageLastLine || /[.!?:]["'”’)\]]*$/.test(prevPageLastLine.text);
     const separatedAbove =
-      !prevLine ||
-      prevLine.col !== line.col ||
-      line.y - prevLine.y > normalLeading * 1.18;
+      (!prevLine && prevPageEndedClean) ||
+      (prevLine && (prevLine.col !== line.col || line.y - prevLine.y > normalLeading * 1.18));
     const wrapsLowerNext = Boolean(
       nextLine &&
         nextLine.col === line.col &&
@@ -1667,10 +1732,12 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     );
 
     // Secondary rule: standalone chapter/part/section heading (e.g. "Chapter 2: Gears and Counterweights" at top of page)
+    // Never trigger mid-sentence across a page break, on TOC dot-leader rows, or on long non-bold prose sentences.
     if (
-      text.length <= 120 &&
+      text.length <= (line.allBold ? 120 : 70) &&
       line.height >= bodyFontSize * 0.95 &&
       !/[.!?,;]$/.test(text) &&
+      !TOC_DOT_LEADER_RE.test(text) &&
       (line.allBold || separatedAbove) &&
       !wrapsLowerNext &&
       EXPLICIT_CHAPTER_HEADING_RE.test(text)
@@ -1720,15 +1787,17 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
   // Build ordered stream of lines with heading levels attached.
   const allLines = [];
+  let prevPageLastLine = null;
   for (const pg of pages) {
     for (let i = 0; i < pg.lines.length; i++) {
       const line = pg.lines[i];
       const prev = i > 0 ? pg.lines[i - 1] : null;
       const next = i + 1 < pg.lines.length ? pg.lines[i + 1] : null;
       line.pageLabel = pg.pageLabel;
-      line.headingLevel = headingLevelForLine(line, prev, next);
+      line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null);
       allLines.push(line);
     }
+    if (pg.lines.length > 0) prevPageLastLine = pg.lines[pg.lines.length - 1];
   }
 
   const rawBlocks = [];
@@ -1820,7 +1889,12 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         line.page === prev.page && prev.col > line.col && line.y >= prev.y - bodyFontSize;
       if (fontSizeJump || zoneChangedToFull || backwardSamePageCol) {
         startNewParagraph = true;
-      } else if (prevEndedTerminal && (line.allBold || EXPLICIT_CHAPTER_HEADING_RE.test(line.text))) {
+      } else if (
+        line.page !== prev.page &&
+        prevEndedTerminal &&
+        ((line.allBold && line.text.length >= 4 && !/^\d+[a-z]?\.?$/i.test(line.text)) ||
+          (!TOC_DOT_LEADER_RE.test(line.text) && EXPLICIT_CHAPTER_HEADING_RE.test(line.text)))
+      ) {
         startNewParagraph = true;
       } else if (prevEndedHyphen || !prevEndedTerminal || startsLower) {
         startNewParagraph = false;
@@ -2433,11 +2507,18 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     } else {
       const documentHyphenWords = collectDocumentHyphenWords(pages);
       const footnotesByPage = new Map();
+      let prevPageLastFn = null;
       for (const pg of pages) {
-        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords);
+        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn);
         if (pg.footnotes.length) {
           footnotesByPage.set(pg.page, pg.footnotes);
+          prevPageLastFn = pg.footnotes[pg.footnotes.length - 1];
+        } else {
+          prevPageLastFn = null;
         }
+      }
+      for (const fns of footnotesByPage.values()) {
+        for (const fn of fns) delete fn._rawLines;
       }
 
       const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
