@@ -107,17 +107,24 @@ export function makeSides(o) {
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
-    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told)) told = null;
-    for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } o.dock.hidden = !o.dock.childElementCount;
+    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told) || [...o.dock.children].some((e) => !under.has(e) && e !== what())) told = null;
+    for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } const own = what(); for (const e of o.dock.children) e.hidden = !!own && e !== own; o.dock.hidden = !o.dock.childElementCount;   // one thing at a time: the newest
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
     spot(narrow); if (open) talked = named(open) || true; else if (talked) { const b = spots.get(talked); talked = null; if (document.activeElement === document.body) (b || view).focus({ preventScroll: true }); }   // it is closed: you are back where you opened it
-    if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } P.onNotes?.();
+    if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } seat(); P.onNotes?.();
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
   }
   // In a window too narrow for margins a mark stands beside the words an agent spoke about. Pressed, what it said stands at the foot.
-  const spots = new Map(), marks = h('div'), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null; // talked: the conversation that stands open
-  function tell(id) { if (id && talked) o.letGo?.(); told = id; place(); }
+  const spots = new Map(), marks = h('div'), named = (it) => it.id || it.summons || null; body.append(marks); let told = null, talked = null, under = new Set(), seated = null; // talked: the conversation that stands open; under: what stood at the foot before
+  function tell(id) { if (id) { const here = document.activeElement; if (talked) o.letGo?.(); o.clear?.(); if (here?.matches('.said-spot')) here.focus({ preventScroll: true }); under = new Set(o.dock.children); } told = id; place(); }
+  // The foot begins between two lines of the page, and the words it is about stand above it.
+  function seat() {
+    const el = [...o.dock.children].find((e) => !e.hidden) || null; if (el === seated) return; seated = el; o.dock.style.paddingTop = ''; if (!el) return;
+    const line = view.defaultLineHeight, edge = () => o.dock.getBoundingClientRect().top, around = (pos) => { const r = pos != null && view.coordsAtPos(pos, 1), mid = r && (r.top + r.bottom) / 2; return r && { top: mid - line / 2, bottom: mid + line / 2 }; };
+    const about = around([...mine, ...P.items.left, ...said].find((it) => it.el === el)?.from); if (about && about.bottom > edge()) view.scrollDOM.scrollTop += about.bottom - edge() + line;
+    const cut = around(view.posAtCoords({ x: col.getBoundingClientRect().left + 1, y: edge() }, false)); if (cut && cut.top + 1 < edge() && edge() < cut.bottom - 1) o.dock.style.paddingTop = `calc(var(--s-3) + ${edge() - cut.top}px)`;
+  }
   const what = () => [...P.items.left, ...said].find((it) => told && named(it) === told)?.el;
   const first = () => what()?.querySelector('button, a[href], input, textarea, [tabindex="0"]');
   function spot(narrow) {
@@ -132,7 +139,7 @@ export function makeSides(o) {
     let next = null; for (const it of here.reverse()) { const b = spots.get(named(it)); if (b.parentNode !== marks || b.nextSibling !== next) marks.insertBefore(b, next); next = b; }   // Tab goes down the page
   }
   // From the mark, Tab goes into what was said, and back.
-  o.dock.addEventListener('keydown', (e) => { if (e.key === 'Tab' && e.shiftKey && told && e.target === first()) { e.preventDefault(); spots.get(told)?.focus(); } });
+  o.dock.addEventListener('keydown', (e) => { if (e.key === 'Tab' && e.shiftKey && told && e.target === first()) { e.preventDefault(); const b = spots.get(told); (b?.isConnected && !b.hidden ? b : view).focus(); } });
   // Esc in it or on the page, or a press anywhere on the page, puts it away again. In a panel or a note Esc is theirs.
   function hush(target) { const inIt = !!what()?.contains(target); if (!told || !(inIt || o.page.contains(target))) return false; const b = spots.get(told); tell(null); if (inIt) (b?.isConnected ? b : view).focus(); return true; }
   const still = () => { if (told) tell(null); };
