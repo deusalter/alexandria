@@ -1,27 +1,12 @@
-/* Settings, Agents: what they may read, what was sent to them, and the command that lets each read the archive. */
+/* Settings, Agents: what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { keyLabel } from '../commands.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
-
-// ---------- the command ----------
-/** The command an agent is given once, to read the archive from its own window. */
-export function command(text) {
-  const code = h('code', { class: 'see-command', title: text }, text);
-  const copy = word('Copy', () => {
-    // The desktop window grants no page the clipboard, but lets what is selected be copied.
-    getSelection().selectAllChildren(code);
-    const done = document.execCommand('copy');
-    if (!done) { toast(`It is selected. Press ${keyLabel('Ctrl C')}.`); return; }
-    getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
-  });
-  return h('div', { class: 'see-connect' }, code, copy);
-}
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';

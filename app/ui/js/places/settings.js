@@ -10,7 +10,8 @@ import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent } from './agents-see.js';
+import { ownWindows } from './agents-own.js';
+import { mayRead, sent } from './agents-see.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
@@ -70,19 +71,20 @@ function look(host) {
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
-    return { id, said, what };
+    const said = h('span', { class: 'set-soft' });
+    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, said)));
+    return { id, said };
   });
-  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
+  const own = wide('In their own windows', () => {}); own.classList.add('own-line'); own.hidden = true;
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
-    const a = found.find(x => x.id === id);
-    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
-    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
-  })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  api('GET', '/api/agents').then(found => {
+    const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
+    rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
+    if (here.length) { own.hidden = false; ownWindows(own.lastChild, here, () => { own.hidden = true; }); }
+  }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
 
 // ---------- archive ----------
