@@ -711,14 +711,14 @@ try {
     await page.locator('.page.nts .nc-day').click();
     await page.waitForSelector('.page.nts .db-day.today textarea, .page.nts .db-day.today [contenteditable]', { timeout: 5000 });
 
-    // Apply again and press N to verify keyboard shortcut also supersedes and opens today's writable Daybook.
+    // Apply again and press N: it makes a note, whatever the list is arranged to hold.
     await page.evaluate(() => {
       window.alexandria.direct([
         { agent: 'codex', verb: 'list.arrange', target: { surface: 'notes' }, params: { list: 'notes' }, reason: 'Notes in books only.' },
       ]);
     });
     await page.keyboard.press('n');
-    await page.waitForSelector('.page.nts .db-day.today textarea, .page.nts .db-day.today [contenteditable]', { timeout: 5000 });
+    await page.waitForSelector('.page.nts .ns-title', { timeout: 5000 });
 
     await page.evaluate(() => window.alexandria.revert());
     await page.waitForTimeout(250);
