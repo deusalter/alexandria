@@ -31,11 +31,11 @@ export function makePanel(o) {
 
   // "37%" and "page 214" are places. A page is one only in a book that knows its printed pages.
   function places(q) {
-    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=\d)))?(\d{1,5}|[ivxlc]+)$/i.exec(q);
+    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=[\d[])))?(\[?(?:\d{1,5}|[ivxlc]+)\]?)$/i.exec(q);
     if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
   }
   function find(q) {
-    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
+    const names = o.book.named(q).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
     for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, x.quote || q)));
     list.append(...names.map(chapterRow));
