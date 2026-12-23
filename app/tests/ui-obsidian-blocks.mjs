@@ -220,6 +220,33 @@ try {
     must(fs.readFileSync(noteFile, 'utf8') === before, 'footnote interactions must not modify the file');
   });
 
+  await runner.check('a callout stays as you left it when a box in it is ticked, and when you have written in it', async () => {
+    const file = path.join(root, 'Folds.md');
+    fs.writeFileSync(file, '# Folds\n\n> [!todo]- Before we sail\n> - [ ] Water\n> - [ ] Rope\n\n> [!tip]+ Weather\n> Read the glass.\n', 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Folds.md`);
+    const todo = page.locator('.md-call[data-callout="todo"]');
+    const tip = page.locator('.md-call[data-callout="tip"]');
+    const read = () => fs.readFileSync(file, 'utf8');
+    await todo.locator('.md-call-toggle').click();
+    await todo.locator('.md-box').nth(0).click();
+    await waitForCondition(() => read().includes('- [x] Water'), 'the box was not ticked', 6000);
+    must(await todo.locator('.md-call-body').isVisible(), 'it folded up under your hands');
+    must((await todo.locator('.md-call-toggle').getAttribute('aria-expanded')) === 'true', 'and says so');
+    await todo.locator('.md-box').nth(1).click();
+    await waitForCondition(() => read().includes('- [x] Rope'), 'nor the next', 6000);
+
+    await tip.locator('.md-call-toggle').click();
+    must(!(await tip.locator('.md-call-body').isVisible()), 'shut');
+    await todo.locator('li').nth(1).locator('span').click();
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and line');
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => read().includes('Rope and line'), 'not written', 6000);
+    must(await todo.locator('.md-call-body').isVisible(), 'what you have just written is folded away');
+    must(!(await tip.locator('.md-call-body').isVisible()), 'the other one opened');
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 
   await runner.check('regression: ticking tasks in footnotes (indented, adjacent, line-1, inside callout) edits only the checkbox character', async () => {
@@ -332,6 +359,63 @@ try {
     );
     must(rows[0][2] === '3 kept', 'extra table cell was dropped: ' + JSON.stringify(rows[0]));
     must(rows[1][0] === '5` tall' && rows[1][1] === 'two', 'unpaired backtick merged table cells: ' + JSON.stringify(rows[1]));
+    must(!errors.length, errors.join(' | '));
+  });
+
+  await runner.check('lists over several lines or inside a property, brackets in a footnote, and backticks in two cells are all read', async () => {
+    fs.writeFileSync(
+      path.join(root, 'Several.md'),
+      [
+        '---',
+        'tags: [tide, # the first',
+        '  "low, water",',
+        '  # not one of them',
+        '  rope]',
+        'aliases: [Ebb,',
+        'Flood]',
+        'crew:',
+        '  names:',
+        '    - Ada',
+        '    - Bo',
+        '  boats: [Heron,',
+        '    Tern]',
+        '  hands:',
+        '    - name: Cy',
+        '      role: mate',
+        '  port: Sund',
+        'words: |',
+        '  as said: [not a list',
+        '  but prose]',
+        "era: [the '90s]",
+        "music: [drum 'n bass, reels]",
+        'broken: [never closed',
+        'after: still here',
+        '---',
+        '',
+        'One^[see [b] and [^1] too] two.',
+        '',
+        '| One | Two | Three |',
+        '| --- | --- | --- |',
+        '| a ` b | c ` d | e |',
+        '| `x \\| y` | `p | q` | z |',
+        '',
+        '[^1]: Named.',
+        '',
+      ].join('\n'),
+    );
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Several.md`);
+    await page.waitForSelector('.md-prop[data-prop-key="crew"]');
+    const is = (got, want) => must(JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+    const says = key => page.locator(`.md-prop[data-prop-key="${key}"] .md-prop-val`).textContent();
+    is(await page.locator('.md-props .md-tag').allTextContents(), ['#tide', '#low, water', '#rope']);
+    is(await says('aliases'), 'Ebb, Flood');
+    is(await page.locator('.md-prop-sub').allTextContents(), ['names: Ada, Bo', 'boats: Heron, Tern', 'hands: name: Cy, role: mate', 'port: Sund']);
+    must((await says('words')).includes('as said: [not a list'), 'prose was read as a list: ' + (await says('words')));
+    is([await says('era'), await says('music'), await says('broken'), await says('after')], ["the '90s", "drum 'n bass, reels", '[never closed', 'still here']);
+    await page.locator('.md-fn-inline').click();
+    is(await page.locator('.md-fn-inline-body').evaluate(el => el.innerText.replace(/\s+/g, ' ').trim()), 'see [b] and 1 too');
+    const cells = await page.locator('.md-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)));
+    is(cells, [['a ` b', 'c ` d', 'e'], ['x | y', 'p | q', 'z']]);
     must(!errors.length, errors.join(' | '));
   });
 } finally {

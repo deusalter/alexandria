@@ -1,3 +1,4 @@
+/* global document, window */ // of the page that is printed
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';

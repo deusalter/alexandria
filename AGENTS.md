@@ -27,9 +27,10 @@ cd app
 npm ci
 npm run seed                    ten public-domain books into app/dev-archive (ignored by git)
 npm start -- --port <yours>     never 4180 or 4173: the owner uses those
-npm run check                   parses every script, about a second
+npm run check                   parses every script and finds names that nobody declares, a few seconds
 node tests/run.mjs reader notes   the suites with these words in their names
 node scripts/on-github.mjs reader notes   the same on a machine at GitHub, from your pushed branch
+node scripts/look-on-github.mjs library reader all day night   pictures from there, side by side (its first lines say more)
 ```
 
 - Every worktree uses its own port and its own archive. Tests take a free port from the system and a temporary archive.

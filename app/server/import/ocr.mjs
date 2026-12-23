@@ -86,6 +86,15 @@ async function dirExists(p) {
   }
 }
 
+async function fileExists(p) {
+  try {
+    const st = await fs.stat(p);
+    return st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function writeStateIfBookExists(bookDir, statePath, stateObj) {
   if (!(await dirExists(bookDir))) return false;
   try {
@@ -719,6 +728,17 @@ function isSuspiciousOcrWord(word) {
 }
 
 export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, engine, language }) {
+  const pageW = Number(rawResult?.width) || 0;
+  const pageH = Number(rawResult?.height) || 0;
+  const r4 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
+  const normBox = (x, y, w, h) => {
+    if (!(pageW > 0 && pageH > 0 && w > 0 && h > 0)) return null;
+    const nx = r4(x / pageW);
+    const ny = r4(y / pageH);
+    const nw = r4(Math.min(1 - nx, w / pageW));
+    const nh = r4(Math.min(1 - ny, h / pageH));
+    return nw > 0 && nh > 0 ? [nx, ny, nw, nh] : null;
+  };
   const lines = Array.isArray(rawResult?.lines) ? rawResult.lines : [];
   const cleanedLines = lines
     .map((l) => ({
@@ -728,6 +748,7 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
       w: typeof l?.w === 'number' ? l.w : 0,
       h: typeof l?.h === 'number' ? l.h : 16,
       confidence: typeof l?.confidence === 'number' ? l.confidence : null,
+      words: Array.isArray(l?.words) ? l.words : null,
     }))
     .filter((l) => l.text.length > 0);
 
@@ -778,10 +799,18 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
     const grp = groups[gi];
     let text = '';
     const uncertainSpans = [];
+    const uncertainBoxes = [];
     const confValues = [];
+    let bMinX = Infinity, bMinY = Infinity, bMaxX = 0, bMaxY = 0;
 
     for (let li = 0; li < grp.length; li++) {
       const line = grp[li];
+      if (line.w > 0 && line.h > 0) {
+        if (line.x < bMinX) bMinX = line.x;
+        if (line.y < bMinY) bMinY = line.y;
+        if (line.x + line.w > bMaxX) bMaxX = line.x + line.w;
+        if (line.y + line.h > bMaxY) bMaxY = line.y + line.h;
+      }
       let piece = line.text;
       if (li > 0) {
         if (text.endsWith('-') && /^[a-z]/.test(piece)) {
@@ -798,20 +827,39 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
         confValues.push(line.confidence);
         if (line.confidence < 0.72) {
           uncertainSpans.push([lineStart, lineEnd]);
+          uncertainBoxes.push(normBox(line.x, line.y, line.w, line.h));
         }
       } else {
         // When the OS engine does not expose float confidence (Windows WinRT),
         // flag suspicious OCR-corrupted tokens honestly rather than smoothing them over.
         const wordRe = /\S+/g;
         let m;
+        let wordIdx = 0;
         while ((m = wordRe.exec(piece))) {
           if (isSuspiciousOcrWord(m[0])) {
             uncertainSpans.push([lineStart + m.index, lineStart + m.index + m[0].length]);
+            let wb = null;
+            if (Array.isArray(line.words) && line.words.length > 0) {
+              const cand = line.words[wordIdx]?.text === m[0]
+                ? line.words[wordIdx]
+                : line.words.find((w) => w && w.text === m[0]);
+              if (cand && typeof cand.x === 'number' && typeof cand.y === 'number') {
+                wb = normBox(cand.x, cand.y, cand.w, cand.h);
+              }
+            }
+            if (!wb && line.w > 0 && line.h > 0 && piece.length > 0) {
+              const wx = line.x + line.w * (m.index / piece.length);
+              const ww = line.w * (m[0].length / piece.length);
+              wb = normBox(wx, line.y, ww, line.h);
+            }
+            uncertainBoxes.push(wb);
           }
+          wordIdx++;
         }
       }
     }
 
+    const blockBox = Number.isFinite(bMinX) ? normBox(bMinX, bMinY, bMaxX - bMinX, bMaxY - bMinY) : null;
     const avgH = grp.reduce((s, l) => s + l.h, 0) / grp.length;
     const isHeading = grp.length <= 2 && text.length <= 120 && avgH >= medianH * 1.28 && !/[.,;]$/.test(text);
     const avgConfidence =
@@ -837,6 +885,8 @@ export function buildBlocksFromOcrPage(rawResult, { textId, pageNum, pageLabel, 
         uncertain: isUncertain,
         ...(avgConfidence !== null ? { confidence: avgConfidence } : {}),
         ...(uncertainSpans.length > 0 ? { uncertainSpans } : {}),
+        ...(uncertainBoxes.some(Boolean) ? { uncertainBoxes } : {}),
+        ...(blockBox ? { box: blockBox } : {}),
       },
     });
   }
@@ -898,68 +948,68 @@ async function preserveMarksForRecognisedPage(archiveDir, workId, oldPageBlocks,
   if (oldIds.size === 0) return;
 
   const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-  let raw;
-  try {
-    raw = await fs.readFile(notesPath, 'utf8');
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return;
-    throw err;
-  }
-
-  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return;
-
-  let changed = false;
-  const updatedLines = [];
-  for (const line of lines) {
-    let obj;
+  await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    let raw;
     try {
-      obj = JSON.parse(line);
-    } catch {
-      updatedLines.push(line);
-      continue;
-    }
-    const target = obj.target || obj.block;
-    if (!target || !oldIds.has(target)) {
-      updatedLines.push(line);
-      continue;
-    }
-    // Check if the exact same block ID still has the same quote at [start, end]
-    const sameBlock = newPageBlocks.find((b) => b.id === target);
-    if (
-      sameBlock &&
-      typeof obj.start === 'number' &&
-      typeof obj.end === 'number' &&
-      obj.quote &&
-      sameBlock.text.slice(obj.start, obj.end) === obj.quote
-    ) {
-      updatedLines.push(line);
-      continue;
+      raw = await fs.readFile(notesPath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return;
+      throw err;
     }
 
-    // Re-anchor mark/note by its exact words onto the newly recognised page blocks
-    const found = findQuoteSpanInNewBlocks(newPageBlocks, obj.quote || '');
-    if (found) {
-      const next = {
-        ...obj,
-        target: found.blockId,
-        ...(obj.block ? { block: found.blockId } : {}),
-        start: found.start,
-        end: found.end,
-      };
-      updatedLines.push(JSON.stringify(next));
-      changed = true;
-    } else {
-      // Never delete or drop a mark/note even if re-OCR could not re-find its words
-      updatedLines.push(line);
-    }
-  }
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return;
 
-  if (changed) {
-    await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    let changed = false;
+    const updatedLines = [];
+    for (const line of lines) {
+      let obj;
+      try {
+        obj = JSON.parse(line);
+      } catch {
+        updatedLines.push(line);
+        continue;
+      }
+      const target = obj.target || obj.block;
+      if (!target || !oldIds.has(target)) {
+        updatedLines.push(line);
+        continue;
+      }
+      // Check if the exact same block ID still has the same quote at [start, end]
+      const sameBlock = newPageBlocks.find((b) => b.id === target);
+      if (
+        sameBlock &&
+        typeof obj.start === 'number' &&
+        typeof obj.end === 'number' &&
+        obj.quote &&
+        sameBlock.text.slice(obj.start, obj.end) === obj.quote
+      ) {
+        updatedLines.push(line);
+        continue;
+      }
+
+      // Re-anchor mark/note by its exact words onto the newly recognised page blocks
+      const found = findQuoteSpanInNewBlocks(newPageBlocks, obj.quote || '');
+      if (found) {
+        const next = {
+          ...obj,
+          target: found.blockId,
+          ...(obj.block ? { block: found.blockId } : {}),
+          start: found.start,
+          end: found.end,
+        };
+        updatedLines.push(JSON.stringify(next));
+        changed = true;
+      } else {
+        // Never delete or drop a mark/note even if re-OCR could not re-find its words
+        updatedLines.push(line);
+      }
+    }
+
+    if (changed) {
       await atomicWriteFile(notesPath, updatedLines.join('\n') + '\n', 'utf8');
-    });
-  }
+    }
+  });
 }
 
 // ---------- Page-by-Page Resumable OCR Job Manager ----------
@@ -998,20 +1048,23 @@ async function applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, st
   let oldPageBlocks = [];
 
   await enqueueWrite(archiveQueueKey(archiveDir, `book:${workId}`), async () => {
-    // If the book was deleted or trashed mid-OCR, abort cleanly without ever recreating its folder!
-    if (!(await dirExists(bookDir))) {
+    // If the book folder or meta.json is gone, the book was deleted/trashed mid-OCR:
+    // abort cleanly without ever recreating its folder.
+    if (!(await dirExists(bookDir)) || !(await fileExists(metaPath))) {
       throw new BookDeletedError();
     }
-    try {
-      const pdfStat = await fs.stat(pdfPath);
-      if (!pdfStat.isFile()) throw new BookDeletedError();
-    } catch {
-      throw new BookDeletedError();
+    if (!(await fileExists(pdfPath))) {
+      throw new Error('The original PDF file could not be found in this book folder.');
     }
     const meta = await readJsonIfExists(metaPath, null);
-    const ch = await readJsonIfExists(chPath, null);
+    let ch = null;
+    try {
+      ch = await readJsonIfExists(chPath, null);
+    } catch {
+      throw new Error('Book files could not be read.');
+    }
     if (!meta || !ch || !Array.isArray(ch.blocks)) {
-      throw new BookDeletedError();
+      throw new Error('Book files could not be found.');
     }
 
     const existingBlocks = ch.blocks;
@@ -1174,7 +1227,27 @@ export function startWorkOcr(
     }
 
     const textId = (Array.isArray(meta.textIds) && meta.textIds[0]) || meta.startTextId || `t-${workId.replace(/^w-/, '')}-1`;
-    const chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
+    const failStaleRunningState = async (message) => {
+      const existingState = prevState || (await readJsonIfExists(statePath, null));
+      if (existingState && existingState.status === 'running') {
+        await writeStateIfBookExists(bookDir, statePath, {
+          ...existingState,
+          status: 'failed',
+          error: message,
+        }).catch(() => {});
+      }
+    };
+    let chExisting = null;
+    try {
+      chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
+    } catch {
+      await failStaleRunningState('Book files could not be read.');
+      throw httpError(422, 'Book files could not be read.');
+    }
+    if (!chExisting || !Array.isArray(chExisting.blocks)) {
+      await failStaleRunningState('Book files could not be found.');
+      throw httpError(404, 'Book files could not be found.');
+    }
     const pageLabels = new Map();
     if (chExisting && Array.isArray(chExisting.blocks)) {
       for (const b of chExisting.blocks) {
@@ -1268,13 +1341,20 @@ export function startWorkOcr(
             language: langMatch.tag,
           });
 
-          job.completedSet.add(pageNum);
-          if (job.completedSet.size >= totalPages) {
-            job.status = 'done';
-          }
-          const snap = job.snapshot();
+          const nextCompleted = [...job.completedSet, pageNum].sort((a, b) => a - b);
+          const nextStatus = nextCompleted.length >= totalPages ? 'done' : job.status;
+          const snap = {
+            ...job.snapshot(),
+            status: nextStatus,
+            done: nextCompleted.length,
+            completedPages: nextCompleted,
+          };
           await applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, snap);
-          emitter.emit('progress', snap);
+          job.completedSet.add(pageNum);
+          if (!job.stopped) {
+            job.status = nextStatus;
+            emitter.emit('progress', snap);
+          }
         }
 
         if (!job.stopped && job.completedSet.size >= totalPages) {

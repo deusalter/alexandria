@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { parseFrontMatter } from './front-matter.mjs';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
@@ -86,6 +87,22 @@ function parseCachedJson(raw) {
   }
 }
 
+/** Keep only the entries in these lists of a record: a file written by hand or by an agent may hold a `null` among them. */
+function onlyEntries(record, ...lists) {
+  for (const key of lists) {
+    if (Array.isArray(record?.[key])) record[key] = record[key].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+  }
+  return record;
+}
+export const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
+export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
+export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
+export const cachedQuestion = (json) => {
+  const s = onlyEntries(parseCachedJson(json), 'followups');
+  onlyEntries(s.residue, 'crossrefs');
+  return s;
+};
+
 function sqlNullableStr(v) {
   if (v === undefined || v === null) return null;
   return sqlStr(v, null);
@@ -139,57 +156,7 @@ export function splitParagraphs(text) {
   return trimmed ? trimmed.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean) : [];
 }
 
-function parseYamlScalar(raw) {
-  const v = raw.trim();
-  if (!v || v === 'null' || v === '~') return null;
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    const inner = v.slice(1, -1);
-    return v.startsWith('"') ? inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\') : inner.replace(/''/g, "'");
-  }
-  if (v.startsWith('[') && v.endsWith(']')) {
-    const inner = v.slice(1, -1).trim();
-    if (!inner) return [];
-    return inner.split(',').map((item) => parseYamlScalar(item)).filter((item) => item !== null && item !== '');
-  }
-  return v;
-}
-
-export function parseFrontMatter(raw) {
-  const text = String(raw || '');
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return { fm: {}, body: text };
-
-  const fm = {};
-  const lines = match[1].split(/\r?\n/);
-  let currentListKey = null;
-
-  for (const line of lines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    const listMatch = /^\s*-\s+(.*)$/.exec(line);
-    if (listMatch && currentListKey) {
-      if (!Array.isArray(fm[currentListKey])) fm[currentListKey] = [];
-      const val = parseYamlScalar(listMatch[1]);
-      if (val !== null && val !== '') fm[currentListKey].push(val);
-      continue;
-    }
-    const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-    if (kvMatch) {
-      const key = kvMatch[1];
-      const rest = kvMatch[2].trim();
-      if (rest === '') {
-        fm[key] = [];
-        currentListKey = key;
-      } else {
-        fm[key] = parseYamlScalar(rest);
-        currentListKey = null;
-      }
-    }
-  }
-
-  return { fm, body: text.slice(match[0].length) };
-}
+export { parseFrontMatter };
 
 export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
   const footnotes = (Array.isArray(rawFootnotes) ? rawFootnotes : [])
@@ -423,7 +390,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   const extraMeta = {};
   for (const key of [
     'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
-    'sourceUrl', 'siteName', 'published', 'fetchedAt',
+    'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
@@ -4982,7 +4949,7 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const row = this._stmts.getWorkById.get(workId);
     if (!row) return null;
-    const work = parseCachedJson(row.meta_json);
+    const work = cachedBook(row.meta_json);
     const textIds = this.db
       .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
       .all(row.dir_name)
@@ -5140,7 +5107,7 @@ export class ArchiveIndex extends EventEmitter {
     const worksById = new Map();
     const dirOrder = new Map();
     for (let i = 0; i < workRows.length; i++) {
-      const w = parseCachedJson(workRows[i].meta_json);
+      const w = cachedBook(workRows[i].meta_json);
       w.anchorTexts = [];
       w.chapterCount = 0;
       w.annotationsInCorpus = 0;
@@ -5285,7 +5252,7 @@ export class ArchiveIndex extends EventEmitter {
       arr.push(parseCachedJson(r.data_json));
     }
     const manuscripts = msRows.map((r) => {
-      const m = parseCachedJson(r.data_json);
+      const m = cachedManuscript(r.data_json);
       m.chapters = chByDir.get(r.dir_name) || [];
       return m;
     });
@@ -5305,14 +5272,14 @@ export class ArchiveIndex extends EventEmitter {
     amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     for (const r of amRows) {
       if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-        agentMemory[r.agent_id][r.bucket].push(parseCachedJson(r.data_json));
+        agentMemory[r.agent_id][r.bucket].push(cachedAgentWork(r.data_json));
       }
     }
 
     // 7. Summons
     const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
     sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const summons = sumRows.map((r) => parseCachedJson(r.data_json));
+    const summons = sumRows.map((r) => cachedQuestion(r.data_json));
 
     // 8. State
     const state = this.getState();

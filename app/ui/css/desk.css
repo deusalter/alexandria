@@ -8,6 +8,7 @@
 .writing-page .ed-hidden { height: 0; line-height: 0; font-size: 0; overflow: hidden; }
 .writing-page .ed-em { font-style: italic; } .writing-page .ed-strong { font-weight: 700; } .writing-page .ed-em .ed-em { font-style: normal; }
 .writing-page .ed-sign { color: var(--ink-soft); opacity: .6; font-style: normal; font-weight: 400; }
+.writing-page .ed-under { padding-inline: 6px; } .writing-page .ed-under > .tp-names { margin: 0; padding-top: var(--line); } .writing-page .ed-under.kept { visibility: hidden; }
 .writing-page .ed-h { font-family: var(--f-display); font-size: 1.2em; line-height: calc(var(--line) * 1); padding-top: var(--line); }
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
@@ -32,7 +33,8 @@
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
 html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
-html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 0; pointer-events: none; zoom: 1; }
+/* At least as high as the page, also before a line has been measured: a theme that lays a sheet under the text takes its height from here. */
+html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 100%; pointer-events: none; zoom: 1; }
 .desk-sides .note-layer { position: absolute; left: 0; top: 0; }
 html .writing-page .desk-sides .column { background: none; border: 0; box-shadow: none; } .writing-page .desk-sides .margin > * { pointer-events: auto; font-size-adjust: .47; }
 .writing-page .margin.right > * { left: 0; right: 0; } html .writing-page.narrow .desk-sides { grid-template-columns: 0 var(--measure) 0; column-gap: 30px; }
@@ -43,7 +45,6 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .desk-host .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
 .writing-page .ed-mark.lit, .writing-page .ed-ref.lit { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .writing-page .ed-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); } .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 46%, transparent); }
-.writing-page ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
 /* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
 .desk-host.tight .read-foot { padding-inline: var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts, .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)); }
 .desk-host.tight .read-foot:not(.saying) { grid-template-columns: auto auto; justify-content: space-between; } .desk-host.tight .read-foot:not(.saying) .middle { display: none; } .desk-host.tight .read-foot.saying { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); } .desk-host.tight .read-foot.saying .far { display: none; } .desk-host.tight .read-foot.saying .middle { justify-items: end; } .desk-host.tight .read-status { white-space: normal; line-height: 1.2; text-align: end; }
@@ -56,8 +57,8 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 
 /* While you write, nothing else is on the screen. */
 .desk-host .read-foot .middle, .desk-host .read-thread, .writing-page .margin > *, .writing-page .tethers, .writing-page .furniture { transition: opacity var(--m-2, 240ms) var(--ease); }
-.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; }
-html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
+.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within, .held), .desk-host.away .tethers { opacity: 0; }
+html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within, .held), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }
 
 /* Contents: the structure, each chapter with a line as long as it is. */

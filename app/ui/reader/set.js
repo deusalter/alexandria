@@ -16,7 +16,7 @@ export function h(tag, attrs, ...kids) {
 
 // Some blocks say what they are in `type` and call themselves a plain paragraph in `kind`: the more exact one counts.
 const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' }, named = (k) => NAMES[k] || k || 'p';
-const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
+export const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
@@ -34,8 +34,10 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
-    let node = document.createTextNode(soft.slice(pos(s), pos(e)));
-    for (const x of spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+    const on = spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
+    // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
+    let node = document.createTextNode(on.some((x) => x.cls === 'sc') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    for (const x of on) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
@@ -45,9 +47,29 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
 
 const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
 
-function spansFor(b, marks) {
+function spansFor(b, marks, textLen = 0) {
   const out = [];
   for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) out.push({ s, e, tag, cls, rank });
+  // Words the machine was unsure of get a faint dotted line and point back to that part of the printed page.
+  const ocr = b.ocr;
+  if (ocr && ocr.reason !== 'no-text-recognised') {
+    const uSpans = Array.isArray(ocr.uncertainSpans) ? ocr.uncertainSpans : [];
+    const uBoxes = Array.isArray(ocr.uncertainBoxes) ? ocr.uncertainBoxes : [];
+    const addUnsure = (s, e, box) => {
+      const from = Math.max(0, Math.min(textLen, s)), to = Math.max(from, Math.min(textLen, e));
+      if (to <= from) return;
+      out.push({
+        s: from, e: to, tag: 'span', cls: 'ocr-unsure', rank: 4,
+        data: {
+          tabindex: '0',
+          'data-ocr-page': b.page != null ? String(b.page) : null,
+          'data-ocr-box': Array.isArray(box) && box.length === 4 ? box.join(',') : null,
+        },
+      });
+    };
+    if (uSpans.length) uSpans.forEach((sp, i) => { if (Array.isArray(sp) && sp.length >= 2) addUnsure(sp[0], sp[1], uBoxes[i] || ocr.box || null); });
+    else if (ocr.uncertain && textLen > 0) addUnsure(0, textLen, ocr.box || null);
+  }
   // A printed note mark that is still among the words: it links, and counts as text.
   for (const r of b.own || []) out.push({ s: r.start, e: r.end, tag: 'a', cls: 'fnref', rank: 8, data: { href: '#', 'data-note': r.id, role: 'doc-noteref' } });
   // Marks that overlap are cut into stretches, each naming every mark on it.
@@ -64,7 +86,7 @@ function spansFor(b, marks) {
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
-  const spans = spansFor(b, marks);
+  const spans = spansFor(b, marks, text.length);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
@@ -93,7 +115,7 @@ export function setBlock(b, o = {}) {
     const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
     beside('dateline'); beside('salutation');
     let from = 0, begun = false;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; el.append(put(h('span', { class: 'line ' + cls }), from, from + p.length)); from += p.length + 1; }
+    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line); el.append(line); from += p.length + 1; }
     beside('signature');
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
@@ -127,12 +149,14 @@ export function setOpening({ label, title }) {
     h('h1', { class: 'text-title' }, title || label || ''));
 }
 
-// The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.
+// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
+// and in the date and the signature of a letter.
 const LINE = 90;
-export function opening(el, ...is) {
-  el.classList.add(...is); const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let left = LINE, n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
+function entire(el, left = Infinity) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
 }
+export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {

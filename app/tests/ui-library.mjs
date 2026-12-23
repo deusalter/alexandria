@@ -13,13 +13,13 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
   const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'On Lighthouses', 'Kelp'][i % 5] + ' ' + i, short: '', author: authors[i % 26], authorSort: authors[i % 26],
     year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4, collections: i % 3 ? [] : ['Sea'] }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
-const open = async (n, size, state = {}, query = '') => {
+const open = async (n, size, state = {}, query = '', keys = {}) => {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
   await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
-  await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: 'window.ALEXANDRIA_STATE = ' + JSON.stringify(state) }));
+  await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `window.ALEXANDRIA_STATE = ${JSON.stringify(state)}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ keys })}` }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
@@ -34,11 +34,14 @@ const wrong = (page) => page.evaluate(() => {
   const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight');
   const rows = new Map(); for (const b of shelf.querySelectorAll('[role=option]')) { const r = box(b), k = Math.round(r.bottom / 12); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }
   for (const r of rows.values()) { r.sort((a, b) => a.left - b.left); r.forEach((x, i) => { if (i && x.left < r[i - 1].right - 1) out.push('two books overlap'); }); }
+  // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit.
+  for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 3, S.top + 3], [B.bottom > S.bottom + 3 && B.top < S.bottom - 3, S.bottom - 3]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   for (const t of shelf.querySelectorAll('.m-spine')) if (t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2) out.push('a title is cut: ' + t.textContent);
   for (const t of shelf.querySelectorAll('.m-title')) if (box(t).bottom > box(t.nextSibling).top + 1 || t.scrollWidth > t.clientWidth + 2) out.push('a title runs into the author: ' + t.textContent);
   return out;
 });
 const title = (page) => page.locator('.lib-title').innerText();
+const onShelf = (page) => page.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((b) => b.id.replace('book-', '')).join(' '));
 
 try {
   const cases = [3, 10, 80, 500].flatMap((n) => [[1280, 800], [1920, 1080]].map((size) => [n, size]));
@@ -50,6 +53,18 @@ try {
     await page.close();
   }); }));
 
+  await runner.check('it opens by what you had open last, once you have opened something, and by nothing you did not choose', async () => {
+    const day = (n) => (Date.now() - n * 864e5) * 1000, place = { textId: 't', block: null, at: 0, book: 0 }, order = (p) => p.locator('.lib-lead h1 button').last().innerText();
+    let p = await open(5, [1280, 800], {}); ok(/by date added/.test(await order(p)), 'nothing opened yet: ' + await order(p)); await p.close();
+    const read = { 'place.w1': place, 'place.w3': place, 'place.w0': place, libSel: 'w2' }, keys = { 'place.w1': day(3), 'place.w3': day(0), 'place.w0': day(90), libSel: day(2) };
+    p = await open(5, [1280, 800], read, '', keys); ok(/last opened first/.test(await order(p)), await order(p)); const shelf = await onShelf(p); ok(/^w3 w1 w0 w2 /.test(shelf), shelf + ': one you have read, on a day nobody knows, stands before those you have not');
+    ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'what you opened since you chose is in hand');
+    ok(/Today[^]*This week[^]*Earlier[^]*Not opened yet/.test(await p.locator('.shelf').innerText()), await p.locator('.shelf').innerText());
+    await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[0-3]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
+    p = await open(5, [1280, 800], read, '', keys); await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by title' }).click(); await p.waitForFunction(() => /by title/.test(document.querySelector('.lib-lead').innerText)); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'in another order it is still in hand'); await p.close();
+    p = await open(5, [1280, 800], { ...read, libSort: 'title' }, '', keys); ok(/by title/.test(await order(p)), 'what you chose stays'); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w2', 'and so does the book in hand'); await p.close();
+  });
+
   const page = await open(500, [1280, 800], { libSort: 'author' });
   await runner.check('End, Home and the arrows go through all 500, and the shelf follows', async () => {
     await page.locator('.shelf').focus(); await page.keyboard.press('End'); const last = await title(page); ok(/Zola/.test(await page.locator('.lib-by').innerText()), last);
@@ -58,6 +73,21 @@ try {
     await waitForCondition(async () => !(await wrong(page)).length, 'the first book is not brought into sight');
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
+  });
+  await runner.check('no notch of the wheel is lost, also one that comes while the shelf still glides, and it rests on whole rows', async () => {
+    const moving = await open(500, [1280, 800], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
+    for (let i = 0; i < 6; i++) { await moving.mouse.wheel(0, 100); await moving.waitForTimeout(40); }
+    // A notch is 100 px. When they come quickly their ways are added up; when there is time to rest between two, each is a row.
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches').catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    // Pressed while it glides, it goes on once you let go; and in a window of another size it stands on whole rows again.
+    const whole = async () => { [s, h] = await at(); return Math.abs(s / h - Math.round(s / h)) < .02; }, from = s; await moving.mouse.wheel(0, 100); await waitForCondition(async () => (await at())[0] > from + 60, 'a seventh notch');
+    await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
+    for (const height of [720, 1000, 800]) {
+      await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
+      ok(await whole() && s > h, `at ${height} it stands ${(s / h).toFixed(2)} rows down`);
+    }
+    await moving.close();
   });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
@@ -89,7 +119,7 @@ try {
       A.manuscripts.push(ms('ms-a', 'Alpha'), ms('ms-z', 'Zebra')); A.get = (id) => A.manuscripts.find((m) => m.id === id) || get(id); Object.assign(A.works[1], { title: 'Middle', author: '', authorSort: '' }); redraw(); return [...document.querySelectorAll('.shelf [role=option]')].map((e) => e.id); });
     await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5); const ids = await p.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((e) => e.id));
     ok(ids.slice(-3).join() === 'book-w0,book-ms-a,book-ms-z', ids.join() + said); await p.close();
-    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null })); (await import('./js/router.js')).redraw(); });
+    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null, progress: 0, timesRead: 0 })); (await import('./js/router.js')).redraw(); });
     ok(await q.getByRole('button', { name: /^Which books/ }).count() === 0 && /^All books/.test(await q.locator('.lib-lead h1').innerText()), 'a menu of one'); await q.close();
   });
 

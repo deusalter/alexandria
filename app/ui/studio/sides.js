@@ -2,13 +2,13 @@
 // agents said on the left. Both are in the text itself (<!-- … -->, [^1]), so they move, undo and are kept with it.
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
-import { layoutMargins } from '../reader/margin.js';
+import { layoutMargins, move } from '../reader/margin.js';
 import { undo, redo } from '../vendor/codemirror/commands.js';
 import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
 import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 
-const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
+const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
 // Citations that print as notes are counted with them. Kept until the text changes, or how the citations print.
 const known = new WeakMap();
@@ -20,6 +20,11 @@ export function footnotes(state, s, printed) {
   upTo(Infinity); const out = { no, cites, defs }; all.set(s.n, out); return out;
 }
 export const numberOf = (id, pos, state, printed) => { const s = section(state, indexAt(state, pos)); return s && footnotes(state, s, printed).no.get(id); };
+// What parts one more footnote from the end of its chapter.
+export function gapBefore(doc, body, end) {
+  if (end === body) return ''; const last = doc.lineAt(end), before = last.number > 1 ? doc.line(last.number - 1) : null;
+  return last.text.trim() ? (DEF.test(last.text) ? '\n' : '\n\n') : last.text ? '\n' : before.from < body || !before.text.trim() || DEF.test(before.text) ? '' : '\n';
+}
 const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 
 // printed(pos) -> { no, html, missing } for a citation that begins there and prints as a note, or in a note; press(pos) goes into it.
@@ -88,11 +93,7 @@ export function makeSides(o) {
     view.dispatch({ changes: [...(here ? [] : [{ from: at, insert: ref }]), d ? { from: d.start, to: d.to, insert: text } : { from: s.end, insert: defLine(st, s, it.id, text) }], userEvent: 'input.note' }); if (!here) { it.from = at; it.to = at + ref.length; } runs(it);
   }
   // Footnotes are kept together at the end of their chapter, one to a line.
-  function defLine(st, s, id, text) {
-    const last = st.doc.lineAt(s.end), before = last.number > 1 ? st.doc.line(last.number - 1) : null; let gap = DEF.test(last.text) ? '\n' : '\n\n';
-    if (s.end === s.body) gap = ''; else if (!last.text.trim()) gap = before.from < s.body || !before.text.trim() || DEF.test(before.text) ? '' : '\n';
-    return gap + '[^' + id + ']: ' + text;
-  }
+  const defLine = (st, s, id, text) => gapBefore(st.doc, s.body, s.end) + '[^' + id + ']: ' + text;
   function remove(it) {
     const there = stands(it); it.gone = true; if (!there) return; const st = view.state, changes = [{ from: it.from, to: it.to }];
     if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
@@ -106,7 +107,7 @@ export function makeSides(o) {
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
-    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { const f = document.activeElement === it.words; (docked ? o.dock : right).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) it.words.focus({ preventScroll: true }); } } for (const it of P.items.left) if (it.el?.isConnected && talk(it) && narrow !== (it.el.parentNode === o.dock)) { const f = it.el.contains(document.activeElement) && document.activeElement; (narrow ? o.dock : left).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) f.focus({ preventScroll: true }); } o.dock.hidden = !o.dock.childElementCount;
+    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } for (const it of P.items.left) if (it.el?.isConnected && talk(it) && narrow !== (it.el.parentNode === o.dock)) { move(narrow ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } o.dock.hidden = !o.dock.childElementCount;
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
     if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } P.onNotes?.();

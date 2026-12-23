@@ -2,7 +2,8 @@
 import { Compartment, EditorSelection, EditorState, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, manuscript } from './text.js';
+import { manuscript } from './text.js';
+import { follow, leaving } from './carry.js';
 import { setting } from './setting.js';
 import { curl, keys } from './keys.js';
 
@@ -12,9 +13,9 @@ const LIMIT = 3.5e6;                                 // what is kept of the undo
 export function makeEditor(o) {
   const quotes = new Compartment();
   const make = (was) => EditorState.create({ doc: o.doc, selection: was?.selection && EditorSelection.fromJSON(was.selection), extensions: [
-    manuscript, history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, quotes.of(curl.of(o.curl ?? true)), setting(o),
+    follow, manuscript, history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, quotes.of(curl.of(o.curl ?? true)), setting(o),
     EditorView.lineWrapping, EditorView.perLineTextDirection.of(true), EditorView.contentAttributes.of({ class: 'ed', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'The manuscript', ...(o.lang ? { lang: o.lang } : {}) }),
-    EditorView.clipboardOutputFilter.of(copied), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
+    EditorView.clipboardOutputFilter.of(leaving), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
   ] });
   let state; try { state = make(o.undo); if (o.undo) for (const step of [undo, redo]) step({ state, dispatch(tr) { tr.newDoc.lines; } }); } catch { state = make(null); }   // a history that does not fit is dropped, never the words
   state = state.update({ selection: state.selection, annotations: Transaction.addToHistory.of(false) }).state;   // the caret begins where it may stand
