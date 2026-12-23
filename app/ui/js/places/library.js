@@ -36,7 +36,7 @@ const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 150
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
   opened: ['last opened first', (a, b) => opened(b) - opened(a) || fresh(a) - fresh(b) || came(b).localeCompare(came(a)) || byTitle(a, b), lately],
-  acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
+  acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || String(a.addedAt || '').localeCompare(b.addedAt || '') || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
   year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],

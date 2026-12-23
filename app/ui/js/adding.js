@@ -2,7 +2,7 @@
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
 import { h } from './dom.js';
-import { openMenu } from './menu.js';
+import { menuOpen, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
 import { redraw, replace } from './router.js';
 import { state } from './state.js';
@@ -65,6 +65,10 @@ async function show() {
   const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
+  // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
+  const page = document.querySelector('#main .page');
+  for (let i = 0; menuOpen() || (i < 20 && document.querySelector('#main :active')); i++) await new Promise(done => setTimeout(done, 150));
+  if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.activeElement?.classList.contains('adding-url-in')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;

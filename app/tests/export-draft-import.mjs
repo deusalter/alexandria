@@ -175,6 +175,7 @@ try {
     assert.equal(imported.manuscript.subtitle, 'Notes from the Firth');
     assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.author, 'Clara Fenwick');
+    assert.equal(imported.manuscript.targetWords, null, 'nobody has said how long it is to be');
     assert.equal(imported.chapters.length, 2);
 
     const ch1 = imported.chapters[0];
@@ -274,7 +275,7 @@ try {
     assert.ok(parsed.warnings.some((w) => /comment/i.test(w)), `Missing comments warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /image/i.test(w)), `Missing image warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /text box/i.test(w)), `Missing text box warning: ${parsed.warnings}`);
-    assert.ok(parsed.warnings.some((w) => /table/i.test(w)), `Missing table warning: ${parsed.warnings}`);
+    assert.ok(parsed.chapters.some((c) => c.text.includes('| Col A | Col B |')), 'Missing table');
   });
 
   await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
