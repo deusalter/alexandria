@@ -248,6 +248,25 @@ try {
     await page.unroute('**/api/two/*/go-on');
   });
 
+  await check('a claim taken while your reply is on its way does not hide the reply', async () => {
+    const answers = hold();
+    mood = { claude: answers.until, codex: answers.until };
+    let sent = null;
+    await page.route('**/api/two/*/go-on', async r => { await sent; await r.continue(); });
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('And the lamp?');
+    // The claim is taken, and the page has asked again, before the reply arrives.
+    sent = page.waitForResponse(x => x.request().method() === 'PUT').then(() => page.waitForResponse(x => x.request().method() === 'GET' && x.url().endsWith('/api/two/' + id)));
+    await page.keyboard.press('Enter');
+    await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().evaluate(x => x.click());
+    await page.locator('.du-q', { hasText: 'And the lamp?' }).waitFor();
+    await page.locator('.duo').getByRole('button', { name: 'Stop' }).waitFor();
+    answers.letGo();
+    await settled();
+    await page.unroute('**/api/two/*/go-on');
+    mood = {};
+  });
+
   await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();
@@ -302,10 +321,12 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().click({ trial: true });
     const more = page.getByRole('button', { name: 'Whole question' });
-    await more.click();
+    await more.press('Enter');
+    equal(await page.evaluate(() => document.activeElement.textContent), 'Whole question', 'The keyboard');
     equal(await page.locator('.du-q').evaluate(x => { x.scrollTop = x.scrollHeight; return [x.textContent.length, x.scrollTop + x.clientHeight >= x.scrollHeight - 2]; }), [long.length, true], 'All of it can be reached');
     await page.getByRole('button', { name: 'Whole answers' }).click();
     equal(await page.locator('.du-whole').count(), 2, 'And the answers');
+    ok(await page.locator('.du-q').evaluate(x => x.scrollTop > 0), 'The question stays where you read it');
     await page.getByRole('button', { name: 'Whole answers' }).click();
     await more.click();
     await page.setViewportSize({ width: 800, height: 1100 });

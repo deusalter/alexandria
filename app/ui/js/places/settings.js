@@ -89,7 +89,7 @@ function agents(host) {
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
-    rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
+    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
@@ -147,18 +147,26 @@ function keys(host) {
   if (desktop && typeof desktop.getQuickNoteShortcut === 'function') {
     let listening = false;
     let current = { enabled: false, label: 'Off', taken: false, error: null };
+    const setSuspended = (on) => {
+      if (typeof desktop.suspendQuickNoteShortcut === 'function') {
+        desktop.suspendQuickNoteShortcut(on).catch(() => {});
+      }
+    };
     const valueBtn = word('…', () => {
       if (listening) return;
       listening = true;
+      setSuspended(true);
       valueBtn.textContent = 'Press keys…';
       valueBtn.setAttribute('aria-pressed', 'true');
       note.textContent = '';
     });
     const note = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
 
-    const renderState = (st) => {
+    const renderState = (st, { resume = false } = {}) => {
+      const wasListening = listening;
       current = st || current;
       listening = false;
+      if (resume && wasListening) setSuspended(false);
       valueBtn.setAttribute('aria-pressed', 'false');
       valueBtn.textContent = current.enabled && current.label ? current.label : 'Off';
       note.textContent = current.taken ? (current.error || 'Taken by another program.') : '';
@@ -169,7 +177,7 @@ function keys(host) {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        renderState(current);
+        renderState(current, { resume: true });
         return;
       }
       if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -184,12 +192,13 @@ function keys(host) {
     };
 
     const onBlur = () => {
-      if (listening) renderState(current);
+      if (listening) renderState(current, { resume: true });
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     valueBtn.addEventListener('blur', onBlur);
     stopCapture = () => {
+      if (listening) setSuspended(false);
       window.removeEventListener('keydown', onKeyDown, true);
       valueBtn.removeEventListener('blur', onBlur);
     };
@@ -205,9 +214,10 @@ function keys(host) {
   }
 
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], whileTyping()]),
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
     [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
