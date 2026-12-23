@@ -33,6 +33,15 @@ await runner.check('a shelf or a grid that scrolls has whole rows in its window,
     }
   }
 });
+await runner.check('the last of several rows does not stand on the line below it, while there is room', () => {
+  const cells = { least: 136, most: 720, across: 12, down: 8, tall: (w) => w * .62 + 66 }, covers = { least: 162, most: 560, across: 22, down: 14, head: 7, tall: (w) => (w - 30) * 1.5 }; let seen = 0;
+  for (const how of [cells, covers]) for (const [W, H, u] of [[960, 370, 1], [1176, 450, 1], [1800, 640, 1.167], [2400, 900, 1.5]]) for (let n = 2; n < 60; n++) {
+    const books = shelf(n), at = (less) => layGrid({ ...how, books, groups: [{ name: '', ids: books.map((b) => b.id) }], W, H: H - less, caseH: H + 90 * u - less, u }), whole = (q) => !q.scrolls && q.rows[0].books[0].w >= how.least * u, p = at(0); if (p.scrolls || p.rows.length < 2) continue;
+    const under = (p.roomy ? H : H + 90 * u) - (p.over + p.rows.length * p.rowH - p.base); seen++;
+    ok(under > 14 * u - .01 || !whole(at(14 * u)), `${n} books at ${W}: ${under.toFixed(1)} under the last of ${p.rows.length} rows`);
+  }
+  ok(seen > 50, seen + ' looked at');
+});
 await runner.check('a shelf scrolls only when it is taller than its room', () => {
   for (const [W, H, u] of [[1176, 450, 1], [1800, 640, 1.167], [2400, 900, 1.5]]) for (let n = 12; n < 200; n += 4) { const p = lay(n, { W, H, caseH: H + 90 * u, u }); ok(!!p.scrolls === (p.mode === 'case' && p.rows.length * p.rowH + p.over > H + 90 * u + 1), `${n} books at ${W}: ${p.rows.length} rows of ${p.rowH.toFixed()}`); }
 });

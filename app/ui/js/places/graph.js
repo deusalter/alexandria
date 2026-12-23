@@ -13,7 +13,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { PLACES, back, go, redraw } from '../router.js';
@@ -192,6 +192,7 @@ function forwardKeys(win) {
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
+    if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
       if (askOpen()) { stop(e); backOutOfAsk(); return; }
       if (closeGraphSelection()) { stop(e); return; }
@@ -284,7 +285,7 @@ export function mount(main) {
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, GRAPHS[gid].name),
-    h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+    arrow(),
   );
   const foot = h('div', { class: 'gfoot even' }, which),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
