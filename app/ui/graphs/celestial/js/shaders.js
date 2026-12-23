@@ -36,6 +36,7 @@ out vec2 vUv; out vec3 vCol; out float vR, vQ, vType, vSpike, vLight, vSeed, vRe
 #ifdef MADE
 MADE_TOOLS
 out vec2 vMade;   // how much of it is there, and how much light it gives
+flat out float vWhose;   // 0 a book's, 1 yours, more an agent's
 #endif
 void main(){
   int id = gl_InstanceID;
@@ -51,6 +52,7 @@ void main(){
   int who = id; vec2 here = pr.xy / (0.5 * uVP.y); vec3 madeFar = P.xyz, madeColour = vec3(0.9, 0.0, 0.0);
   float madeBright = clamp((6.0 - mag) / 5.0, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0, madeRays = mag < 2.5 ? 0.8 : (mag < 3.5 ? 0.35 : 0.0);
   MADE_STAR
+  if (uFocusOn > 0.5 && focus > 0.97){ madeSeen = 1.0; madeSize = max(madeSize, 1.0); }   // what you have chosen is there, whatever the agent thinks of it
   r *= madeSize;
 #endif
   float lit = smoothstep(0.55, 0.8, focus);
@@ -76,7 +78,8 @@ void main(){
   vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit + (uTheme > 0.5 ? 0.0 : 1.1 * nova)) * uGain;
 #ifdef MADE
   vSpike = uDeco * madeRays; vLight = 0.0;
-  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : 1.6, madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
+  vWhose = floor(provI);
+  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : (r > 2.0 * uDpr ? 2.4 : 1.6), madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
   vCol = f_light(madeColour) * (1.0 + 0.35 * lit);
   vMade = vec2(min(1.0, energy * 1.25) * faintThin * uCG[clI] * vis * dim * madeSeen, madeLight * tw);
 #endif
@@ -89,7 +92,7 @@ in vec2 vUv; in vec3 vCol; in float vR, vQ, vType, vSpike, vLight, vSeed, vReal;
 uniform float uGlyph, uDpr;
 out vec4 o;
 #ifdef MADE
-in vec2 vMade;
+in vec2 vMade; flat in float vWhose;
 #endif
 float ring(float d, float rad, float w){ return clamp(w * 0.5 - abs(d - rad) + 0.5, 0.0, 1.0); }
 void main(){
@@ -123,6 +126,13 @@ void main(){
     mark *= mix(1.0, 0.25 + 0.75 * dotp, gs);
   }
 #ifdef MADE
+  // An agent may give all of them one colour. Whose it is can be seen without: its own are open, and yours are circled with a pen.
+  float wide = smoothstep(2.0 * uDpr, 3.2 * uDpr, R);
+  if (vWhose > 1.5) mark *= 1.0 - wide * clamp(R * 0.56 - d + 0.5, 0.0, 1.0);
+  else if (vWhose > 0.5) {
+    float t = fract(atan(p.y, p.x) / 6.2831853 + 0.38);
+    mark = max(mark, wide * ring(d, R * (1.75 + 0.3 * t), lw * 1.1 * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.7, 1.0, t))));
+  }
   {
     float x = d / (R * 1.5), end = 1.0 - smoothstep(0.7, 1.0, d / vQ), rays = 0.0, lamp = vMade.y;
     float halo = (0.30 * exp(-x * x) + 0.16 * R * R / (R * R + d * d)) * end;

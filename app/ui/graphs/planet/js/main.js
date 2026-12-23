@@ -1025,7 +1025,7 @@ function pickLink(x, y) {
   return best;
 }
 const joinApp = () => mine.join({
-  graph: W.g, sched, pickLink,
+  graph: W.g, sched, pickLink, ink: () => R.made && ['#f6f3ea', '#14120f'],
   choose: (i) => { if (i < 0 && S.link < 0) S.free = null; return i >= 0 ? select(i, false) : deselect(); },
   chooseLink: (e) => { S.link = e; if (e < 0 && S.selected < 0) S.free = null; computeNeigh(); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },

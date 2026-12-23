@@ -29,11 +29,13 @@
      move(dx, dy)               by a part of the window, 1 being all of it
      zoom(times)                about the middle of the window
      whole()                    all of it
-     pickLink(x, y)             the link under the pointer, or -1 */
+     pickLink(x, y)             the link under the pointer, or -1
+     ink()                      [ink, halo] that can be read on what an agent composed, or nothing when it wears nothing */
 import { pictureOf } from './picture.js';
 
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
+const RING = 33; // across, with its halo
 const TIES = 200; // more than anyone reads; the card says how many there are
 const clean = kind => String(kind || '').replaceAll('_', ' ');
 
@@ -165,6 +167,29 @@ export function hosted(g) {
     if (had && !quiet) say({ type: 'graph.select', node: null });
     return had;
   }
+  /* An agent may have given a thing any colour, the one it lies on too, and made it as small as it liked. On what it composed
+     the thing you have chosen has a ring around it, in the ink that can be read there; and a link has one at both its ends. */
+  const rings = [0, 1].map(() => {
+    const el = document.createElement('i');
+    el.className = 'here';
+    el.style.cssText = `position: fixed; left: 0; top: 0; width: ${RING}px; height: ${RING}px; border-radius: 50%; pointer-events: none; display: none`;
+    return el;
+  });
+  (document.getElementById('gl') || document.body.lastChild)?.after(...rings);
+  function ring() {
+    const inks = g.ink?.(),
+      on = !inks ? [] : chosenLink >= 0 ? [edges[chosenLink].source, edges[chosenLink].target] : chosen >= 0 ? [chosen] : [];
+    rings.forEach((el, k) => {
+      const at = k < on.length ? g.at(on[k]) : null,
+        is = at ? `translate(${at.map(v => Math.round(v - RING / 2) + 'px').join()}) ${inks}` : '';
+      if (el.is === is) return;
+      el.is = is;
+      el.style.display = at ? '' : 'none';
+      if (!at) return;
+      el.style.transform = is.slice(0, is.indexOf(')') + 1);
+      el.style.boxShadow = `inset 0 0 0 1.5px ${inks[1]}, inset 0 0 0 3px ${inks[0]}, inset 0 0 0 4.5px ${inks[1]}`;
+    });
+  }
   const open = i => i >= 0 && say({ type: 'graph.open', id: about(i).id });
 
   does = {
@@ -231,5 +256,7 @@ export function hosted(g) {
       else clear();
     },
     opened: open,
+    /** With every picture: the ring goes where the thing goes. */
+    ring,
   };
 }

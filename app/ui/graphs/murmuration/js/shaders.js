@@ -339,12 +339,16 @@ void main(){
   float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
   vec3 madeColour = vec3(0.75, 0.0, 0.0);
   MADE_BIRD
+  if (i == uSel || i == uSel2) madeSeen = 1.0;   // what you have chosen is there, whatever the agent thinks of it
   ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
   p += madeMove * clu(c, 0).z * (1.0 - s); glow = 0.0; gild = 0.0; vLight = madeLight;
 #endif
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
   float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
   if (kind == 0 && uFocusOn > 0.5) { if (ring > 0.9) node = max(node, 4.2 * uDpr); else if (F.r > 0.85) node = max(node, 3.0 * uDpr); }
+#ifdef MADE
+  if (ring > 0.9) ring = 0.0;   // hosted.js draws it, in an ink that can be seen
+#endif
   float Rq = kind == 0 ? max(bird * 0.62, node + (ring > 0.0 || shape == 1 ? 7.5 * uDpr : 1.5)) + 1.0 : (kind == 2 ? bird * (shape == 4 ? 2.15 : 1.25) : bird * 0.62) + 1.0;
   if (glow > 0.001) Rq = max(Rq, (node * 0.75 + 0.8 * uDpr) * 3.2);
 #ifdef MADE

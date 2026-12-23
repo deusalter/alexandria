@@ -2748,7 +2748,7 @@ function pickLink(x, y) {
   return best;
 }
 if (HOSTED) app = mine.join({
-  graph: G, sched, pickLink,
+  graph: G, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => select(i, false), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
   bring(list, free) {
     lastFree = free; chromeDirty = true; cam.brought = true;

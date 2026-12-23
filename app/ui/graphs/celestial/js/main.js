@@ -4253,7 +4253,7 @@ function bringPoints(pts, free, around = 0.25) {
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
+  graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
   chooseLink: (e) => { st.link = e; st.focusCluster = -1; setFocus(-1); },
   light: (set) => { st.lit = set; setFocus(-1); },

@@ -165,6 +165,7 @@ export function yours(archive) {
     },
     busy: () => !!painter && (dirty || dim !== goal() || !!painter.moving?.()),
     frame(dt, wind = 0) {
+      app?.ring();
       if (!painter) return;
       const w = innerWidth,
         h = innerHeight,
@@ -385,7 +386,7 @@ export function yours(archive) {
 
   function join(ops) {
     base = ops;
-    if (!part) return hosted(ops);
+    if (!part) return (app = hosted(ops));
     const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
     const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
     // The books tied to a chosen note are lit with it. When it is let go, what the app had lit is lit again.

@@ -282,6 +282,7 @@ void main(){
   if (S > 0) {
     int who = i; vec2 at = toBuf(P.xy), here = vec2(at.x - 0.5 * uBuf.x, 0.5 * uBuf.y - at.y) / (0.5 * uBuf.y); vec3 madeColour; float madeSize = 1.0, madeLight;
     MADE_THING
+    if (uFocusOn > 0.5 && f > 0.97) madeSize = max(madeSize, 1.0);   // what you have chosen is no smaller than it was
     S = clamp(2 * int(floor((float(S) * madeSize - 1.0) * 0.5 + 0.5)) + 1, 1, 17);
   }
 #endif
