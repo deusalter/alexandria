@@ -5,7 +5,8 @@ import { api, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
-import { pictures } from './easel.js';
+
+const pictures = (...asked) => import('./easel.js').then(m => m.pictures(...asked)); // fetched with the first one that is painted
 
 /** The graphs an agent can make look another way so far. */
 export const PAINTED = { planet: 'Planet', cloisonne: 'Cloisonné', murmuration: 'Murmuration' };
