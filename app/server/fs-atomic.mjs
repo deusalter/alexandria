@@ -283,7 +283,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     }
     if (lastErr) throw lastErr;
 
-    await rememberBare(filePath, buf);
+    await rememberWritten(filePath, buf);
     await ops.syncDir(dir);
   } catch (err) {
     if (fh) {
@@ -298,17 +298,19 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
   }
 }
 
-// Pages this app itself left with nothing in them, or without a line break at the end, and how they were on disk then.
-// To the archive's check, any other such page may be the work of a program that stopped while writing.
-const PAGE_RE = /\.(?:md|markdown|txt)$/i;
-const barePages = new Map();
-export const pagesLeftBare = () => barePages;
-async function rememberBare(filePath, buf) {
-  if (!PAGE_RE.test(filePath)) return;
+// What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
+// marks the bytes. The archive's check tells by it what something else did to a file, a program that stopped while
+// writing perhaps, from what you did here.
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$/i;
+const COPY_RE = /[\\/]\.?trash[\\/]/;
+const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
+const written = new Map();
+export const lastWritten = () => written;
+async function rememberWritten(filePath, buf) {
   const key = path.resolve(filePath);
-  if (buf.length && buf.at(-1) === 10 && buf.some((b) => b > 32)) { barePages.delete(key); return; }
+  if (!KEPT_RE.test(key) || COPY_RE.test(key)) return;
   const stat = await fs.lstat(key).catch(() => null);
-  if (stat) barePages.set(key, [stat.size, stat.mtimeMs]);
+  if (stat) written.set(key, { stamp: [stat.size, stat.mtimeMs], when: Date.now(), ...(MARKS_RE.test(key) ? { buf } : {}) });
 }
 
 export async function atomicWriteJson(filePath, obj, opts = {}) {

@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, pagesLeftBare, renameWithRetry, todayIso } from '../fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, renameWithRetry, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { readFromBackup } from './backups.mjs';
@@ -16,6 +16,7 @@ import { isFull, statOrNull } from './files.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
+import { marksIn } from './spoiled.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
 
@@ -86,8 +87,16 @@ async function rebuild(dir, caches) {
   }
 }
 
-/** The bare pages the app left in this archive, by their path in it. */
-const ownBare = (dir) => Object.fromEntries([...pagesLeftBare()].filter(([file]) => file.startsWith(dir + path.sep)).map(([file, stamp]) => [path.relative(dir, file).split(path.sep).join('/'), stamp]));
+/** What the app itself wrote last in this archive, by path: size, time, when that was, and of marks which. */
+function ownWritten(dir) {
+  const own = {};
+  for (const [file, { stamp, when, buf }] of lastWritten()) {
+    const rel = path.relative(dir, file);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    own[rel.split(path.sep).join('/')] = [...stamp, when, ...(buf ? [marksIn(buf).map((m) => m.id)] : [])];
+  }
+  return own;
+}
 
 function say(dir, items) {
   if (items.length) broadcastArchiveChange(dir, [{ kind: 'check', action: 'issues', count: items.length }]);
@@ -99,7 +108,7 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
-    const result = await inWorker(a, { full, retryMs, synced, own: ownBare(a.dir), last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
+    const result = await inWorker(a, { full, retryMs, synced, own: ownWritten(a.dir), last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
     a.unwritten = result.state || null;
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
@@ -422,6 +431,11 @@ export async function resolveCheck(archiveDir, body) {
       else a.undo.delete(body.undo);
       // Undo put these into the trash, not you: they are still gone.
       for (const was of done) if (was.known) state.gone = { ...state.gone, [goneAt(was.item)]: { ...was.known, after: Date.now() + 1 } };
+      for (const was of done) {
+        // It is as spoiled as it was. The copy that was made of it in the trash is not your doing.
+        const item = was.spoiled && back.find((i) => i.id === was.item.id);
+        if (item) state.spoiled = { ...state.spoiled, [item.file]: { ...was.spoiled, stamp: item.stamp, after: Date.now() + 1 } };
+      }
       for (const item of back) {
         const proof = await damagedSource(a.dir, item.parts?.find((p) => p.is === 'source' && p.why === 'broken')?.rel);
         if (proof) state.books = { ...state.books, [item.dir]: { ...state.books?.[item.dir], proof } };
@@ -452,7 +466,7 @@ export async function resolveCheck(archiveDir, body) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
         const did = await act(a, item, partsFor(made[books.indexOf(item)]));
-        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}) });
+        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}), ...(state.spoiled?.[item.file] ? { spoiled: state.spoiled[item.file] } : {}) });
         if (did?.damaged) state.books = { ...state.books, [item.dir]: { proof: did.damaged } };
       } catch (err) {
         failure = err;
@@ -526,8 +540,8 @@ export async function stopCheckScheduler(archiveDir) {
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
-  // What the app left bare since the last reading is known the next time it starts.
-  const own = ownBare(a.dir);
+  // What the app wrote since the last reading is known the next time it starts.
+  const own = ownWritten(a.dir);
   const state = Object.keys(own).length || a.unwritten ? await stateOf(a) : null;
-  if (state?.checkedAt) await writeState(a.dir, { ...state, bare: { ...state.bare, ...own } }).catch(() => {});
+  if (state?.checkedAt) await writeState(a.dir, { ...state, written: { ...state.written, ...own } }).catch(() => {});
 }
