@@ -51,8 +51,7 @@ function withKept(wanted) {
 /** `quote` in the words `text` has, or null when it is not there. */
 export function realQuote(text, quote) {
   if (String(text).includes(quote)) return quote;
-  const kept = withKept(quote);
-  return kept ? kept.exec(String(text))?.[0] ?? null : null;
+  return KEPT.test(quote) ? locateQuote(text, quote)?.quote ?? null : null;
 }
 
 /** A word or two prove nothing: "of the" stands in every book. */

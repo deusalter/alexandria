@@ -8,6 +8,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
 import { streamAgentReply } from '../server/agents/cli.mjs';
 import { locateQuote, realQuote } from '../server/agents/quotes.mjs';
+import { locateVerbatimQuote } from '../server/connections/text-utils.mjs';
+import { buildArchiveRefIndex } from '../server/vocab/archive-index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { hideClosedNames, hiddenLink } from '../server/memory/closed-names.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
@@ -116,6 +118,9 @@ await check('what an agent reads through MCP has no closed names, and its quotat
   assert.equal(realQuote('See [[Marigold ledger|the Marigold ledger]] and [Marigold ledger](a.md) now.', 'See [[…]] and […](…) now.'),
     'See [[Marigold ledger|the Marigold ledger]] and [Marigold ledger](a.md) now.');
   assert.equal(realQuote(open, 'Nothing like [[…]] this.'), null);
+  assert.equal(locateVerbatimQuote(open, 'wrote beside [[…]] about the tide')?.quote, 'wrote beside [[Marigold ledger]] about the tide');
+  const spread = buildArchiveRefIndex({ memories: [{ id: 'h-1', text: open }] });
+  assert.equal(spread.checkSpan('h-1', { quote: 'wrote beside [[…]] about' }).quote, 'wrote beside [[Marigold ledger]] about');
 });
 
 closeAllNoteIndexes();
