@@ -16,7 +16,7 @@ import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
-import { directionOf } from '../script.js';
+import { runs } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -402,7 +402,7 @@ function one(page, d) {
 
   let acts;
   if (d.status === 'new') {
-    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?' });
+    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?', 'data-unsent': '' });
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -516,7 +516,7 @@ function keepLevel(el, nodes) {
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
-const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw());
+const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
@@ -591,7 +591,7 @@ function index(page, kind) {
   const words = (n, side) =>
     h(
       'span',
-      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, dir: directionOf(n.quote || '') },
+      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, ...runs(n.quote || '') },
       h('bdi', { dir: 'auto' }, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>

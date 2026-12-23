@@ -13,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
@@ -38,6 +39,7 @@ import {
   stopHistoryScheduler,
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { recoverInterruptedReplaces } from './import/common.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -312,6 +314,7 @@ export async function startServer({
   const routesPromise = loadRoutes(routesDir);
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
+  await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -324,6 +327,7 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -348,6 +352,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    entryRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -396,6 +401,7 @@ export async function startServer({
           await archiveIndex.stopColdWorker().catch(() => {});
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
+          await entryRules.stop();
         } finally {
           releaseIndexOnce();
         }

@@ -20,6 +20,8 @@ page.on('pageerror', (e) => pageErrors.push(e.message));
 const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
 const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const seen = () => page.locator('.fi-see').innerText();
+/** What was found: not the row that offers a note of that name when nothing was. */
+const found = async (text) => { const got = await type(text); return await page.locator('.fi-none').count() ? [] : got; };
 
 try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
@@ -45,19 +47,27 @@ try {
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
-    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await type('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
+    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await found('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
     await page.locator('.sheet .md-block').last().click(); await page.waitForSelector('.md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' Isobaric.'); await page.waitForTimeout(740); await page.keyboard.press('Escape');
     await open('isobaric'); await waitForCondition(async () => /King tides/.test((await rows())[0] || ''), 'words just written are not found'); await back();
     await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
     await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
   });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
-    ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
+    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await found('lanter ')).length === 0, 'finished');
   });
-  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); ok((await type('zzzz')).length === 0 && /Nothing found/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said'); ok(!pageErrors.length, pageErrors.join()); });
+  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
 
   await runner.check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
     ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
+  });
+  await runner.check('a name in Arabic or Hebrew stands before its date, and the date in its order', async () => {
+    for (const [title, word] of [['صباح على الرصيف', 'mizzenmast'], ['בוקר על הרציף', 'foresail'], ['Pier صباح', 'jibsheet']]) {
+      await post('/api/memory', { title, body: `The ${word} came down.` }); await page.evaluate(async () => { const { refresh } = await import('/ui/js/archive.js'); await refresh(); });
+      ok((await type(word))[0]?.includes(title), 'it is not found: ' + (await rows())[0]);
+      const order = await page.locator('.fi-hit .fi-under').first().evaluate((el) => { const n = el.firstChild, all = [...n.data.matchAll(/[\p{Script=Arabic}\p{Script=Hebrew} ]*[\p{Script=Arabic}\p{Script=Hebrew}]|[\p{Script=Latin}\d]+/gu)]; return all.map((m) => { const at = document.createRange(); at.setStart(n, m.index); at.setEnd(n, m.index + m[0].length); return [m[0], Math.round(at.getBoundingClientRect().left)]; }); });
+      ok(order.length > 3 && order.every((x, i) => !i || x[1] > order[i - 1][1]), title + ' is out of order: ' + JSON.stringify(order));
+    }
   });
   await runner.check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
     await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
@@ -100,6 +110,11 @@ try {
     const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
     ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
   });
+  await runner.check('a Hindi word is not marked for another that differs only in its vowels, and is marked to its end; Thai, Khmer and what follows an emoji are found', () => {
+    for (const [text, typed, want] of [['साथ café', 'सीथ', ''], ['साथ café', 'साथ', 'साथ'], ['हिन्दी भाषा', 'हिन्', 'हिन्दी'], ['हिन्दी भाषा', '"हिन्दी भाषा"', 'हिन्दी भाषा'], ['की बात', 'क ', ''], ['❤️love', 'love', 'love'], ['❤︎love é', 'love', 'love'], ['1️⃣first', 'first', 'first'], ['a love', 'love❤️', 'love'], ['ผมอยู่ที่บ้าน', 'บ้าน', 'บ้าน'], ['ខ្ញុំនៅផ្ទះ', 'ផ្ទះ', 'ផ្ទះ']]) {
+      const got = marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|'); ok(got === want, `${typed}: ${got}`);
+    }
+  });
   await runner.check('Korean, Japanese, Cyrillic with й, and accented Greek are folded in step with length and found in Search', async () => {
     for (const s of ['Café Émigré', 'İSTANBUL', 'край', 'КРАЙ', '한국어', 'がっこう', '図書館', 'λόγος', 'ΛΌΓΟΣ', 'ἀλήθεια']) {
       ok(fold(s).length === s.length, `length drifted for ${s}: ${fold(s)}`);
@@ -107,14 +122,17 @@ try {
     ok(fold('край') === 'край' && fold('КРАЙ') === 'край', `Cyrillic mangled: ${fold('край')}`);
     ok(fold('한국어') === '한국어', `Korean mangled: ${fold('한국어')}`);
     ok(fold('がっこう') === 'がっこう', `Japanese mangled: ${fold('がっこう')}`);
-    ok(fold('ΛΌΓΟΣ') === 'λόγος' && fold('ἀλήθεια') === 'ἀλήθεια', `Greek mangled: ${fold('ΛΌΓΟΣ')}`);
+    ok(fold('ΛΌΓΟΣ') === 'λογοσ' && fold('ἀλήθεια') === 'αληθεια', `Greek mangled: ${fold('ΛΌΓΟΣ')}`);
     const said = (text, q) => marked(text, termsOf(q)).filter((p) => p[1]).map((p) => p[0]).join('|');
     ok(said('日本語の図書館とがっこうの本。', 'がっこう') === 'がっこう', said('日本語の図書館とがっこうの本。', 'がっこう'));
     ok(marked('あ'.repeat(120) + '図書館' + 'い'.repeat(120), termsOf('図書館'), 150).some(([t, is]) => is && t === '図書館'), 'long unspaced CJK snippet dropped match');
     ok(said('Мой край родной.', 'край') === 'край', said('Мой край родной.', 'край'));
     ok(said('한국어 도서관과 바다.', '한국어') === '한국어', said('한국어 도서관과 바다.', '한국어'));
     ok(said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ') === 'λόγος', said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ'));
-    for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος']]) {
+    for (const [text, typed, want] of [['Ο λόγος και ἀλήθεια.', 'αληθεια', 'ἀλήθεια'], ['Ο λόγος και ἀλήθεια.', '"λογος και"', 'λόγος και'], ['ἐν ἀρχῇ ἦν ὁ λόγος'.normalize('NFD'), 'αρχη', 'ἀρχῇ'.normalize('NFD')], ['هٰذَا كِتَابٌ قَدِيمٌ', 'كتاب', 'كِتَابٌ'], ['هٰذَا كِتَابٌ قَدِيمٌ', '"كتاب قديم"', 'كِتَابٌ قَدِيمٌ'],
+      ['كتاب قديم', 'كِتَاب', 'كتاب'], ['شَلوم שָׁלוֹם עֲלֵיכֶם', 'שלום', 'שָׁלוֹם'], ['شَלום שָׁלוֹם', '"שלו"', ''], ['Ёлка и йод', 'елка', 'Ёлка'], ['Ёлка и йод', 'иод', '']])
+      ok(said(text, typed) === want, `${typed} in ${text}: ${said(text, typed)}`);
+    for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος'], ['λογος', 'λόγος']]) {
       const hits = await type(q);
       ok(hits.some((r) => r.includes(expectMark)), `Search missed ${q}: ${hits.join(' / ')}`);
       const mark = await page.locator('.fi-hit mark').first().innerText();
@@ -243,6 +261,62 @@ try {
     await page.waitForSelector('.page.library');
     const afterLeave = await type('icebound');
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('what you marked or noted in any book stands under Marked, with its book and chapter, and opens there', async () => {
+    const made = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Cordwainers', author: 'Ann Last', chapters: [{ title: 'Awls', body: ['First a plain paragraph.', 'The tumblers of the lock were filed by hand.'] }, { title: 'Lasts', body: ['Another one.'] }] }), 'cord.epub');
+    const textId = made.texts[0], chapter = await (await fetch(srv.baseUrl + '/api/texts/' + textId, { headers: srv.headers })).json(), block = (chapter.text || chapter).blocks.find((b) => b.text.includes('tumblers'));
+    const start = block.text.indexOf('tumblers'), { annotation } = await post('/api/annotations', { textId, block: block.id, start, end: start + 'tumblers of the lock'.length, quote: 'tumblers of the lock', kind: 'mark' });
+    const beside = block.text.indexOf('filed by hand');
+    await post('/api/annotations', { textId, block: block.id, start: beside, end: beside + 'filed by hand'.length, quote: 'filed by hand', kind: 'note', note: 'Ask the locksmith.' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
+    await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
+    ok(mine >= 0, found.join(' / '));
+    ok(!found.some((r) => r.startsWith('In books | ')), 'the passage comes again under In books: ' + found.join(' / '));
+    await page.locator('#finder .fi-chips').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
+    await page.locator('#finder .fi-chips').getByText('Everything').click();
+    await waitForCondition(async () => (await page.locator('.fi-see mark.hl').count()) === 1 && /tumblers of the lock were filed/.test(await seen()), 'it is not shown in its paragraph, painted');
+    ok((await page.locator('.fi-see mark.hl').innerText()) === 'tumblers of the lock', 'other words are painted');
+    ok(!(await under().then(async () => { await type('cordwainers'); return under(); })).some((r) => r.startsWith('Marked | ')), 'a book’s title brings its marks');
+    await type('tumblers'); await page.keyboard.press('Enter');
+    await page.waitForSelector(`.book mark.hl[data-a~="${annotation.id}"]`);
+    ok((await page.evaluate(() => location.hash)).startsWith('#reader/' + textId), await page.evaluate(() => location.hash));
+    await type('locksmith');
+    ok((await under()).some((r) => r.startsWith('Marked | Ask the locksmith. Your note, The Cordwainers, Awls')), 'your note in the margin is not found: ' + (await under()).join(' / '));
+    await waitForCondition(async () => /Ask the locksmith\.\s+The tumblers of the lock were filed by hand/.test(await seen()), 'your note does not stand over the words: ' + (await seen()));
+  });
+  await runner.check('a name that finds nothing becomes a note with Enter', async () => {
+    await type('Kelp: drying/racks');
+    await page.keyboard.press('Enter'); await page.waitForSelector('.ns-title');
+    await waitForCondition(async () => (await page.locator('.ns-title').inputValue()) === 'Kelp drying racks', 'it is not open');
+    ok((await page.evaluate(() => location.hash)) === '#human-memory/n/Kelp%20drying%20racks.md', await page.evaluate(() => location.hash));
+    ok((await type('kelp drying'))[0].startsWith('Kelp drying racks'), 'it is not found: ' + (await rows()).join(' / '));
+    ok((await type('Tern ledger.md')).some((r) => /^Tern ledger$/m.test(r.trim())), 'the name would end .md.md: ' + (await rows()).join(' / '));
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('a book found by its title stands once, not chapter by chapter', async () => {
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Quernstones', author: 'Ida Mill', chapters: Array.from({ length: 12 }, (_, i) => ({ title: i ? 'Part ' + (i + 1) : 'QUERNSTONES', body: [i === 3 ? 'A quernstones story is told here.' : 'Grain and water.'] })) }), 'quern.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload(); // the same address: ask again for the books
+    await page.waitForSelector('.page.library');
+    const got = await type('quernstones');
+    ok(got.filter((r) => /Quernstones/.test(r)).length === 2 && /^Quernstones Ida Mill/.test(got[0]), 'not the book and the one passage that says it: ' + got.join(' / '));
+    ok(got.some((r) => /story is told/.test(r)), 'the passage that says it is gone: ' + got.join(' / '));
+    ok(await page.locator('.fi-hit:has(.fi-line) .fi-under mark').count() === 0 && await page.locator('.fi-hit .fi-line mark').count() > 0, 'the book’s name lights up under its passage');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('a title with a common word in it does not bring the book’s chapters', async () => {
+    const chapters = [{ title: 'Out of the Tide', body: ['Some of the water.'] }, { title: 'Brine', body: ['Some of it, and the rest.'] }, { title: 'Ebb', body: ['The salt is heavier.'] }, { title: 'Spring', body: ['What a weight it was.'] }];
+    const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Weight of Salt', author: 'Ida Mill', chapters }), 'salt.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload(); // the same address: ask again for the books
+    await page.waitForSelector('.page.library');
+    const got = await type('the weight of salt');
+    ok(got[0].startsWith('The Weight of Salt') && ['salt is heavier', 'What a weight'].every((w) => got.some((r) => r.includes(w))), 'not the book and the passages that say a word of its name: ' + got.join(' / '));
+    ok(!got.some((r) => /Out of the Tide|Some of/.test(r)), 'chapters came for a common word: ' + got.join(' / '));
+    // The words need not stand together, nor in order, and within the one book its name hides nothing.
+    ok((await type('salt weight')).some((r) => r.includes('salt is heavier')), 'the passage is gone without its common word: ' + (await rows()).join(' / '));
+    const within = await (await fetch(srv.baseUrl + '/api/search?kind=passage&q=of&workId=' + work.id, { headers: srv.headers })).json();
+    ok(within.hits.some((h) => h.subtitle === 'Out of the Tide'), 'a search kept to one book lost a chapter: ' + JSON.stringify(within.hits.map((h) => h.subtitle)));
     await page.keyboard.press('Escape');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

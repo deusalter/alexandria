@@ -20,6 +20,7 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
@@ -1059,6 +1060,8 @@ function blockPlainText(block) {
 /**
  * Build a folded-character string with a 1:1 map back to UTF-16 indices in `raw`.
  * Folds case, diacritics, smart quotes, dashes, soft hyphens, and collapses whitespace.
+ * Groups base code points with following combining marks (such as NFD Japanese dakuten)
+ * before NFC recombination so decomposed and precomposed text fold identically.
  */
 function buildFoldedIndex(raw) {
   const str = String(raw || '');
@@ -1067,20 +1070,33 @@ function buildFoldedIndex(raw) {
   const mapEnd = [];
   let prevWasSpace = true;
 
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (ch === '\u00AD') continue; // skip soft hyphens
-    if (/\s/.test(ch)) {
+  for (let i = 0; i < str.length;) {
+    const start = i;
+    const cp = str.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    // Absorb any following combining marks into the same character cluster
+    while (i < str.length) {
+      const nextCp = str.codePointAt(i);
+      const nextCh = String.fromCodePoint(nextCp);
+      if (/\p{M}/u.test(nextCh)) {
+        i += nextCp > 0xffff ? 2 : 1;
+      } else {
+        break;
+      }
+    }
+    const cluster = str.slice(start, i);
+    if (cluster === '\u00AD') continue; // skip soft hyphens
+    if (/^\s+$/u.test(cluster)) {
       if (!prevWasSpace && norm.length > 0) {
         norm += ' ';
-        mapStart.push(i);
-        mapEnd.push(i + 1);
+        mapStart.push(start);
+        mapEnd.push(i);
         prevWasSpace = true;
       }
       continue;
     }
 
-    let folded = ch
+    let folded = cluster
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .normalize('NFC')
@@ -1092,8 +1108,8 @@ function buildFoldedIndex(raw) {
     if (!folded) continue;
     for (let k = 0; k < folded.length; k++) {
       norm += folded[k];
-      mapStart.push(i);
-      mapEnd.push(i + 1);
+      mapStart.push(start);
+      mapEnd.push(i);
     }
     prevWasSpace = false;
   }
@@ -1268,7 +1284,9 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
 
   const qUniqueWords = [...new Set(qToks.map((t) => t.word))];
   const isUnspacedOrHangul = UNSPACED_OR_HANGUL_RE.test(qFold.norm);
-  const canFuzzy = allowFuzzy && qToks.length >= 8 && !isUnspacedOrHangul;
+  const latinWordCount = qUniqueWords.filter((w) => !UNSPACED_OR_HANGUL_RE.test(w)).length;
+  const isMixedWithLatin = isUnspacedOrHangul && latinWordCount >= 3;
+  const canFuzzy = allowFuzzy && qToks.length >= 8 && (!isUnspacedOrHangul || isMixedWithLatin);
 
   // Work-level fast reject:
   // - For space-delimited scripts: O(k) word-set lookup skips absent books in microseconds.
@@ -1285,16 +1303,21 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
 
   // Pick rarest/longest anchor word from the quote for fast per-block prefiltering
   const anchorWord = qUniqueWords.reduce((best, w) => (w.length > best.length ? w : best), '');
+  const quoteLines = String(quote).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const firstLineFold = quoteLines.length > 1 ? buildFoldedIndex(quoteLines[0].normalize('NFC')).norm : '';
 
   let bestFuzzy = null;
   const fuzzyChapters = [];
 
   for (const ch of workIndex.chapters) {
     if (isUnspacedOrHangul) {
-      if (qFold.norm.length >= 2 && !ch.foldedAll.includes(qFold.norm)) {
-        // Check if multi-block match is possible when the opening snippet appears in this chapter
-        const probe = qFold.norm.slice(0, Math.min(8, qFold.norm.length));
-        if (!probe || !ch.foldedAll.includes(probe)) continue;
+      const exactInCh = qFold.norm.length >= 2 && ch.foldedAll.includes(qFold.norm);
+      if (!exactInCh) {
+        // Because ch.foldedAll joins blocks with ' ' (matching qFold.norm), any exact single-block or
+        // multi-block CJK/Korean quote is already a substring of ch.foldedAll. Only allow word-coverage
+        // fallback for mixed Latin+CJK quotes where punctuation may differ.
+        const hasLatinMatch = isMixedWithLatin && chapterWordCoverage(ch.wordSet, qUniqueWords) >= 0.8;
+        if (!hasLatinMatch) continue;
       }
     } else if (qUniqueWords.length > 0) {
       let allPresent = true;
@@ -1317,7 +1340,9 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
       const b = ch.blocks[bi];
       if (!b.rawText) continue;
       if (isUnspacedOrHangul) {
-        if (qFold.norm.length >= 2 && !b.folded.includes(qFold.norm)) continue;
+        const hasExact = qFold.norm.length >= 2 && b.folded.includes(qFold.norm);
+        const hasAnchor = Boolean(anchorWord && b.folded.includes(anchorWord));
+        if (!hasExact && (!isMixedWithLatin || !hasAnchor)) continue;
       } else if (anchorWord && !b.folded.includes(anchorWord)) {
         continue;
       }
@@ -1336,16 +1361,26 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
     }
 
     // Pass 3: multi-paragraph highlight spanning consecutive blocks inside this candidate chapter
-    if (qToks.length >= 5 || (isUnspacedOrHangul && qFold.norm.length >= 8)) {
-      const firstProbe = isUnspacedOrHangul ? qFold.norm.slice(0, Math.min(6, qFold.norm.length)) : qToks[0]?.word;
+    if (qToks.length >= 5 || (isUnspacedOrHangul && qFold.norm.length >= 4)) {
+      const firstProbe = isUnspacedOrHangul ? '' : qToks[0]?.word;
       for (let bi = 0; bi < ch.blocks.length - 1; bi++) {
         const b0 = ch.blocks[bi];
-        if (!b0.rawText || (firstProbe && !b0.folded.includes(firstProbe))) continue;
+        if (!b0.rawText) continue;
+        if (isUnspacedOrHangul) {
+          // Fast zero-allocation filter on already-folded blocks before joining/re-folding raw text:
+          // for multi-line quotes, block 0 must end with the whole first line; otherwise check folded concat.
+          if (firstLineFold && !b0.folded.endsWith(firstLineFold)) continue;
+        } else if (firstProbe && !b0.folded.includes(firstProbe)) {
+          continue;
+        }
         const pieces = [b0.rawText];
+        let foldedConcat = b0.folded;
         for (let k = 1; k < 4 && bi + k < ch.blocks.length; k++) {
           const nextB = ch.blocks[bi + k];
           if (!nextB.rawText) break;
           pieces.push(nextB.rawText);
+          foldedConcat += ' ' + nextB.folded;
+          if (isUnspacedOrHangul && !isMixedWithLatin && !foldedConcat.includes(qFold.norm)) continue;
           const joined = pieces.join('\n');
           const hit = findQuoteInBlock(joined, quote, { allowFuzzy: false, qFold, qToks });
           if (hit && hit.score >= 0.95 && hit.start < b0.rawText.length) {
@@ -1399,6 +1434,43 @@ function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
   return bestFuzzy;
 }
 
+const WORD_VOL = {
+  one: '1', two: '2', three: '3', four: '4', five: '5', six: '6',
+  seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12',
+  first: '1', second: '2', third: '3', fourth: '4', fifth: '5', sixth: '6',
+};
+
+function romanToNumber(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (!/^[ivxlc]+$/.test(s)) return null;
+  const vals = { i: 1, v: 5, x: 10, l: 50, c: 100 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = vals[s[i]], next = vals[s[i + 1]] || 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total > 0 && total <= 100 ? String(total) : null;
+}
+
+function extractVolumeMarkers(title) {
+  // Ignore parenthetical edition/series tags (e.g. "(Saga Book 1)") so differing series labels don't block matching
+  const s = foldPunct(title || '').replace(/\([^)]*\)/g, ' ');
+  const out = [];
+  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)\.?\s+(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
+  let m;
+  while ((m = re.exec(s))) {
+    const raw = (m[1] || m[2] || '').toLowerCase();
+    if (!raw) continue;
+    if (/^\d+$/.test(raw)) out.push(String(Number(raw)));
+    else if (WORD_VOL[raw]) out.push(WORD_VOL[raw]);
+    else {
+      const r = romanToNumber(raw);
+      if (r) out.push(r);
+    }
+  }
+  return out;
+}
+
 function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
   const hFull = normalizeBookTitleForMatch(highlightTitle);
   const wFull = normalizeBookTitleForMatch(workMeta.title || workMeta.short || '');
@@ -1407,12 +1479,18 @@ function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
   const hSub = normalizeBookTitleForMatch(stripSubtitle(highlightTitle));
   const wSub = normalizeBookTitleForMatch(stripSubtitle(workMeta.title || workMeta.short || ''));
 
-  // Never treat distinct numbered volumes ("Volume 0" vs "Volume 3") as the same book,
-  // while still allowing subtitle edition numbers like "Catch-22: 50th Anniversary Edition".
-  const hNums = (hSub || hFull).match(/\d+/g) || [];
-  const wNums = (wSub || wFull).match(/\d+/g) || [];
+  // Never treat distinct numbered volumes ("Chronicle: Volume 2" vs "Chronicle: Volume 3", "Volume V" vs "Volume VI",
+  // "Volume Two" vs "Volume Three", "#2" vs "#3") as the same book, while allowing edition subtitles & parenthetical years.
+  const hVols = extractVolumeMarkers(highlightTitle);
+  const wVols = extractVolumeMarkers(workMeta.title || workMeta.short || '');
+  if (hVols.length > 0 && wVols.length > 0 && hVols.join(',') !== wVols.join(',')) {
+    return -1;
+  }
+  const stripParenYears = (t) => String(t || '').replace(/\(\s*\d{4}\s*\)/g, ' ');
+  const hNums = (normalizeBookTitleForMatch(stripSubtitle(stripParenYears(highlightTitle))) || hFull).match(/\d+/g) || [];
+  const wNums = (normalizeBookTitleForMatch(stripSubtitle(stripParenYears(workMeta.title || workMeta.short || ''))) || wFull).match(/\d+/g) || [];
   if (hNums.length > 0 && wNums.length > 0 && hNums.join(',') !== wNums.join(',')) {
-    return 0;
+    return -1;
   }
 
   let score = 0;
@@ -1501,7 +1579,7 @@ async function loadWorkChapters(archiveDir, work, chapterCache) {
       indexedBlocks.push({ id: b.id || `${ch.id}:${bi}`, rawText, folded });
       chapterFoldedParts.push(folded);
     }
-    const foldedAll = chapterFoldedParts.join('\n');
+    const foldedAll = chapterFoldedParts.join(' ');
     const wordSet = fastWordSet(foldedAll);
     for (const w of wordSet) workWordSet.add(w);
     chapters.push({ id: ch.id, blocks: indexedBlocks, wordSet, foldedAll });
@@ -1541,13 +1619,13 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
     return { placed: false, reason: 'passage-not-found', matchedWorkId: targetWork.id };
   }
 
-  // Rank candidate books by normalized title + author
-  const ranked = works
-    .map((w) => ({ w, score: scoreBookTitleMatch(item.bookTitle, item.bookAuthor, w.meta) }))
+  // Rank candidate books by normalized title + author, keeping explicit volume conflicts out of fallback.
+  const scored = works.map((w) => ({ w, score: scoreBookTitleMatch(item.bookTitle, item.bookAuthor, w.meta) }));
+  const ranked = scored
     .filter((x) => x.score >= 0.55)
     .sort((a, b) => b.score - a.score);
 
-  const tried = new Set();
+  const tried = new Set(scored.filter((x) => x.score < 0).map((x) => x.w.id));
   for (const { w } of ranked) {
     tried.add(w.id);
     const workIndex = await loadWorkChapters(archiveDir, w, chapterCache);
@@ -1603,7 +1681,6 @@ async function readJsonlFile(filePath) {
 async function scanExistingImportState(archiveDir) {
   const seenKeys = new Set();
   const seenExact = new Set();
-  let maxAnnNum = 0;
   const seenAnnIds = new Set();
 
   const notesDir = safeResolve(archiveDir, 'notes');
@@ -1622,17 +1699,12 @@ async function scanExistingImportState(archiveDir) {
       if (!obj || typeof obj !== 'object') continue;
       if (typeof obj.id === 'string') {
         seenAnnIds.add(obj.id);
-        const m = /^a-(\d+)$/i.exec(obj.id);
-        if (m) {
-          const n = Number(m[1]);
-          if (Number.isFinite(n) && n > maxAnnNum) maxAnnNum = n;
-        }
       }
       if (typeof obj.importKey === 'string' && obj.importKey) {
         seenKeys.add(obj.importKey);
       }
       if (obj.workId && obj.target && typeof obj.quote === 'string') {
-        const sig = `${obj.workId}\0${obj.target}\0${obj.start ?? 0}\0${obj.end ?? 0}\0${normMatchKey(obj.quote)}\0${normSpace(obj.note || '')}`;
+        const sig = `${obj.workId}\0${obj.target}\0${obj.start ?? 0}\0${obj.end ?? 0}\0${normMatchKey(obj.fullQuote || obj.quote)}\0${normSpace(obj.note || '')}`;
         seenExact.add(sig);
       }
     }
@@ -1686,17 +1758,7 @@ async function scanExistingImportState(archiveDir) {
     }
   }
 
-  const allocAnnotationId = () => {
-    let next = maxAnnNum + 1;
-    let cand = `a-${String(next).padStart(3, '0')}`;
-    while (seenAnnIds.has(cand)) {
-      next++;
-      cand = `a-${String(next).padStart(3, '0')}`;
-    }
-    maxAnnNum = next;
-    seenAnnIds.add(cand);
-    return cand;
-  };
+  const allocAnnotationId = noteIds(seenAnnIds);
 
   const allocWaitingId = () => {
     let next = maxWaitNum + 1;
@@ -1853,7 +1915,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       };
 
       if (res.placed) {
-        const sig = `${res.workId}\0${res.match.target}\0${res.match.start}\0${res.match.end}\0${normMatchKey(res.match.quote)}\0${normSpace(item.note || '')}`;
+        const sig = `${res.workId}\0${res.match.target}\0${res.match.start}\0${res.match.end}\0${normMatchKey(res.match.fullQuote || res.match.quote)}\0${normSpace(item.note || '')}`;
         if (state.seenExact.has(sig)) {
           if (res.match.fuzzy) {
             // A distinct highlight collided with an already-placed passage only via fuzzy matching:
@@ -1869,7 +1931,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
 
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, res.workId, res.match.target, res.match.start, res.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: res.workId,
@@ -2095,7 +2157,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       if (!item || typeof item !== 'object' || !item.id) continue;
       const hit = placementsById.get(item.id);
       if (!hit) continue;
-      const sig = `${hit.workId}\0${hit.match.target}\0${hit.match.start}\0${hit.match.end}\0${normMatchKey(hit.match.quote)}\0${normSpace(item.note || '')}`;
+      const sig = `${hit.workId}\0${hit.match.target}\0${hit.match.start}\0${hit.match.end}\0${normMatchKey(hit.match.fullQuote || hit.match.quote)}\0${normSpace(item.note || '')}`;
       rowSigs.set(idx, { hit, sig });
     }
 
@@ -2110,8 +2172,9 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       acceptedRowIndices.add(idx);
       if (!isDuplicate) {
         state.seenExact.add(sig);
+        const importKey = item.importKey || makeImportKey(item);
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, hit.workId, hit.match.target, hit.match.start, hit.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: hit.workId,
@@ -2125,7 +2188,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
           motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
           links: [],
           source: item.source || 'kindle',
-          importKey: item.importKey || makeImportKey(item),
+          importKey,
           ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
         };
         if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);

@@ -1228,6 +1228,20 @@ export function normalizeRanges(ranges, maxLen) {
   return merged;
 }
 
+/**
+ * Readings printed over words (`<ruby>`: furigana, pinyin, zhuyin): `[start, end, reading]`, in order and never overlapping.
+ */
+export function normalizeReadings(list, maxLen) {
+  const out = [];
+  for (const r of Array.isArray(list) ? [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]) : []) {
+    const s = Math.max(0, Math.min(maxLen, Number(r[0]) || 0));
+    const e = Math.max(0, Math.min(maxLen, Number(r[1]) || 0));
+    const reading = String(r[2] || '').replace(/\s+/g, ' ').trim();
+    if (e > s && reading && s >= (out.at(-1)?.[1] ?? 0)) out.push([s, e, reading]);
+  }
+  return out;
+}
+
 function makeWriteAbortError() {
   const err = new Error('Import was cancelled.');
   err.name = 'AbortError';
@@ -1261,6 +1275,86 @@ async function pathExists(p) {
   }
 }
 
+/**
+ * Empties the folder a replaced book left behind of what the new one holds byte for byte, or what is in trash/
+ * already. What is left, your own files among it, is moved to `keepAt`; nothing of it is deleted.
+ */
+async function keepWhatDiffers(oldDir, newDir, saved, keepAt) {
+  const sweep = async (rel) => {
+    let left = 0;
+    for (const entry of await fs.readdir(path.join(oldDir, rel), { withFileTypes: true })) {
+      const at = path.join(rel, entry.name);
+      if (entry.isDirectory()) {
+        if (await sweep(at)) left++;
+        else await fs.rmdir(path.join(oldDir, at));
+        continue;
+      }
+      let gone = saved.has(at);
+      if (!gone && entry.isFile()) {
+        const now = await fs.readFile(path.join(newDir, at)).catch(() => null);
+        gone = Boolean(now && now.equals(await fs.readFile(path.join(oldDir, at))));
+      }
+      if (gone) await fs.rm(path.join(oldDir, at));
+      else left++;
+    }
+    return left;
+  };
+  if (await sweep('')) {
+    await ensureDir(path.dirname(keepAt));
+    await renameDirWithRetry(oldDir, keepAt);
+  } else {
+    await fs.rmdir(oldDir);
+  }
+}
+
+const workLocks = new Map();
+
+/** One change at a time to a book's folder. */
+export function withWorkLock(lockKey, fn) {
+  const prev = workLocks.get(lockKey) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    },
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    }
+  );
+  workLocks.set(lockKey, tail);
+  return next;
+}
+
+/**
+ * Puts right what a replace that stopped half way left in .alexandria/import-staging: the old book goes back when
+ * books/ has none, and otherwise what the new one does not hold goes to trash/replaced/. Only for a time when
+ * no book is being written: before the server listens, and before a restore.
+ */
+export async function recoverInterruptedReplaces(archiveDir) {
+  const stagingRoot = safeResolve(archiveDir, '.alexandria', 'import-staging');
+  const entries = await fs.readdir(stagingRoot, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const stamp = entry.isDirectory() && /^prev-((.+)-\d+-[0-9a-f]{4})$/.exec(entry.name);
+    if (!stamp) continue;
+    try {
+      const oldDir = safeResolve(stagingRoot, entry.name);
+      // A long id is cut short in the folder's name; the book's own details have it whole.
+      let id = stamp[2];
+      const meta = await readJsonIfExists(safeResolve(oldDir, 'meta.json'), null).catch(() => null);
+      if (typeof meta?.id === 'string' && meta.id.slice(0, 100) === id) id = meta.id;
+      const bookDir = safeResolve(archiveDir, 'books', id);
+      if (await pathExists(bookDir)) {
+        await keepWhatDiffers(oldDir, bookDir, new Set(), safeResolve(archiveDir, 'trash', 'replaced', stamp[1]));
+      } else {
+        await ensureDir(safeResolve(archiveDir, 'books'));
+        await renameDirWithRetry(oldDir, bookDir);
+      }
+    } catch {
+      // It stays where it is, to be tried again.
+    }
+  }
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1271,7 +1365,9 @@ export async function writeImportedWork(archiveDir, {
   onBeforeWrite = null,
   onCommit = null,
   signal = null,
+  builtOnly = false, // read the source and hand back its chapters; nothing is written
 }) {
+  if (builtOnly) return { workMeta, builtTexts };
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1285,39 +1381,7 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
-
   const metaPath = safeResolve(bookDir, 'meta.json');
-  let existingMeta = null;
-  if (existedBefore) {
-    try {
-      existingMeta = await readJsonIfExists(metaPath, null);
-    } catch {
-      existingMeta = null;
-    }
-  }
-
-  const existingCoverFile =
-    existingMeta && existingMeta.cover
-      ? typeof existingMeta.cover === 'string'
-        ? existingMeta.cover
-        : typeof existingMeta.cover.file === 'string'
-          ? existingMeta.cover.file
-          : null
-      : null;
-  const existingCoverSafe =
-    existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
-      ? safeResolve(bookDir, existingCoverFile)
-      : null;
-  const existingCoverExists = existingCoverSafe ? await pathExists(existingCoverSafe) : false;
-
-  // Preserve the person's chosen cover across re-imports and Replace, and keep an existing
-  // cover when replacing with a format that has no cover of its own.
-  const preserveExistingCover = Boolean(
-    existingMeta &&
-      existingMeta.cover &&
-      existingCoverExists &&
-      (existingMeta.coverCustom === true || !(cover && cover.buffer && cover.ext))
-  );
 
   // Stage all files in a temporary directory inside .alexandria/import-staging so cancellation
   // during large writes never leaves partial or overwritten files in books/.
@@ -1339,21 +1403,6 @@ export async function writeImportedWork(archiveDir, {
       await atomicWriteFile(safeResolve(stageDir, `source${cleanExt}`), sourceBuffer);
     }
 
-    if (preserveExistingCover && existingCoverSafe && existingCoverFile) {
-      checkAbort();
-      const existingCoverBuf = await fs.readFile(existingCoverSafe);
-      await atomicWriteFile(safeResolve(stageDir, existingCoverFile), existingCoverBuf);
-    } else if (cover && cover.buffer && cover.ext) {
-      checkAbort();
-      const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
-      await atomicWriteFile(safeResolve(stageDir, coverFile), cover.buffer);
-      workMeta.cover = {
-        file: coverFile,
-        width: cover.width ?? null,
-        height: cover.height ?? null,
-      };
-    }
-
     if (assets.length > 0) {
       const stageAssetsDir = safeResolve(stageDir, 'assets');
       await ensureDir(stageAssetsDir);
@@ -1372,76 +1421,136 @@ export async function writeImportedWork(archiveDir, {
       await atomicWriteJson(safeResolve(stageTextDir, t.filename), t.data);
     }
 
-    const finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
-    if (preserveExistingCover && existingMeta && existingMeta.cover) {
-      finalMeta.cover = existingMeta.cover;
-      if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
-    }
+    // The details and the cover are read only now, under the lock that changing them takes: what you changed
+    // while the book was being built is kept, and a change that comes during the swap waits for the new book.
+    let finalMeta;
+    await withWorkLock(path.resolve(bookDir), async () => {
+      const existsNow = await pathExists(bookDir);
+      if (existedBefore && !existsNow) {
+        throw httpError(409, 'This book was moved to the trash while it was being replaced, so it was not replaced.');
+      }
+      let existingMeta = null;
+      if (existsNow) {
+        try {
+          existingMeta = await readJsonIfExists(metaPath, null);
+        } catch {
+          existingMeta = null;
+        }
+      }
 
-    checkAbort();
-    await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
+      const existingCoverFile =
+        existingMeta && existingMeta.cover
+          ? typeof existingMeta.cover === 'string'
+            ? existingMeta.cover
+            : typeof existingMeta.cover.file === 'string'
+              ? existingMeta.cover.file
+              : null
+          : null;
+      const existingCoverSafe =
+        existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
+          ? safeResolve(bookDir, existingCoverFile)
+          : null;
+      const existingCoverExists = existingCoverSafe ? await pathExists(existingCoverSafe) : false;
 
-    // Synchronous commit gate: once past this check, the book commits atomically and cancel cannot undo it.
-    checkAbort();
-    if (typeof onCommit === 'function') {
-      onCommit();
-    }
+      // Preserve the person's chosen cover across re-imports and Replace, and keep an existing
+      // cover when replacing with a format that has no cover of its own.
+      const preserveExistingCover = Boolean(
+        existingMeta &&
+          existingMeta.cover &&
+          existingCoverExists &&
+          (existingMeta.coverCustom === true || !(cover && cover.buffer && cover.ext))
+      );
 
-    await ensureDir(safeResolve(archiveDir, 'books'));
+      if (preserveExistingCover && existingCoverSafe && existingCoverFile) {
+        checkAbort();
+        const existingCoverBuf = await fs.readFile(existingCoverSafe);
+        await atomicWriteFile(safeResolve(stageDir, existingCoverFile), existingCoverBuf);
+      } else if (cover && cover.buffer && cover.ext) {
+        checkAbort();
+        const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
+        await atomicWriteFile(safeResolve(stageDir, coverFile), cover.buffer);
+        workMeta.cover = {
+          file: coverFile,
+          width: cover.width ?? null,
+          height: cover.height ?? null,
+        };
+      }
 
-    if (!existedBefore) {
-      await renameDirWithRetry(stageDir, bookDir);
-    } else {
-      // Never delete a person's earlier source file or replaced cover: move differing files to trash/.
-      const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
-      try {
-        const entries = await fs.readdir(bookDir);
-        const incomingSourceName = `source${cleanExt}`;
-        for (const entry of entries) {
-          if (!/^source\.[a-z0-9]+$/i.test(entry)) continue;
-          const oldSrcPath = safeResolve(bookDir, entry);
-          let shouldTrash = entry.toLowerCase() !== incomingSourceName;
-          if (!shouldTrash && sourceBuffer && sourceBuffer.length > 0) {
-            try {
-              const oldBuf = await fs.readFile(oldSrcPath);
-              shouldTrash = !oldBuf.equals(sourceBuffer);
-            } catch {
-              shouldTrash = true;
+      finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
+      if (preserveExistingCover && existingMeta && existingMeta.cover) {
+        finalMeta.cover = existingMeta.cover;
+        if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
+      }
+
+      checkAbort();
+      await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
+
+      // Synchronous commit gate: once past this check, the book commits atomically and cancel cannot undo it.
+      checkAbort();
+      if (typeof onCommit === 'function') {
+        onCommit();
+      }
+
+      await ensureDir(safeResolve(archiveDir, 'books'));
+
+      if (!existsNow) {
+        await renameDirWithRetry(stageDir, bookDir);
+      } else {
+        // Never delete a person's files: what the new book does not hold as it was goes to trash/.
+        const saved = new Set();
+        const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+        try {
+          const entries = await fs.readdir(bookDir);
+          const incomingSourceName = `source${cleanExt}`;
+          for (const entry of entries) {
+            if (!/^source\.[a-z0-9]+$/i.test(entry)) continue;
+            const oldSrcPath = safeResolve(bookDir, entry);
+            let shouldTrash = entry.toLowerCase() !== incomingSourceName;
+            if (!shouldTrash && sourceBuffer && sourceBuffer.length > 0) {
+              try {
+                const oldBuf = await fs.readFile(oldSrcPath);
+                shouldTrash = !oldBuf.equals(sourceBuffer);
+              } catch {
+                shouldTrash = true;
+              }
+            }
+            if (shouldTrash) {
+              const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
+              await ensureDir(trashReplacedDir);
+              await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
+              saved.add(entry);
             }
           }
-          if (shouldTrash) {
-            const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
-            await ensureDir(trashReplacedDir);
-            await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
-          }
-        }
-      } catch {
-        // ignore trash-copy failures on unreadable legacy directories
-      }
-
-      if (!preserveExistingCover && existingCoverExists && existingCoverSafe && existingCoverFile && cover && cover.buffer) {
-        try {
-          const oldCoverBuf = await fs.readFile(existingCoverSafe);
-          if (!oldCoverBuf.equals(cover.buffer)) {
-            const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
-            await ensureDir(trashCoversDir);
-            await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
-          }
         } catch {
-          // ignore
+          // ignore trash-copy failures on unreadable legacy directories
         }
-      }
 
-      const backupDir = safeResolve(stagingRoot, `prev-${stamp}`);
-      await renameDirWithRetry(bookDir, backupDir);
-      try {
-        await renameDirWithRetry(stageDir, bookDir);
-      } catch (swapErr) {
-        await renameDirWithRetry(backupDir, bookDir).catch(() => {});
-        throw swapErr;
+        if (!preserveExistingCover && existingCoverExists && existingCoverSafe && existingCoverFile && cover && cover.buffer) {
+          try {
+            const oldCoverBuf = await fs.readFile(existingCoverSafe);
+            if (!oldCoverBuf.equals(cover.buffer)) {
+              const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
+              await ensureDir(trashCoversDir);
+              await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
+              saved.add(existingCoverFile);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        const backupDir = safeResolve(stagingRoot, `prev-${stamp}`);
+        await renameDirWithRetry(bookDir, backupDir);
+        try {
+          await renameDirWithRetry(stageDir, bookDir);
+        } catch (swapErr) {
+          await renameDirWithRetry(backupDir, bookDir).catch(() => {});
+          throw swapErr;
+        }
+        // The new book is in place by now. If the old files cannot be moved, they stay where they are.
+        await keepWhatDiffers(backupDir, bookDir, saved, safeResolve(archiveDir, 'trash', 'replaced', stamp)).catch(() => {});
       }
-      await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
-    }
+    });
 
     // Auto-place any waiting highlights that belong to this book.
     try {
@@ -1459,6 +1568,43 @@ export async function writeImportedWork(archiveDir, {
 }
 
 // ---------- Shared Document Import Helpers (decoding, workId collisions, chapter labels, TOC & finalization) ----------
+
+/** How many bytes the UTF-8 character that starts at `at` takes, or 0 when the bytes there are not one. */
+function utf8Length(buf, at) {
+  const lead = buf[at];
+  const n = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+  for (let k = 1; k < n; k++) {
+    const low = k === 1 && lead === 0xe0 ? 0xa0 : k === 1 && lead === 0xf0 ? 0x90 : 0x80;
+    const high = k === 1 && lead === 0xed ? 0x9f : k === 1 && lead === 0xf4 ? 0x8f : 0xbf;
+    if (!(buf[at + k] >= low && buf[at + k] <= high)) return 0;
+  }
+  return n;
+}
+
+/**
+ * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where far
+ * more characters are UTF-8 than not, only the stray bytes are read as Windows-1252.
+ */
+export function decodeBrokenUtf8(buf) {
+  const strays = [];
+  let good = 0;
+  for (let i = 0; i < buf.length;) {
+    if (buf[i] < 0x80) { i++; continue; }
+    const n = utf8Length(buf, i);
+    if (n) good++;
+    else strays.push(i);
+    i += n || 1;
+  }
+  const old = new TextDecoder('windows-1252');
+  if (good < 3 || good < strays.length * 4) return old.decode(buf);
+  const parts = [];
+  let from = 0;
+  for (const at of strays) {
+    parts.push(buf.subarray(from, at).toString('utf8'), old.decode(buf.subarray(at, at + 1)));
+    from = at + 1;
+  }
+  return parts.join('') + buf.subarray(from).toString('utf8');
+}
 
 export function decodeTextBuffer(buf) {
   if (!buf || !buf.length) return '';
@@ -1507,11 +1653,11 @@ export function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 
@@ -1978,6 +2124,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.em && fnData.em.some((r) => r.length > 0) ? { em: fnData.em } : {}),
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
+        ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
     };
@@ -2048,6 +2195,8 @@ export async function finalizeDocumentWork(archiveDir, {
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
+      const readings = normalizeReadings(item.ruby, block.text.length);
+      if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
@@ -2284,6 +2433,7 @@ export async function finalizeDocumentWork(archiveDir, {
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
+    builtOnly: options.builtOnly,
   });
 }
 

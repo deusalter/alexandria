@@ -13,6 +13,7 @@ import { importHtmlBuffer, importHtmlFile } from '../server/import/html.mjs';
 import { importTextBuffer, importTextFile } from '../server/import/text.mjs';
 import { importFolder } from '../server/import/folder.mjs';
 import { loadArchive, closeArchiveIndex } from '../server/archive.mjs';
+import { decodeTextBuffer } from '../server/import/common.mjs';
 
 let failed = 0;
 
@@ -942,6 +943,91 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const rDeep = await importMarkdownBuffer(tmpArchive, Buffer.from(deepNested, 'utf8'), 'deep-links.md');
       assert.ok(Date.now() - tDeep < 5_000, `Deeply nested links took too long: ${Date.now() - tDeep}ms`);
       assert.ok(rDeep.work && rDeep.work.id);
+    });
+
+    await check('Markdown keeps your words: pictures that stay behind, code, table cells and lists under lists', async () => {
+      const md = [
+        '# Kept',
+        '',
+        '![A map of the harbour](missing.png "Low water, 1902")',
+        '',
+        '![Remote chart](https://example.test/chart.png)',
+        '',
+        'Write `&amp;` for &amp; and `&lt;b&gt;` in full; &lt;script&gt; is only a word here.',
+        '',
+        '| Sign | Meaning |',
+        '| --- | --- |',
+        '| `a_b_` | \\*not stressed\\* |',
+        '',
+        '- Outer item',
+        '    - Inner item',
+        '    1. Numbered inside',
+        '        wrapped line',
+        '- Second outer',
+        '',
+        '```',
+        'def tide():',
+        '\treturn 1',
+        '```',
+        '',
+      ].join('\n');
+      const res = await importMarkdownBuffer(tmpArchive, Buffer.from(md, 'utf8'), 'kept.md');
+      const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      const texts = ch.blocks.map((b) => b.text);
+      for (const want of [
+        'A map of the harbour',
+        'Low water, 1902',
+        'Remote chart',
+        'Write &amp; for & and &lt;b&gt; in full; <script> is only a word here.',
+        'Outer item',
+        'Inner item',
+        '1. Numbered inside wrapped line',
+        'Second outer',
+      ]) assert.ok(texts.includes(want), `missing "${want}" in ${JSON.stringify(texts)}`);
+      const table = ch.blocks.find((b) => b.kind === 'table');
+      assert.deepEqual(table.rows, [['a_b_', '*not stressed*']]);
+      assert.deepEqual(ch.blocks.find((b) => b.kind === 'verse').lines.map((l) => l.indent || 0), [0, 2]);
+
+      // Code fenced under a list item keeps every dash and underscore: it is not more of the list.
+      const steps = [
+        '# Steps',
+        '',
+        '1. Write this file:',
+        '    ```yaml',
+        '    ---',
+        '    - name: __init__',
+        '    ```',
+        '',
+        '- Do:',
+        '    - sub one',
+        '    ```',
+        '    - name: __main__',
+        '    ```',
+        '',
+        '- Pass it:',
+        '',
+        '        - a flag',
+        '    * * *',
+        '',
+        '- Open:',
+        '    ```',
+        '    - never closed',
+        '',
+        'Type \\&lt; to see it.',
+      ].join('\n');
+      const res2 = await importMarkdownBuffer(tmpArchive, Buffer.from(steps, 'utf8'), 'steps.md');
+      const ch2 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res2.work.id, 'text', '001.json'), 'utf8'));
+      const all = ch2.blocks.map((b) => b.text).join('\n');
+      for (const want of ['--- - name: __init__', 'sub one', '- name: __main__', '- a flag', '* * *', '- never closed', 'Type &lt; to see it.']) {
+        assert.ok(all.includes(want), `missing "${want}" in ${JSON.stringify(all)}`);
+      }
+    });
+
+    await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {
+      const good = 'Café naïve — “żółć” déjà. ';
+      const broken = Buffer.concat([Buffer.from(good), Buffer.from([0x92]), Buffer.from('s end')]);
+      assert.equal(decodeTextBuffer(broken), good + '’s end');
+      assert.equal(decodeTextBuffer(Buffer.from('Caf\xe9 na\xefve d\xe9j\xe0 \x93so\x94', 'latin1')), 'Café naïve déjà “so”');
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });

@@ -11,6 +11,8 @@ import {
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { isPartHeading } from './draft-import.mjs';
+import { eastFace, inScripts, localeOf } from './docx-script.mjs';
+import { bookWay, lineWay, setChapterWays } from './script.mjs';
 import { buildZip } from './zip.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
 
@@ -84,6 +86,7 @@ function renderTextRun(text, rPrOpts = {}) {
 }
 
 function renderParagraph(runsXml, pPrOpts = {}) {
+  const { xml, bidi } = inScripts(runsXml, pPrOpts.way);
   const pParts = [];
   if (pPrOpts.pStyle) pParts.push(`<w:pStyle w:val="${escapeXml(pPrOpts.pStyle)}"/>`);
   if (pPrOpts.keepNext) pParts.push('<w:keepNext/>');
@@ -100,6 +103,7 @@ function renderParagraph(runsXml, pPrOpts = {}) {
     const t = pPrOpts.tabs.map((tab) => `<w:tab w:val="${tab.val}" w:pos="${tab.pos}"/>`).join('');
     pParts.push(`<w:tabs>${t}</w:tabs>`);
   }
+  if (bidi) pParts.push('<w:bidi/>');
   if (pPrOpts.spacing) {
     const attrs = [];
     if (pPrOpts.spacing.before != null) attrs.push(`w:before="${pPrOpts.spacing.before}"`);
@@ -117,7 +121,7 @@ function renderParagraph(runsXml, pPrOpts = {}) {
   }
   if (pPrOpts.jc) pParts.push(`<w:jc w:val="${escapeXml(pPrOpts.jc)}"/>`);
   const pPr = pParts.length ? `<w:pPr>${pParts.join('')}</w:pPr>` : '';
-  return `<w:p>${pPr}${runsXml}</w:p>`;
+  return `<w:p>${pPr}${xml}</w:p>`;
 }
 
 function renderPageBreak() {
@@ -224,6 +228,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.chapterUsedFootnotes?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const fnId = ctx.addFootnote(fnBlocks);
         xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
@@ -269,14 +274,14 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       const level = Math.max(1, Math.min(4, block.level));
       const styleName = `Heading${level}`;
       const runs = renderInlines(block.inlines, ctx, chapterFootnotes, {}, true);
-      out.push(renderParagraph(runs, { pStyle: styleName, keepNext: true, keepLines: true }));
+      out.push(renderParagraph(runs, { pStyle: styleName, keepNext: true, keepLines: true, way: block }));
       afterBreakOrHeading = true;
       continue;
     }
 
     if (block.type === 'figure') {
       out.push(renderParagraph(renderPicture(block, ctx), { pStyle: 'Picture', keepNext: block.inlines.length > 0 }));
-      if (block.inlines.length) out.push(renderParagraph(renderInlines(block.inlines, ctx, chapterFootnotes, {}, true), { pStyle: 'Caption' }));
+      if (block.inlines.length) out.push(renderParagraph(renderInlines(block.inlines, ctx, chapterFootnotes, {}, true), { pStyle: 'Caption', way: block }));
       continue;
     }
 
@@ -307,7 +312,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
         const lineXml = renderInlines(lineInlines, ctx, chapterFootnotes, {}, true);
         return idx < lines.length - 1 ? `${lineXml}<w:r><w:br/></w:r>` : lineXml;
       }).join('');
-      out.push(renderParagraph(runs, { pStyle: 'Verse' }));
+      out.push(renderParagraph(runs, { pStyle: 'Verse', way: block }));
       afterBreakOrHeading = true;
       continue;
     }
@@ -318,7 +323,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
         const r = renderTextRun(line);
         return idx < codeLines.length - 1 ? `${r}<w:r><w:br/></w:r>` : r;
       }).join('');
-      out.push(renderParagraph(runs, { pStyle: 'CodeBlock' }));
+      out.push(renderParagraph(runs, { pStyle: 'CodeBlock', way: block }));
       afterBreakOrHeading = true;
       continue;
     }
@@ -332,6 +337,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
             const runs = renderInlines(itemBlock.inlines, ctx, chapterFootnotes, {}, true);
             out.push(renderParagraph(runs, {
               pStyle: 'ListParagraph',
+              way: itemBlock,
               ...(bi === 0 ? { numId, ilvl: 0 } : { ind: { left: 720 } }),
             }));
           } else {
@@ -351,7 +357,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       } else if (ctx.preset === 'essay' && afterBreakOrHeading) {
         pStyle = 'FirstParagraph';
       }
-      out.push(renderParagraph(runs, { pStyle }));
+      out.push(renderParagraph(runs, { pStyle, way: block }));
       afterBreakOrHeading = false;
     }
   }
@@ -359,7 +365,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
   return out;
 }
 
-function buildStylesXml({ preset, font }) {
+function buildStylesXml({ preset, font, book }) {
   const isMs = preset === 'manuscript';
   const bodySz = isMs ? 24 : 23; // 12pt for manuscript, 11.5pt for essay
   const bodyLine = isMs ? 480 : 348; // double-spaced vs 1.45 leading
@@ -375,15 +381,17 @@ function buildStylesXml({ preset, font }) {
 
   const fEsc = escapeXml(font);
   const mEsc = escapeXml(monoFont);
+  const east = eastFace(book.lang), place = escapeXml(localeOf(book.lang));
+  const lang = east ? `<w:lang w:val="en-US" w:eastAsia="${place}"/>` : book.dir === 'rtl' ? `<w:lang w:val="en-US" w:bidi="${place}"/>` : `<w:lang w:val="${place}"/>`;
 
   return `${XML_HEADER}<w:styles xmlns:w="${W_NS}">
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="${fEsc}" w:hAnsi="${fEsc}" w:cs="${fEsc}"/>
+        <w:rFonts w:ascii="${fEsc}" w:hAnsi="${fEsc}"${east ? ` w:eastAsia="${east}"` : ''} w:cs="${fEsc}"/>
         <w:sz w:val="${bodySz}"/>
         <w:szCs w:val="${bodySz}"/>
-        <w:lang w:val="en-US"/>
+        ${lang}
       </w:rPr>
     </w:rPrDefault>
     <w:pPrDefault>
@@ -747,12 +755,12 @@ function buildHeaderXml({ preset, ms }) {
     const shortUpper = ms.shortTitle.toUpperCase();
     const prefix = surname ? `${surname.toUpperCase()} / ${shortUpper} / ` : `${shortUpper} / `;
     const runs = renderTextRun(prefix) + buildPageFieldRuns();
-    return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(runs, { pStyle: 'Header', jc: 'right' })}</w:hdr>\n`;
+    return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(runs, { pStyle: 'Header', jc: 'right', way: lineWay(ms.shortTitle) })}</w:hdr>\n`;
   }
 
   // Essay running head: short title (and author if present)
   const label = ms.author ? `${ms.author} \u2014 ${ms.shortTitle}` : ms.shortTitle;
-  return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(renderTextRun(label, { italic: true }), { pStyle: 'Header', jc: 'right' })}</w:hdr>\n`;
+  return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(renderTextRun(label, { italic: true }), { pStyle: 'Header', jc: 'right', way: lineWay(ms.shortTitle) })}</w:hdr>\n`;
 }
 
 function buildFooterXml({ preset }) {
@@ -775,6 +783,7 @@ function renderFootnoteBlocks(blocks, ctx, state) {
       const runs = takePrefix() + renderInlines(blk.inlines, ctx, null, {}, false);
       paras.push(renderParagraph(runs, {
         pStyle: 'FootnoteText',
+        way: blk,
         ...(state.inQuote ? { ind: { left: 360, firstLine: 0 } } : {}),
       }));
     } else if (blk.type === 'blockquote') {
@@ -793,6 +802,7 @@ function renderFootnoteBlocks(blocks, ctx, state) {
             const runs = prefix + renderInlines(itemBlk.inlines, ctx, null, {}, false);
             paras.push(renderParagraph(runs, {
               pStyle: 'FootnoteText',
+              way: itemBlk,
               ind: { left: 360, hanging: bi === 0 ? 180 : 0 },
             }));
           } else {
@@ -808,6 +818,7 @@ function renderFootnoteBlocks(blocks, ctx, state) {
       }).join('');
       paras.push(renderParagraph(takePrefix() + bodyRuns, {
         pStyle: 'FootnoteText',
+        way: blk,
         ind: { left: 360, firstLine: 0 },
       }));
     } else if (blk.type === 'codeBlock') {
@@ -818,6 +829,7 @@ function renderFootnoteBlocks(blocks, ctx, state) {
       }).join('');
       paras.push(renderParagraph(takePrefix() + bodyRuns, {
         pStyle: 'FootnoteText',
+        way: blk,
         ind: { left: 360, firstLine: 0 },
       }));
     }
@@ -878,7 +890,7 @@ function buildCorePropsXml(ms) {
   return `${XML_HEADER}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>${escapeXml(ms.title)}</dc:title>
   <dc:creator>${escapeXml(ms.author || '')}</dc:creator>
-  <dc:language>${escapeXml(ms.language || 'en-US')}</dc:language>
+  <dc:language>${escapeXml(localeOf(bookWay(ms).lang))}</dc:language>
   <dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created>
   <dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified>
 </cp:coreProperties>
@@ -947,7 +959,7 @@ function buildDocumentRelsXml(ctx) {
   return `${XML_HEADER}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n  ${rels.join('\n  ')}\n</Relationships>\n`;
 }
 
-function buildManuscriptTitlePage(ms, options, paper) {
+function buildManuscriptTitlePage(ms, options, paper, way) {
   const body = [];
   const rightTabPos = paper.width - 2880; // 1in left + 1in right margin
   const contactLines = String(options.authorAddress || '')
@@ -963,6 +975,7 @@ function buildManuscriptTitlePage(ms, options, paper) {
     pStyle: 'FirstParagraph',
     spacing: { before: 0, after: 0, line: 240 },
     tabs: [{ val: 'right', pos: rightTabPos }],
+    way,
   }));
 
   for (const line of contactLines) {
@@ -999,7 +1012,7 @@ function buildManuscriptTitlePage(ms, options, paper) {
 
   // End title-page section (unnumbered, no header) so the manuscript body starts on a fresh page at page 1.
   body.push(
-    `<w:p><w:pPr><w:sectPr><w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:pPr></w:p>`
+    `<w:p><w:pPr><w:sectPr><w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>${way.dir === 'rtl' ? '<w:bidi/>' : ''}</w:sectPr></w:pPr></w:p>`
   );
   return body;
 }
@@ -1079,6 +1092,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
  */
 export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
+  const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
   const preset = resolvePreset(ms, options);
   const font = resolveFont(preset, options);
   const sceneBreakGlyph = resolveSceneBreak(preset, options);
@@ -1117,13 +1131,14 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
     ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>') : ''}
+    ${book.dir === 'rtl' ? '<w:bidi/>' : ''}
   </w:sectPr>`;
 
   const bodyParas = [];
 
   if (preset === 'manuscript') {
     if (includeTitlePage) {
-      bodyParas.push(...buildManuscriptTitlePage(ms, options, paper));
+      bodyParas.push(...buildManuscriptTitlePage(ms, options, paper, book));
     }
   } else {
     bodyParas.push(...buildEssayTitleBlock(ms, { ...options, includeTitlePage }, smartTypography));
@@ -1147,6 +1162,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       { smartTypography, pictures: ms.pictures }
     );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
+    setChapterWays({ blocks, footnotes: chapterFootnotes }, book);
+    const titleWay = lineWay(ch.title, book); // "Chapter 3" before it does not decide
     const chTitle = smartTypography ? smartenText(ch.title) : ch.title;
     const chLabel = chTitle || `Chapter ${ch.order || idx + 1}`;
     ctx.chapterUsedFootnotes = new Set();
@@ -1155,11 +1172,12 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = isPartHeading(rawPartTitle)
+      const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       bodyParas.push(renderParagraph(renderTextRun(smartTypography ? smartenText(partLabel) : partLabel), {
         pStyle: 'Heading1',
+        way: lineWay(rawPartTitle, book),
         pageBreakBefore: idx > 0 || preset === 'manuscript',
       }));
     }
@@ -1174,6 +1192,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
           : renderTextRun(!chTitle ? `Chapter ${ch.order}` : /^chapter\b/i.test(chTitle) ? chTitle : `Chapter ${ch.order} \u2014 ${chTitle}`);
         bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
+          way: titleWay,
           pageBreakBefore: idx > 0,
         }));
       } else if (chTitle) {
@@ -1182,6 +1201,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
           : renderTextRun(chTitle);
         bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
+          way: titleWay,
           pageBreakBefore: idx > 0 && Boolean(options.pageBreakChapters),
         }));
       }
@@ -1253,7 +1273,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     { name: '_rels/.rels', data: buildRootRelsXml() },
     { name: 'word/document.xml', data: documentXml },
     { name: 'word/_rels/document.xml.rels', data: buildDocumentRelsXml(ctx) },
-    { name: 'word/styles.xml', data: buildStylesXml({ preset, font }) },
+    { name: 'word/styles.xml', data: buildStylesXml({ preset, font, book }) },
     { name: 'word/numbering.xml', data: buildNumberingXml(ctx.orderedLists) },
     { name: 'word/settings.xml', data: buildSettingsXml() },
     { name: 'word/fontTable.xml', data: buildFontTableXml(font) },
