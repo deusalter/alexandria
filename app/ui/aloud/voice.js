@@ -2,13 +2,13 @@
 // asks it where it is. It speaks one sentence at a time, with the voices of this computer and never with one from the network.
 //
 // A text: { key, title, lang, href(place), get(place) → { text, skip, lang, verse?, title?: a pause comes after it, who?: said before it } | null,
-//           next(place, d) → place | null, kept(place, at, away), ended?() }.  A place names one paragraph; only the text knows how.
+//           next(place, d) → place | null, kept(place, at, went), ended?() }.  A place names one paragraph; only the text knows how.
 import { languageOf, plain, sentenceFrom, sentences, tongueOf, voicesFor } from './words.js';
 
 const SLOW = .5, FAST = 3, FAR = 200, REST = 650;   // so many paragraphs are passed over at most; a rest after a title
 
 export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechSynthesisUtterance, store, say = () => {}, patience = 15000 }) {
-  let text = null, place = null, para = null, list = [], n = 0, from = 0, word = null, on = false, turn = 0, shown = null, waiting = 0, moves = [], going = false, way = 1, mute = 0, short = false;   // way: where you are going, past what has nothing to say; mute: what was passed over since something was said; short: it ended before the end
+  let text = null, place = null, para = null, list = [], n = 0, from = 0, word = null, on = false, turn = 0, shown = null, waiting = 0, moves = [], going = false, way = 1, mute = 0, short = false, went = false;   // went: it has said something since a page last showed the text; way: where you are going, past what has nothing to say; mute: what was passed over since something was said; short: it ended before the end
   const listeners = new Set(), tell = (what) => { for (const fn of [...listeners]) try { fn(what); } catch (e) { console.error(e); } };
   const wish = () => { const w = store.get('aloud', null) || {}; return { voices: w.voices && typeof w.voices === 'object' ? w.voices : {}, speed: Math.min(FAST, Math.max(SLOW, Number(w.speed) || 1)) }; };
 
@@ -26,7 +26,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   const parts = (x, lang) => sentences(x.text, x.lang || lang).filter((s) => /[\p{L}\p{N}]/u.test(plain(x.text, s.start, s.end, x.skip, x.verse).say));
   // Said at the foot of the page that shows the text, beside Pause; anywhere else, where the app says things.
   const aside = (what) => (me.mouth && shown === text?.key ? me.mouth : say)(what);
-  const keep = () => { if (place && list.length) text?.kept?.(place, from, shown !== text.key); };
+  const keep = () => { if (place && list.length) text?.kept?.(place, from, went); };
 
   // ---- speaking ----
   function silence() { turn++; going = false; clearTimeout(waiting); try { synth.cancel(); } catch { /* nothing was said */ } }
@@ -39,7 +39,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     const begun = () => { clearTimeout(waiting); waiting = setTimeout(() => { if (mine === turn) speak(); }, patience + words.length * 200 / u.rate); };
     u.onstart = () => { if (mine === turn) begun(); };
     u.onboundary = (e) => {
-      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); const is = words.slice(e.charIndex, e.charIndex + (e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1)), core = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/u.exec(is), i = e.charIndex - who.length + (core?.index || 0), long = (core?.[0] || is).length || 1; if (i < 0) return;   // the word, without the comma after it
+      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); if (shown !== text.key) went = true; const is = words.slice(e.charIndex, e.charIndex + (e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1)), core = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/u.exec(is), i = e.charIndex - who.length + (core?.index || 0), long = (core?.[0] || is).length || 1; if (i < 0) return;   // the word, without the comma after it
       const a0 = at[Math.min(i, at.length - 1)], b0 = at[Math.min(i + long, at.length) - 1] + 1, a = moved(a0, 1), b = moved(b0, -1); if (word && word.start === a) return;
       word = { start: a, end: Math.max(a + 1, b), said: its.slice(a0, Math.max(a0 + 1, b0)) }; from = a; tell('word');
     };
@@ -50,7 +50,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     };
     u.onerror = (e) => { if (mine !== turn) return; if (/interrupted|canceled/.test(e.error)) { on = false; turn++; clearTimeout(waiting); tell('state'); } else trouble('The voice stopped.'); };
     spoken.current = u;   // held on to: some browsers forget an utterance nobody holds, and never say that it ended
-    keep(); tell('sentence'); synth.speak(u); waiting = setTimeout(() => { if (mine === turn) trouble('The voice did not begin.'); }, 12000);
+    if (shown !== text.key) went = true; keep(); tell('sentence'); synth.speak(u); waiting = setTimeout(() => { if (mine === turn) trouble('The voice did not begin.'); }, 12000);
   }
   const spoken = { current: null };
   function trouble(what) { on = false; silence(); tell('state'); aside(what); }
@@ -78,7 +78,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   /** Reads a text from a place on. */
   async function read(what, where, at = 0) {
     silence(); if (!await ready()) { say('There is no voice on this computer.'); return false; }
-    text = what; on = true; way = 1; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
+    text = what; on = true; went = false; way = 1; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
     if (yes === null) return false; if (!yes) { if (mute && !short) aside('No voice on this computer can read this.'); stop(); return false; } speak(); return true;
   }
   /** The paragraph being read was changed. map(offset, side): where an offset is now. What is being said is said to its end. */
@@ -98,7 +98,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     /** What is being read: null, or { text, place, on, sentence, word, from }. */
     get now() { return text && { text, place, on, sentence: list[n] || null, word, from }; },
     /** Who shows it: the key of the text that is open. The bar says the rest. */
-    get tongue() { return tongue(); }, came: null, get shown() { return shown; }, show(key) { if (shown === key) return; shown = key; tell('shown'); },
+    get tongue() { return tongue(); }, came: null, get shown() { return shown; }, show(key) { if (shown === key) return; shown = key; if (key && key === text?.key) went = false; tell('shown'); },
   };
   return me;
 }
