@@ -22,6 +22,7 @@ import {
   collectTrackedArchiveFiles,
   eachAtOnce,
   getMachineHistoryTag,
+  readDay,
   readHistoryObject,
   sha256FileStreaming,
   withHistoryLock,
@@ -276,8 +277,8 @@ export async function restoreArchiveToDay(
       }
 
       const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-      const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-      if (!record || !Array.isArray(record.files)) {
+      const record = await readDay(base, snapshotId);
+      if (!record) {
         throw httpError(404, 'That day snapshot was not found.');
       }
       if (undo && !Array.isArray(record.changedByRestore)) {
