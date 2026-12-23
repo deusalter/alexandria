@@ -525,6 +525,7 @@ export function mergePreservedUserMeta(existingMeta, freshMeta) {
     }
   }
 
+  if (!hasOwn(existingMeta, 'addedAt')) delete merged.addedAt; // it came before moments were kept, and has only its day
   merged.fingerprint = computeFingerprint(merged.title, merged.author);
   return merged;
 }
@@ -1329,13 +1330,12 @@ export async function writeImportedWork(archiveDir, {
   if (typeof onBeforeWrite === 'function') {
     await onBeforeWrite(workMeta);
   }
+  workMeta.addedAt = new Date().toISOString(); // `acquired` is only a day: this keeps the order in which the books of one day came
   checkAbort();
 
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
-  // `acquired` is only a day: this keeps the order in which the books of one day came.
-  if (!existedBefore) workMeta.addedAt = new Date().toISOString();
 
   const metaPath = safeResolve(bookDir, 'meta.json');
   let existingMeta = null;
