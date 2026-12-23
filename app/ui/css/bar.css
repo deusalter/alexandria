@@ -28,12 +28,13 @@
 #skip:focus { transform: none; }
 
 /* An agent has arranged something: its name, what it did, and the way back. It stands here on every screen. */
-#stamp { display: flex; align-items: center; flex: none; margin-left: auto; padding-left: var(--s-4); font-size: var(--t-2); }
+#stamp { display: flex; align-items: baseline; flex: none; margin-left: auto; padding-left: var(--s-4); font-size: var(--t-2); }
 #stamp[hidden] { display: none; }
 #stamp:not([hidden]) + #tools { margin-left: var(--s-4); }
 #stamp button { height: var(--control-h); padding: 0 var(--s-2); white-space: nowrap; } #stamp button:hover { background: var(--wash-1); }
 #stamp .st-name { color: var(--v); font-family: var(--vf); }
 #stamp .st-what { color: var(--soft); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; padding-right: var(--s-2); }
+html[data-bar="0"] #stamp .st-what { max-width: none; } /* the title of a picture is not cut while there is room */
 #stamp .st-few { display: none; }
 #stamp .st-back { text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
 #stamp[data-agent=claude] { --v: var(--v-claude, var(--p-claude)); --vf: var(--f-claude); }
