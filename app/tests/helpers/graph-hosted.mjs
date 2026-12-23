@@ -1,5 +1,6 @@
 // What ui-graph-hosted-a and -b check: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
 // its ends, going back to exactly where you were, letting some stand out, and the keys. With your own notes as with the books.
+/* global last, graph, heard, send, G */ // what the page of the check has
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
 import { seedNotesGraphFixture } from './notes-graph-fixture.mjs';
 
