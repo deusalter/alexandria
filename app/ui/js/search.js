@@ -93,8 +93,9 @@ function cancelAsking() {
   if (inflightMore) { inflightMore.abort(); inflightMore = null; }
   for (const [k, v] of asked) if (!v) asked.delete(k);
 }
+let stood = null; // { words, got }: what is shown while the same words are asked for again
 function askFor(words) {
-  if (asked.has(words)) return asked.get(words) || { chapters: [], notes: [], words: [], total: 0 };
+  if (asked.has(words)) return asked.get(words) || (stood?.words === words && stood.got) || { chapters: [], notes: [], words: [], total: 0 };
   cancelAsking();
   asked.set(words, null);
   const delay = words.trim().length < 2 ? 40 : 12;
@@ -112,7 +113,7 @@ function askFor(words) {
       if (inflight === ctrl) inflight = null;
     }
     if (ctrl.signal.aborted || !asked.has(words)) return;
-    asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
+    stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
   }, delay);
   return askFor(words);
@@ -315,5 +316,6 @@ host.addEventListener('keydown', e => {
 // What is in the archive changed: it is gathered again when it is next asked.
 on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
-on('notes:changed', () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });
+// What was found stands until the new answer is here.
+on('notes:changed', () => { const enter = wanted, got = asked.get(typed); if (!searching()) stood = null; else if (got) stood = { words: typed, got }; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });
 on('manuscripts:changed', () => { things = null; if (searching()) look(false); });
