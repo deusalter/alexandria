@@ -1374,6 +1374,23 @@ try {
     assert.equal((await listBackups(schedBackup2)).length, 1);
   });
 
+  await check('a daily backup that cannot be made is kept as failed, and the folder is said to be gone', async () => {
+    const archive = path.join(rootTmp, 'gone-archive'), disk = path.join(rootTmp, 'gone-disk'), folder = path.join(disk, 'kept');
+    await writeFileEnsuringDir(path.join(archive, 'state.json'), '{}\n');
+    await fs.writeFile(disk, 'not a folder');
+    await updateBackupSettings(archive, { enabled: true, folder });
+    let handle;
+    const why = await new Promise((resolve) => { handle = startBackupScheduler(archive, { onError: resolve, onBackup: () => resolve(null) }); });
+    try {
+      assert.equal(why?.message, 'The folder is not there.');
+      assert.equal(handle.failed?.error, 'The folder is not there.');
+      assert.deepEqual(await listBackups(folder), []);
+      assert.equal(await fs.readFile(disk, 'utf8'), 'not a folder');
+    } finally {
+      handle.stop();
+    }
+  });
+
   await check('exFAT/FAT32 without hardlinks: restore falls back cleanly when fs.link throws ENOTSUP/EINVAL/EPERM/ENOSYS', async () => {
     const srcArch = path.join(rootTmp, 'exfat-src');
     const dstArch = path.join(rootTmp, 'exfat-dst');

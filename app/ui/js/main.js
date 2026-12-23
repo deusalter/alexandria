@@ -14,6 +14,7 @@ import { announce } from './check.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
 import { start } from './shell.js';
+import { remind } from './no-backup.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { go, redraw } from './router.js';
@@ -29,4 +30,5 @@ window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
 
 start();
 listen();
-setTimeout(announce, 6000); // what the check found before this window was here
+setTimeout(async () => { if (!(await announce())) remind(); }, 6000); // what the check found before this window was here, or else that there is no backup
+setInterval(remind, 6 * 36e5);

@@ -11,7 +11,7 @@ const PAUSE = 2000; // after you stopped writing
 let waits = false; // for you to stop writing
 
 const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN)) || []); } catch { return new Set(); } };
-const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
+export const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
 
 // Said only for what can lose words: an empty file of the app's own, beside yours, waits to be seen, and so does a note
 // that is no longer in its folder, for you may well have taken it out yourself.
@@ -22,6 +22,7 @@ function afterwards() {
   afterYou(PAUSE, () => { if (writing()) afterwards(); else { waits = false; announce(); } });
 }
 
+/** True when it said something. */
 export async function announce() {
   let items;
   try { ({ items } = await api('GET', '/api/archive/check')); } catch { return; }
@@ -31,6 +32,7 @@ export async function announce() {
   try { localStorage.setItem(SEEN, JSON.stringify(items.map(i => i.id))); } catch { /* said again next time */ }
   if (state.route?.hash?.startsWith('#settings/archive')) return; // it is in front of you
   toast(fresh.length === 1 ? 'One file needs a look.' : `${fresh.length.toLocaleString()} files need a look.`, 8000, { label: 'See it', run: () => go('#settings/archive') });
+  return true;
 }
 
 on('check', announce);
