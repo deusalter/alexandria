@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildLineFromItems, importPdfBuffer, normalizeArabicLookalikesInPages } from '../server/import/pdf.mjs';
+import { buildLineFromItems, importPdfBuffer, marksOnLetters, normalizeArabicLookalikesInPages } from '../server/import/pdf.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), W = 600, H = 800, SIZE = 12, STEP = 6; // every letter is as wide as every other
@@ -150,6 +150,20 @@ try {
     for (const n of ['١، ٢، ٣.', '١٢، ٣٤، ٥٦', '١٢-١٥']) assert.equal(said([[n, 'rtl'], [' ', 'ltr'], ['سنة', 'rtl']], ''), 'سنة ' + n);
     // A note's mark beside a year is no figure of it.
     assert.equal(said([['۴', 'ltr', 7], ['١٣٩', 'rtl'], ['۵', 'ltr'], [' ', 'ltr'], ['سال', 'rtl']]).replace(/ /g, ''), 'سال۴۱۳۹۵');
+  });
+  await check('vowel signs, a hamza and the points of Hebrew are written after the letter they are drawn on', () => {
+    // Where Chromium puts them in Arial, Tahoma and Segoe UI: [letters, x, width, how much higher], from left to right.
+    const said = (list) => buildLineFromItems(marksOnLetters(list.map(([str, x, width, up = 0]) => ({ str, dir: 'rtl', x, x1: x + width, width, y: 80 - up, height: SIZE, fontName: 'f' }))), new Map(), 1, 0, [0, W]).text;
+    assert.equal(said([['ﺐ', 100, 8.6], ['َ', 101.6, 0, -1], ['ﺘ', 108.6, 2.9], [' َ', 108.2, 0, 1], ['ﻛ', 111.5, 4.7], ['َ', 111.8, 0]]), 'كَتَبَ');
+    assert.equal(said([['ه', 100, 3.4], [' ٔ', 100.1, 0, -3], ['ر', 103.4, 6], ['ﺎ', 109.4, 3], ['ﻤ', 112.4, 5], ['ﺷ', 117.4, 6]]), 'شمارهٔ');
+    assert.equal(said([['ل', 100, 6.1], [' ُ', 100.9, 0], ['ﺟ', 106.1, 6.4], ['ُ', 107, 0, 1], ['ر', 112.5, 5.9], ['\uFC60', 114.3, 0, -2], ['ﻟ', 118.4, 2], ['ا', 120.4, 2]]), 'الرَّجُلُ'.normalize('NFD').replace(/\u064E\u0651/g, '\u0651\u064E'));
+    assert.equal(said([['ית', 100, 11.8], ['\u05C1ש', 111.8, 9.8], ['ִ', 112.7, 0], ['א', 121.6, 8], ['ר', 129.6, 6.8], ['ֵ', 131, 0], ['ב', 136.4, 9.7], ['\u05B0\u05BC', 136.4, 0]]), 'ב\u05BC\u05B0ר\u05B5אש\u05C1\u05B4ית');
+    assert.equal(said([['ת', 100, 7], ['ד', 107, 7.2], ['ֶ', 108.5, 0], ['\u05BCק', 114.2, 8.1], ['ֶ', 114.8, 0], ['נ', 122.3, 4.8], ['ֻ', 121.4, 0], ['מ', 127.1, 8.2], ['ְ', 128.2, 0]]), 'מ\u05B0נ\u05BBק\u05BC\u05B6ד\u05B6ת');
+    assert.equal(said([['ם', 100, 7], ['\u05B9ו', 107, 3], ['ל', 110, 6], ['\u05C1ש', 116, 8], ['ָ', 119, 0]]), 'ש\u05C1\u05B8לו\u05B9ם');
+    assert.equal(said([['\u05C1ש', 100, 8.3], ['י', 108.3, 3], ['אִ', 114.3, 6.8], ['ה', 118.1, 7.2], ['ָ', 120.4, 0]]), 'ה\u05B8א\u05B4יש\u05C1', 'a letter measured from its sign');
+    // On no letter it stays, and Latin accents are not touched.
+    assert.equal(marksOnLetters([{ str: 'َ', dir: 'rtl', x: 10, x1: 10, width: 0, y: 80, height: SIZE }]).length, 1);
+    assert.deepEqual(marksOnLetters([{ str: 'e', x: 10, x1: 15, width: 5, y: 80, height: SIZE }, { str: '\u0301', x: 15, x1: 15, width: 0, y: 80, height: SIZE }]).map((i) => i.str), ['e', '\u0301']);
   });
   await check('Persian figures alone on a line, on a page that is read from the right', async () => {
     assert.deepEqual(await read([[...line(pieces('در سال های دور کتاب چاپ شد'), 520, 80), { x: 460, y: 140, str: '۱۳۹۵–۱۳۹۰' }]]), ['در سال های دور کتاب چاپ شد', '۱۳۹۰–۱۳۹۵']);

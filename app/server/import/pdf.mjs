@@ -764,6 +764,77 @@ export function normalizeArabicLookalikesInPages(pages, language) {
   }
 }
 
+const RTL_MARKS_RE = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]+$/;
+/** The order they are written in: what makes the letter (a dot of ש, a dagesh, a shadda, a hamza) before its vowel. */
+const markRank = (c) => (/[\u05C1\u05C2]/.test(c) ? 0 : /[\u05BC\u0651\u0654\u0655]/.test(c) ? 1 : 2);
+
+/**
+ * The signs over and under Arabic and Hebrew letters (vowels, shadda, dagesh, the hamza of ۀ) are drawn by themselves,
+ * without a width, a little higher or lower than the line. Each is written after the letter it is drawn on, and does not
+ * stand among the words as a piece of its own. It begins at the left end of its letter, or a hair before it. One that
+ * lies on no letter is left where it was.
+ */
+export function marksOnLetters(items) {
+  const out = [];
+  const marks = [];
+  for (const it of items) {
+    const str = normalizeArabicPresentationForms(it.str).replace(/\s+/g, '');
+    if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str });
+    // A letter named together with its sign is turned round with it: the sign then stands before the letter.
+    else if (isRtlItem(it) && /[\u0591-\u05C7]/.test(it.str)) out.push({ ...it, str: lettersFirst(it.str) });
+    else out.push({ ...it });
+  }
+  const rows = new Map();
+  for (const it of out) {
+    if (!hasLetter(it) || !RTL_ITEM_CHAR_RE.test(it.str)) continue;
+    const y = Math.round(it.y);
+    if (!rows.has(y)) rows.set(y, []);
+    rows.get(y).push(it);
+  }
+  // A piece that is drawn sign first is measured from the sign, and so lies over the piece after it: it ends where that begins.
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.x - b.x);
+    row.forEach((it, i) => {
+      const over = it.x1 - row[i + 1]?.x;
+      if (over > 0.5 && over < it.height * 0.6 && /\p{M}$/u.test(it.str)) Object.assign(it, { x: it.x - over, x1: it.x1 - over });
+    });
+  }
+  if (!marks.length) return out;
+  const on = new Map();
+  for (const { it, str } of marks) {
+    let host = null;
+    const reach = Math.ceil(it.height * 0.6);
+    const hair = it.height * 0.08;
+    for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) {
+      for (const h of rows.get(y) || []) {
+        if (it.x < h.x - hair || it.x >= h.x1 - hair) continue;
+        if (!host || Math.abs(h.y - it.y) < Math.abs(host.y - it.y)) host = h;
+      }
+    }
+    if (!host) {
+      out.push(it);
+      continue;
+    }
+    const letters = host.str.match(/\P{M}\p{M}*/gu).length;
+    const fromLeft = Math.min(letters - 1, Math.max(0, Math.floor(((it.x - host.x) / Math.max(0.1, host.x1 - host.x)) * letters)));
+    if (!on.has(host)) on.set(host, []);
+    on.get(host).push({ str, n: isRtlItem(host) ? letters - 1 - fromLeft : fromLeft });
+  }
+  return out.map((it) => {
+    if (!on.has(it)) return it;
+    const letters = it.str.match(/\P{M}\p{M}*/gu);
+    for (const { str, n } of on.get(it)) letters[n] += str;
+    return { ...it, str: letters.map((l) => l[0] + [...l.slice(1)].sort((a, b) => markRank(a) - markRank(b)).join('')).join('') };
+  });
+}
+
+function lettersFirst(str) {
+  const turn = (_, signs, letter) => letter + [...signs].reverse().join('');
+  if (/^\s*\p{M}/u.test(str)) return str.replace(/(\p{M}+)(\p{L})/gu, turn);
+  // Inside a word only these are sure: the dot of a ש after another letter, and the vowel of וֹ.
+  return str.replace(/(?<!ש\p{M}*)(\p{M}*[\u05C1\u05C2]\p{M}*)(ש)/gu, turn).replace(/(\u05B9)(ו)(?!\p{M})/gu, turn);
+}
+
 function isRtlItem(it) {
   if (it.dir === 'rtl') return true;
   if (it.dir === 'ltr') return false;
@@ -2659,7 +2730,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         });
       }
 
-      const { lines } = extractOrderedPageLines(mirrorPage(rawItems, width), fontStyles, pageNum, width, height);
+      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems), width), fontStyles, pageNum, width, height);
       pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
     }
 
