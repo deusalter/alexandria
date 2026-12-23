@@ -490,11 +490,20 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--edge); }
 /* What an agent just did is said above the row of kinds, not over it. */
 .fd-kinds { display: flex; gap: var(--s-4); font: var(--t-2)/1.35 var(--f-label); }
-.fd-kinds a { text-decoration: none; color: var(--ground-soft); }
+.fd-kinds a { text-decoration: none; color: var(--ground-soft); white-space: nowrap; }
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
-.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; }
+.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; }
+.fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+/* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
+@media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
+@media (max-width: 899px) {
+  .finds { grid-template-rows: minmax(0, 1fr) auto; }
+  .finds > .fd-foot { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s-2); }
+  .finds > .fd-foot > .fd-kinds { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+  .finds > .fd-foot > .fd-look { grid-column: 1 / -1; }
+}
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
@@ -821,6 +830,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .mind .cl-reply { margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.45; color: var(--ground-ink); white-space: pre-wrap; }
 .vc .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 .vc .mbt:not(.main):hover { color: var(--ground-ink); }
+.vc-read { height: auto; min-height: var(--control-h); max-width: calc(100% + var(--s-3)); padding-block: var(--s-1); line-height: 1.25; text-align: left; white-space: normal; text-wrap: balance; }
 .l > .ev > .vc-more { justify-self: end; margin-right: calc(-1 * var(--s-3)); }
 .vc-more { display: flex; margin-bottom: var(--s-4); }
 .vc-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
@@ -832,6 +842,8 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices.none { align-content: center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
+.voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
+@media (max-width: 859px) { .voices.none { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
 /* one claim */
 .claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
