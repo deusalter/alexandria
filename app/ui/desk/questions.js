@@ -59,9 +59,9 @@ export async function makeQuestions(o) {
     if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
   }
   async function undo(back) {
-    if (back.busy || back.done) return; gone = back; back.busy = true; let failed = '';
+    if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
     try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
-    back.busy = false; if (dead) return; if (failed) { draw(); offer(failed); return; } back.done = true; if (gone === back) gone = null; tell(); open = back.was; draw(); if (back.note && document.activeElement === document.body) root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`)?.focus();
+    back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = null; tell(); open = back.was; draw(); if (back.note && document.activeElement === document.body) root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`)?.focus();
   }
 
   // Words that could not be kept wait for their line to be on the page again.
