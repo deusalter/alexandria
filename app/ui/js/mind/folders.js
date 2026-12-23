@@ -1,6 +1,7 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
+import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
@@ -65,8 +66,10 @@ async function afresh() {
   }
   drawing = false;
 }
+/** A change of a note, or of another file among them (a canvas). */
+export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
-  const notes = changes && changes.filter(c => c.kind === 'note-doc');
+  const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
@@ -163,7 +166,7 @@ export function column(P) {
         'div',
         { class: 'nc-top' },
         P.find,
-        b('New', () => newNote(P), '', { title: 'New note (N)' }),
+        b('New', () => newNote(P), '', keyed('N', 'New note')),
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
