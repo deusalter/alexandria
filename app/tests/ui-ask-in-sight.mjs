@@ -1,6 +1,6 @@
 // A question to an agent is asked where you see it: with a panel open over the margin what you type goes into the question,
 // and never into the manuscript, where it would take the place of the words you had chosen.
-import { openStudio, equal } from './helpers/studio.mjs';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
 const TEXT = Array.from({ length: 12 }, (_, i) => `Line ${i} of the road, where the lorries stood in the yard with their lamps on.`).join('\n\n');
@@ -30,7 +30,7 @@ const within = (p) => p.evaluate(() => document.querySelector('.dlg').contains(d
 checks.push(() => check('while an answer is on its way what you type goes nowhere near your text, with a panel open or none, and then the line is there', async () => {
   const { a, p, text } = await open(), before = await text(), was = a.files()['01']; let answer; const held = new Promise((r) => { answer = r; });
   await p.route('**/api/summon', async (r) => { await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No answer came."}' }); });
-  await put(p, 'Line 2'); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse');
+  await put(p, 'Line 2'); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); ok(await p.evaluate(() => { const d = document.activeElement; return d.matches('.dlg') && !d.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); }), 'a space does not turn the page');
   for (const key of [null, 'Alt+c']) { await put(p, 'Line 2'); if (key) { await panel(p, key); await put(p, 'Line 2'); } await p.keyboard.press('Alt+a'); await p.keyboard.type('And then'); equal([await within(p), await text() === before], [true, true], 'the keys are the dialogue\'s, ' + (key || 'no panel')); }
   answer(); await p.waitForSelector('.dlg .dl-line:focus'); await p.keyboard.type('And then'); equal([await p.inputValue('.dlg .dl-line'), await text() === before, a.files()['01'] === was], ['And then', true, true], 'asked on');
 }));
