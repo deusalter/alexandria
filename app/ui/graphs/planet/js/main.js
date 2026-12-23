@@ -1047,7 +1047,8 @@ const joinApp = () => mine.join({
       T1 = c; N1 = north(c);
       for (let it = 0; it < 14; it++) {
         const p = see(), turn = C.dist / C.fpx;
-        T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8)); N1 = north(T1);
+        T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
+        N1 = Math.abs(c[2]) > 0.95 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
       }
     }
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
