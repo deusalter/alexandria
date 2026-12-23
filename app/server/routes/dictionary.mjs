@@ -20,7 +20,7 @@ export const routes = [
         textId: query.get('textId'),
         blockId: query.get('blockId'),
         manuscript: query.get('manuscript'),
-        places: query.get('places') !== '0',
+        places: query.get('places') === '0' ? false : query.get('places') === 'all' ? 'all' : true,
       }));
     },
   },

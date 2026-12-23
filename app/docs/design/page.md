@@ -46,6 +46,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Marking.** Select words: four words stand over them: *Mark*, *Note*, *Ask*, *Copy* (`M`, `N`, `A`, `Ctrl C`). *Note* puts the caret in the right margin at that line; there is no box and no Save. Pressing in the empty right margin starts a note on that line's sentence; pressing in the left asks an agent about it. Pressing a mark opens its note, or offers *Note* and *Remove*. Copying takes the words with their citation if *Copy with source* is on.
 
+**A word looked up** (`L`). Over a selected word or short phrase, *Look up* stands with the four words. The answer opens where *Contents* does: the word, what each dictionary of its passage's language says, each signed with the dictionary's name, a long entry folded to its beginning, and *Elsewhere*, the other places the word stands in your books and notes. Pressing one goes there with the usual way back; *All places* lists every one. `L` with nothing selected opens a line to type a word in. A language with no dictionary says so and names the folder one goes in.
+
 **Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
 
 **Type** (`Y`, because `T` is the next theme everywhere): size, leading, measure, *Even* or *Ragged*, *Scroll* or *Turn*, paragraph numbers. One line of controls above the foot; the page changes as you do, and the panel covers none of the text.

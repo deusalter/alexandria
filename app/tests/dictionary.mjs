@@ -238,6 +238,19 @@ try {
   await check('the chapter you are reading cannot crowd out the other places', async () => {
     const { body } = await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-1');
     assert.deepEqual(body.places.map((p) => p.textId), ['t-crowd-2']);
+    assert.equal(body.more, undefined);
+  });
+
+  await check('a chapter is given one place; all the places are there for the asking', async () => {
+    const few = (await get('lookup?word=gimlet&workId=w-lantern&textId=t-lantern-1')).body;
+    assert.deepEqual([few.places.length, few.more], [2, true], 'one for each chapter, and word that there are more');
+    const one = (await get('lookup?word=bench&workId=w-lantern&textId=t-lantern-1&places=0')).body;
+    assert.equal(one.more, undefined);
+    const single = (await get('lookup?word=door&workId=w-pain&textId=t-pain-1')).body;
+    assert.deepEqual([single.places.length, single.more], [1, undefined], 'one place is all there is');
+    const all = (await get('lookup?word=gimlet&workId=w-lantern&textId=t-lantern-1&places=all')).body;
+    assert.deepEqual([all.places.length, all.more], [31, undefined]);
+    assert.deepEqual(all.places.map((p) => p.blockId), [...Array.from({ length: 30 }, (_, i) => `t-crowd-1:${i + 1}`), 't-crowd-2:1'], 'every paragraph, in the order of the book');
   });
 
   await check('a word cut at a line end keeps its hyphen only if it needs one', async () => {
