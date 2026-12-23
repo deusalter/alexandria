@@ -629,6 +629,35 @@ async function run() {
       }
     });
 
+    // 4c. The first window after a start: nobody has listened yet when its page is made
+    await check('what is written while the first window after a start is still opening is told to it', async () => {
+      const freshArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-events-first-'));
+      let fresh = null;
+      let first = null;
+      try {
+        await ensureArchiveLayout(freshArchive);
+        fresh = await startServer({ archiveDir: freshArchive, port: 0, host: '127.0.0.1' });
+        const freshBase = `http://127.0.0.1:${fresh.port}`;
+        const headers = { 'X-Alexandria-Token': fresh.token };
+        const heardBy = async () => /"heard":"([^"]+)"/.exec(await (await rawFetch(`${freshBase}/api/corpus.js`, { headers })).text())?.[1];
+        const heard = await heardBy();
+        assert.ok(heard, 'the first page is not told where to begin');
+        await atomicWriteJson(path.join(freshArchive, 'books', 'w-early', 'meta.json'), { id: 'w-early', title: 'Early', author: 'Nobody' });
+        const deadline = Date.now() + 15_000; // until the server knows of it, so that listening comes surely after it
+        while ((await heardBy()) === heard) {
+          assert.ok(Date.now() < deadline, 'the server never heard of the change');
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        first = openSse(`${freshBase}/api/events?lastEventId=${encodeURIComponent(heard)}`, headers);
+        const told = await first.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'w-early'), 15_000);
+        assert.equal(told.data.clientId, undefined, 'it is told as somebody\'s own');
+      } finally {
+        if (first) first.close();
+        if (fresh) await fresh.close().catch(() => {});
+        await fs.rm(freshArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
     // 5. Server close terminates active SSE connections cleanly without hanging
     await check('server.close() closes active SSE streams cleanly and releases index handles', async () => {
       const t0 = performance.now();
