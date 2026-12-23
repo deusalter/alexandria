@@ -48,12 +48,17 @@ export function graphDays({ graph, show, from }) {
     gone = false;
 
   const tell = () => graph()?.moment(at);
+  const none = words => {
+    date.classList.add('none');
+    date.replaceChildren(words);
+    button.hidden = true;
+  };
   /** The day of this moment, on the strip and above it. */
   function name(k) {
     if (k === shown || !days[k]) return;
     shown = k;
     const [y, m, d] = days[k].day.split('-').map(Number);
-    date.replaceChildren(h('span', null, `${d} ${MONTHS[m - 1]}`), h('span', { class: 'gd-year' }, String(y)));
+    date.replaceChildren(h('span', null, String(d)), ' ', h('span', { class: 'gd-month' }, `${MONTHS[m - 1]} ${y}`));
     strip.choose(days[k].day);
   }
   const more = n => h('div', { class: 'gd-more' }, `and ${n} more`);
@@ -97,7 +102,13 @@ export function graphDays({ graph, show, from }) {
     name(k);
     names(k);
     replace(`${DAYS}?d=${days[k].day}`); // so that a reload, and Back, find this day
-    if (!quiet) announce(`${date.textContent}: ${cameOn(days[k].nodes).slice(0, MOST).map(n => n.label).join(', ')}`);
+    if (!quiet)
+      announce(
+        `${date.textContent}: ${cameOn(days[k].nodes)
+          .slice(0, MOST)
+          .map(n => n.label)
+          .join(', ')}`,
+      );
     const step = dt => {
       t += dt;
       const part = long ? eased(Math.min(1, t / long)) : 1;
@@ -134,7 +145,7 @@ export function graphDays({ graph, show, from }) {
         held = 0.7;
         at = Math.min(days.length, Math.floor(at) + every);
       } else {
-        for (let left = dt; left > 0 && at < days.length; ) {
+        for (let left = dt; left > 0 && at < days.length;) {
           const k = Math.floor(at),
             rest = (k + 1 - at) * long[k];
           if (rest > left) at += left / long[k];
@@ -164,7 +175,7 @@ export function graphDays({ graph, show, from }) {
     strip?.destroy();
     side.replaceChildren();
     button.hidden = !days.length;
-    if (!days.length) return void date.replaceChildren('No days yet');
+    if (!days.length) return void none('No days yet');
     strip = edge(days.map(d => ({ key: d.day, at: d.day, words: d.words })).reverse(), {
       choose: day => stand(place.get(day)),
       label: 'Days',
@@ -187,7 +198,7 @@ export function graphDays({ graph, show, from }) {
   }
   read().catch(e => {
     console.error(e);
-    if (!gone) date.replaceChildren('It could not be read');
+    if (!gone) none('It could not be read');
   });
 
   return {
