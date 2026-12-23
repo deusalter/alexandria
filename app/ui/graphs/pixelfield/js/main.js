@@ -471,8 +471,9 @@ function sizeOf(i, sem, focusOn) {
   if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
   let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
-  if (focused) s = Math.max(s, made && f > 0.99 ? 11 : 3);   // in a composition what you have chosen shows by its filling whose it is
-  return Math.min(s, 13);
+  if (focused) s = Math.max(s, 3);
+  // In a composition what you have chosen shows by its filling whose it is: about as large on the glass at 1:1, 1:2 and from afar.
+  return made && focusOn && f > 0.99 ? Math.max(s, sem.sizeMin > 1 ? 17 : sem.sizeK > 3 ? 11 : 7) : Math.min(s, 13);
 }
 function viewFor(P) {
   const pd = Pdev(P), z = zoom(), scale = (z * dpr) / pd;
