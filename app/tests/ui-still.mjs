@@ -80,6 +80,30 @@ try {
     await app.context.close();
   });
 
+  await runner.check('what came while you began something is read once when you are done', async () => {
+    const app = await openWatched(browser, srv, { address: '#human-memory' });
+    await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } }));
+    await app.quiet('Notes');
+    let reads = 0, go;
+    const held = new Promise((r) => { go = r; });
+    await app.page.route('**/api/corpus.js*', async (r) => { if (++reads === 1) await held; await r.continue(); });
+    const asked = app.page.waitForRequest('**/api/corpus.js*');
+    await elsewhere(app, 'The first of two');
+    await asked; // it is being read, and you begin a question
+    await app.page.keyboard.press('@');
+    await app.page.locator('.dl-line').fill('What was the tide');
+    await elsewhere(app, 'The second of two');
+    await new Promise((r) => setTimeout(r, 600));
+    go();
+    await app.quiet('Notes with Ask open, after two things came');
+    reads = 0;
+    await app.page.keyboard.press('Escape');
+    await shows(app, 'The second of two');
+    await app.quiet('Notes, after both were shown');
+    assert.equal(reads, 1, 'times it was read');
+    await app.context.close();
+  });
+
   await runner.check('a file that needs a look is not asked after while you write', async () => {
     const app = await openWatched(browser, srv, { address: `#studio/${ids.ms}` });
     await app.quiet('Studio');
