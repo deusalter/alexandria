@@ -366,6 +366,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     const { exclusions, archiveMap } = await loadPrivacyContext();
 
+    const closed = await closedNames(resolvedArchiveDir);
+
     const hits = [];
     const excludedRecords = [];
     const seenRefs = new Set();
@@ -415,7 +417,6 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         }
         return false;
       };
-      const closed = await closedNames(resolvedArchiveDir);
       const found = await findPassages(resolvedArchiveDir, { q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, asSent: (text) => withoutNames(closed, text) });
       for (const f of found) {
         if (hits.length >= limit) break;
@@ -441,6 +442,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const asked = askedFor(query);
       const linkedRes = await searchAllowedLinkedNotes(resolvedArchiveDir, asked.query || query, exclusions, archiveMap, {
         words: asked.words,
+        closed,
         scoreText: asked.score,
         makeSnippet: (text) => asked.excerpt(text),
         limit,

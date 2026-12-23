@@ -595,7 +595,7 @@ export async function searchAllowedLinkedNotes(
   rawQuery,
   exclusions,
   archiveMap,
-  { words = null, scoreText, makeSnippet, limit = 25 } = {}
+  { words = null, closed = undefined, scoreText, makeSnippet, limit = 25 } = {}
 ) {
   if (!(await hasNotesRoot(archiveDir))) {
     return { hits: [], excluded: [] };
@@ -610,7 +610,7 @@ export async function searchAllowedLinkedNotes(
 
   const excludedRecords = [];
   const excludedSeen = new Set();
-  const lookupCtx = { lookup: null };
+  const lookupCtx = { lookup: null, closed }; // closed: what `closedNames` answered, when the caller has asked already
   const notes = new Map(); // a page is read once: what of it leaves, or null
 
   /** Whether you closed it. What is private takes no place from the others. */
