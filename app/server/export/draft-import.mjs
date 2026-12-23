@@ -543,7 +543,7 @@ function openSafeZip(buffer) {
 
 function escapeMarkdownInlineLiteral(text) {
   let s = String(text || '');
-  s = s.replace(/\*/g, '\\*');
+  s = s.replace(/\*/g, '\\*').replace(/\](?=\()/g, '\\]'); // `[1](x)` is no link here
   // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
   s = s.replace(/(?<![\p{L}\p{N}_\\])_(?=\S)/gu, '\\_');
   s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
@@ -1141,6 +1141,9 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
         lname === 'customXml'
       ) {
         walk(nodeChildren(node), target);
+      } else if (lname === 'AlternateContent') {
+        const kids = nodeChildren(node);
+        walk(nodeChildren(findChild(kids, 'Choice') || findChild(kids, 'Fallback')), target);
       }
     }
   }
@@ -1282,7 +1285,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
   };
 }
 
-function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap) {
+function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap, warnings) {
   const xml = zip.readEntryText(partPath);
   if (!xml) return;
   const doc = parseOrderedXml(xml, partPath);
@@ -1298,6 +1301,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       continue;
     }
     const paras = [];
+    if (hasDescendant(nodeChildren(item), new Set(['oMath']))) addWarning(warnings, 'Equations were written out as plain text.');
     for (const node of nodeChildren(item)) {
       const kind = localName(nodeTag(node) || '');
       if (kind === 'tbl') {
@@ -1320,7 +1324,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
   }
 }
 
-function parseDocxNotes(zip, styles, numbering) {
+function parseDocxNotes(zip, styles, numbering, warnings) {
   const map = new Map();
   parseDocxNotePart(
     zip,
@@ -1331,7 +1335,8 @@ function parseDocxNotes(zip, styles, numbering) {
     'fn',
     styles,
     numbering,
-    map
+    map,
+    warnings
   );
   parseDocxNotePart(
     zip,
@@ -1342,7 +1347,8 @@ function parseDocxNotes(zip, styles, numbering) {
     'en',
     styles,
     numbering,
-    map
+    map,
+    warnings
   );
   return map;
 }
@@ -1691,7 +1697,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const styles = parseDocxStyles(zip);
   const numbering = parseDocxNumbering(zip);
   const docRels = parseDocxRels(zip, 'word/_rels/document.xml.rels');
-  const notesMap = parseDocxNotes(zip, styles, numbering);
+  const notesMap = parseDocxNotes(zip, styles, numbering, warnings);
 
   readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];

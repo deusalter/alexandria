@@ -570,14 +570,14 @@ function wrapMathPart(s) {
 }
 
 /** An equation in one line of plain text: `x^2/(2a)`. Its nodes are { type, name, attribs, children }, and { type: 'text', data }. */
-export const equationText = (node) => collapseProseWhitespace(formatOmmlNode(node));
+export const equationText = (node) => collapseProseWhitespace(formatOmmlNode(node)).replace(/^\| /, '|'); // a bar with a space after it begins a line of verse
 
 function formatOmmlNode(node, depth = 0) {
   if (!node || depth > 64) return '';
   if (node.type === 'text') return '';
   if (!isEl(node)) return '';
   const tag = localTag(node);
-  if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr') return '';
+  if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr' || tag === 'del' || tag === 'movefrom') return '';
   const fmt = (n) => formatOmmlNode(n, depth + 1);
 
   if (tag === 't') return textContentRaw(node);

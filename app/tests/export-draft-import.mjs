@@ -12,6 +12,7 @@ import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { safeResolve } from '../server/fs-atomic.mjs';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
+import { inlinesToPlainText, parseMarkdown } from '../server/export/markdown-ast.mjs';
 import {
   parseDraftBuffer,
   parseDraftPath,
@@ -285,6 +286,15 @@ try {
     const parsed = await parseDraftBuffer(buildSampleDocx({ bodyXml: `<w:p>${words('He wrote ')}${math(square)}${words(' and left, and ')}${math(sum)}${words(' of _course_.')}</w:p><w:p><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${math(half)}</m:oMathPara></w:p><w:tbl><w:tr>${cell(words('Energy'))}${cell(math(square))}</w:tr><w:tr>${cell(words('Size') + picture)}${cell(math(size))}</w:tr></w:tbl>` }), 'equations.docx'), text = parsed.chapters[0].text;
     for (const x of ['He wrote E=mc^2 and left, and ∑\\_(i=0)^n a_i of \\_course\\_.', '\n\n(a_1\\*b)/2\n\n', '| Energy | E=mc^2 |', '| Size | \\|x\\| |']) assert.ok(text.includes(x), `${x} in: ${text}`);
     assert.deepEqual(parsed.warnings.filter((w) => /equation|image|table/i.test(w)).sort(), ['Embedded images were not imported.', 'Equations were written out as plain text.']);
+  });
+
+  await check('Word (.docx): what an equation says goes out as it came in, with Greek letters, brackets and bars; one in a footnote is said too', async () => {
+    const math = (...t) => `<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${t.map((x) => `<m:r><m:t>${x}</m:t></m:r>`).join('')}</m:oMath>`, words = (t) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`, said = 'Equations were written out as plain text.';
+    const put = [['', 'α_1 + β_(n+1)'], ['', 'α_1 + β_γ'], ['When ', 'α_0', ' tends to ', 'lim_(n→∞)a_n', '.'], ['', '𝑥_1 + 𝑦_2 = x̄_3 + ȳ_4'], ['', 'б_1 и б_2'], ['', '[1, 0; 0, 1](x)'], ['', '| x | = 1']];
+    const parsed = await parseDraftBuffer(buildSampleDocx({ bodyXml: put.map((line) => `<w:p>${line.map((x, i) => (i % 2 ? math(x) : x && words(x))).join('')}</w:p>`).join('') + `<w:p>${math('OLD').replace('<m:r>', '<w:del w:id="1"><m:r>').replace('</m:r>', '</m:r></w:del><m:r><m:t>NEW</m:t></m:r>')}</w:p><w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps">${math('c=d')}</mc:Choice><mc:Fallback>${math('e=f')}</mc:Fallback></mc:AlternateContent></w:p>` }), 'signs.docx');
+    const { blocks } = parseMarkdown(parsed.chapters[0].text); assert.deepEqual(blocks.map((b) => [b.type, b.inlines?.map((c) => c.type).join(), inlinesToPlainText(b.inlines || [])]), [...put.map((line) => line.join('')), 'NEW', 'c=d'].map((x) => ['paragraph', 'text', x.replace(/^\| /, '|')]));
+    const note = await parseDraftBuffer(buildSampleDocx({ bodyXml: `<w:p>${words('A line.')}<w:r><w:footnoteReference w:id="2"/></w:r></w:p>`, footnotesXml: `<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="2"><w:p>${words('From ')}${math('E=mc^2')}</w:p></w:footnote></w:footnotes>` }), 'note.docx');
+    assert.ok(note.chapters[0].text.includes('From E=mc^2'), note.chapters[0].text); assert.ok(note.warnings.includes(said), 'said: ' + note.warnings);
   });
 
   await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
