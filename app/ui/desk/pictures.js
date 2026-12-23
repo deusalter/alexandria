@@ -63,8 +63,9 @@ async function ready(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-// Where you let go. The editor remembers how high its lines are, and may not have seen yet that they moved: the line that is under the pointer decides.
+// Where you let go; beside the words, it is the line at that height. The editor remembers how high its lines are, and may not have seen yet that they moved: the line that is under the pointer decides.
 function under(view, x, y) {
+  const c = view.contentDOM.getBoundingClientRect(); x = Math.min(Math.max(x, c.left + 8), c.right - 8);
   const el = document.elementFromPoint(x, y)?.closest('.cm-line'), line = el && view.contentDOM.contains(el) && view.state.doc.lineAt(view.posAtDOM(el)), pos = view.posAtCoords({ x, y }, false); return !line || (pos >= line.from && pos <= line.to) ? pos : line.to;
 }
 
@@ -110,11 +111,14 @@ export function makePictures(room) {
     coming.delete(place); if (!dead) view.focus();
   }
   const field = h('input', { type: 'file', accept: TAKEN, multiple: true, hidden: true, 'aria-hidden': 'true', onchange: () => { const files = [...field.files]; field.value = ''; if (files.length) bring(files); } }); room.root.append(field);
+  const over = (e) => { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; };
+  const drop = (e, view) => { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = under(view, e.clientX, e.clientY); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; };
+  // The margins of the page take a picture too. What lies over it (a panel, an older version, the book beside it) does not.
+  const margin = (what) => (e) => { const view = room.view(); if (view && !dead && !e.defaultPrevented && e.target.closest?.('.writing-page') && !e.target.closest('.desk-then')) what(e, view); }; room.root.addEventListener('dragover', margin(over)); room.root.addEventListener('drop', margin(drop));
   const extensions = [whole, EditorView.updateListener.of((u) => { if (u.docChanged) for (const p of coming) p.at = u.changes.mapPos(p.at, 1); }), Prec.highest(keymap.of([{ key: 'Enter', run: enter }, { key: 'Shift-Enter', run: enter }, ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: beside(-1) })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: beside(1) }))])),
     Prec.high(EditorView.domEventHandlers({
       paste(e) { const files = [...e.clipboardData.files].filter(isPicture); if (!files.length || e.clipboardData.getData('text/plain')) return false; e.preventDefault(); bring(files); return true; },
-      dragover(e) { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; },
-      drop(e, view) { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = under(view, e.clientX, e.clientY); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; },
+      dragover: over, drop,
     }))];
   const me = { take }; open.set(room.id, me); const still = () => (work.size ? Promise.all([...work]) : null);
   return {
