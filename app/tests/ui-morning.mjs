@@ -188,7 +188,9 @@ try {
     const grave = 'Afterwards, considering everything that the harbourmaster had carefully explained about the extraordinary difficulties of maintaining lighthouses throughout the northern archipelago during particularly unfavourable winters, '.repeat(4) + 'nobody answered him'; await write(grave);
     for (const theme of ['habitus', 'proof', 'mordant']) { await look(theme, ['writing'], 'd-002'); const led = await text(p, '.mn-lead .mn-words'); assert.ok(grave.endsWith(led) && led.split(' ').length > 20, led); }
     const tides = 'They ran over into the margin, and from the margin into the next day, and I let them'; await write('The tides would not stay in their column. ' + tides);
-    await look('glossa', ['reading'], 'd-003'); assert.equal(await text(p, '.mn-rest .mn-writing .mn-words'), tides); assert.match(await text(p, '.mn-rest .mn-writing .mn-before'), /The tides would not/);
+    for (const [theme, height] of [['mordant', 800], ['glossa', 760]]) { await p.setViewportSize({ width: 1280, height }); await look(theme, ['reading'], 'd-003'); assert.equal(await text(p, '.mn-rest .mn-writing .mn-words'), tides, theme); assert.match(await text(p, '.mn-rest .mn-writing .mn-before'), /The tides would not/); }
+    // In a window a little too low for all of it, it comes as near as it can.
+    await p.setViewportSize({ width: 1280, height: 720 }); await p.waitForFunction(() => { const s = document.querySelector('.mn-sheet'); return s.clientHeight < 700 && s.scrollHeight - s.clientHeight < 40; }); await p.setViewportSize({ width: 1280, height: 800 });
     // A title in one long word.
     await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, `t-${wide.id.slice(2)}-1`); await look('glossa', ['reading', 'writing']); assert.match(await text(p, '.mn-reading .mn-of'), /Wahlverwandtschaften/); await p.context().close();
   });
