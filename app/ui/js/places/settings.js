@@ -57,7 +57,7 @@ function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
-  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
+  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words.split('\n').map(l => h('span', null, l))))); }).catch(e => console.error(e));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
@@ -276,7 +276,7 @@ export function mount(main, route, ctx) {
   const stop = draw(host);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
-  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
   return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };

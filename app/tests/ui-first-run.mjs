@@ -25,7 +25,7 @@ try {
 
   let words = '';
   await runner.check('with no book yet, every look is still shown with words set in it', async () => {
-    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = await page.locator('.look[aria-checked=true] .look-words').textContent();
+    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = (await page.locator('.look[aria-checked=true] .look-words > span').allTextContents()).join('\n');
     ok(await page.locator('.look').count() === await page.locator('.look .look-words').count(), 'some have none');
     ok(await page.evaluate(() => { const b = document.querySelector('.look[aria-checked=true]'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });
