@@ -261,7 +261,22 @@ function makeEventMatcher(marks) {
   };
 }
 
-function findMark(marks, annotationId, workId) {
+/**
+ * The note somebody was shown. Its id may have gone to another note since, or it may have been given a new one in a sync:
+ * with the `uids` it came with it is that very note or none. Of two versions kept side by side since then neither is taken
+ * for it: each has a `v-` of its own since they parted, which the page did not send.
+ */
+function findMark(marks, annotationId, workId, uids) {
+  if (uids !== undefined) {
+    if (!Array.isArray(uids) || !uids.length || uids.length > 1000 || !uids.every((u) => typeof u === 'string' && u)) {
+      throw httpError(400, 'uids must be the list the note came with.');
+    }
+    const same = marks.filter((m) => uids.every((u) => m.uids.includes(u)));
+    const whole = same.filter((m) => m.uids.every((u) => uids.includes(u) || !u.startsWith('v-')));
+    const it = whole.length > 1 ? whole.find((m) => m.id === annotationId && (!workId || m.workId === workId)) : whole[0];
+    if (it) return it;
+    throw same.length ? httpError(409, 'This note was kept in two versions since. Load the list again.') : httpError(404, 'This note is not there any more.');
+  }
   const found = marks.filter((m) => m.id === annotationId && (!workId || m.workId === workId));
   if (found.length === 0) throw httpError(404, `Mark "${annotationId}" not found.`);
   if (found.length > 1) throw httpError(409, `Two books have a mark "${annotationId}". Say which with workId.`);
@@ -1189,6 +1204,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
       const resolved = await resolveMarkInBook(archiveDir, cand.mark, chapterCache);
       return {
         annotationId: cand.mark.id,
+        uids: cand.mark.uids,
         kind: cand.mark.kind,
         date: cand.mark.date,
         quote: cand.mark.quote,
@@ -1219,6 +1235,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
       contextRef,
       items: items.map((item, idx) => ({
         annotationId: item.annotationId,
+        uids: item.uids,
         workId: item.work.id,
         lead: idx === 0,
         reasonKind: item.reason.kind,
@@ -1276,7 +1293,7 @@ export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
       throw httpError(400, 'Each shown item must be an object.');
     }
     const annotationId = assertSafeId(String(raw.annotationId || '').trim(), 'annotationId');
-    const mark = findMark(allMarks, annotationId, raw.workId);
+    const mark = findMark(allMarks, annotationId, raw.workId, raw.uids);
     if (seenIds.has(mark.key)) continue;
     seenIds.add(mark.key);
     // Never record shown for a mark that has been let go.
@@ -1286,7 +1303,7 @@ export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
       id: makeReturnEventId(nowMs),
       at,
       type: 'shown',
-      annotationId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       surface,
@@ -1319,7 +1336,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
 
   const allMarks = await loadAllMarks(archiveDir);
   const logState = await readReturnsLogState(archiveDir, allMarks);
-  const mark = findMark(allMarks, cleanId, body.workId);
+  const mark = findMark(allMarks, cleanId, body.workId, body.uids);
   const prevState = logState.byMark.get(mark.key) || null;
 
   let event;
@@ -1333,7 +1350,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'keep',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       restDays,
@@ -1344,7 +1361,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'let-go',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       letGo: true,
@@ -1354,7 +1371,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'restore',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       letGo: false,
@@ -1425,7 +1442,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         id: makeReturnEventId(nowMs),
         at,
         type: 'answer',
-        annotationId: cleanId,
+        annotationId: mark.id,
         workId: mark.workId,
         uids: mark.uids,
         answerKind: 'question',
@@ -1448,7 +1465,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         id: makeReturnEventId(nowMs),
         at,
         type: 'answer',
-        annotationId: cleanId,
+        annotationId: mark.id,
         workId: mark.workId,
         uids: mark.uids,
         answerKind: 'memory',
@@ -1465,7 +1482,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
   return {
     ok: true,
     action,
-    annotationId: cleanId,
+    annotationId: mark.id,
     workId: mark.workId,
     ...(createdAnswer ? { answer: createdAnswer } : {}),
     event,
@@ -1494,6 +1511,7 @@ export async function listLetGoMarks(archiveDir) {
       const meta = await loadWorkMeta(archiveDir, mark.workId);
       return {
         annotationId: mark.id,
+        uids: mark.uids,
         kind: mark.kind,
         date: mark.date,
         quote: mark.quote,
