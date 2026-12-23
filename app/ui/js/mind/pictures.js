@@ -144,7 +144,7 @@ export function picturesPlace(main, graph) {
     const { c } = s,
       on = graph.dressed()?.id === c.id;
     s.foot.replaceChildren(
-      h('h2', { class: 'sh-title' }, c.title),
+      h('h2', { class: 'sh-title', dir: 'auto' }, c.title),
       h(
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
