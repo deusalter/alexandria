@@ -31,6 +31,13 @@ const checks = [
     await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Mill') await p.keyboard.press('ArrowRight'); await p.click('.press-ask:has-text("Size") button'); await p.click('.press-ask [role=menuitemradio]:has-text("5 × 8 in")'); await p.waitForFunction((n) => AX.state.place.press.info.count > n, a.count);
     equal(await p.textContent('.press-where'), 'Mill', 'the same chapter'); await p.reload(); await ready(p, 'pdf'); ok((await p.textContent('.press-ask')).includes('5 × 8 in'), 'remembered');
   }),
+  () => check('another light, another format and a way out and back: the same page, as near as it was', async () => {
+    const { p } = await open(); await ready(p, 'pdf'); await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Weir') await p.keyboard.press('ArrowRight'); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight'); await p.keyboard.press('z'); await p.keyboard.press('ArrowLeft');
+    const now = () => p.evaluate(() => { const f = document.querySelector('.press-frame:not(.coming)'), r = f.contentDocument.querySelector('#open .left').getBoundingClientRect(); return [AX.state.place.press.at, document.querySelector('.press-where').textContent, document.querySelector('.press-near').textContent, r.right > r.width * .5 ? 'left page' : 'right page']; }), was = await now(); equal(was.slice(1), ['Weir', 'Whole', 'left page'], 'close up in the last chapter');
+    await p.keyboard.press('Alt+d'); await p.waitForFunction(() => document.querySelector('.press-frame:not(.coming)')?.src.includes('night=1')); await ready(p, 'pdf'); equal(await now(), was, 'by night');
+    await p.click('.press-kinds [data-id=epub]'); await ready(p, 'epub'); await p.click('.press-kinds [data-id=pdf]'); await ready(p, 'pdf'); equal(await now(), was, 'after the e-book');
+    await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.press', { state: 'detached' }); await p.evaluate((id) => { location.hash = '#export/' + id; }, MS); await ready(p, 'pdf'); equal(await now(), was, 'and on coming back');
+  }),
   () => check('e-book, Word and Markdown show their own pages and are saved as files', async () => {
     const { p } = await open(); await ready(p, 'pdf'); for (const [id, ext, head] of [['epub', '.epub', 'PK'], ['docx', '.docx', 'PK'], ['markdown', '.md', '---']]) { await p.click(`.press-kinds [data-id=${id}]`); await ready(p, id); ok((await press(p)).count >= 1, id); const f = await saved(p); ok(f.name.endsWith(ext) && f.head.startsWith(head), f.name + ' ' + f.head); await p.waitForFunction((n) => document.querySelector('.press-say').textContent === n, f.name); }
   }),

@@ -10,6 +10,8 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { idBeside } from '../note-ids.mjs';
+import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
@@ -363,6 +365,40 @@ function normalizeExclusionList(list) {
 }
 
 /**
+ * The removed notes that are private with the note `ref`: those named after it and, when another note has the id by
+ * now, those that had it, under the id they would come back with. What the note itself was before is not another one.
+ */
+async function removedBeside(archiveDir, ref, taken) {
+  const out = [];
+  const present = [];
+  const rowsOf = (raw) => raw.split(/\r?\n/).flatMap((line) => {
+    if (!line.includes(ref)) return [];
+    try {
+      const row = JSON.parse(line);
+      return typeof row?.id === 'string' ? [{ line, row }] : [];
+    } catch {
+      return [];
+    }
+  });
+  const read = async (folder, each) => {
+    const names = await fs.readdir(safeResolve(archiveDir, folder)).catch(() => []);
+    for (const name of names) {
+      if (name.endsWith('.jsonl')) for (const x of rowsOf(await fs.readFile(safeResolve(archiveDir, folder, name), 'utf8').catch(() => ''))) each(x);
+    }
+  };
+  if (taken) await read('notes', ({ row }) => { if (row.id === ref) present.push(row); });
+  // One that says other words may be another note. It is then private once too often, not once too seldom.
+  const same = (a, b) => a.date === b.date && markUids(a).some((u) => markUids(b).includes(u))
+    && (Boolean(a.uids && b.uids) || (a.note || '') === (b.note || ''));
+  await read('.trash', ({ line, row }) => {
+    const label = String(row.note || row.quote || '').trim().slice(0, 80);
+    if (noteIdsBefore(row.id).includes(ref)) out.push({ id: row.id, label });
+    else if (row.id === ref && taken && !present.some((x) => same(x, row))) out.push({ id: idBeside(ref, line), label });
+  });
+  return out;
+}
+
+/**
  * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
  * passed to another file since: what you said about that other one stays with it.
  */
@@ -376,6 +412,10 @@ async function rulesBeside(archiveDir, current, ref, marking) {
       const own = new Set([...current.items, ...current.allow].map((x) => x.ref));
       for (const id of annotationToWork.keys()) {
         if (!own.has(id) && noteIdsBefore(id).includes(ref)) items.push({ ref: id, kind: 'note', label: '', added: todayIso() });
+      }
+      // So was one that lies in the trash, and it may come back.
+      for (const { id, label } of await removedBeside(archiveDir, ref, annotationToWork.has(ref))) {
+        if (!own.has(id) && !annotationToWork.has(id) && !items.some((x) => x.ref === id)) items.push({ ref: id, kind: 'note', label, added: todayIso() });
       }
     }
     return {
