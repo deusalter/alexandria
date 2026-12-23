@@ -158,8 +158,8 @@ export function mount(host, route, ctx) {
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented) return;
-    const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;
       if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); }
@@ -167,10 +167,11 @@ export function mount(host, route, ctx) {
     }
     if (ctx.over?.(e)) return;
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
-    if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
-    if (typing && !(e.altKey && letters[low])) return;
+    if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
+    if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
+    if (typing && !(alt && letters[low])) return;
     if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
-    if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey) return;
+    if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     if (original?.key(e)) { done(); return; }
     if (scan) return;                                // there are no words to mark, find or set

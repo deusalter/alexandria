@@ -1,0 +1,68 @@
+// The app's "Alt" commands on a pretended Mac and a pretended PC: what is held, what the buttons say and what a screen
+// reader hears agree, and the letters typed with Option or AltGr (ç ś ł @) land in the draft and start nothing.
+import fs from 'node:fs';
+import path from 'node:path';
+import { anchor } from '../ui/desk/passage.js';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio(), { check } = t.runner, TEXT = 'The lorries came down very slowly before light.\n\nNobody spoke.';
+const WORDS = 'came down very slowly', at = TEXT.indexOf(WORDS);
+const SUGGESTION = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'tighten this', chapter: 1, kind: 'wordy', why: '', state: 'open', ...anchor(TEXT, at, at + WORDS.length), instead: 'crept down' };
+const ALT = 1, CTRL = 2, META = 4;
+
+async function open(platform) {
+  const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }] }), file = path.join(a.at, 'suggestions.json');
+  fs.writeFileSync(file, JSON.stringify([SUGGESTION]));
+  const c = await t.context();
+  await c.addInitScript((name) => Object.defineProperty(navigator, 'platform', { get: () => name }), platform);
+  const p = t.watch(await c.newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+  await p.waitForSelector('.ed-in');
+  const cdp = await c.newCDPSession(p);
+  // A real key press, with the text the system would type for it: it lands unless the app takes the key.
+  const press = async (modifiers, key, code, text) => {
+    const event = { modifiers, key, code, windowsVirtualKeyCode: code.charCodeAt(code.length - 1) };
+    await cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, ...(text && { text, unmodifiedText: text }) });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+  };
+  const caret = (words, after) => p.evaluate(([words, after]) => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf(words) + after } }); v.focus(); }, [words, after]);
+  const said = (selector) => p.$eval(selector, (b) => [b.title, b.getAttribute('aria-keyshortcuts')]);
+  const state = () => JSON.parse(fs.readFileSync(file, 'utf8'))[0].state;
+  return { a, p, press, caret, said, state, chapter: () => a.files()['01'] };
+}
+const within = async (what, name) => { for (let i = 0; i < 300; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const button = (name) => `.read-foot button:text-is("${name}")`;
+
+for (const run of [
+  () => check('on a Mac the commands are ⌃⌘, and the buttons and a screen reader say so', async () => {
+    const { p, press, caret, said, chapter } = await open('MacIntel');
+    equal(await said(button('Contents')), ['Contents (⌃⌘ C)', 'Control+Meta+C'], 'Contents');
+    await caret('came', 0); await p.waitForSelector('.sug.here');
+    equal(await said('.sug-acts button:text-is("Take")'), ['⌃⌘ T', 'Control+Meta+T'], 'Take');
+    equal(await said('.sug-acts button:text-is("Leave")'), ['⌃⌘ L', 'Control+Meta+L'], 'Leave');
+    await press(CTRL | META, 't', 'KeyT'); await within(() => chapter().includes('crept down'), 'taken');
+    await press(CTRL | META, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
+    // ⌃⌘D, ⌃⌘F and ⌃⌘Q are the Mac's own.
+    equal(await p.evaluate(async () => { const { altKey } = await import('./js/commands.js'); return ['d', 'f', 'q', 'g'].map((key) => altKey({ key, code: 'Key' + key.toUpperCase(), ctrlKey: true, metaKey: true })); }), ['', '', '', 'g'], 'left to the Mac');
+    await p.close();
+  }),
+  () => check('on a Mac what Option types lands in the draft and starts nothing', async () => {
+    const { p, press, caret, state, chapter } = await open('MacIntel');
+    await caret('very', 0); await p.waitForSelector('.sug.here');   // inside the suggested words, where ⌥L once left it
+    for (const [sign, code] of [['ç', 'KeyC'], ['ś', 'KeyS'], ['ł', 'KeyL'], ['@', 'KeyL'], ['†', 'KeyT']]) await press(ALT, sign, code, sign);
+    await within(() => chapter().includes('came down çśł@†very slowly'), 'typed: ' + chapter());
+    equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'still writing');
+    await p.close();
+  }),
+  () => check('on a PC the commands are Alt, and what AltGr types lands in the draft', async () => {
+    const { p, press, caret, said, state, chapter } = await open('Win32');
+    equal(await said(button('Contents')), ['Contents (Alt C)', 'Alt+C'], 'Contents');
+    await caret('very', 0); await p.waitForSelector('.sug.here');
+    for (const [sign, code] of [['ł', 'KeyL'], ['@', 'KeyQ'], ['ś', 'KeyS']]) await press(ALT | CTRL, sign, code, sign);
+    await within(() => chapter().includes('came down ł@śvery slowly'), 'typed: ' + chapter());
+    equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was');
+    await caret('Nobody', 0); await press(ALT, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
+    await p.close();
+  }),
+]) await run();
+await t.finish();
