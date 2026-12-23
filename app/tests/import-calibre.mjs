@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.mjs';
 import { dryRunCalibreLibrary, runCalibreImport, findCalibreLibraryPath } from '../server/import/calibre.mjs';
+import { getImportQueue } from '../server/import/queue.mjs';
 import { closeImportQueue } from '../server/import/queue.mjs';
 import { updateWorkMeta } from '../server/import/works.mjs';
 
@@ -623,6 +624,25 @@ async function main() {
         assert.equal(got.state, e.expectState, `book "${e.title}" by "${e.author}" expected state ${e.expectState}, got ${got.state}`);
         assert.equal(got.workId, e.expectWorkId, `book "${e.title}" expected workId ${e.expectWorkId}, got ${got.workId}`);
       }
+    });
+
+    await test('a book that waits in the queue is on its way, and is not taken a second time', async () => {
+      const waitArch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cal-coming-'));
+      cleanupDirs.push(waitArch);
+      const queue = getImportQueue(waitArch);
+      queue._kickWorker = () => {}; // nothing is read until the check says so
+      const first = await runCalibreImport(waitArch, { folder: calibreDir, bookIds: [1, 2] });
+      assert.equal(first.enqueued, 2);
+      const dry = await dryRunCalibreLibrary(waitArch, { folder: calibreDir });
+      assert.deepEqual([1, 2, 3].map((id) => dry.books.find((b) => b.id === id).state), ['coming', 'coming', 'ready']);
+      assert.equal(dry.comingCount, 2);
+      assert.equal(dry.readyCount, 1);
+      const second = await runCalibreImport(waitArch, { folder: calibreDir, skipAlreadyHere: false });
+      assert.deepEqual(second.items.map((i) => i.filename.includes('Salt Notes')), [true], 'only the third is taken');
+      await queue.cancelAllWaiting({ dismiss: true });
+      const after = await dryRunCalibreLibrary(waitArch, { folder: calibreDir });
+      assert.equal(after.readyCount, 3, 'what was cancelled is offered again');
+      queue.close();
     });
 
     // 5. GET /api/import/calibre/where & findCalibreLibraryPath (reads ONLY library_path from global.py.json)
