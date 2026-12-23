@@ -161,6 +161,10 @@ try {
     assert.equal(said([['ת', 100, 7], ['ד', 107, 7.2], ['ֶ', 108.5, 0], ['\u05BCק', 114.2, 8.1], ['ֶ', 114.8, 0], ['נ', 122.3, 4.8], ['ֻ', 121.4, 0], ['מ', 127.1, 8.2], ['ְ', 128.2, 0]]), 'מ\u05B0נ\u05BBק\u05BC\u05B6ד\u05B6ת');
     assert.equal(said([['ם', 100, 7], ['\u05B9ו', 107, 3], ['ל', 110, 6], ['\u05C1ש', 116, 8], ['ָ', 119, 0]]), 'ש\u05C1\u05B8לו\u05B9ם');
     assert.equal(said([['\u05C1ש', 100, 8.3], ['י', 108.3, 3], ['אִ', 114.3, 6.8], ['ה', 118.1, 7.2], ['ָ', 120.4, 0]]), 'ה\u05B8א\u05B4יש\u05C1', 'a letter measured from its sign');
+    assert.equal(said([['ﺑ', 100, 3], ['ْ', 100.3, 0], ['\uFEFB', 103, 6.5], ['ِ', 106.9, 0]]), 'لِابْ', 'two letters drawn as one');
+    assert.equal(said([['ר', 100, 6], ['מַ', 107.8, 7], ['אָ', 114.8, 7]]).normalize('NFC'), 'אָמַר'.normalize('NFC'), 'and the next one too');
+    assert.equal(said([['איש', 100, 18], ['הָ', 120.7, 8.1], ['אמר', 130, 18]]).normalize('NFC'), 'אמר הָאיש'.normalize('NFC'), 'beside a space');
+    assert.equal(said([['أ', 100, 2.5], ['رَ', 104.2, 5.9, -5], ['ﻗ', 108.4, 3.2], ['ا', 111.6, 2.5]]), 'اقرَأ', 'on a line of its own');
     // On no letter it stays, and Latin accents are not touched.
     assert.equal(marksOnLetters([{ str: 'َ', dir: 'rtl', x: 10, x1: 10, width: 0, y: 80, height: SIZE }]).length, 1);
     assert.deepEqual(marksOnLetters([{ str: 'e', x: 10, x1: 15, width: 5, y: 80, height: SIZE }, { str: '\u0301', x: 15, x1: 15, width: 0, y: 80, height: SIZE }]).map((i) => i.str), ['e', '\u0301']);

@@ -782,49 +782,79 @@ export function marksOnLetters(items) {
     if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str });
     // A letter named together with its sign is turned round with it: the sign then stands before the letter.
     else if (isRtlItem(it) && /[\u0591-\u05C7]/.test(it.str)) out.push({ ...it, str: lettersFirst(it.str) });
-    else out.push({ ...it });
+    else out.push({ ...it, str: normalizeArabicPresentationForms(it.str) }); // ﻻ is two letters, and either can have a sign
   }
+  const letters = out.filter((it) => hasLetter(it) && RTL_ITEM_CHAR_RE.test(it.str));
   const rows = new Map();
-  for (const it of out) {
-    if (!hasLetter(it) || !RTL_ITEM_CHAR_RE.test(it.str)) continue;
+  const put = (it) => {
     const y = Math.round(it.y);
     if (!rows.has(y)) rows.set(y, []);
     rows.get(y).push(it);
+  };
+  letters.forEach(put);
+  const near = (it) => {
+    const found = [];
+    const reach = Math.ceil(it.height * 0.6);
+    for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) for (const h of rows.get(y) || []) if (h !== it) found.push(h);
+    return found;
+  };
+  // A piece that is drawn sign first is measured from the sign: it lies too far to the right, and too high or too low.
+  // Its line is that of the letters beside it, and it stands against the one before it or the one after it.
+  const loose = new Set(letters.filter((it) => /\p{M}\s*$/u.test(it.str) && isRtlItem(it)));
+  const middle = (o) => (o.x + o.x1) / 2;
+  const beside = (it) => {
+    const all = near(it).filter((o) => Math.abs(middle(o) - middle(it)) < it.height * 0.6 + (o.x1 - o.x + it.x1 - it.x) / 2);
+    const right = all.filter((o) => middle(o) > middle(it)).sort((p, q) => p.x - q.x)[0];
+    const left = all.filter((o) => middle(o) < middle(it)).sort((p, q) => q.x1 - p.x1)[0];
+    return { right, left, over: right ? it.x1 - right.x : -Infinity, room: left ? it.x - left.x1 : Infinity };
+  };
+  const settle = (it, by) => {
+    if (by < it.height * 0.6) Object.assign(it, { x: it.x - by, x1: it.x1 - by });
+    loose.delete(it);
+  };
+  const inTurn = [...loose].sort((p, q) => q.x - p.x);
+  for (const it of inTurn) {
+    const { right, left } = beside(it);
+    const firm = [right, left].find((o) => o && !loose.has(o));
+    if (!firm || firm.y === it.y) continue;
+    const y = Math.round(it.y);
+    rows.set(y, rows.get(y).filter((o) => o !== it));
+    it.y = firm.y;
+    put(it);
   }
-  // A piece that is drawn sign first is measured from the sign, and so lies over the piece after it: it ends where that begins.
-  for (const row of rows.values()) {
-    row.sort((a, b) => a.x - b.x);
-    row.forEach((it, i) => {
-      const over = it.x1 - row[i + 1]?.x;
-      if (over > 0.5 && over < it.height * 0.6 && /\p{M}$/u.test(it.str)) Object.assign(it, { x: it.x - over, x1: it.x1 - over });
-    });
+  for (const it of inTurn) {
+    const { right, over } = beside(it);
+    if (right && !loose.has(right) && over > -0.3) settle(it, over > 0.5 ? over : 0);
+  }
+  for (const it of inTurn.reverse()) {
+    if (!loose.has(it)) continue;
+    const { left, room } = beside(it);
+    // More room than that is a space between two words.
+    settle(it, left && !loose.has(left) && room > 0.3 && room < it.height * 0.34 ? room : 0);
   }
   if (!marks.length) return out;
   const on = new Map();
   for (const { it, str } of marks) {
     let host = null;
-    const reach = Math.ceil(it.height * 0.6);
     const hair = it.height * 0.08;
-    for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) {
-      for (const h of rows.get(y) || []) {
-        if (it.x < h.x - hair || it.x >= h.x1 - hair) continue;
-        if (!host || Math.abs(h.y - it.y) < Math.abs(host.y - it.y)) host = h;
-      }
+    for (const h of near(it)) {
+      if (it.x < h.x - hair || it.x >= h.x1 - hair) continue;
+      if (!host || Math.abs(h.y - it.y) < Math.abs(host.y - it.y)) host = h;
     }
     if (!host) {
       out.push(it);
       continue;
     }
-    const letters = host.str.match(/\P{M}\p{M}*/gu).length;
-    const fromLeft = Math.min(letters - 1, Math.max(0, Math.floor(((it.x - host.x) / Math.max(0.1, host.x1 - host.x)) * letters)));
+    const count = host.str.match(/\P{M}\p{M}*/gu).length;
+    const fromLeft = Math.min(count - 1, Math.max(0, Math.floor(((it.x - host.x) / Math.max(0.1, host.x1 - host.x)) * count)));
     if (!on.has(host)) on.set(host, []);
-    on.get(host).push({ str, n: isRtlItem(host) ? letters - 1 - fromLeft : fromLeft });
+    on.get(host).push({ str, n: isRtlItem(host) ? count - 1 - fromLeft : fromLeft });
   }
   return out.map((it) => {
     if (!on.has(it)) return it;
-    const letters = it.str.match(/\P{M}\p{M}*/gu);
-    for (const { str, n } of on.get(it)) letters[n] += str;
-    return { ...it, str: letters.map((l) => l[0] + [...l.slice(1)].sort((a, b) => markRank(a) - markRank(b)).join('')).join('') };
+    const own = it.str.match(/\P{M}\p{M}*/gu);
+    for (const { str, n } of on.get(it)) own[n] += str;
+    return { ...it, str: own.map((l) => l[0] + [...l.slice(1)].sort((a, b) => markRank(a) - markRank(b)).join('')).join('') };
   });
 }
 
