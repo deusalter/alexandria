@@ -512,7 +512,7 @@ export async function restoreArchiveToDay(
       const tag = await getMachineHistoryTag(base);
       const restoreRecordId = `${stamp}-${tag}`;
       const restoresDir = safeResolve(base, HISTORY_DIR_NAME, HISTORY_RESTORES_SUBDIR);
-      await ensureDir(restoresDir);
+      // The pages are back already: a record that cannot be written must not turn that into a failure.
       await atomicWriteJson(safeResolve(restoresDir, `${restoreRecordId}.json`), {
         format: 'alexandria-history-restore-record',
         version: 1,
@@ -527,7 +527,7 @@ export async function restoreArchiveToDay(
         keptNewerFiles,
         removedFiles,
         preservedAt: preservedRel,
-      });
+      }).catch(() => warnings.push('The record of this restore for your other computers could not be written.'));
 
       const report = {
         ok: true,
@@ -668,6 +668,7 @@ async function finishInterruptedRestore(base, current, jPath) {
     const restoreList = Array.isArray(current.toRestore) ? current.toRestore : [];
     const removeList = Array.isArray(current.toRemove) ? current.toRemove : [];
     const notPutBack = [];
+    const left = new Set(); // changed since the restore wrote them, perhaps: they may hold that day's words
     let files = null;
     const checkpointFiles = async () => {
       if (!files) {
@@ -686,13 +687,18 @@ async function finishInterruptedRestore(base, current, jPath) {
       try {
         const liveBuf = await safeReadBuf(liveAbs);
         const liveSha = liveBuf ? sha256Buf(liveBuf) : null;
-        if (liveSha === item.beforeSha || (liveSha && liveSha !== item.sha256)) return;
+        if (liveSha === item.beforeSha) return;
+        if (liveSha && liveSha !== item.sha256) {
+          left.add(item.path);
+          return;
+        }
         if (item.beforeSha) {
           const before = await bytesBefore(base, current, item, checkpointFiles);
           if (!before) notPutBack.push(item.path);
-          else await replaceIfStill(liveAbs, before, liveSha);
+          else if (!(await replaceIfStill(liveAbs, before, liveSha))) left.add(item.path);
         } else {
-          await takeAwayIfStill(liveAbs, safeResolve(base, ...normalizePosix(item.backupRel).split('/')), liveSha);
+          const aside = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
+          if (!(await takeAwayIfStill(liveAbs, aside, liveSha))) left.add(item.path);
         }
       } catch {
         notPutBack.push(item.path);
@@ -719,7 +725,8 @@ async function finishInterruptedRestore(base, current, jPath) {
       return report;
     }
 
-    await forgetRestoreRules(base, rulesAdded);
+    const madePrivate = rulesAdded.filter((rel) => left.has(rel));
+    await forgetRestoreRules(base, rulesAdded.filter((rel) => !left.has(rel)));
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(jPath).catch(() => {});
     await refreshLiveIndexes(base);
@@ -734,6 +741,7 @@ async function finishInterruptedRestore(base, current, jPath) {
       day: current.day,
       at: recoveredAt,
       preservedAt: current.preservedRel || null,
+      madePrivate,
       message: 'A whole-archive restore stopped halfway through and was rolled back cleanly to the previous state.',
     };
     await writeRestoreReport(base, report);
