@@ -31,7 +31,7 @@ async function until(said, test, ms = 20000) {
   }
 }
 const unplug = async (dir) => { await until('the folder can be taken away', () => fs.rename(dir, `${dir} (away)`).then(() => true, () => false)); };
-const plugIn = (dir) => fs.rename(`${dir} (away)`, dir);
+const plugIn = async (dir) => { await until('the folder can be put back', () => fs.rename(`${dir} (away)`, dir).then(() => true, () => false)); };
 const close = async (archive) => { await getImportQueue(archive).saveChain; closeImportQueue(archive); };
 const queueOf = (archive) => { const q = getImportQueue(archive); q.awayLookMs = 50; return q; };
 const meta = async (archive) => Promise.all((await fs.readdir(path.join(archive, 'books'))).filter((n) => !n.startsWith('.')).map(async (id) => JSON.parse(await fs.readFile(path.join(archive, 'books', id, 'meta.json'), 'utf8'))));
@@ -49,7 +49,7 @@ await check('the books of a disk that is gone wait for it, also over a restart, 
   let { items, away } = await queue.list();
   const left = items.filter((i) => i.state === 'waiting').length;
   assert.ok(left > 0 && items.every((i) => i.state === 'done' || i.state === 'waiting'), 'none of them failed');
-  assert.deepEqual(away, [{ name: 'Calibre Library', count: left }]);
+  assert.deepEqual(away, [{ name: 'Calibre Library', count: left, books: true }]);
   await until('the window is told', () => heard.at(-1)?.[0]?.count === left);
   // What you add from elsewhere meanwhile comes at once.
   await queue.enqueueBuffer(Buffer.from('# Inland\n\nNo tide here at all, only wheat and the road to the mill.\n'), 'inland.md');
@@ -87,6 +87,25 @@ await check('you can let go of those that wait, and a single file that was delet
   await until('it waits', async () => (await queue.list()).away[0]?.count === 1);
   await queue.cancelAllWaiting();
   assert.deepEqual([(await queue.list()).away, await states(queue)], [[], ['cancelled', 'done']]);
+  await close(archive);
+});
+
+await check('a text among them may be a list of highlights, so they are not called books; back on their disk, they go on by themselves', async () => {
+  const archive = path.join(root, 'some'), folder = path.join(root, 'Mixed');
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, 'Paper.md'), '# Paper\n\nWhat was found, and by whom.\n');
+  await fs.writeFile(path.join(folder, 'Plain.txt'), 'A plain text, with nothing in it but a few words.\n');
+  const queue = queueOf(archive);
+  await queue.ensureLoaded();
+  queue.processing = true;
+  await queue.enqueueFolder(folder, { allowOutsideArchive: true });
+  await unplug(folder);
+  queue.processing = false; queue._kickWorker();
+  await until('they wait', async () => (await queue.list()).away.length === 1);
+  assert.deepEqual((await queue.list()).away, [{ name: 'Mixed', count: 2, books: false }]);
+  await plugIn(folder);
+  await until('both have come', async () => (await states(queue)).every((s) => s === 'done'));
+  assert.deepEqual((await queue.list()).away, []);
   await close(archive);
 });
 

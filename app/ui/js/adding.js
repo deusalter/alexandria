@@ -51,19 +51,20 @@ let sending = [], onWay = null; // [{ file, into }] not yet with the server, and
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
 let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
 let hlDirty = false;
-let away = [];            // [{ name, count }], the folders that are not there now, and how many wait for each
+let away = [];            // [{ name, count, books }], the folders that are not there now, how many wait for each, and whether all are books
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 const tell = () => { if (line) line(); };
+const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
+export const cannotBeFound = list => {
+  const n = list.reduce((sum, x) => sum + x.count, 0);
+  return `${list.map(x => `“${x.name}”`).join(' and ')} cannot be found. ${count(n, list.every(x => x.books) ? 'book' : 'file')} ${n > 1 ? 'wait' : 'waits'} for ${list.length > 1 ? 'them' : 'it'}.`;
+};
 /** Said when nothing goes on until a disk is there again. */
-function awaited() {
-  const n = away.reduce((sum, x) => sum + x.count, 0);
-  if (!n || n < waiting()) return '';
-  return `${away.map(x => `“${x.name}”`).join(' and ')} ${away.length > 1 ? 'are' : 'is'} not there. ${n.toLocaleString()} ${n > 1 ? 'wait' : 'waits'} for ${away.length > 1 ? 'them' : 'it'}.`;
-}
+const awaited = () => (allAway() && allAway() >= waiting() ? cannotBeFound(away) : '');
 function hearAway(list) { const had = away.length; away = list || []; tell(); if (!had && !line && awaited()) toast(awaited(), 6000); }
 
 function hear(item) {
