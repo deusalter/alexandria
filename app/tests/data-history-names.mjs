@@ -44,6 +44,8 @@ async function archive(name) {
       });
     },
     day: (n) => captureArchiveSnapshot(dir, { auto: true, day: `2026-12-0${n}`, now: Date.parse(`2026-12-0${n}T10:00:00Z`), machineTag: 'm-one' }),
+    /** The words of the third chapter: a file of yours that was in the way of the second. */
+    yours: async () => (await getDraft(dir, id)).texts['03'].text,
     /** Brings one of its earlier versions back: `pick` says which. */
     async bringBack(file, pick) {
       const { versions } = await listPageHistory(dir, { relPath: a.rel(file) });
@@ -333,9 +335,9 @@ try {
         await fs.writeFile(path.join(a.at, mine), 'My notes.\n');
         await a.bringBack(name, (v) => v.day === DAYS[day]);
         const { chapters } = (await getDraft(a.dir, a.id)).manuscript;
-        assert.deepEqual(chapters.slice(0, 2).map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], [titles[name], name]]);
-        await a.save(chapters.slice(0, 2).map((c) => [c.n, c.title]), { 1: 'The quay, edited.\n' });
-        assert.equal(await fs.readFile(path.join(a.at, mine), 'utf8'), 'My notes.\n');
+        assert.deepEqual(chapters.map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], [titles[name], name], [titles[mine], mine]]);
+        await a.save(chapters.map((c) => [c.n, c.title]), { 1: 'The quay, edited.\n' });
+        assert.equal(await a.yours(), 'My notes.\n');
         assert.equal(await fs.readFile(path.join(a.at, name), 'utf8'), ['First wording.\n', 'Second wording.\n'][day]);
       }
     }
@@ -351,9 +353,9 @@ try {
     await fs.writeFile(path.join(a.at, '02-the-weighbridge.md'), 'My notes.\n');
     await a.bringBack('02-by-hand.md', (v) => v.day === DAYS[0]);
     const { chapters } = (await getDraft(a.dir, a.id)).manuscript;
-    assert.deepEqual(chapters.slice(0, 2).map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], ['By Hand', '02-by-hand.md']]);
-    await a.save([[1, 'Quay'], [2, 'By Hand']], { 1: 'The quay, edited.\n' });
-    assert.equal(await fs.readFile(path.join(a.at, '02-the-weighbridge.md'), 'utf8'), 'My notes.\n');
+    assert.deepEqual(chapters.map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], ['By Hand', '02-by-hand.md'], ['The Weighbridge', '02-the-weighbridge.md']]);
+    await a.save(chapters.map((c) => [c.n, c.title]), { 1: 'The quay, edited.\n' });
+    assert.equal(await a.yours(), 'My notes.\n');
   });
 
   await check('a file of yours at the name a chapter would get is left there, whatever the chapter is called and wherever it comes from', async () => {
@@ -372,18 +374,19 @@ try {
       await a.day(3);
       await fs.writeFile(path.join(a.at, studio), 'My notes.\n');
       await a.bringBack(file, (v) => v.day === DAYS[0]);
-      await a.save([[1, 'Quay'], [2, title]], { 1: 'The quay, edited.\n' });
       await mine(a, studio);
-      await a.save([[1, 'Quay'], [2, title]], { 2: 'Written on again.\n' });
-      await mine(a, studio);
-      const [, back] = (await getDraft(a.dir, a.id)).manuscript.chapters;
-      assert.deepEqual([back.title, back.file], [title, file]);
-      await a.forget(file);
-      await mine(a, studio);
-      // Once yours is gone the chapter gets the name.
-      await fs.unlink(path.join(a.at, studio));
-      await a.save([[1, 'Quay'], [2, title]]);
+      const now = async () => (await getDraft(a.dir, a.id)).manuscript.chapters;
+      const all = (await now()).map((c) => [c.n, c.title]);
+      assert.equal(all.length, 3, 'yours is a chapter of its own');
+      await a.save(all, { 1: 'The quay, edited.\n' });
+      assert.equal(await a.yours(), 'My notes.\n');
+      assert.deepEqual((await now()).slice(1).map((c) => c.file), [file, studio.replace('02', '03')]);
+      // Once yours has the name of its own number, the chapter gets the one it had in the Studio.
+      await a.save(all, { 2: 'Written on again.\n' });
+      assert.equal(await a.yours(), 'My notes.\n');
       assert.equal(await fs.readFile(path.join(a.at, studio), 'utf8'), 'Written on again.\n');
+      await a.forget(studio);
+      assert.equal(await a.yours(), 'My notes.\n');
     }
     // A new title, with and without new words, and a version that had another.
     const a = await archive('new-title');
