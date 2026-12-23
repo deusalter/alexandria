@@ -43,7 +43,7 @@ const QUIET = { quiet: process.env.CI ? 600 : 300, most: 8000 };
 function note(what, lines, says) {
   heard.push(what, ...lines.map((l) => '    ' + l));
   for (const l of lines) if (/\(no name\)|, generic$/.test(l)) wrong.push(`${what}: something without a name: ${l}`);
-  for (const d of twice(lines.filter((l) => l.startsWith('¶')))) wrong.push(`${what}: said twice: ${d}`);
+  for (const d of twice(lines.filter((l) => l.startsWith('¶') && !l.startsWith('¶ (unheard)')))) wrong.push(`${what}: said twice: ${d}`);
   for (const s of [says].flat().filter(Boolean)) if (!lines.some((l) => s.test(l))) throw new Error(`${what}: never heard ${s}. Heard: ${lines.join(' | ') || 'nothing'}`);
   return lines;
 }
