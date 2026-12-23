@@ -171,11 +171,14 @@ export async function entriesForRules(archiveDir, rules) {
 
 /**
  * Gives the id that the entry in the file `rel` has now. The index follows the files a moment later, so what it says
- * is asked about by the file, and its own `id` counts only for one that the files say nothing of.
+ * is asked about by the file. Null for a file that is gone, or is a copy of another by now: nobody is told of it.
+ * Without rules about entries, the index's own `id` does.
  */
 export function entryIdNow(archiveMap) {
-  const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [`memory/yours/${file}`, id]));
-  return (rel, id) => idOf.get(rel) || id;
+  const given = archiveMap?.entries?.given;
+  if (!given) return (rel, id) => id;
+  const idOf = new Map([...given].map(([id, { file }]) => [`memory/yours/${file}`, id]));
+  return (rel, id) => idOf.get(rel) || (rel.startsWith('memory/yours/') ? null : id);
 }
 
 /**

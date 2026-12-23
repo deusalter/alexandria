@@ -225,6 +225,14 @@ try {
         assert.ok(!(await told('read_passage', { ref: 'h-2025-04-24' })).includes('of Iris'), `It reads it (${i})`);
         await new Promise((r) => setTimeout(r, 25));
       }
+      // A file that became a copy of another since: the rules know only the other.
+      await put(yours('Jib 2'), day('Jib', '2025-04-25').replace('date:', 'id: h-jib\ndate:'));
+      assert.equal((await until(['Jib 2']))['Jib 2'], 'h-jib');
+      await shut('h-jib');
+      await put(yours('Jib'), day('Kite', '2025-04-25').replace('date:', 'id: h-jib\ndate:'));
+      await until(['Jib']);
+      const said = await told('search_archive', { query: 'zarf' });
+      assert.ok(!said.includes('of Jib') && !said.includes('of Kite'), 'It finds the copy');
     } finally {
       mcp.close?.();
     }
