@@ -305,7 +305,7 @@ export function makeFlow(scroller, o) {
 
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
-    arrive(); const at = given || (active && place()), off = into; geo = geometry();
+    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(); if (!at) return;
