@@ -243,9 +243,14 @@ function firstChapter(book) {
   const texts = A.isWorkTextsLoaded(book.id) ? (book.anchorTexts || []).map(id => A.get(id)).filter(Boolean) : [];
   return texts.find(t => /^\W*(chapter|book|canto|part|letter)?\s*(1|i|one|the first)\b/i.test([t.label, t.title].join(' '))) || texts.find(t => t.words > 800) || texts[0];
 }
+/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
+export const asSpoken = s => s
+  .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '')
+  .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2').trim();
 /** The same of what you write yourself: its first long paragraph, or its first words. */
 function firstWords(piece) {
-  for (const c of piece.chapters) { const all = msParas(c.text).map(asRead).filter(Boolean); if (all.length) return all.find(p => p.length > 160) || all[0]; }
+  for (const c of piece.chapters) { const all = msParas(c.text).map(asSpoken).filter(p => /[\p{L}\p{N}]/u.test(p)); if (all.length) return all.find(p => p.length > 160) || all[0]; }
   return '';
 }
 /** Fetches what `show` needs of a chapter, or of the chapter a book begins with. Fails when there is none, so that it is not asked for twice. */
@@ -268,7 +273,7 @@ function excerpt(s, before, most = Infinity) {
   const folded = fold(s), telling = terms.filter(t => !COMMON.has(t.s)), at = Math.min(...(telling.length ? telling : terms).map(t => seek(folded, t)).filter(i => i >= 0), s.length);
   let from = 0, to = s.length;
   if (at < s.length && at > before * 1.5) { from = at - before; const ahead = s.slice(from, at), next = /[.!?…]["”’»)\]]*\s+/.exec(ahead) || /\s+/.exec(ahead); if (next) from += next.index + next[0].length; }
-  if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > 0 ? end : most); }
+  if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > (at < s.length ? at - from : 0) ? end : most); if (/[\uDC00-\uDFFF]/.test(s[to])) to++; } // where no space follows your words, as in Japanese, it ends anywhere
   return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
 }
 /* The other places in the chapter that say it, in their order. Each opens there. */
@@ -297,10 +302,10 @@ function show(x) {
   if (x.kept) return see.append(header(), ...asKept(x.kept, read));
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
-  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += b.text.length; return fits; }); } // room for them
+  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 700); return fits; }); } // room for them
   const besides = others.filter(p => !around.includes(p.b));
   const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
-  const words = around ? around.map((b, i) => (i || !x.block ? b.text : excerpt(b.text, 300, others.length ? 700 : Infinity))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
+  const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 300, 700) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
