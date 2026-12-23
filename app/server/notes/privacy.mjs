@@ -105,12 +105,14 @@ export async function readPrivacyDoc(archiveDir) {
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
+      ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
     })),
     allow: allow.map((x) => ({
       ref: x.ref.trim(),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
+      ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
     })),
   };
 }
@@ -337,6 +339,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             kind,
             label: nextLabel,
             added: prevItem?.added || today,
+            ...(prevItem?.file ? { file: prevItem.file } : {}),
           });
           changed = true;
         }
@@ -412,6 +415,13 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
 
     const items = rewriteList(doc.items);
     const allow = rewriteList(doc.allow);
+
+    // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing.
+    const { allowed, matchedRule } = isFolder ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
+    if (!allowed && matchedRule.startsWith('note:') && matchedRule.toLowerCase() !== `note:${fromRel}`.toLowerCase()) {
+      items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
+      changed = true;
+    }
 
     if (!changed) return;
 

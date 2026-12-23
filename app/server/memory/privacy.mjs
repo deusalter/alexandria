@@ -155,7 +155,8 @@ export async function loadArchiveExclusionMap(archiveDir) {
   }
 
   // Only a rule about an entry asks what the entries say about their ids.
-  const entries = (await getExclusions(archiveDir)).items.some((x) => x.ref.startsWith('h-'))
+  const rules = await getExclusions(archiveDir);
+  const entries = [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))
     ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'))
     : null;
 
@@ -333,8 +334,17 @@ function normalizeExclusionList(list) {
         kind: typeof x.kind === 'string' && x.kind ? x.kind : inferKindFromRef(ref),
         label: typeof x.label === 'string' ? x.label : '',
         added: typeof x.added === 'string' ? x.added : todayIso(),
+        ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
       };
     });
+}
+
+/** The file of an entry that has no `id` in it: a rule keeps it, because such an entry's id can change. */
+async function fileOfEntry(archiveDir, ref) {
+  if (!ref.startsWith('h-')) return {};
+  const { given } = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  const { file, long } = given.get(ref) || {};
+  return long ? { file } : {};
 }
 
 const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -395,6 +405,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
+        ...(await fileOfEntry(archiveDir, ref)),
       });
     }
     items.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -434,6 +445,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
+        ...(await fileOfEntry(archiveDir, ref)),
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -546,7 +558,8 @@ export async function getArchiveSensitivity(archiveDir) {
  * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
  *   note is gone;
  * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
- *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them;
+ *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
+ *   a longer id also for the entry that would have it, and one that names a file for that file under any id;
  * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
@@ -559,7 +572,12 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
     return null;
   }
   if (!ref.startsWith('h-')) return null;
-  const { carried, besides } = archiveMap?.entries || {};
+  const { carried, besides, given: files } = archiveMap?.entries || {};
+  const mine = files?.get(ref);
+  if (mine) {
+    const its = items.find((x) => x.file === mine.file) || (!mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long));
+    if (its) return its;
+  }
   const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && id.startsWith(`${x.ref}-`)) || null);
   const first = besides?.get(ref);
   if (!first) return given(ref);
@@ -573,7 +591,7 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
  */
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
-  const said = new Set([...exclusionsData.items, ...exclusionsData.allow].map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
+  const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
   const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => x.ref.startsWith('note:') || x.ref.startsWith('h-')) };
   const archiveMap = entryIds.length ? await loadArchiveExclusionMap(archiveDir) : null;
   const look = (ref) => {
@@ -629,7 +647,12 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     return null;
   };
   const findAllowed = (candidate) => {
-    if (byAllowed.has(candidate)) return byAllowed.get(candidate);
+    if (byAllowed.has(candidate)) {
+      const rule = byAllowed.get(candidate);
+      // An entry without an `id` may have come by the id of the one that was opened.
+      const now = rule.file && archiveMap?.entries?.given.get(candidate)?.file;
+      return now && now !== rule.file ? null : rule;
+    }
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
       return byAllowedNoteLower.get(candidate.toLowerCase()) || null;
     }

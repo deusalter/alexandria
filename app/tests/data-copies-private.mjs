@@ -118,6 +118,61 @@ try {
     assert.deepEqual(await Promise.all(['h-rome', 'h-rome-again', 'h-bread', 'h-bread-again', 'h-rome-o'].map((id) => isExcluded(dir, id))), [true, true, false, false, false]);
   });
 
+  await check('a mark stays with the entry it was put on, whatever becomes of its id', async () => {
+    const day = (title, date = '2025-04-09') => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords.\n`;
+    for (const n of ['Harbour', 'Letter', 'Ode']) await put(yours(n), day(n));
+    const ids = await until(['Harbour', 'Letter', 'Ode']);
+    assert.deepEqual([ids.Harbour, ids.Letter], ['h-2025-04-09', 'h-2025-04-09-letter']);
+    await shut(ids.Letter);
+    const is = async (name, want) => {
+      const id = (await until([name]))[name];
+      assert.equal(await isExcluded(dir, id), want, `${name} (${id})`);
+    };
+    await is('Harbour', false);
+    await is('Ode', false);
+    await fs.unlink(at(yours('Harbour')));
+    await again();
+    assert.equal((await entries()).Letter, 'h-2025-04-09');
+    await is('Letter', true);
+    await put(yours('Letter'), day('A letter home', '2025-04-10'));
+    await again();
+    assert.equal((await entries()).Letter, 'h-2025-04-10');
+    await is('Letter', true);
+    await is('Ode', false);
+    await put(yours('Letter'), day('A letter home').replace('date:', 'id: h-mine\ndate:'));
+    await again();
+    assert.equal((await entries()).Letter, 'h-mine');
+    await is('Letter', true);
+    // One marked by an earlier version, which kept no file.
+    const file = at('privacy/exclusions.json');
+    const rules = JSON.parse(await fs.readFile(file, 'utf8'));
+    rules.items = rules.items.map(({ file: _, ...x }) => x);
+    rules.items.push({ ref: 'h-2025-04-20-pears', kind: 'memory' });
+    await fs.writeFile(file, JSON.stringify(rules));
+    for (const n of ['Nuts', 'Pears']) await put(yours(n), day(n, '2025-04-20'));
+    await is('Pears', true);
+    await is('Nuts', false);
+    await fs.unlink(at(yours('Nuts')));
+    await again();
+    assert.equal((await entries()).Pears, 'h-2025-04-20');
+    await is('Pears', true);
+  });
+
+  await check('what you opened to agents does not open the entry that comes by its id', async () => {
+    const day = (title) => `---\ndate: 2025-04-11\ntitle: ${title}\n---\n\nWords.\n`;
+    for (const n of ['Kiln', 'Loom']) await put(yours(n), day(n));
+    const ids = await until(['Kiln', 'Loom']);
+    await shut('all:memory');
+    await allow(ids.Kiln);
+    assert.deepEqual([await isExcluded(dir, ids.Kiln), await isExcluded(dir, ids.Loom)], [false, true]);
+    await fs.unlink(at(yours('Kiln')));
+    await again();
+    assert.equal((await entries()).Loom, ids.Kiln);
+    assert.equal(await isExcluded(dir, ids.Kiln), true);
+    await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
+    await ask('DELETE', `/api/privacy/exclusions?ref=${ids.Kiln}&allow=1`);
+  });
+
   const tide = "Tide (Work PC's conflicted copy 2024-05-01)";
   const moor = 'Moor.sync-conflict-20240501-101010-ABCDEFG';
   const reads = (name) => isNoteAllowedForAgents(dir, `${name}.md`);
@@ -139,6 +194,13 @@ try {
     for (const n of [tide, moor, 'Land/Moorland']) assert.ok(list.includes(`${n}.md`), `${n} is shown: ${list}`);
     for (const n of [tide, moor, 'Land/Moorland', 'Setup', 'Setup-iMac']) await bothSay(n, false);
     await bothSay('Setup-list', true);
+    await ask('POST', '/api/notes/move', { from: `${tide}.md`, to: 'Land/Low.md' });
+    await bothSay('Land/Low', false);
+    await ask('POST', '/api/notes/move', { from: 'Land/Low.md', to: `${tide}.md` });
+    await ask('DELETE', `/api/privacy/exclusions?ref=${encodeURIComponent(`note:${tide}.md`)}`);
+    await bothSay(tide, false);
+    await ask('POST', '/api/notes/move', { from: 'Setup-list.md', to: 'Land/List.md' });
+    await bothSay('Land/List', true);
   });
 
   await check('each is said to be private, and can be opened to agents by itself', async () => {
