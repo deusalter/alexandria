@@ -99,17 +99,20 @@ export function mount(host, route, ctx) {
     onSet() { panel.resize(); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
-  // What the agents say, at the left. When the archive was read again, what is new comes in and what is gone goes; what the
-  // archive has as before is not touched, for you may have it open. True if anything changed.
+  // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
+  // something else now says it in the same place, open if you had it open. The rest is not touched. True if anything changed.
   function voices(P) {
-    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false; for (const g of come) g.is = g.target + g.el.outerHTML;
-    const put = (g, anchor) => { moved = true; return Object.assign(flow.add(P, 'left', { el: g.el, anchor: anchor?.isConnected ? anchor : P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }), { is: g.is }); };
-    for (const it of P.items.left.filter((x) => x.is || x.summons)) {
-      const i = come.findIndex((g) => it.summons ? g.summons === it.summons : g.is === it.is), g = i < 0 ? null : come.splice(i, 1)[0];
-      if (!it.is || g?.is === it.is) { if (g) it.is = g.is; continue; }   // a conversation you closed a moment ago is as you saw it
-      const at = it.el.contains(document.activeElement); flow.drop(P, it.el); moved = true; const now = g && put(g, it.anchor); if (at) (now?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
+    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false;
+    for (const it of P.items.left.filter((x) => x.said || x.summons)) {
+      const i = come.findIndex((g) => g.id === (it.summons || it.said)), g = i < 0 ? null : come.splice(i, 1)[0], old = it.el;
+      if (old.says == null || it.answering?.() || (g ? g.el.says === old.says && (it.summons || g.target === it.block) : it.summons && ctx.A.get(it.summons))) continue;   // open, or not yet all said, or as it was
+      const at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor; moved = true;
+      if (!g) { flow.drop(P, old); if (asked) { const p = asked.parentNode; asked.replaceWith(...asked.childNodes); p?.normalize(); } }
+      else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
+      if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
     }
-    for (const g of come) put(g); return moved;
+    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
+    return moved;
   }
 
   // ---- where you are ----
