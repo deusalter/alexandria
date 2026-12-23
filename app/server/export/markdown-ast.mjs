@@ -580,21 +580,23 @@ function isVerseLine(line) {
 }
 
 /** The cells of a line of a table. `\|`, and a bar in code or in a link like [[this|one]], stay inside a cell. */
-function cellsOf(line) {
-  const cells = String(line).trim().replace(/^\|/, '').replace(/(`+)(?!`).*?(?<!`)\1(?!`)|\[\[[^[\]]*\]\]/g, (x) => x.replace(/(?<!\\)\|/g, '\\|')).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
-  if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
-  return cells;
+function cellsOf(line, want) {
+  const kept = (x) => x.replace(/(?<!\\)\|/g, '\\|'), text = String(line).trim().replace(/^\|/, '').replace(/\[\[[^[\]]*\]\]/g, kept);
+  const parted = (t) => { const cells = t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')); if (cells.length > 1 && !cells[cells.length - 1]) cells.pop(); return cells; };
+  // A bar between two backticks is in code when the row has its number of cells that way, and not without.
+  const cells = parted(text); if (!want || cells.length === want) return cells;
+  const code = parted(text.replace(/(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)/g, kept)); return code.length === want ? code : cells;
 }
 /** The table that begins on line i: how many lines it has, where its columns stand, and the cells of each row; or null. */
 function tableAt(lines, i) {
   const head = lines[i], under = lines[i + 1];
   if (!head?.includes('|') || !under || !/^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(under) || !under.includes('|')) return null;
-  const marks = cellsOf(under), rows = [cellsOf(head)];
+  const marks = cellsOf(under), rows = [cellsOf(head, marks.length)];
   if (rows[0].length !== marks.length) return null;
   // A poem may have a line of dashes: a table of one column is closed on both sides.
   if (marks.length === 1 && !/^\s*\|.*\|\s*$/.test(under)) return null;
   let end = i + 2;
-  while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !isFenceLine(lines[end]) && !isBlockquoteLine(lines[end])) rows.push(cellsOf(lines[end++]));
+  while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !isFenceLine(lines[end]) && !isBlockquoteLine(lines[end])) rows.push(cellsOf(lines[end++], marks.length));
   // A row with more cells than the first keeps them all.
   const wide = Math.max(...rows.map((r) => r.length));
   const aligns = Array.from({ length: wide }, (_, c) => (/^:-+:$/.test(marks[c]) ? 'center' : /-:$/.test(marks[c] || '') ? 'right' : 'left'));
