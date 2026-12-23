@@ -1204,10 +1204,10 @@ function partShortTitles(items) {
 }
 
 /** Whatever stands in for an author who is not named is printed there, and nowhere else in the citation. */
-function printedInPlace(name, ctx) {
+function printedInPlace(name, ctx, { atOnce = false } = {}) {
   if (!ctx.substituteCapture) return;
   ctx.substituteCapture.add(name);
-  ctx.suppressedVars.add(name);
+  if (atOnce) ctx.suppressedVars.add(name); // a name or a title not twice there either; of a date the year and then the day
 }
 
 // What a style asks about a source is about the source: a name printed in the author's place is still its newspaper's.
@@ -1331,7 +1331,7 @@ function renderNode(el, item, ctx) {
         const attempted = attrs.variable === 'year-suffix' ? 0 : 1;
         return { runs: [], varsAttempted: attempted, varsRendered: 0 };
       }
-      printedInPlace(attrs.variable, ctx);
+      printedInPlace(attrs.variable, ctx, { atOnce: true });
       return {
         runs: wrapAffixes(makeRun(str), attrs, ctx.locale, item),
         varsAttempted: 1,
@@ -1517,7 +1517,7 @@ function renderNode(el, item, ctx) {
         runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, implicitSuffix);
       }
       if (implicitSuffix) ctx.yearSuffixApplied = true;
-    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim() && (!parts.length || parts.some((p) => p.attrs?.name === 'year'))) {
+    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim() && (attrs.form || !parts.length || parts.some((p) => p.attrs?.name === 'year'))) {
       // A date in words is told once, with the year, and not again where its month and day are asked for.
       runs = makeRun(dateVal.literal.trim() + implicitSuffix);
       if (implicitSuffix) ctx.yearSuffixApplied = true;

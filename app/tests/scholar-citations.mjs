@@ -1235,9 +1235,11 @@ await check('unsigned pieces stand in the list by their first letter, not by the
     { id: 'b', type: 'book', title: 'Beowulf', issued: { 'date-parts': [[2000]] } },
     { id: 's', type: 'book', title: 'Sea', author: [{ family: 'Smith', given: 'Ada' }], issued: { 'date-parts': [[2001]] } },
   ];
-  const styleXml = await fs.readFile(new URL('../server/scholar/styles/chicago-author-date.csl', import.meta.url), 'utf8');
-  const r = renderManuscriptCitationsSync('[@y; @z; @s; @b]', { sources: new Map(sources.map((s) => [s.id, s])), styleId: 'chicago-author-date', styleXml });
-  assert.deepEqual(r.bibliography.map((e) => e.id), ['b', 's', 'z', 'y']);
+  for (const styleId of ['chicago-author-date', 'chicago-note-bibliography', 'apa', 'mla']) {
+    const styleXml = await fs.readFile(new URL(`../server/scholar/styles/${styleId}.csl`, import.meta.url), 'utf8');
+    const r = renderManuscriptCitationsSync('[@y; @z; @s; @b]', { sources: new Map(sources.map((s) => [s.id, s])), styleId, styleXml });
+    assert.deepEqual(r.bibliography.map((e) => e.id), ['b', 's', 'z', 'y'], styleId);
+  }
 });
 
 await check('what stands in the author’s place is printed once, and a work the style does not list leaves no empty line', () => {
@@ -1265,6 +1267,14 @@ await check('what stands in the author’s place is printed once, and a work the
   const r = renderManuscriptCitationsSync('[@whale] [@signed] [@book]', { sources: new Map([whale, signed, book].map((s) => [s.id, s])), styleId: 'reference-works', styleXml });
   assert.deepEqual(r.citations.map((c) => c.html), ['<i>Britannica</i>, 11th ed., 1911, “Whale.”', 'Ada Smith, “Whale,” <i>Britannica</i>, 11th ed., 1911.', 'Jo Lee, <i>Sea</i>.']);
   assert.deepEqual(r.bibliography.map((e) => e.text), ['Sea.']);
+
+  // Of a date there, the year and then the day; and a date in words where the style only shortens the month
+  const dated = styleXml.replace(/<citation>[\s\S]*<\/citation>/, `<citation><layout><names variable="author"><name/><substitute><group delimiter=", ">
+    <date variable="issued"><date-part name="year"/></date><date variable="issued"><date-part name="month"/><date-part name="day" prefix=" "/></date>
+  </group></substitute></names><date variable="issued" form="text" prefix=" / "><date-part name="month" form="short"/></date></layout></citation>`);
+  const say = (item) => renderManuscriptCitationsSync(`[@${item.id}]`, { sources: new Map([[item.id, item]]), styleId: 'dated', styleXml: dated }).citations[0].text;
+  assert.equal(say({ ...whale, issued: { 'date-parts': [[1901, 3, 4]] } }), '1901, March 4');
+  assert.equal(say({ ...book, issued: { literal: 'Spring 1901' } }), 'Jo Lee / Spring 1901');
 });
 
 await check('a short title that begins with the author does not name the author twice', () => {

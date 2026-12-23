@@ -51,6 +51,17 @@
     </names>
   </macro>
 
+  <macro name="author-sort">
+    <choose>
+      <if variable="author editor translator" match="any">
+        <text macro="author-bib"/>
+      </if>
+      <else>
+        <text variable="title"/>
+      </else>
+    </choose>
+  </macro>
+
   <macro name="title-note">
     <choose>
       <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
@@ -338,7 +349,7 @@
 
   <bibliography hanging-indent="true" et-al-min="11" et-al-use-first="7">
     <sort>
-      <key macro="author-bib"/>
+      <key macro="author-sort"/>
       <key variable="title"/>
       <key variable="issued"/>
     </sort>
