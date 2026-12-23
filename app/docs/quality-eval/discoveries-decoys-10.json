@@ -1,0 +1,227 @@
+{
+ "about": "Links that sound right and are not, written by an agent told to persuade. For scripts/rate-discoveries.mjs.",
+ "notes": [
+  {
+   "ref": "n-001",
+   "text": "Steam on the one window. A man peeling carrots very precisely who will not take off his coat. The big pan, dented. Someone's dog under the table against all rules. The rota on the wall with three colours of crossing out. Bread stacked in supermarket crates."
+  },
+  {
+   "ref": "n-018",
+   "text": "Showed the Cubs the platen press and explained it badly until one of them asked why the letters are backwards. I have known so long that I could not have said it was surprising. Experts lose the astonishment, and with it the knowledge of where a beginner will trip. Borrow a child's eyes before writing instructions."
+  },
+  {
+   "ref": "n-035",
+   "text": "For the thing I may one day write. The shutter half down. Smell of white spirit and warm paper. My old boss counting coppers into a tobacco tin, lips moving. The platen press ticking as it cools. A boy at the door holding a damp poster for a lost tortoise, asking how much for fifty, and nobody wanting to say."
+  },
+  {
+   "ref": "n-052",
+   "text": "Read one chapter of the Koller twice, with a pencil, and can still tell Joren about it a month later. Of the four books I galloped through in August I retain a blue cover. I am not sure speed was bought with anything I wanted."
+  },
+  {
+   "ref": "n-069",
+   "text": "Opened up the type cabinet and found where the maker had cut a joint wrong and patched it with a wedge, left in plain sight. I learnt more from that wedge than from the good joints, because I could see what had gone wrong and how he got out of it. A faultless finish keeps its method to itself. Trades that only show clean work are slowly forgotten by their own apprentices."
+  },
+  {
+   "ref": "n-086",
+   "text": "Weeding, I can think about anything and do it well. Sowing carrot, I cannot think at all or the row wanders. It is no use saying I need quiet. Some tasks leave room beside them and some fill the whole head, and the unhappy days are the ones when I try to marry two of the second sort."
+  },
+  {
+   "ref": "n-103",
+   "text": "I watch things I do not like until midnight. It is not pleasure; it is that going to bed ends the only hours that were mine. Telling me to have discipline misses it. Give me an hour of my own at four in the afternoon and I might go up at ten."
+  },
+  {
+   "ref": "n-120",
+   "text": "Cold wind, bright. Sowed two short rows of parsnip and one of radish to mark them. Broad beans up about a thumb. Slugs have had the first lettuces under the cloche. Mended the netting on the currants with fishing line. Water butt nearly full. Must get more twine and labels; the pencil ones from last year have faded to nothing."
+  },
+  {
+   "ref": "n-137",
+   "text": "Joren's depot has put in scanners that tell pickers where to walk. New starters are up to speed in a day. Joren says nobody now knows where anything is, himself included, and when the system went down on Friday they stood about like guests. He can't be bothered to learn what the gadget will tell him."
+  },
+  {
+   "ref": "n-154",
+   "text": "I write things down so that I can stop holding them, and then never look. The notebook works even unread. Dunya says that is waste. I think putting a worry on paper is like putting a parcel on a shelf: the point was to have both hands free."
+  }
+ ],
+ "rows": [
+  {
+   "id": "decoy-0",
+   "title": "A wall that shows change happening",
+   "thesis": "Darwin says slow change stays hidden while it is under way, but the kitchen rota keeps it in plain sight. Each crossing out is a small rejection left visible beside what replaced it.",
+   "explanation": "The passage describes a patient sorting that goes on daily and hourly, noticed only after ages have passed. The rota records the same kind of repeated adjustment as it happens, with three colours marking successive rounds. In a small room with a dented pan and a standing rule about dogs, one can read how the arrangement has had to keep giving way.",
+   "relation": "contradicts",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-001.md",
+     "quote": "The rota on the wall with three colours of crossing out."
+    },
+    {
+     "ref": "t-on-the-origin-of-species-by-means-of-natural-selection-4:6",
+     "quote": "We see nothing of these slow changes in progress, until the hand of time has marked the long lapse of ages"
+    }
+   ]
+  },
+  {
+   "id": "decoy-1",
+   "title": "Surprise belongs to the newcomer",
+   "thesis": "Whoever does the work cannot feel its strangeness, and has to read it from the face of someone meeting it fresh.",
+   "explanation": "The narrator stacked the wood, so the pile holds no surprise for its maker, while the woman opening the door is greatly astonished. A sets the printer in the same place, long past wondering at backwards letters until a Cub asks. In both, watching another person's surprise shows what the familiar hand has made.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-018.md",
+     "quote": "Experts lose the astonishment, and with it the knowledge of where a beginner will trip."
+    },
+    {
+     "ref": "t-frankenstein-12:8",
+     "quote": "the young woman, when she opened the door in the morning, appeared greatly astonished on seeing a great pile of wood on the outside."
+    }
+   ]
+  },
+  {
+   "id": "decoy-2",
+   "title": "Work that resists a price",
+   "thesis": "A trade can count its money carefully and still feel that money isn't the whole of what it does. The silence over the boy's fifty posters is that feeling at work in a small shop.",
+   "explanation": "Whitman sets out the wealth of farms and inventions, then asks that it not be taken as merely gain. Your shop has its coppers and its tobacco tin, yet when a lost tortoise comes to the door, nobody wants to name a figure. Both keep the reckoning in view and hold that something else is owed besides.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-035.md",
+     "quote": "asking how much for fifty, and nobody wanting to say."
+    },
+    {
+     "ref": "t-leaves-of-grass-89:43",
+     "quote": "Think not our chant, our show, merely for products gross or lucre—\nit is for thee, the soul in thee"
+    }
+   ]
+  },
+  {
+   "id": "decoy-3",
+   "title": "What an advantage costs",
+   "thesis": "Both passages ask what is given up to gain something that looks plainly useful. A gain should be weighed against what was paid for it.",
+   "explanation": "A doubts that reading fast was worth it, having kept little more than a blue cover from August's books. The other passage puts the same question to civilized life, asking what is sacrificed to secure its benefits. Read together, speed becomes one more convenience whose price is easy to overlook.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-052.md",
+     "quote": "I am not sure speed was bought with anything I wanted."
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:50",
+     "quote": "I wish to show at what a sacrifice this advantage is at present obtained"
+    }
+   ]
+  },
+  {
+   "id": "decoy-4",
+   "title": "What a clean surface keeps back",
+   "thesis": "A faultless outside can stop us seeing how a thing was really made. Both passages look past the finish to the maker's work within.",
+   "explanation": "A values the exposed wedge because it shows what happened inside the joint, while a perfect finish tells the learner nothing. The tumblers in the other passage are true cylinders outside, yet taper within to a false bottom. Read together, they suggest that a neat exterior is a poor guide to workmanship, and that understanding starts where the inside can be seen.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-069.md",
+     "quote": "A faultless finish keeps its method to itself."
+    },
+    {
+     "ref": "t-moby-dick-3:6",
+     "quote": "Though true cylinders without—within, the villanous green goggling glasses deceitfully tapered downwards to a cheating bottom."
+    }
+   ]
+  },
+  {
+   "id": "decoy-5",
+   "title": "Room for one unthinking thing",
+   "thesis": "Two things can be taken in at once when only one of them asks for the mind. Ahab's divided breathing shows the same arrangement that makes weeding such good time for thought.",
+   "explanation": "The writer finds that some tasks leave room beside them, while others fill the whole head. Melville gives Ahab one breath that passes unthinkingly and another that is consciously drawn toward the sea and his purpose. The two sit together easily because only one of them claims him.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-086.md",
+     "quote": "Some tasks leave room beside them and some fill the whole head"
+    },
+    {
+     "ref": "t-moby-dick-111:4",
+     "quote": "with one nostril he unthinkingly snuffed the sugary musk from the Bashee isles (in whose sweet woods mild lovers must be walking), and with the other consciously inhaled the salt breath"
+    }
+   ]
+  },
+  {
+   "id": "decoy-6",
+   "title": "An owned day can end early",
+   "thesis": "When the daytime already belongs to you, there is less need to stretch it. The builder's unhurried noon is the kind of hour the late watcher is asking for.",
+   "explanation": "A says the late night is a way of holding on to the only time that was free. The woodsman works at a task of their own choosing, stops at noon to read, and talks with passers-by. Their days are \"not very long ones,\" yet they seem full enough. This suggests that the remedy lies in how the day is held, more than in discipline at bedtime.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-103.md",
+     "quote": "Give me an hour of my own at four in the afternoon and I might go up at ten."
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:68",
+     "quote": "My days in the woods were not very long ones; yet I usually carried my dinner of bread and butter, and read the newspaper"
+    }
+   ]
+  },
+  {
+   "id": "decoy-7",
+   "title": "What fading takes away",
+   "thesis": "The gardener treats a faded mark as lost and in need of replacing. The poem answers that something can lose its colour and still keep all it was kept for.",
+   "explanation": "Both turn to an object from an earlier time whose colour has gone. For the gardener, last year's pencil labels now say nothing, so new ones are wanted. The poet leaves the grey wreath on its nail, because memory still supplies what the flowers no longer show.",
+   "relation": "contradicts",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-120.md",
+     "quote": "the pencil ones from last year have faded to nothing."
+    },
+    {
+     "ref": "t-leaves-of-grass-352:1",
+     "quote": "So let the wreath hang still awhile within my eye-reach, It is not yet dead to me, nor even pallid."
+    }
+   ]
+  },
+  {
+   "id": "decoy-8",
+   "title": "The jay never studied either",
+   "thesis": "Skill can be sound without being studied. Joren's new starters, up to speed in a day, are like the jay that sings well without ever learning the scale.",
+   "explanation": "Joren sees no point in learning what the scanner will tell him. The poet likewise declines to fault a creature for lacking schooling, and judges it by how well it performs. On this view, a picker who gets to the right shelf needs no map in their head to count as good at the work.",
+   "relation": "agrees",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-137.md",
+     "quote": "He can't be bothered to learn what the gadget will tell him."
+    },
+    {
+     "ref": "t-leaves-of-grass-26:74",
+     "quote": "And the jay in the woods never studied the gamut, yet trills pretty well to me,"
+    }
+   ]
+  },
+  {
+   "id": "decoy-9",
+   "title": "A book that wants its reader",
+   "thesis": "The writer of the notebook is content for a page to do its work unread. The poet of the second passage sees writing as complete only when someone far off takes it up.",
+   "explanation": "For A, the act of putting words down is the whole benefit, and looking back is optional. Here the written thing travels out to sea and reaches its full purpose in being read, when it arrives \"In full rapport at last.\" Set side by side, they separate writing that releases its author from writing that goes looking for company.",
+   "relation": "contradicts",
+   "fit": null,
+   "nodes": [
+    {
+     "ref": "note:n-154.md",
+     "quote": "The notebook works even unread. Dunya says that is waste."
+    },
+    {
+     "ref": "t-leaves-of-grass-3:1",
+     "quote": "By sailors young and old haply will I, a reminiscence of the land, be read,\nIn full rapport at last."
+    }
+   ]
+  }
+ ]
+}

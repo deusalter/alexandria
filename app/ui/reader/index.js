@@ -8,6 +8,7 @@ import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
 import { makeTypeLine, fit } from './type.js';
 import { makeOriginal } from './original.js';
+import { altKey, macsPress, optionWrites } from '../js/commands.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -49,6 +50,7 @@ export function mount(host, route, ctx) {
     onChapter(P) { P.flow = flow; for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (!book.work.guide) store.set('last.reader', P.id); store.set(KEY.last, P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onSet() { panel.resize(); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
 
@@ -60,7 +62,7 @@ export function mount(host, route, ctx) {
     const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
     const name = top ? '' : c.title || c.label;
     if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
-    else place.replaceChildren(...(name ? [h('span', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
+    else place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
     keep(); clearTimeout(sheetKept);
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
@@ -157,9 +159,9 @@ export function mount(host, route, ctx) {
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
-    if (dead || e.defaultPrevented) return;
-    const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (dead || e.defaultPrevented || macsPress(e)) return;
+    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;
       if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); }
@@ -167,10 +169,11 @@ export function mount(host, route, ctx) {
     }
     if (ctx.over?.(e)) return;
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
-    if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
-    if (typing && !(e.altKey && letters[low])) return;
+    if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
+    if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
+    if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
     if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
-    if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey) return;
+    if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     if (original?.key(e)) { done(); return; }
     if (scan) return;                                // there are no words to mark, find or set
@@ -209,7 +212,7 @@ export function mount(host, route, ctx) {
     ready, flow, notes, key, work: book.work.id,
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },

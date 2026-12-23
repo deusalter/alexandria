@@ -1,7 +1,7 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
 import { askOpen, closeAsk } from './ask.js';
-import { commandFor, keyName } from './commands.js';
+import { commandFor, keyName, optionWrites } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
@@ -52,7 +52,7 @@ document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
-  const name = keyName(e), held = /^(Ctrl|Alt) /.test(name);
+  const name = keyName(e), held = /^(Ctrl|Alt) /.test(name) && !(optionWrites(e) && typing(e)); // a Mac's Option in a field is writing
   const number = /^[1-7]$/.test(name), onward = number && since === 1 && typing(e);
   if (typing(e) && !held && !onward) { if (name === 'Esc') e.target.blur(); return; }
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
