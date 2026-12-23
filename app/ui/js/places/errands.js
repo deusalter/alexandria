@@ -148,7 +148,7 @@ function one(page, id, chosenId) {
     return more ? [...claims, ...others()] : claims;
   }
   /** Its word that the books do not answer this. It stands over the claims and is none of them. */
-  const verdict = () => (e.answer?.answered === 'no' && e.answer.claims[0]?.evidence.length === 0 ? e.answer.claims[0] : null);
+  const verdict = () => (e.answer?.answered === 'no' && e.answer.claims[0]?.state === 'open' && !e.answer.claims[0].evidence.length ? e.answer.claims[0] : null);
   const others = () => {
     const used = new Set(e.answer.claims.flatMap(c => c.findings));
     return e.findings.filter(x => !used.has(x.id));
@@ -191,7 +191,7 @@ function one(page, id, chosenId) {
   const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state }).then(r => (take(r.errand), takenAgain()), sorry);
+    api('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r.errand), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -257,7 +257,8 @@ function one(page, id, chosenId) {
     const mine = left.querySelector('.ec.on'),
       stood = !follows && mine?.dataset.id === chosen?.id ? mine.getBoundingClientRect().top : null,
       top = left.scrollTop,
-      held = left.contains(document.activeElement) && document.activeElement.textContent;
+      held = left.contains(document.activeElement) && document.activeElement.textContent,
+      deciding = !!document.activeElement?.closest('.ec-acts');
     const lit = new Set((chosen?.evidence || []).map(x => `${x.workId}/${x.chapter}`));
     spread.dataset.agent = e.agent;
     spread.dataset.status = { taken: 'kept', left: 'dismissed' }[chosen?.state] || 'new';
@@ -274,7 +275,9 @@ function one(page, id, chosenId) {
     );
     left.scrollTop = top;
     if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
-    if (held) [...left.querySelectorAll('button')].find(x => x.textContent === held)?.focus({ preventScroll: true });
+    // A button that has done its work is gone: the keyboard goes on from what stands in its place.
+    if (held)
+      ([...left.querySelectorAll('button')].find(x => x.textContent === held) || left.querySelector(deciding ? '.ec.on .ec-acts button' : busy(e) ? '.eo-by button' : '.ec.on .ec-say') || left.querySelector('.ec.on .ec-say, .eo-rest .main'))?.focus({ preventScroll: true });
     const node = chosen?.evidence[passage],
       key = node ? [node.ref, node.start, node.end, passage, chosen.evidence.length].join('/') : 'none';
     if (key !== drawnLeaf || !book) {

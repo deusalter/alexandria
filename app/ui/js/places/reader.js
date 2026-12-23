@@ -31,6 +31,7 @@ function takenNote(x) {
   el.dataset.taken = x.id;
   return { agent: x.agent, target: x.target, el };
 }
+const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {
@@ -45,7 +46,7 @@ on('taken', () => {
 /** What you took, and what you asked. A claim stands there once: where you took it, the conversation it came from is
     behind it and has no note of its own. */
 function saidBeside(P) {
-  const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id, taken = takenBeside(has);
+  const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id, taken = takenBeside(beside(P));
   const asked = answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null))
     .filter(x => !taken.some(t => t.from === x.id && (t.target === x.target || t.text === A.get(x.id)?.parting?.text)));
   return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));

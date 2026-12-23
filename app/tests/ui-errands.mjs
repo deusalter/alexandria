@@ -10,7 +10,7 @@ import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setErrandPartChars } from '../server/agents/errands.mjs';
-import { listProposedNotes } from '../server/memory/index.mjs';
+import { listProposedNotes, proposeNote, updateProposedNoteStatus } from '../server/memory/index.mjs';
 import { inkOn } from '../ui/js/mind/pile.js';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
@@ -27,7 +27,7 @@ async function book(name, title, nights, collections) {
     const t = `t-${name}-${n}`;
     texts.push(t);
     await atomicWriteJson(path.join(dir, 'books', id, 'text', `00${n}.json`), {
-      id: t, workId: id, n, title: `Night ${n}`, form: 'prose', footnotes: [],
+      id: t, workId: id, n, title: `Night ${n}`, form: 'prose', footnotes: n === 4 ? [{ id: t + ':fn1', mark: '1', block: t + ':1', paragraphs: ['The oil was counted again.'] }] : [],
       blocks: [{ id: t + ':0', n: 0, kind: 'p', text: filler(n) }, { id: t + ':1', n: 1, kind: 'p', text: `On night ${n} the lamp was put out by the keeper’s own hand, and nobody was told.` }],
     });
   }
@@ -203,6 +203,39 @@ try {
     await page.getByRole('button', { name: 'Send off' }).click();
     await page.locator('.eo-rest', { hasText: 'Not read: ' }).waitFor();
     equal(await text('.eo-on:has(.main)'), 'Read the rest 3 more calls to Claude Code', 'What the rest costs');
+  });
+
+  await check('you take the passage in view, the keyboard goes on from there, and reading the rest changes nothing you decided', async () => {
+    const at = () => page.evaluate(() => document.activeElement.textContent);
+    await page.locator('.ec-say').first().click();
+    await key('ArrowRight');
+    await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
+    await page.locator('.ec-acts').getByRole('button', { name: 'Take' }).press('Enter');
+    await page.locator('.ec.on .th-verdict', { hasText: 'Taken' }).waitFor();
+    equal([(await listProposedNotes(dir, {})).map(n => n.target), await at()], [['t-island-2:1'], 'Undo'], 'Where the note stands, and the keyboard');
+    await page.locator('.ec-say').nth(1).click();
+    await key('x');
+    await page.locator('.ec.on .th-verdict', { hasText: 'Left' }).waitFor();
+    const before = await said();
+    await page.getByRole('button', { name: 'Read the rest' }).press('Enter');
+    await waitForCondition(async () => (await said()).length > before.length && (await page.locator('.eo-by .mbt').count()) === 0, 'it did not read the rest');
+    equal(await page.locator('.ec').evaluateAll(all => all.map(x => x.dataset.state).filter(x => x !== 'open')), ['taken', 'left'], 'What you decided');
+    const each = await page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent + (x.querySelector('[id^=on-]')?.textContent.split('. ')[0] || '')));
+    equal(each.filter((x, i) => each.indexOf(x) !== i), [], 'Claims that stand twice');
+    equal((await listProposedNotes(dir, {})).length, 1, 'Notes');
+    await page.locator('.ec[data-state=taken] .ec-say').click();
+    await page.locator('.ec.on').getByRole('button', { name: 'Undo' }).press('Enter');
+    await page.locator('.ec.on').getByRole('button', { name: 'Take' }).waitFor();
+    equal([(await listProposedNotes(dir, {})).length, await at()], [0, 'Take'], 'After Undo');
+  });
+
+  await check('a claim on a footnote stands beside the paragraph the footnote hangs on', async () => {
+    const back = await page.evaluate(() => location.hash);
+    const note = await proposeNote(dir, 'claude', { target: 't-harbour-4:fn1', textId: 't-harbour-4', workId: 'w-harbour', quote: 'The oil was counted again.', note: 'Somebody counted the oil.', reason: `${id}: Who put the lamp out?` });
+    await updateProposedNoteStatus(dir, note.id, 'accepted');
+    await open('#reader/t-harbour-4');
+    await page.locator('.gloss[data-taken]', { hasText: 'Somebody counted the oil.' }).waitFor();
+    await open(back);
   });
 
   await check('what stands on a spine can be read on every cloth', () => {
