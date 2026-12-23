@@ -27,6 +27,7 @@ import {
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
 import { isSavedPageAssetsDir } from './folder.mjs';
+import { belongsInFolder, orderInFolder } from './readers.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
@@ -205,14 +206,14 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
       if (SKIP_FILES.has(lower)) continue;
 
       const ext = path.extname(lower);
-      if (!SUPPORTED_EXT_SET.has(ext)) continue;
       if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
+      if (!SUPPORTED_EXT_SET.has(ext) || !(await belongsInFolder(fullPath))) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
 
   await walk(rootDir, '');
-  return discovered;
+  return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
 
 export class ImportQueue extends EventEmitter {
@@ -1200,6 +1201,7 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
+          ...Object.fromEntries(['named', 'fromWaiting', 'noted', 'removed'].filter((k) => res[k]).map((k) => [k, res[k]])),
           works: res.works || [],
         };
       } else {
