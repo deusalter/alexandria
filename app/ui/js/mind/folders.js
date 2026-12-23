@@ -421,6 +421,13 @@ function nameIt(P, was, done) {
   box.addEventListener('blur', () => box.remove());
 }
 
+/** What you typed, as it can name a file. */
+export const fileName = s =>
+  s
+    .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {

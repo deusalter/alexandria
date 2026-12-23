@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
+import { ask, b, fileName, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
@@ -323,12 +323,6 @@ export async function note(P, at) {
     replace(toNote(P.path));
     P.redrawColumn(true);
   }
-  const fileName = s =>
-    s
-      .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^\.+|[. ]+$/g, '');
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
     let name = title.value.trim().replace(/\s+/g, ' ');

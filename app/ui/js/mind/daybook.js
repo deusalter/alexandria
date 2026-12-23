@@ -504,18 +504,6 @@ function writeToday(P, has) {
   });
   return h('div', { class: 'db-new' }, box, names);
 }
-/** Puts the cursor where today is written. */
-export function toToday(P) {
-  const box = P.leaf.querySelector('.today .db-write, .today .md-edit');
-  P.leaf.querySelector('.db').scrollTop = 0;
-  if (box) return box.focus();
-  const page = P.leaf.querySelector('.today .sheet');
-  if (!page) return;
-  const end = page.querySelector('button.sheet-end');
-  if (end) end.click();
-  else page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-}
-
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
   const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
