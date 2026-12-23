@@ -593,6 +593,11 @@ try {
       await a.call('PUT', url, { state: 'open' });
       assert.equal((await listProposedNotes(a.dir, {})).length, 0);
       assert.equal((await a.call('DELETE', `/api/errands/${e.id}`)).trashed.id, e.id);
+      const its = await a.call('GET', `/api/errands/${e.id}`);
+      assert.deepEqual([its.status, its.removed], [404, true], 'It says that you removed it');
+      await fs.writeFile(path.join(a.dir, 'trash', 'errands', 'e-998.json'), '{not');
+      const damaged = await a.call('GET', '/api/errands/e-998');
+      assert.deepEqual([damaged.status, damaged.removed], [404, undefined], 'A damaged file in the trash is no errand');
       assert.equal((await a.call('GET', `/api/errands/${e.id}`)).status, 404);
       const next = await a.send();
       assert.notEqual(next, e.id, 'A number in the trash is not given again');

@@ -31,6 +31,8 @@ on('errands:changed', async () => {
   loadErrands();
 });
 
+let drawLink = null; // of the link on the page now. One listener for all of them, so that a page you have left is let go
+on('errands', () => drawLink?.());
 /** The way to them, with how many are back that you have not looked at. */
 export function errandsLink() {
   const n = h('span', { class: 'n' }),
@@ -40,7 +42,7 @@ export function errandsLink() {
     n.textContent = back || '';
     el.setAttribute('aria-label', back ? `Errands, ${back} back` : 'Errands');
   };
-  const stop = on('errands', () => (el.isConnected ? draw() : stop()));
+  drawLink = draw;
   if (!errands.list) loadErrands();
   draw();
   return el;
@@ -92,7 +94,7 @@ export function terms({ ask, ready }) {
           ),
       },
       `${ceiling} at most`,
-      ' ', arrow(),
+      arrow(),
     );
   async function read(mine) {
     const { agent, works, anchor } = ask();

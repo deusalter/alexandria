@@ -473,7 +473,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   await mayGo(archiveDir, (await readErrand(archiveDir, id))?.about);
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
-  await recordOutbound(archiveDir, {
+  const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
     place: 'errand',
@@ -487,6 +487,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     prompt,
     typed: rec.question,
     archiveDir,
+    outboundId: sent.id,
     signal: controller.signal,
     useMcp: false,
     timeoutMs: CALL_TIMEOUT_MS,
@@ -921,6 +922,9 @@ export async function seenErrand(archiveDir, id) {
   await change(archiveDir, id, (r) => { r.seenAt ||= new Date().toISOString(); }, { inRequest: true });
   return getErrand(archiveDir, id);
 }
+
+/** An errand you removed lies in the trash and can be brought back. */
+export const isRemoved = async (archiveDir, id) => ID_RE.test(id) && (await readJsonIfExists(safeResolve(archiveDir, 'trash', 'errands', `${id}.json`), null).catch(() => null))?.id === id;
 
 /** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched.
     disputed: { agent, note } is what another agent holds against it. */
