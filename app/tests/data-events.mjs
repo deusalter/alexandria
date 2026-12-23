@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, notifyArchiveChanged } from '../server/archive.mjs';
 import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -310,7 +311,7 @@ async function run() {
     // 3d. Long-running scoped mutation (e.g. /api/summon) must not silence unrelated SSE events
     await check('unrelated disk edits still stream on /api/events while a long-running summon mutation is open', async () => {
       const startIdx = sse1.events.length;
-      beginArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
+      beginArchiveMutation(tmpArchive, ['summons']);
       try {
         await atomicWriteFile(
           path.join(tmpArchive, 'memory', 'notes', 'Research', 'DuringSummon.md'),
@@ -325,6 +326,44 @@ async function run() {
       } finally {
         await endArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
       }
+    });
+
+    // 3e. A window skips what bears its own name, so nobody else's change may bear it: the window would never show it.
+    await check('what others change while a window is saving does not bear the name of that window', async () => {
+      const metaPath = path.join(bookDir, 'meta.json');
+      const body = JSON.stringify({ key: 'library.order', value: 'title' });
+      let answered;
+      const done = new Promise((resolve, reject) => { answered = { resolve, reject }; });
+      const saving = http.request(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Alexandria-Client': 'win-saving' },
+      }, (res) => { res.resume(); res.on('end', () => answered.resolve(res.statusCode)); });
+      saving.on('error', answered.reject);
+      const told = async (from) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'), 15_000, from)).data.clientId;
+      try {
+        saving.write(body.slice(0, 5)); // the rest of it is still on its way
+        const index = getActiveArchiveIndex(tmpArchive);
+        for (let i = 0; !index._hasPendingMutations(); i++) {
+          assert.ok(i < 500, 'the window should be saving');
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const patch = (title, name) => fetch(`${base}/api/works/w-sea`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(name && { 'X-Alexandria-Client': name }) }, body: JSON.stringify({ title }),
+        });
+        let from = sse1.events.length;
+        assert.equal((await patch('Sea Ledger, a Second Book')).status, 200);
+        assert.equal(await told(from), undefined, 'changed by a script');
+        from = sse1.events.length;
+        assert.equal((await patch('Sea Ledger, a Third Book', 'win-other')).status, 200);
+        assert.equal(await told(from), 'win-other', 'changed in another window');
+        from = sse1.events.length;
+        await atomicWriteJson(metaPath, { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), title: 'Sea Ledger, a Fourth Book' });
+        await notifyArchiveChanged(tmpArchive, ['books']);
+        assert.equal(await told(from), undefined, 'changed by the server itself, as when a book you added has been read');
+      } finally {
+        saving.end(body.slice(5));
+      }
+      assert.equal(await done, 200);
     });
 
     // 4. Last-Event-ID replays missed events across reconnects

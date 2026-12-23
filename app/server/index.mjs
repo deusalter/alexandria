@@ -7,6 +7,7 @@ import {
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
+  answerFor,
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
@@ -221,7 +222,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
+            beginArchiveMutation(resolvedArchiveDir, scope);
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -230,7 +231,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             mutationPool.add(mutationToken);
           }
           try {
-            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            await (tracksIndexMutation ? answerFor(clientId, answer) : answer());
           } finally {
             if (tracksIndexMutation) {
               try {
