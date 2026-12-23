@@ -171,7 +171,5 @@ await check('what an agent reads through MCP has no closed names, and its quotat
 
 closeAllNoteIndexes();
 await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
-if (failed) {
-  console.log(`${failed} failed`);
-  process.exit(1);
-}
+console.log(`failed: ${failed}`);
+if (failed) process.exit(1);

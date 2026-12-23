@@ -71,4 +71,4 @@ await check('a file somebody broke by hand is moved to the trash, not written ov
   const a = await open('He was very tired.'); fs.writeFileSync(path.join(a.at, 'suggestions.json'), '[{ "words": "mine",'); equal(await a.list(), [], 'none'); says({ words: 'very tired', instead: 'weary' }); await a.ask({}); equal(a.kept().length, 1, 'new'); const all = fs.readdirSync(path.join(a.dir, '.trash'), { recursive: true }).map(String); ok(all.some((f) => /suggestions/.test(f)), 'kept: ' + all);
 });
 
-resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); process.exit(failed ? 1 : 0);
+resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);

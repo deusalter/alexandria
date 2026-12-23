@@ -484,6 +484,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }
   });
+} else {
+  console.log('SKIP packaging live: needs Windows, Electron and the built app (windows-desktop.yml runs it)');
 }
 
 const failed = runner.finish();

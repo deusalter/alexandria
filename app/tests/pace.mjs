@@ -106,4 +106,5 @@ test('a weak one that is tried finer now and then stutters for a moment only', (
     assert.ok(c.draw('travels', 2) >= 58, `time ${i + 1}`);
   }
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
