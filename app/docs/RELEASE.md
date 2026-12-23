@@ -23,6 +23,8 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
+A tag whose release exists already builds nothing, here or in `macos-desktop.yml`. So files built and checked by hand can be put in a draft release and published: publishing creates the tag, and no second build starts.
+
 ## Unsigned builds (what you will see right now)
 
 No build carries a developer certificate yet.
