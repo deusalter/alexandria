@@ -46,6 +46,9 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const count = s => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * .4);
 const ENDED = /[.!?…。！？؟।]["”’'»」)\]*_]*$/;
 
+/** What a part is called, unless it is called what the whole is: a book of one chapter often says its title again, in capitals. */
+const partOf = (part, ...whole) => (part && !whole.some(w => w && part.localeCompare(w, undefined, { sensitivity: 'base' }) === 0) ? part : '');
+
 // ---------- the sentence you stopped writing at ----------
 /** Your words as they are read: notes and sources taken out, *italics* marked. at is a place in raw, or null. */
 export function runs(raw, at = null) {
@@ -91,9 +94,11 @@ const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs(
 /** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
 const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))
   .map(cuts => s => { const asides = [...s.matchAll(ASIDE)].map(m => [m.index, m.index + m[0].length]); return cuts(s).filter(([a, b]) => !asides.some(([from, to]) => a < to && b > from)); });
-/** A very long sentence begins at a clause, or else at a word, and has so many words at most, a third of them after the caret if there are as many. Nothing is put in the place of the rest. */
+/** A very long sentence begins at a clause, or else at a word, and has so many words at most, a third of them after the caret if there are as many. Nothing is put in the place of the rest.
+    One that is only a little longer stays whole: that its beginning is gone would be seen before the room it takes. */
 export function near(words, at, most) {
   for (const m of words.matchAll(ASIDE)) if (at > m.index && at < m.index + m[0].length) at = m.index + m[0].length;
+  if (count(words.replace(ASIDE, '')) <= most * 1.3) return { words, at, whole: true };
   const to = at ?? words.length, rest = words.slice(to), over = s => count(s) > most - Math.min(count(rest), Math.round(most / 3));
   let from = 0;
   if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
@@ -113,7 +118,7 @@ function writing() {
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title && c.title !== ms.title ? c.title : '', keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found };
+  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found };
 }
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
@@ -153,7 +158,7 @@ function open(kind, w, id, at = {}) {
   const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
-    if (title !== w.title && title !== w.short) t.part = title;
+    t.part = partOf(title, w.title, w.short);
     if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
     else if (blocks.length) t.said = how => readOn(blocks, at.block || blocks[0].id, at.at || 0, how) || { before: '', next: [] };
   };
@@ -184,7 +189,7 @@ function shelf(id, day, shown) {
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^[taw]-/.test(ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
 };
 function found(id, shown) {
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));

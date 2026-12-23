@@ -186,6 +186,7 @@ html[data-theme=glossa] .selbar .k {
 /* ---------- SLOT: shelf — the catalogue ---------- */
 html[data-theme=glossa] .st-book { border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); transition: color var(--m-1); }
 .gl-ti { display: block; font-family: "Newsreader", Georgia, serif; font-style: italic; line-height: 1.08; }
+.gl-alone { width: max-content; max-width: 6em; font-size: calc(110 * var(--u)); text-wrap: balance; border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); }
 .gl-au { display: flex; justify-content: space-between; gap: 1em; margin-top: calc(2 * var(--u)); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); } .gl-au i { font-style: normal; }
 .gl-far { position: absolute; left: 0; top: -1px; height: calc(2 * var(--u)); background: var(--ink); }
 html[data-theme=glossa] .st-book:hover { color: var(--accent); }

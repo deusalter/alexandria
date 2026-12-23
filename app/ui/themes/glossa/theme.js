@@ -64,6 +64,7 @@ kit.registerTheme({
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;
+      if (ctx.plate) { const [w] = ctx.all; el.append(h('div', { class: 'gl-alone', role: 'option' }, h('span', { class: 'gl-ti', 'data-picture': true }, w.short || w.title))); return; } // on the morning page, as wide as its column
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "Newsreader"' },
         least: 260, most: 1184, middle: false, across: 48, down: 2, tall: () => 70, grow: 2.4, good: (w, h) => Math.min(w / 6.4, h - 37), // as large as its titles
