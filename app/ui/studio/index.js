@@ -138,7 +138,7 @@ export function mount(host, route, ctx) {
   // ---- keys ----
   const doing = {
     'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'mod+alt+p': () => desk?.pictures.choose(), 'alt+w': () => desk?.near.open(), 'alt+a': () => ctx.ask?.(),
-    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
+    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => contents.leap(-1) || step(-1), 'alt+pagedown': () => contents.leap(1) || step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   function key(e) {
