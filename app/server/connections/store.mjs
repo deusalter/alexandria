@@ -18,6 +18,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { A_LOOK } from './reads.mjs';
 import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId } from './judge.mjs';
 
 export const VALID_MODES = ['off', 'ask', 'daily'];
@@ -97,17 +98,22 @@ function normalizeSettings(raw) {
     ...yesOrNo(ww, agent),
     ceiling: isWhileWritingCeiling(ww.ceiling) ? ww.ceiling : DEFAULT_DISCOVERY_SETTINGS.whileWriting.ceiling,
   };
-  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting };
+  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting, yes: yesTo(s.yes, agent) };
 }
+
+/** The yes to looking for discoveries: given to one agent, for so much in one look (reads.mjs). For another agent, or for more, there is none. */
+const yesTo = (yes, chosen) => (yes?.agent === chosen && yes.own >= A_LOOK.own && yes.others >= A_LOOK.others ? { agent: chosen, own: yes.own, others: yes.others } : null);
 
 const yesOrNo = (ww, chosen) => (ww.allowed === true && ww.agent === chosen ? { allowed: true, agent: chosen } : { allowed: ww.allowed === false ? false : null });
 
 const isWhileWritingCeiling = (n) => Number.isInteger(n) && n >= 2 && n <= MAX_WHILE_WRITING_CEILING;
 
 function withUsage(settings, usage) {
-  const { whileWriting } = settings;
+  const { whileWriting, yes, ...rest } = settings;
   return {
-    ...settings,
+    ...rest,
+    asks: !yes,
+    reads: A_LOOK,
     whileWriting: {
       ...whileWriting,
       usedToday: usage.whileWritingToday,
@@ -693,6 +699,15 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       assertIsolatedJudgeAgent(norm);
       next.agent = norm;
     }
+    if ('yes' in patch) {
+      const { agent, own, others } = patch.yes || {};
+      if (!normalizeAgentId(agent) || ![own, others].every((n) => Number.isInteger(n) && n > 0)) {
+        throw httpError(400, 'yes must name the agent and how much it may read in one look.');
+      }
+      if (normalizeAgentId(agent) !== next.agent) throw httpError(409, 'Another agent has been chosen since you were asked.');
+      if (own < A_LOOK.own || others < A_LOOK.others) throw httpError(409, 'More is sent now than you were asked about.');
+      next.yes = { agent: next.agent, ...A_LOOK };
+    }
     if ('respectBattery' in patch) {
       if (typeof patch.respectBattery !== 'boolean') {
         throw httpError(400, 'respectBattery must be a boolean.');
@@ -740,6 +755,7 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       }
     }
 
+    next.yes = yesTo(next.yes, next.agent);
     next.whileWriting = { ...yesOrNo(next.whileWriting, next.agent), ceiling: next.whileWriting.ceiling };
 
     const beforeDirMtime = await readDirMtime(safeResolve(archiveDir, 'discoveries'));

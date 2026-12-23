@@ -4,14 +4,18 @@
 // - Never runs while on battery power (when respectBattery is true).
 // - Never runs while the reader is typing or active (within idleSeconds).
 // - Strictly honors perDay discovery target and daily agent-call ceiling.
+// - The morning page of the coming day (../morning.mjs) is made under the same limits, before a discovery is looked for.
 // - Single-flight (never overlaps runs) and stops cleanly on server close.
 // - Sleeps when there is nothing to do: off, no timer is set until the settings are saved or you write something.
 
 import path from 'node:path';
 import { todayIso } from '../fs-atomic.mjs';
 import { getPowerStatus } from './power.mjs';
+import { CALLS } from './reads.mjs';
 import { getDiscoverySettings } from './store.mjs';
-import { lookForDiscovery } from './index.mjs';
+import { lookForOne } from './finding.mjs';
+import { NOT_ASKED } from './index.mjs';
+import { composeMorning, morningDue } from '../morning.mjs';
 
 const DEFAULT_POLL_MS = 60_000;
 const REST_MS = 15 * 60_000; // when no agent was asked: on battery, enough for today, or nothing left to compare. Asking about the battery starts a program on Windows
@@ -47,10 +51,9 @@ export function createDiscoveryScheduler({
     const date = dateFn();
     const settings = await getDiscoverySettings(resolvedDir, { date });
     const needPower =
-      settings.mode === 'daily' &&
+      settings.mode === 'daily' && !settings.asks &&
       settings.respectBattery &&
-      settings.usedToday < settings.ceiling &&
-      settings.foundToday < settings.perDay;
+      settings.usedToday < settings.ceiling;
     const power = (needPower || typeof powerProbe === 'function')
       ? await getPowerStatus({ forceRefresh: forcePowerRefresh, probe: powerProbe })
       : { onBattery: false, source: 'skipped' };
@@ -63,18 +66,23 @@ export function createDiscoveryScheduler({
       pausedReason = 'Off until you turn discoveries on.';
     } else if (settings.mode === 'ask') {
       pausedReason = 'Only looks when you ask.';
+    } else if (settings.asks) {
+      pausedReason = NOT_ASKED;
     } else if (settings.usedToday >= settings.ceiling) {
       pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
-    } else if (settings.foundToday >= settings.perDay) {
-      pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
     } else if (settings.respectBattery && power.onBattery) {
       pausedReason = 'Paused while running on battery power.';
     } else if (idleMs < needIdleMs) {
       pausedReason = 'Paused while you are typing or active.';
     }
+    const mayCall = pausedReason === null; // an agent may be asked something; whether for a discovery is said next
+    if (settings.mode === 'daily' && !settings.asks && settings.usedToday < settings.ceiling && settings.foundToday >= settings.perDay) {
+      pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
+    }
 
     return {
       eligible: pausedReason === null,
+      mayCall,
       pausedReason,
       settings,
       power,
@@ -114,6 +122,25 @@ export function createDiscoveryScheduler({
     let ac = null;
     try {
       const gate = await evaluateGate({ forcePowerRefresh: true });
+      const day = gate.mayCall ? await morningDue(resolvedDir, { now: nowFn(), date: gate.date }) : null;
+      if (day) {
+        ac = new AbortController();
+        activeAbort = ac;
+        lastRunAt = nowFn();
+        const morning = await composeMorning(resolvedDir, {
+          day,
+          agent: gate.settings.agent,
+          date: gate.date,
+          now: nowFn(),
+          runner: runnerOverride || runner,
+          signal: ac.signal,
+          shouldContinue: async () => (await evaluateGate()).mayCall,
+        });
+        if (morning.status !== 'empty') { // nobody was asked: a discovery may still be looked for
+          lastOutcome = { at: nowFn(), status: morning.status, reason: morning.reason || null, morning: day };
+          return { ran: true, morning };
+        }
+      }
       if (!gate.eligible) {
         return { ran: false, skippedReason: gate.pausedReason };
       }
@@ -123,9 +150,10 @@ export function createDiscoveryScheduler({
       lastRunAt = nowFn();
 
       const remainingCalls = Math.max(1, gate.settings.ceiling - gate.settings.usedToday);
-      const result = await lookForDiscovery(resolvedDir, {
+      const result = await lookForOne(resolvedDir, {
+        unasked: true,
         agent: gate.settings.agent,
-        maxAttempts: Math.min(3, remainingCalls),
+        maxAttempts: Math.min(CALLS.unasked, remainingCalls),
         signal: ac.signal,
         runner: runnerOverride || runner,
         date: gate.date,
@@ -167,7 +195,7 @@ export function createDiscoveryScheduler({
     let wait = REST_MS;
     try {
       const settings = await getDiscoverySettings(resolvedDir, { date: dateFn() });
-      if (settings.mode !== 'daily') wait = null;
+      if (settings.mode !== 'daily' || settings.asks) wait = null; // your yes, or another choice, wakes it
       else {
         const still = () => settings.idleSeconds * 1000 - (nowFn() - lastActivityAt); // how long until you have been
         if (still() <= 0 && (await tick()).result?.attempts) wait = pollIntervalMs;
