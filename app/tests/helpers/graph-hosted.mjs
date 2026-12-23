@@ -280,6 +280,14 @@ async function behaves(name) {
     must(!dead, `the legend speaks of “${dead}”, and the app has no such key`);
     must(/shift d/i.test(legend.words), 'the legend does not say how to take the ornament away');
     must(near(await view(), before), 'the keys that scroll the legend moved the graph');
+    if (name === 'planet')
+      await until(() => {
+        const l = graph().document.getElementById('legend').getBoundingClientRect(); // its names stand beside it
+        return [...graph().document.querySelectorAll('#labels .lb')]
+          .filter(n => +getComputedStyle(n).opacity > 0.05 && getComputedStyle(n).visibility !== 'hidden')
+          .map(n => n.getBoundingClientRect())
+          .every(n => n.left >= l.right || n.top >= l.bottom || n.bottom <= l.top);
+      });
     await page.frameLocator('#g').locator('#legend :is(.shut, .lg-close, [data-close])').click();
     await until(() => !graph().graph.legend());
     await ask({ op: 'room', ...ROOM });
