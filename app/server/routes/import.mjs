@@ -76,6 +76,12 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
     const body = await readJsonBody(req);
     const collections = Array.isArray(body.collections) ? body.collections : undefined;
 
+    if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
+
     if (typeof body.folder === 'string' && body.folder.trim()) {
       const result = await queue.enqueueFolder(body.folder.trim(), {
         collections,
@@ -276,6 +282,21 @@ export const routes = [
   },
   {
     method: 'POST',
+    path: '/api/import/url',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body.url !== 'string' || !body.url.trim()) {
+        throw httpError(400, 'Enter a web address to save.');
+      }
+      const collections = Array.isArray(body.collections) ? body.collections : [];
+      const queue = getImportQueue(archiveDir);
+      // Never accept test network overrides from HTTP requests
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+    },
+  },
+  {
+    method: 'POST',
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       let includeReading = false;
@@ -314,7 +335,13 @@ export const routes = [
         if (body && (body.queue === true || typeof body.folder === 'string' || Array.isArray(body.paths))) {
           const queue = getImportQueue(archiveDir);
           const collections = Array.isArray(body.collections) ? body.collections : undefined;
-          if (typeof body.folder === 'string' && body.folder.trim()) {
+          if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
+
+    if (typeof body.folder === 'string' && body.folder.trim()) {
             const result = await queue.enqueueFolder(body.folder.trim(), {
               collections,
               recursive: body.recursive !== false,
