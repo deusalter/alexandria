@@ -384,12 +384,67 @@ async function run() {
       assert.equal(afterExtRename.total, 1, 'External atomic rename above 250 files was hidden by reserveUsageSlot!');
       assert.equal(afterExtRename.items[0].id, 'd-0009');
 
+      // Changed by hand in place, which leaves the folder's time as it was: seen while the app is open, and at the next start.
+      const byHand = async (title) => {
+        await fs.writeFile(extTarget, JSON.stringify({ ...replaced9, title }), 'utf8');
+        return title;
+      };
+      const isListed = async (title) => (await listDiscoveries(tmpScale, { q: title })).total === 1;
+      const first = await byHand('A title written by hand');
+      const until = Date.now() + 8000;
+      while (!(await isListed(first)) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(await isListed(first), 'A change by hand is never seen while the app is open');
+      const second = await byHand('Another title, while it was closed');
+      invalidateDiscoveryCache(tmpScale);
+      assert.ok(await isListed(second), 'A change by hand is not seen at the next start');
+
       // Delete .alexandria/discoveries-index.json -> rebuilds cleanly with identical counts
       await fs.unlink(path.join(tmpScale, '.alexandria', 'discoveries-index.json'));
       invalidateDiscoveryCache(tmpScale);
       const rebuilt = await listDiscoveries(tmpScale, { limit: 10 });
       assert.equal(rebuilt.total, N);
       assert.equal(rebuilt.counts.kept, 76);
+    });
+
+    await check('a discovery thrown away while the files are looked at does not break the list, and one that cannot be read is not read each time', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-disc-race-'));
+      const real = { stat: fs.stat, readFile: fs.readFile };
+      try {
+        const discDir = path.join(dir, 'discoveries');
+        await fs.mkdir(discDir, { recursive: true });
+        const example = JSON.parse(await fs.readFile(path.join(tmpScale, 'discoveries', 'd-0001.json'), 'utf8'));
+        for (const n of [1, 2, 3]) await fs.writeFile(path.join(discDir, `d-000${n}.json`), JSON.stringify({ ...example, id: `d-000${n}`, n }));
+        assert.equal((await listDiscoveries(dir)).total, 3);
+        let go, reached;
+        const held = new Promise((r) => { go = r; }), looking = new Promise((r) => { reached = r; });
+        let holding = 3;
+        fs.stat = async (p, ...rest) => {
+          const st = await real.stat(p, ...rest);
+          if (/d-000\d\.json$/.test(String(p)) && holding > 0) { holding -= 1; reached(); await held; }
+          return st;
+        };
+        const list = listDiscoveries(dir);
+        await looking;
+        holding = 0;
+        await trashDiscovery(dir, 'd-0002');
+        go();
+        await list;
+        fs.stat = real.stat;
+        assert.deepEqual((await listDiscoveries(dir)).items.map((d) => d.id).sort(), ['d-0001', 'd-0003']);
+
+        await fs.writeFile(path.join(discDir, 'd-0004.json'), '{"id": "d-0004", ');
+        assert.equal((await listDiscoveries(dir)).total, 2);
+        let read = 0;
+        fs.readFile = (p, ...rest) => { if (/d-000\d\.json$/.test(String(p))) read += 1; return real.readFile(p, ...rest); };
+        assert.equal((await listDiscoveries(dir)).total, 2);
+        assert.equal(read, 0, 'Nothing has changed, so nothing is read');
+        fs.readFile = real.readFile;
+        await fs.writeFile(path.join(discDir, 'd-0004.json'), JSON.stringify({ ...example, id: 'd-0004', n: 4 }));
+        assert.equal((await listDiscoveries(dir)).total, 3, 'Mended by hand, it is there again');
+      } finally {
+        Object.assign(fs, real);
+        await fs.rm(dir, { recursive: true, force: true });
+      }
     });
 
     // 6. Refused pairs are never re-judged on subsequent open searches, and unsupported live agents never consume ceiling
