@@ -234,6 +234,20 @@ try {
     ok(!weak.length, 'drawn in the accent alone: ' + weak.join('; '));
   });
 
+  await runner.check('The cross that closes a card is drawn as strongly in every theme', async () => {
+    const inked = await page.evaluate(async (list) => {
+      const card = document.createElement('div'), out = {}, was = document.documentElement.dataset.theme; card.className = 'summon answer'; card.innerHTML = '<button class="ask-close ans-close">×</button>'; document.body.append(card);
+      const x = new OffscreenCanvas(48, 48).getContext('2d', { willReadFrequently: true });
+      for (const t of list) {
+        window.AX.userSetTheme(t); const css = getComputedStyle(card.firstChild), font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+        await document.fonts.load(font, '×'); x.clearRect(0, 0, 48, 48); x.font = font; x.fillText('×', 12, 32);
+        out[t] = Math.max(...x.getImageData(0, 0, 48, 48).data.filter((_, i) => i % 4 === 3)); // how dark its darkest pixel is
+      }
+      card.remove(); window.AX.userSetTheme(was); return out;
+    }, ALL_THEMES);
+    const faint = Object.entries(inked).filter(([, v]) => v < 140); ok(!faint.length, 'faint in ' + JSON.stringify(faint) + ' of ' + JSON.stringify(inked));
+  });
+
   await runner.check(`All ${ALL_THEMES.length} themes (day and night) keep visible focus rings and control names`, async () => {
     const problems = [];
     const samplePlaces = [
