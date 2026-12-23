@@ -47,7 +47,7 @@ await check('a mark on Arabic words inside an English chapter stays on them, and
   const p = await t.page('#reader/t-houses-1', { w: 1440, h: 900 }), quote = AR.slice(9, 20); await select(p, 't-houses-1:2', quote); await p.keyboard.press('m'); await p.waitForSelector('.book mark.hl');
   equal(await p.evaluate(() => { const e = document.querySelector('.book mark.hl').closest('.blk'); return [document.querySelector('.book mark.hl').textContent, e.lang, getComputedStyle(e).direction]; }), [quote, 'ar', 'rtl'], 'the mark'); await p.close();
 });
-TESTawait check('while a scan is read, a paragraph whose language later pages tell stays where it is, and so does the note you are writing beside it', async () => {
+await check('while a scan is read, a paragraph whose language later pages tell stays where it is, and so does the note you are writing beside it', async () => {
   const p = await t.page('#reader/t-houses-1', { w: 1440, h: 900 }); await p.waitForFunction(() => AX.state.place.page?.flow?.updateChapter);
   // The chapter comes in two parts: at first without the Japanese paragraph, which tells whose characters 山水 are.
   const part = (less) => p.evaluate((less) => { const P = AX.state.place.page; window.whole ||= P.chapter; P.flow.updateChapter(P, { ...window.whole, marks: P.chapter.marks, blocks: window.whole.blocks.filter((b, i) => !less || i !== 2) }); }, less);
