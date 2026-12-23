@@ -378,6 +378,15 @@ try {
       await updater.check();
       assert.deepEqual([updater.state().phase, updater.state().version, updater.state().canTake, updater.state().size], ['available', '0.3.0', true, bytes.length]);
 
+      const unwanted = updater.take();
+      await started();
+      await updater.stop();
+      assert.equal((await unwanted).stopped, true);
+      assert.deepEqual([updater.state().phase, updater.state().message], ['available', ''], 'stopped by you is not a fault');
+      assert.deepEqual(await fsp.readdir(dir), [name('0.2.0')], 'nothing is left of it');
+      go = null;
+      phases.length = 2;
+
       const taking = updater.take();
       await started();
       newest = '';
@@ -537,6 +546,15 @@ try {
         assert.equal(opened.length, 1);
         assert.equal(path.basename(opened[0]), assetName);
         assert.deepEqual(await fsp.readFile(opened[0]), payload);
+
+        // The menu knows it is here, and offers to open it instead of downloading it again.
+        const asked = await appInst.evaluate(async ({ dialog, Menu }) => {
+          const find = (items) => { for (const i of items) { const hit = i.label === 'Check for Updates…' ? i : i.submenu && find(i.submenu.items); if (hit) return hit; } };
+          const got = new Promise((done) => { dialog.showMessageBox = async (_, o) => { done(o.buttons); return { response: o.buttons.length - 1 }; }; });
+          find(Menu.getApplicationMenu().items).click();
+          return got;
+        });
+        assert.deepEqual(asked, ['Open Installer', 'Show in Folder', 'Later']);
       } finally {
         if (appInst) await appInst.close().catch(() => {});
         server.close();
