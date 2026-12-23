@@ -4162,7 +4162,7 @@ function frame(now, dt, wind) {
 function isBusy() {
   if (!reduceMotion && st.growT < 3.45) return true;
   if (Math.abs(st.deco - st.decoShown) > 0.001) return true;
-  if (Math.abs(st.epoch - st.epochShown) > 0.002) return true;
+  if (!came?.on && Math.abs(st.epoch - st.epochShown) > 0.002) return true;
   if (cam.fly || cam.dragging || cam.omega || keys.size > 0) return true;
   if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
   if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
