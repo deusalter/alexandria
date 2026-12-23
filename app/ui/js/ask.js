@@ -313,7 +313,10 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     draw(o);
     if (attended) o.view.focus();
     // Once, when it is all there: never word by word.
-    if (open === o) announce(status === 'stopped' ? 'Stopped.' : `${agentName(agent)}: ${o.view.aloud(turn)}`);
+    if (open === o) {
+      const words = o.view.aloud(turn);
+      announce(status === 'stopped' ? 'Stopped.' : words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`);
+    }
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) return;

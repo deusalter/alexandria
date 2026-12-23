@@ -383,6 +383,7 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .mind .nc-name:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mind .ns-title:focus-visible { box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .mind .db-write:placeholder-shown:focus-visible { box-shadow: inset 0 -2px 0 var(--focus, var(--accent)) !important; } /* inside: a day is drawn within its own edges */
+@media (forced-colors: active) { .mind :is(.ns-title, .nc-find, .nc-name, .db-write:placeholder-shown):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; } } /* the lines above are not drawn there */
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
