@@ -167,6 +167,9 @@ function captionEnd(text, pos) {
 // The "!" that opens a picture is not one of them.
 const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
 
+const GOES_ON = /^(?:[,;:!?\])\u201D\u2019"']|[ \t]*(?:\r?\n[ \t]*)?(?:[\u2014\u2013(]|--|[*_]*\p{Ll}))/u;
+const SHORTENED = /(?:^|[^\p{L}])(?:ibid|id|al|n\.d|n\.p|etc|jr|sr|inc|ltd|co)\.$/iu;
+
 /**
  * Splice private-use citation tokens (`\uE000AXCITE:<index>\uE001`) into a chapter's raw Markdown.
  * - For note styles in body text (`!inFootnote && !inText`), applies Pandoc-style note-mark
@@ -256,8 +259,11 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
     } else {
       // In-text style or citation inside a user footnote: keep exact position & space.
       // Trim a note style's trailing period when followed by punctuation or mid-sentence words.
-      if (isNoteStyle && c.inFootnote && /^(?:[.,;:!?\])\u201D\u2019"']|[ \t]+\p{Ll})/u.test(out.slice(c.end))) {
-        entry.trimTrailingPeriod = true;
+      if (isNoteStyle && c.inFootnote) {
+        const next = out.slice(c.end).replace(/^(?:<!--[\s\S]*?-->)+/, '');
+        const shown = (c.runs || []).map((r) => r.text || '').join('').trimEnd();
+        // Before a stop the citation's own always goes; before more of your sentence it stays on "Ibid." and its like.
+        entry.trimTrailingPeriod = next.startsWith('.') || (GOES_ON.test(next) && !SHORTENED.test(shown));
       }
       out = out.slice(0, c.start) + token + out.slice(c.end);
     }

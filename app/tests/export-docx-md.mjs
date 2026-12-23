@@ -1108,6 +1108,24 @@ try {
       const out = plan.chapterPlans.get(ms.chapters[0]).splicedMarkdown.replace(/\uE000AXCITE:\d+\uE001/g, '#');
       assert.equal(out, set, JSON.stringify(text));
     }
+
+    // Inside a note of your own, the citation's stop goes only where your sentence goes on.
+    for (const [after, goes] of [
+      ['.', true], [', too.', true], [' and more.', true], ['<!-- ax-quote id="q" -->, too.', true], [' (my italics).', true],
+      ['\u2014and more.', true], [' *passim*.', true], ['\n    and more.', true], [' Compare the rest.', false], ['\n\nand apart.', false], ['', false],
+    ]) {
+      const ms = { chapters: [{ n: 1, rawText: 'A.[^1]\n\n[^1]: See [@plato-phaedrus]' + after }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const [cite] = plan.chapterPlans.get(ms.chapters[0]).citationMap.values();
+      assert.equal(cite.trimTrailingPeriod, goes, JSON.stringify(after));
+    }
+    for (const [after, goes] of [[' and more.', false], ['.', true]]) {
+      const ms = { chapters: [{ n: 1, rawText: 'A.[^1]\n\n[^1]: See [@plato-phaedrus, Acme Inc.]' + after }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const [cite] = plan.chapterPlans.get(ms.chapters[0]).citationMap.values();
+      assert.ok(cite.runs.map((r) => r.text).join('').endsWith('Inc.'));
+      assert.equal(cite.trimTrailingPeriod, goes, 'after an abbreviation: ' + JSON.stringify(after));
+    }
   });
 
 } finally {
