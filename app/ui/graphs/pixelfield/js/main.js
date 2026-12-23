@@ -639,13 +639,13 @@ function landAt(sem) {
 }
 // the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
 const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
-// does a box on the sheet lie on land?
-function onLand(q, v, L) {
+// how much land lies under a box on the sheet
+function landUnder(q, v, L) {
   const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
   const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
-  if (x0 >= L.side || y0 >= L.side) return false;
+  if (x0 >= L.side || y0 >= L.side) return 0;
   const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
-  return L.sum[Y1 * w + X1] - L.sum[y0 * w + X1] - L.sum[Y1 * w + x0] + L.sum[y0 * w + x0] > 0;
+  return L.sum[Y1 * w + X1] - L.sum[y0 * w + X1] - L.sum[Y1 * w + x0] + L.sum[y0 * w + x0];
 }
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
@@ -842,10 +842,10 @@ function drawOverlay(v, sem, now) {
     const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      if (!onLand(q, v, land)) return null;
+      if (!landUnder(q, v, land)) return null;
       const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
       const free = (r, most) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r)
-        && !onLand([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && centers.every(([x, y], k) => k === c.k || away(r, x, y) > away(r, bx, by)) && traceOverlap(r, v, sem) <= most;
+        && !landUnder([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && centers.every(([x, y], k) => k === c.k || away(r, x, y) > away(r, bx, by)) && traceOverlap(r, v, sem) <= most;
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
@@ -854,10 +854,20 @@ function drawOverlay(v, sem, now) {
         }
         return null;
       };
+      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little.
+      const least = () => {
+        let most = landUnder(q, v, land) / 4, to = null;
+        for (let y = 2; y <= v.h - 2 - h; y += 4) for (let x = 2; x <= v.w - 2 - w; x += 4) {
+          const r = [x, y, x + w, y + h], much = landUnder(r, v, land);
+          if (much < most && !hit(r, others) && !hitCore(r)) { most = much; to = r; }
+        }
+        if (to) to.forEach((n, k) => { q[k] = n; });
+        return to;
+      };
       const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
       const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
       return off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]))
-        || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
+        || off(2, around) || off(2, around, Infinity) || least();   // over a red trace rather than over its own shape
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const { c, placed, bx, by, rr } of laid) {

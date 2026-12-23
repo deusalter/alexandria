@@ -85,13 +85,13 @@ async function look(srv, [width, height], least, arranged) {
         let inked = 0;
         for (let i = 0; i < data.length; i += 4)
           if (Math.abs(data[i] - paper[0]) + Math.abs(data[i + 1] - paper[1]) + Math.abs(data[i + 2] - paper[2]) > 60) inked++;
-        return [name, Math.round((inked / (data.length / 4)) * 1000) / 10];
+        return [name, Math.round((inked / (data.length / 4)) * 1000) / 10, `at ${x0},${y0},${x1},${y1}`];
       });
     },
     [picture, titles],
   );
   await ctx.close();
-  const on = under.filter(([, share]) => share > 4);
+  const on = under.filter(([, share]) => share > (arranged ? 10 : 4)); // a road that passes behind a title is broken there
   must(!on.length, `a title lies on what is drawn (share of its place that is inked): ${on.map(n => n.join(' ')).join(', ')}`);
   for (const [i, { name, box: a }] of titles.entries())
     for (const { name: other, box: b } of titles.slice(i + 1))
