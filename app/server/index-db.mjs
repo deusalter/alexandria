@@ -5,11 +5,12 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -1531,12 +1532,12 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts.updateSearchDoc.run(
         kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     } else {
       const info = this._stmts.insertSearchDoc.run(
         refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     }
   }
 
@@ -2812,6 +2813,7 @@ export class ArchiveIndex extends EventEmitter {
         changes.push(...stats.changes);
       }
     }
+    if (scanAllMemories || touchedMemPaths.size > 0) changes.push(...this._settleEntryIds());
 
     if (scanAllLinkedNotes) {
       const stats = await this._syncLinkedNotes(existingFiles, null);
@@ -2848,6 +2850,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
+    if (this.closed || !this.db) return this._emptySyncResult(t0);
     const changed = changes.length > 0 || filesUpdated > 0 || filesRemoved > 0;
     const revision = changed ? this._bumpRevision() : this.getRevision();
     this._hasSyncedOnce = true;
@@ -3135,6 +3138,7 @@ export class ArchiveIndex extends EventEmitter {
       filesRemoved += st.removed;
       changes.push(...st.changes);
     }
+    changes.push(...this._settleEntryIds());
 
     // 4b. Linked notes (memory/notes/**)
     const lnSt = await this._syncLinkedNotes(existingFiles, null);
@@ -4252,6 +4256,29 @@ export class ArchiveIndex extends EventEmitter {
     });
 
     return { scanned, updated: mdStats.length + (metaStat ? 1 : 0), removed: 0, changes };
+  }
+
+  /**
+   * An entry that comes or goes can change the id of others of that day, whose own files are as they were. The rows
+   * get the ids that `memoryEntries` gives, so whoever reads them (the search, the discoveries) knows an entry by
+   * the id that the page and the privacy rules know it by.
+   */
+  _settleEntryIds() {
+    if (this.closed || !this.db) return [];
+    const was = new Map(this._stmts.allMemoryIds.all().map((r) => [r.rel_path, r.id]));
+    const moved = memoryEntries(this.db).filter(({ rel_path: rel, m }) => was.get(rel) !== m.id);
+    if (!moved.length) return [];
+    this._runTx(() => {
+      const entry = this.db.prepare("UPDATE memories SET id = ?, data_json = json_set(data_json, '$.id', ?) WHERE rel_path = ?");
+      const doc = this.db.prepare('UPDATE search_docs SET entity_id = ? WHERE ref_key = ?');
+      const file = this.db.prepare('UPDATE files SET entity_id = ? WHERE rel_path = ?');
+      for (const { rel_path: rel, m } of moved) {
+        entry.run(m.id, m.id, rel);
+        doc.run(m.id, `mem-file:${rel}`);
+        file.run(m.id, rel);
+      }
+    });
+    return moved.map(({ m }) => ({ kind: 'memory', action: 'updated', id: m.id }));
   }
 
   async _syncSingleMemoryFile(relPath, existingFiles) {
@@ -5454,7 +5481,7 @@ export class ArchiveIndex extends EventEmitter {
   searchTextsByName(rawQuery, { limit = 40 } = {}) {
     this._ensureOpen();
     const norm = (s) =>
-      String(s || '')
+      bare(s)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
