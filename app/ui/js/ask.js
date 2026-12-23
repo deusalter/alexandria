@@ -99,7 +99,7 @@ function passage() {
   const sel = P.getEditorSelection && P.getEditorSelection();
   if (sel) {
     const el = (sel.el && sel.el.isConnected && sel.el) || blockIn(P.col, sel.block) || P.col.querySelector('.live-editor, [data-block], .text-head') || P.col;
-    return { ...about(el, String(sel.quote || '').trim(), null, sel.textId), blockId: sel.block || null };
+    return { ...about(el, String(sel.quote || '').trim(), null, sel.textId), blockId: sel.block || null, nth: sel.nth };
   }
   // Nothing selected: the paragraph at the top of the window.
   const scroller = P.col.closest('.scroller'), top = scroller ? scroller.getBoundingClientRect().top : 60;
@@ -286,7 +286,7 @@ function errand(o, yes) {
 
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
-  const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId; // these words are asked about already
+  const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
