@@ -5,7 +5,7 @@ import { runs } from '../js/script.js';
 
 // o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), highlight(q), onClose() }
 export function makePanel(o) {
-  let tab = 'contents', rows = [], on = -1, open = false, moved = false, wait = 0;
+  let tab = 'contents', rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const el = h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count), tabs, list); o.host.append(el);
@@ -16,7 +16,7 @@ export function makePanel(o) {
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {
-    rows = []; on = -1; const q = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
+    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
     const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2;
@@ -29,12 +29,18 @@ export function makePanel(o) {
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, [c?.label, c?.title].filter(Boolean).join('  ')); };
   function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
 
+  // "37%" and "page 214" are places. A page is one only in a book that knows its printed pages.
+  function places(q) {
+    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=\d)))?(\d{1,5}|[ivxlc]+)$/i.exec(q);
+    if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
+  }
   function find(q) {
-    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [];
-    if (!hits) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
+    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
+    coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
+    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, x.quote || q)));
     list.append(...names.map(chapterRow));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('span', { class: 'pp-line', ...runs(x.before + x.hit + x.after) }, x.before, h('b', null, x.hit), x.after)) : head(x)));
-    count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length ? '' : 'Not in this book';
+    count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {
@@ -47,11 +53,18 @@ export function makePanel(o) {
   const arrived = (yes) => { if (yes !== false) stay(); };   // the place could be brought
   function stay() { clearTimeout(wait); const to = moved ? shown._place : null; if (moved) o.stay(); moved = false; close(to); }
 
+  // Enter means what you typed, also when the list has not caught up with it. A place stands before the chapters whose
+  // name has the same number, so it is waited for.
+  async function enter() {
+    const q = field.value.trim(); if (q !== drawn) { clearTimeout(wait); draw(); }
+    if (coming === 'place' || (coming && !rows.length)) { await o.book.words().catch(() => {}); if (!open || field.value.trim() !== q) return; }
+    if (on < 0 && rows.length) select(0); if (on >= 0) (moved && shown === rows[on] ? going : choose(on)).then(arrived);
+  }
   field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(draw, 60); });
   el.addEventListener('keydown', (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
     if (step) { e.preventDefault(); later(on + step); }
-    else if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); if (on < 0 && rows.length) select(0); if (on >= 0) (moved && shown === rows[on] ? going : choose(on)).then(arrived); }
+    else if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); clearTimeout(wait); if (moved) o.back(); moved = false; close(); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus(); } }
     else return;

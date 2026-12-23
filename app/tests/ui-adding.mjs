@@ -26,6 +26,19 @@ try {
     let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]); }, 'the list does not say so'); // the shelf may be drawn again while it is read
     let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
   });
+  await runner.check('an answer that comes late does not stand over what has happened since', async () => {
+    const row = (name) => rows.filter({ hasText: name }), idOf = async (name) => (await queue()).find((x) => x.filename === name).id, later = async (name, how) => page.route('**/api/import/' + await idOf(name), how);
+    const broken = await idOf('broken.epub'); // tried again, it has failed once more before the page hears that it is tried
+    await later('broken.epub', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === broken)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
+    let heard = page.waitForResponse((r) => r.url().endsWith(broken)); await row('broken').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + broken);
+    await reads(/^2 not added/, 'it is tried without end');
+    await files.setInputFiles(path.join(dir, 'Third.md')); await reads(/^3 not added/, 'the third is not asked about'); await page.waitForTimeout(500); // nobody listens to the queue any more
+    const third = await idOf('Third.md'); let go; const held = new Promise((r) => { go = r; }); // you say Replace, it takes long, and you let it go
+    await later('Third.md', async (route) => { if (route.request().postDataJSON().action === 'replace') await held; await route.continue(); });
+    await row('Third.md').getByRole('button', { name: 'Replace' }).click(); await row('Third.md').getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !(await queue()).some((x) => x.id === third), 'it is still in the queue');
+    heard = page.waitForResponse((r) => r.url().endsWith(third) && r.request().postDataJSON().action === 'replace'); go(); ok((await heard).status() === 404, 'it could still be replaced'); await page.waitForTimeout(400); await page.unroute('**/api/import/' + third);
+    ok(await row('Third.md').count() === 0 && /^2 not added/.test(await line.innerText()), 'it is back: ' + await line.innerText());
+  });
   await runner.check('Keep both adds it beside the other; Leave it lets it go; Esc closes the list', async () => {
     await page.keyboard.press('Escape'); ok(await page.locator('.adding-list').isHidden() && await page.evaluate(() => document.activeElement.closest('.adding') !== null), 'Esc'); await page.locator('.adding > .word').first().click();
     await rows.filter({ hasText: 'soundings' }).getByRole('button', { name: 'Keep both' }).click(); await reads(/^1 not added/, 'one is left'); await waitForCondition(async () => (await works()).filter((w) => /Northern Soundings/.test(w.title)).length === 2, 'there are not two');
@@ -85,12 +98,12 @@ try {
   await runner.check('a menu above the shelf stays open while books arrive, and they stand there once you have chosen', async () => {
     const menu = page.locator('.menu-list[role=menu]'), shelf = () => page.locator('.shelf [role=option]').count(), n = await shelf();
     const comes = async (name) => { const there = (await works()).length; await files.setInputFiles(put(name + '.md', words(name))); await waitForCondition(async () => (await works()).length === there + 1 && !await line.isVisible(), name + ' is not added', 20000); await page.waitForTimeout(700); };
-    await page.locator('.lib-lead [aria-label^="Order"]').click(); await page.keyboard.press('ArrowDown'); const row = await page.evaluate(() => document.activeElement.textContent);
+    await page.locator('.lib-lead .menu-word:last-of-type button').click(); await page.keyboard.press('ArrowDown'); const row = await page.evaluate(() => document.activeElement.textContent);
     await comes('While a menu is open'); ok(await menu.isVisible() && await page.evaluate(() => document.activeElement.textContent) === row, 'the menu is gone, or the row you were on');
     await page.keyboard.press('Enter'); await waitForCondition(async () => await shelf() === n + 1, 'it is not on the shelf after you chose');
-    ok((await page.locator('.lib-lead [aria-label^="Order"]').innerText()).trim() === row.trim(), 'what you chose is not taken');
-    await page.locator('.lib-lead [aria-label^="Order"]').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
-    await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead [aria-label^="Order"]')), 'the keyboard has left the button');
+    ok((await page.locator('.lib-lead .menu-word:last-of-type button').textContent()).trim().endsWith(': ' + row.trim()), 'what you chose is not taken');
+    await page.locator('.lib-lead .menu-word:last-of-type button').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
+    await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead .menu-word:last-of-type button')), 'the keyboard has left the button');
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');
