@@ -987,6 +987,38 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const table = ch.blocks.find((b) => b.kind === 'table');
       assert.deepEqual(table.rows, [['a_b_', '*not stressed*']]);
       assert.deepEqual(ch.blocks.find((b) => b.kind === 'verse').lines.map((l) => l.indent || 0), [0, 2]);
+
+      // Code under a list item keeps every dash and underscore, and is not taken for more of the list.
+      const steps = [
+        '# Steps',
+        '',
+        '1. Write this file:',
+        '    ```yaml',
+        '    ---',
+        '    jobs:',
+        '      - name: __init__',
+        '    1. not a step',
+        '   - left of the fence',
+        '    ```',
+        '    - and check it',
+        '',
+        '- Pass it:',
+        '',
+        '        - a flag',
+        '    * * *',
+        '',
+        'Type \\&lt; to see it.',
+      ].join('\n');
+      const res2 = await importMarkdownBuffer(tmpArchive, Buffer.from(steps, 'utf8'), 'steps.md');
+      const ch2 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res2.work.id, 'text', '001.json'), 'utf8'));
+      const code = ch2.blocks.find((b) => b.kind === 'verse');
+      assert.equal(code.text, ['---', 'jobs:', '- name: __init__', '1. not a step', '- left of the fence'].join('\n'));
+      assert.deepEqual(code.lines.map((l) => l.indent || 0), [0, 0, 1, 0, 0]);
+      const all = ch2.blocks.map((b) => b.text).join('\n');
+      for (const want of ['and check it', '- a flag', '* * *', 'Type &lt; to see it.']) {
+        assert.ok(all.includes(want), `missing "${want}" in ${JSON.stringify(all)}`);
+      }
+      assert.ok(!all.includes('```'), all);
     });
 
     await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {
