@@ -8,6 +8,7 @@ import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
 import { pictureIn } from '../studio/picture.js';
 import { indexAt, section } from '../studio/text.js';
+import { blank } from './withheld.js';
 
 // Whether there is such a thing at all. You turn it off under Type.
 export const READY = true;
@@ -30,6 +31,11 @@ function reach(state, s, from, to) {
 export function paragraph(state) {
   const r = state.selection.main, s = section(state, indexAt(state, r.head)); if (!r.empty || !s || s.kind !== 'chapter' || r.head < s.body || !state.doc.lineAt(r.head).text.trim()) return null;
   const [a, b] = reach(state, s, r.head, r.head), text = state.sliceDoc(a.from, b.to); return /^(?:#|>|\[\^[^\]]+\]:|\s*[*_-](?:\s*[*_-]){2,}\s*$)/.test(text) || pictureIn(a.text) ? null : { from: a.from, to: b.to, text, n: s.n };
+}
+// What of it may be sent. A note to yourself with an empty line in it is torn here, and half of it looks like your words.
+function told(state, p) {
+  const s = section(state, indexAt(state, p.from)), a = p.from - s.pos, b = a + p.text.length;
+  return blank(state.sliceDoc(s.pos, s.end), (from, to) => from >= a && to <= b).slice(a, b).slice(0, 6000);
 }
 /** The first free place of this height from `top` on that begins above `last`. taken: [[top, bottom]]. Or null. */
 export function freeAt(top, last, height, taken) {
@@ -108,8 +114,9 @@ export function makeNear(room) {
   // stands beside the one before it stays until then.
   async function ask(p, done) {
     p = p && { ...p, text: p.text.trimEnd() };
-    const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || it?.asks || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return;
-    const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, sent = p.text.slice(0, 6000), current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
+    const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || it?.asks || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text)) return;
+    const sent = told(view.state, p); if (wordsOf(sent).size < 8) return;
+    const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
     let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
     if (answer.agentSkippedReason === 'busy') { asked = asked.filter((x) => x !== p.text); if (!answer.items?.length) return over(false); }   // the next pause asks again
     const found = answer.items?.[0], question = !found && answer.asks; if (!found && !question) return over();
