@@ -17,15 +17,146 @@ import {
 
 // ---------- YAML Frontmatter Parser ----------
 
+function stripYamlComment(raw) {
+  let inQuote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inQuote) {
+      if (inQuote === '"' && ch === '\\' && i + 1 < raw.length) {
+        i++;
+        continue;
+      }
+      if (inQuote === "'" && ch === "'" && raw[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      if (ch === inQuote) inQuote = '';
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '#' && (i === 0 || /[ \t]/.test(raw[i - 1]))) {
+      return raw.slice(0, i).trimEnd();
+    }
+  }
+  return raw.trimEnd();
+}
+
+function unquoteYamlKey(rawKey) {
+  const k = rawKey.trim();
+  if ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'"))) {
+    return k.slice(1, -1).toLowerCase();
+  }
+  return k.toLowerCase();
+}
+
+function hasUnclosedFlow(str) {
+  let depthSquare = 0;
+  let depthCurly = 0;
+  let inQuote = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inQuote) {
+      if (inQuote === '"' && ch === '\\' && i + 1 < str.length) {
+        i++;
+        continue;
+      }
+      if (inQuote === "'" && ch === "'" && str[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      if (ch === inQuote) inQuote = '';
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '[') {
+      depthSquare++;
+    } else if (ch === ']') {
+      depthSquare = Math.max(0, depthSquare - 1);
+    } else if (ch === '{') {
+      depthCurly++;
+    } else if (ch === '}') {
+      depthCurly = Math.max(0, depthCurly - 1);
+    }
+  }
+  return depthSquare > 0 || depthCurly > 0;
+}
+
+function hasUnclosedQuote(str) {
+  const s = str.trim();
+  if (!s || (s[0] !== '"' && s[0] !== "'")) return false;
+  const q = s[0];
+  for (let i = 1; i < s.length; i++) {
+    const ch = s[i];
+    if (q === '"' && ch === '\\' && i + 1 < s.length) {
+      i++;
+      continue;
+    }
+    if (q === "'" && ch === "'" && s[i + 1] === "'") {
+      i++;
+      continue;
+    }
+    if (ch === q) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseYamlFlowMap(raw) {
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return {};
+  const obj = {};
+  const parts = [];
+  let cur = '';
+  let inQuote = '';
+  let depth = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (inQuote) {
+      if (inQuote === '"' && ch === '\\' && i + 1 < inner.length) {
+        cur += ch + inner[i + 1];
+        i++;
+        continue;
+      }
+      if (ch === inQuote) inQuote = '';
+      cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      cur += ch;
+    } else if (ch === '[' || ch === '{') {
+      depth++;
+      cur += ch;
+    } else if (ch === ']' || ch === '}') {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+    } else if (ch === ',' && depth === 0) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  for (const part of parts) {
+    const m = /^([A-Za-z0-9_.-]+|"[^"]+"|'[^']+')[ \t]*:[ \t]*(.*)$/.exec(part);
+    if (m) {
+      obj[unquoteYamlKey(m[1])] = parseYamlScalar(m[2]);
+    }
+  }
+  return obj;
+}
+
 function parseYamlScalar(raw) {
-  const v = String(raw || '').trim();
+  const v = stripYamlComment(String(raw || '').trim()).trim();
   if (!v || v === 'null' || v === '~') return null;
   if (v === 'true') return true;
   if (v === 'false') return false;
   if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
     const inner = v.slice(1, -1);
     return v.startsWith('"')
-      ? inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      ? inner
+          .replace(/\\n/g, '\n')
+          .replace(/\\t/g, '\t')
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, '\\')
       : inner.replace(/''/g, "'");
   }
   if (v.startsWith('[') && v.endsWith(']')) {
@@ -34,15 +165,27 @@ function parseYamlScalar(raw) {
     const items = [];
     let cur = '';
     let inQuote = '';
+    let depth = 0;
     for (let i = 0; i < inner.length; i++) {
       const ch = inner[i];
       if (inQuote) {
-        if (ch === inQuote && inner[i - 1] !== '\\') inQuote = '';
+        if (inQuote === '"' && ch === '\\' && i + 1 < inner.length) {
+          cur += ch + inner[i + 1];
+          i++;
+          continue;
+        }
+        if (ch === inQuote) inQuote = '';
         cur += ch;
       } else if (ch === '"' || ch === "'") {
         inQuote = ch;
         cur += ch;
-      } else if (ch === ',') {
+      } else if (ch === '[' || ch === '{') {
+        depth++;
+        cur += ch;
+      } else if (ch === ']' || ch === '}') {
+        depth = Math.max(0, depth - 1);
+        cur += ch;
+      } else if (ch === ',' && depth === 0) {
         const val = parseYamlScalar(cur);
         if (val !== null && val !== '') items.push(val);
         cur = '';
@@ -56,52 +199,347 @@ function parseYamlScalar(raw) {
     }
     return items;
   }
+  if (v.startsWith('{') && v.endsWith('}')) {
+    return parseYamlFlowMap(v);
+  }
   return v;
 }
 
+function lineIndent(line) {
+  let n = 0;
+  while (n < line.length && (line[n] === ' ' || line[n] === '\t')) {
+    n += line[n] === '\t' ? 2 : 1;
+  }
+  return n;
+}
+
+function foldYamlBlockScalar(rawLines, style, chomp, explicitIndent) {
+  let baseIndent = explicitIndent > 0 ? explicitIndent : Infinity;
+  if (baseIndent === Infinity) {
+    for (const l of rawLines) {
+      if (l.trim()) baseIndent = Math.min(baseIndent, lineIndent(l));
+    }
+  }
+  if (!Number.isFinite(baseIndent)) baseIndent = 0;
+  const dedented = rawLines.map((l) => {
+    if (!l.trim()) return '';
+    let removed = 0;
+    let idx = 0;
+    while (idx < l.length && removed < baseIndent) {
+      if (l[idx] === ' ') { removed += 1; idx += 1; }
+      else if (l[idx] === '\t') { removed += 2; idx += 1; }
+      else break;
+    }
+    return l.slice(idx);
+  });
+
+  // Trim trailing empty lines according to chomp indicator (default 'clip' / 'strip' -> trim for metadata)
+  while (dedented.length > 0 && dedented[dedented.length - 1] === '' && chomp !== 'keep') {
+    dedented.pop();
+  }
+
+  if (style === '|') {
+    return dedented.join('\n').trim();
+  }
+
+  // Folded (`>`): join consecutive non-blank, non-more-indented lines with spaces; keep blank lines as paragraph breaks
+  let out = '';
+  let blankRun = 0;
+  let prevMoreIndented = false;
+  for (let i = 0; i < dedented.length; i++) {
+    const l = dedented[i];
+    if (l === '') {
+      blankRun++;
+      continue;
+    }
+    const moreIndented = /^[ \t]/.test(l);
+    if (!out) {
+      out = l;
+    } else if (blankRun > 0) {
+      out += '\n'.repeat(blankRun === 1 && !moreIndented && !prevMoreIndented ? 2 : blankRun + 1) + l;
+    } else if (moreIndented || prevMoreIndented) {
+      out += '\n' + l;
+    } else {
+      out += ' ' + l;
+    }
+    blankRun = 0;
+    prevMoreIndented = moreIndented;
+  }
+  return out.trim();
+}
+
+const TOP_YAML_KEY_RE = /^([A-Za-z0-9_.-]+|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]+(.*)|[ \t]*)$/;
+const NESTED_YAML_KEY_RE = /^([A-Za-z0-9_.-]+|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]+(.*)|[ \t]*)$/;
+const BLOCK_SCALAR_RE = /^([|>])(?:(\d+)([+-]?)|([+-]?)(\d*))$/;
+
 function parseFrontmatter(text) {
-  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  const match = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
   if (!match) return { fm: {}, body: text };
 
   const fm = {};
   const lines = match[1].split('\n');
-  let currentListKey = null;
   let hasValidKey = false;
+  let i = 0;
 
-  for (const line of lines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    const listMatch = /^\s*-\s+(.*)$/.exec(line);
-    if (listMatch && currentListKey) {
-      if (!Array.isArray(fm[currentListKey])) fm[currentListKey] = [];
-      const val = parseYamlScalar(listMatch[1]);
-      if (val !== null && val !== '') fm[currentListKey].push(val);
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim() || line.trim().startsWith('#')) {
+      i++;
       continue;
     }
-    const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-    if (kvMatch) {
-      hasValidKey = true;
-      const key = kvMatch[1].toLowerCase();
-      const rest = kvMatch[2].trim();
-      if (rest === '') {
-        fm[key] = [];
-        currentListKey = key;
-      } else {
-        fm[key] = parseYamlScalar(rest);
-        currentListKey = null;
-      }
-    } else {
+    if (lineIndent(line) > 0) {
+      // Unexpected indented line at top level -> not valid YAML frontmatter
+      return { fm: {}, body: text };
+    }
+    const kvMatch = TOP_YAML_KEY_RE.exec(line);
+    if (!kvMatch) {
       // Non-YAML prose between two `---` rules is document content, not frontmatter!
       return { fm: {}, body: text };
     }
+
+    hasValidKey = true;
+    const key = unquoteYamlKey(kvMatch[1]);
+    const rawRest = kvMatch[2] !== undefined ? stripYamlComment(kvMatch[2]).trim() : '';
+    i++;
+
+    // 1. Block scalar (`|`, `|-`, `|+`, `>`, `>-`, `>+`, `|2`, etc.)
+    const bsMatch = rawRest ? BLOCK_SCALAR_RE.exec(rawRest) : null;
+    if (bsMatch) {
+      const style = bsMatch[1];
+      const explicitIndent = Number(bsMatch[2] || bsMatch[5] || 0);
+      const chompMark = bsMatch[3] || bsMatch[4] || '';
+      const chomp = chompMark === '-' ? 'strip' : (chompMark === '+' ? 'keep' : 'clip');
+      const blockLines = [];
+      while (i < lines.length && (!lines[i].trim() || lineIndent(lines[i]) > 0)) {
+        blockLines.push(lines[i]);
+        i++;
+      }
+      fm[key] = foldYamlBlockScalar(blockLines, style, chomp, explicitIndent);
+      continue;
+    }
+
+    // 2. Multi-line flow sequence `[...]` or flow mapping `{...}`
+    if ((rawRest.startsWith('[') || rawRest.startsWith('{')) && hasUnclosedFlow(rawRest)) {
+      let acc = rawRest;
+      while (i < lines.length && hasUnclosedFlow(acc)) {
+        const nextClean = stripYamlComment(lines[i]).trim();
+        if (nextClean) acc += ' ' + nextClean;
+        i++;
+      }
+      if (hasUnclosedFlow(acc)) return { fm: {}, body: text };
+      fm[key] = parseYamlScalar(acc);
+      continue;
+    }
+
+    // 3. Multi-line quoted scalar ("..." or '...')
+    if ((rawRest.startsWith('"') || rawRest.startsWith("'")) && hasUnclosedQuote(rawRest)) {
+      let acc = rawRest;
+      while (i < lines.length && hasUnclosedQuote(acc)) {
+        const nextLine = lines[i].trim();
+        acc += nextLine === '' ? '\n' : ' ' + nextLine;
+        i++;
+      }
+      if (hasUnclosedQuote(acc)) return { fm: {}, body: text };
+      fm[key] = parseYamlScalar(acc);
+      continue;
+    }
+
+    // 4. Empty value -> block sequence (`- ...`) or nested mapping (`  subkey: ...`)
+    if (rawRest === '') {
+      const childLines = [];
+      while (i < lines.length) {
+        const l = lines[i];
+        if (!l.trim() || l.trim().startsWith('#')) {
+          childLines.push(l);
+          i++;
+          continue;
+        }
+        const ind = lineIndent(l);
+        if (ind > 0 || /^-(?:[ \t]+|$)/.test(l)) {
+          childLines.push(l);
+          i++;
+          continue;
+        }
+        break;
+      }
+
+      const firstReal = childLines.find((l) => l.trim() && !l.trim().startsWith('#'));
+      if (!firstReal) {
+        fm[key] = null;
+        continue;
+      }
+
+      const baseInd = lineIndent(firstReal);
+      if (/^-(?:[ \t]+|$)/.test(firstReal.trim())) {
+        // Block sequence (scalars or mapping items like Pandoc `authors:`)
+        const arr = [];
+        let ci = 0;
+        while (ci < childLines.length) {
+          const cl = childLines[ci];
+          if (!cl.trim() || cl.trim().startsWith('#')) { ci++; continue; }
+          const ind = lineIndent(cl);
+          const trimmed = cl.trim();
+          if (ind === baseInd && /^-(?:[ \t]+(.*)|)$/.test(trimmed)) {
+            const itemRaw = stripYamlComment(trimmed.replace(/^-[ \t]*/, '')).trim();
+            ci++;
+            const subLines = [];
+            while (ci < childLines.length) {
+              const nl = childLines[ci];
+              if (!nl.trim() || nl.trim().startsWith('#')) { subLines.push(nl); ci++; continue; }
+              if (lineIndent(nl) > baseInd) { subLines.push(nl); ci++; continue; }
+              break;
+            }
+            const itemKv = itemRaw ? NESTED_YAML_KEY_RE.exec(itemRaw) : null;
+            if (itemKv || (itemRaw === '' && subLines.some((s) => NESTED_YAML_KEY_RE.test(s.trim())))) {
+              const itemObj = {};
+              if (itemKv) {
+                itemObj[unquoteYamlKey(itemKv[1])] = parseYamlScalar(itemKv[2] || '');
+              }
+              for (const sl of subLines) {
+                const st = sl.trim();
+                if (!st || st.startsWith('#')) continue;
+                const sm = NESTED_YAML_KEY_RE.exec(st);
+                if (sm && !Object.prototype.hasOwnProperty.call(itemObj, unquoteYamlKey(sm[1]))) {
+                  itemObj[unquoteYamlKey(sm[1])] = parseYamlScalar(sm[2] || '');
+                }
+              }
+              arr.push(itemObj);
+            } else if (itemRaw && BLOCK_SCALAR_RE.test(itemRaw)) {
+              const bsm = BLOCK_SCALAR_RE.exec(itemRaw);
+              const cm = bsm[3] || bsm[4] || '';
+              const val = foldYamlBlockScalar(
+                subLines,
+                bsm[1],
+                cm === '-' ? 'strip' : (cm === '+' ? 'keep' : 'clip'),
+                Number(bsm[2] || bsm[5] || 0)
+              );
+              if (val) arr.push(val);
+            } else {
+              let fullScalar = itemRaw;
+              for (const sl of subLines) {
+                const st = stripYamlComment(sl).trim();
+                if (st) fullScalar = fullScalar ? `${fullScalar} ${st}` : st;
+              }
+              const val = parseYamlScalar(fullScalar);
+              if (val !== null && val !== '') arr.push(val);
+            }
+          } else {
+            // Unexpected unindented non-list line inside sequence
+            return { fm: {}, body: text };
+          }
+        }
+        fm[key] = arr;
+      } else {
+        // Nested mapping (may contain deeper nested mappings/lists/block scalars)
+        const obj = {};
+        let ci = 0;
+        let sawSubKey = false;
+        while (ci < childLines.length) {
+          const cl = childLines[ci];
+          if (!cl.trim() || cl.trim().startsWith('#')) { ci++; continue; }
+          const ind = lineIndent(cl);
+          const trimmed = cl.trim();
+          if (ind === baseInd) {
+            const sm = NESTED_YAML_KEY_RE.exec(trimmed);
+            if (!sm) return { fm: {}, body: text };
+            sawSubKey = true;
+            const subKey = unquoteYamlKey(sm[1]);
+            let subRest = sm[2] !== undefined ? stripYamlComment(sm[2]).trim() : '';
+            ci++;
+            if ((subRest.startsWith('[') || subRest.startsWith('{')) && hasUnclosedFlow(subRest)) {
+              while (ci < childLines.length && hasUnclosedFlow(subRest)) {
+                const nextClean = stripYamlComment(childLines[ci]).trim();
+                if (nextClean) subRest += ' ' + nextClean;
+                ci++;
+              }
+              if (hasUnclosedFlow(subRest)) return { fm: {}, body: text };
+              obj[subKey] = parseYamlScalar(subRest);
+              continue;
+            }
+            if ((subRest.startsWith('"') || subRest.startsWith("'")) && hasUnclosedQuote(subRest)) {
+              while (ci < childLines.length && hasUnclosedQuote(subRest)) {
+                const nextLine = childLines[ci].trim();
+                subRest += nextLine === '' ? '\n' : ' ' + nextLine;
+                ci++;
+              }
+              if (hasUnclosedQuote(subRest)) return { fm: {}, body: text };
+              obj[subKey] = parseYamlScalar(subRest);
+              continue;
+            }
+            const deeper = [];
+            while (ci < childLines.length) {
+              const nl = childLines[ci];
+              if (!nl.trim() || nl.trim().startsWith('#')) { deeper.push(nl); ci++; continue; }
+              if (lineIndent(nl) > baseInd) { deeper.push(nl); ci++; continue; }
+              break;
+            }
+            if (subRest && BLOCK_SCALAR_RE.test(subRest)) {
+              const bsm = BLOCK_SCALAR_RE.exec(subRest);
+              obj[subKey] = foldYamlBlockScalar(deeper, bsm[1], 'clip', Number(bsm[2] || bsm[5] || 0));
+            } else if (subRest !== '') {
+              obj[subKey] = parseYamlScalar(subRest);
+            } else {
+              obj[subKey] = null;
+            }
+          } else if (ind > baseInd) {
+            // Deeper nested line already attached to previous subkey
+            ci++;
+          } else {
+            return { fm: {}, body: text };
+          }
+        }
+        if (!sawSubKey) return { fm: {}, body: text };
+        fm[key] = obj;
+      }
+      continue;
+    }
+
+    // 5. Plain scalar, optionally continuing onto indented lines
+    let scalarRaw = rawRest;
+    while (i < lines.length && lines[i].trim() && lineIndent(lines[i]) > 0) {
+      const cont = stripYamlComment(lines[i]).trim();
+      if (cont) scalarRaw += ' ' + cont;
+      i++;
+    }
+    fm[key] = parseYamlScalar(scalarRaw);
   }
 
   if (!hasValidKey) return { fm: {}, body: text };
   return { fm, body: text.slice(match[0].length) };
 }
 
+function extractAuthorString(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return collapseProseWhitespace(val);
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => {
+        if (typeof item === 'string') return collapseProseWhitespace(item);
+        if (item && typeof item === 'object' && typeof item.name === 'string') {
+          return collapseProseWhitespace(item.name);
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (typeof val === 'object' && typeof val.name === 'string') {
+    return collapseProseWhitespace(val.name);
+  }
+  return '';
+}
+
 function toStringList(val) {
   if (!val) return [];
-  if (Array.isArray(val)) return val.map((x) => collapseProseWhitespace(String(x))).filter(Boolean);
+  if (Array.isArray(val)) {
+    return val
+      .map((x) => {
+        if (typeof x === 'string' || typeof x === 'number') return collapseProseWhitespace(String(x));
+        if (x && typeof x === 'object' && typeof x.name === 'string') return collapseProseWhitespace(x.name);
+        return '';
+      })
+      .filter(Boolean);
+  }
   if (typeof val === 'string') {
     return val.split(/[;,]+/).map((x) => collapseProseWhitespace(x)).filter(Boolean);
   }
@@ -1032,9 +1470,7 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
   }
 
   const finalTitle = fmTitle || detectedDocTitle || fileStem || 'Untitled';
-  const rawAuthor = Array.isArray(fm.author)
-    ? fm.author.join(', ')
-    : (typeof fm.author === 'string' ? fm.author : (Array.isArray(fm.authors) ? fm.authors.join(', ') : ''));
+  const rawAuthor = extractAuthorString(fm.author) || extractAuthorString(fm.authors);
   const translator = typeof fm.translator === 'string' ? collapseProseWhitespace(fm.translator) : null;
   const parsedYear = parseYearValue(fm.year ?? fm.date);
   const yearLabel = typeof fm.yearlabel === 'string' && fm.yearlabel.trim()
