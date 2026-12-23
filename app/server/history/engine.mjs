@@ -120,6 +120,17 @@ async function getDeclaredChapterInfo(archiveDir, relPath) {
   return { msId, chNum: Number(ch.n) };
 }
 
+/** The file of the chapter that once had the name `relPath`, or null. A chapter keeps its number when its title changes. */
+async function chapterNowNamed(archiveDir, relPath) {
+  const m = /^manuscripts\/([^/]+)\/(\d+)(?:-[^/]*)?\.md$/i.exec(normalizePosix(relPath));
+  if (!m || (await safeReadBuf(safeResolve(archiveDir, ...normalizePosix(relPath).split('/'))))) return null;
+  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, m[1]), null).catch(() => null);
+  const ch = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c && Number(c.n) === Number(m[2])) : null;
+  if (typeof ch?.file !== 'string' || !/^[^/\\]+\.md$/i.test(ch.file)) return null;
+  const now = `manuscripts/${m[1]}/${normalizePosix(ch.file)}`;
+  return (await safeReadBuf(safeResolve(archiveDir, ...now.split('/')))) ? now : null;
+}
+
 async function getSnapshotDeclaredChapterPath(archiveDir, manifest, msId, chNum) {
   const metaRel = normalizePosix(`manuscripts/${msId}/manuscript.json`);
   const metaEntry = manifest.files.find((f) => normalizePosix(f.path) === metaRel);
@@ -1547,7 +1558,7 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
 
 /**
  * Names in `.trash/` that are certainly copies of this page. A copy's name writes `/` as `__`, so
- * `a/b.md` and `a__b.md` are kept under one name: where both pages are known, neither is touched. While a day cannot be read
+ * `a/b.md` and an `a__b.md` from before had one name: where both pages are known, neither is touched. While a day cannot be read
  * such a page may be unknown, so then only copies go whose words a readable day has of this page.
  */
 async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths, manifests) {
@@ -1609,7 +1620,8 @@ async function listManuscriptChapterVersions(archiveDir, relPath, declaredChapte
  */
 export async function listPageHistory(archiveDir, { relPath = null, ref = null } = {}) {
   const base = path.resolve(archiveDir);
-  const resolvedPath = await resolveRefToArchivePath(base, { relPath, ref });
+  const asked = await resolveRefToArchivePath(base, { relPath, ref });
+  const resolvedPath = (await chapterNowNamed(base, asked)) || asked;
   const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
