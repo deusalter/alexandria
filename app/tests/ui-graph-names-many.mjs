@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The titles in the pixel graph where there is no free paper for all of them: with five hundred books, and drawn nearer. Each
-// stays by its own shape, and none touches another.
+// stays by its own shape, or at the edge of the sheet if its shape lies beyond it, and none touches another.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,7 +23,12 @@ async function look(srv, [width, height], more = '') {
     await page.waitForFunction(() => window.graph?.resting?.() && window.__pf.titles().length > 3);
     const [titles, shapes] = await page.evaluate(() => [window.__pf.titles(), window.__pf.shapes()]);
     const far = ([x0, y0, x1, y1], [x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1));
+    // Its shape is not on the sheet: it stands where the sheet ends, on the way there.
+    const beyond = titles.filter(({ of, stepped }) => !stepped && (([x, y]) => x < 0 || y < 0 || x > width || y > height)(shapes[of]));
+    const inside = beyond.filter(({ box: [x0, y0, x1, y1] }) => Math.min(x0, y0, width - x1, height - y1) > 8).map(t => t.name);
+    must(!inside.length, `these lead to a shape beyond the sheet and do not stand at its edge: ${inside.join(', ')}`);
     const away = titles
+      .filter(t => !beyond.includes(t))
       .map(({ name, of, box }) => [name, far(box, shapes[of]), Math.min(...shapes.filter((_, i) => i !== of).map(at => far(box, at)))])
       .filter(([, own, other]) => own > other && own > 120);
     must(
