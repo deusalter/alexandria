@@ -1,6 +1,6 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
-import { addingLine, chooseFiles, chooseFolder, takeDrops } from '../adding.js';
+import { addFrom, addingLine, chooseFiles, takeDrops, urlLine } from '../adding.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
@@ -116,11 +116,12 @@ export function mount(main, r, app) {
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
   const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
+  const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...Object.entries(ORDERS).map(([id, [name]]) => [id, name])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
-    h('div', { class: 'lib-do' }, adding.el, h('button', { type: 'button', class: 'word', onclick: chooseFolder }, 'Add a folder'), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
+    h('div', { class: 'lib-do' }, adding.el, addFrom(web.open), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
-  page.append(lead, shelf, strip);
+  page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
