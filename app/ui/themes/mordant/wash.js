@@ -8,9 +8,9 @@
 //
 // Returns false when the computer has no WebGL2, having drawn nothing: the caller then fills its shapes flat.
 //
-//   Wash.away(what, done)                the same without holding the page still: making a context and drawing wait for
+//   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
-//                                        done(picture) comes later, or never without WebGL2. Returns how to call it off.
+//                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -272,11 +272,11 @@ function paint(ctx, o) {
   return true;
 }
 const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
-function away(o, done) {
+function away(all, done) {
   const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
-  hand.onmessage = ({ data }) => { hand.terminate(); if (data) done(data); };
+  hand.onmessage = ({ data }) => { hand.terminate(); if (data.every(Boolean)) done(data); };
   hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
-  hand.postMessage(o); return () => hand.terminate();
+  hand.postMessage(all); return () => hand.terminate();
 }
 
 export const Wash = { paint, picture, away };

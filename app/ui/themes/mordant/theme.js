@@ -8,21 +8,22 @@ const rnd = s => () => { s = (s * 16807) % 2147483647; return (s - 1) / 21474836
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
-// Pools of colour that ran to the edges of the sheet: [pigment, left 0 or right 1, y as a part of the sheet, size, reach], in units.
-// They keep to the margins, where nothing is written: a pool's middle is as far outside as it reaches, from the line where words begin.
+// Pools of colour that ran to the edges of the sheet: [pigment, side, y as a part of the sheet, size, seed, reach], in units.
+// Each is painted around its own middle on a strip laid along the line where words begin, so it has one shape in every window and
+// only moves when the window changes. Its reach is how far that line stands from its middle: a little further than its colour goes.
 const POOLS = { ochre: [.95, .72, .3], rose: [.93, .55, .45], sage: [.62, .75, .68], slate: [.65, .72, .8] };
-const EDGES = [['sage', 1, .2, 84, 86], ['ochre', 0, .42, 92, 92], ['rose', 1, .74, 96, 96], ['slate', 0, .8, 84, 104]];
-let pools = null; // painted once for a size and a light, away from the page, then carried from place to place
+const EDGES = [['sage', 'right', .2, 84, 9, 71], ['ochre', 'left', .42, 92, 0, 82], ['rose', 'right', .74, 96, 10, 101], ['slate', 'left', .8, 84, 10, 95]];
+const WIDE = 126, HIGH = 400, PAST = 36, ABOVE = 170; // of a strip; what of it lies past the line, and above the middle
+let pools = null; // painted once for a scale and a light, away from the page, then carried from place to place
 function washes(host) {
-  const w = host.clientWidth, H = host.clientHeight, u = kit.scale, night = kit.state.light === 'night', key = [w, H, u, night].join();
-  if (pools?.key === key) { host.prepend(pools.c); return; }
+  const u = kit.scale, night = kit.state.light === 'night', key = [u, night].join();
+  if (pools?.key === key) { host.prepend(pools.el); return; }
   pools?.stop();
-  const c = kit.h('canvas', { class: 'm-washes', 'aria-hidden': 'true', width: w, height: H });
-  const line = kit.h('div', { style: 'position: absolute; width: var(--edge)' }); host.append(line); const words = line.offsetWidth; line.remove();
-  const layers = EDGES.map(([k, right, y, r, reach], i) => { const x = right ? w - words + reach * u : words - reach * u; return { color: POOLS[k], dens: night ? .5 : .36, edge: .22, gran: .5, bloom: .3, wob: 30 * u, soft: .03, seed: i * 7,
-    blobs: [[x, y * H, r * .35 * u, r * .7 * u, r * .6 * u, .2 * i, 1], [x, y * H + r * .8 * u, r * .2 * u, r * .4 * u, r * .4 * u, 1, .9]] }; });
-  const stop = Wash.away({ x: 0, y: 0, w, h: H, dpr: 1, night, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], layers }, (picture) => { c.getContext('bitmaprenderer').transferFromImageBitmap(picture); c.classList.add('is-wet'); });
-  pools = { key, c, stop }; host.prepend(c);
+  const strips = EDGES.map(([, side, y]) => kit.h('canvas', { class: side, style: `top: calc(${y * 100}% - ${ABOVE} * var(--u))` })), el = kit.h('div', { class: 'm-washes', 'aria-hidden': 'true' }, ...strips);
+  const stop = Wash.away(EDGES.map(([k, side, , r, seed, reach], i) => ({ x: side === 'left' ? reach + PAST - WIDE : -reach - PAST, y: -ABOVE, w: WIDE, h: HIGH, dpr: u, night, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -999, y0: -999, x1: 999, y1: 999 }],
+    layers: [{ color: POOLS[k], dens: night ? .5 : .36, edge: .22, gran: .5, bloom: .3, wob: 30, soft: .03, seed, blobs: [[0, 0, r * .35, r * .7, r * .6, .2 * i, 1], [0, r * .8, r * .2, r * .4, r * .4, 1, .9]] }] })),
+  (pictures) => { pictures.forEach((picture, i) => { strips[i].width = picture.width; strips[i].height = picture.height; strips[i].getContext('bitmaprenderer').transferFromImageBitmap(picture); }); el.classList.add('is-wet'); });
+  pools = { key, el, stop }; host.prepend(el);
 }
 
 kit.registerTheme({
