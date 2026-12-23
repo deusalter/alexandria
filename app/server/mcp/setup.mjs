@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,6 +24,23 @@ export const ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS = ALEXANDRIA_MCP_TOOL_NAMES.map
 
 export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
+}
+
+/** Whether the guard, started as Antigravity starts it, refuses a file it has to refuse. */
+function guardRefuses(command, cwd, file) {
+  return new Promise((done) => {
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let said = '';
+    const late = setTimeout(() => child.kill(), 30_000);
+    const end = (yes) => { clearTimeout(late); done(yes); };
+    child.on('error', () => end(false));
+    child.on('close', () => {
+      try { end(JSON.parse(said).decision === 'deny'); } catch { end(false); }
+    });
+    child.stdout.on('data', (c) => { said += c; });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ toolCall: { name: 'view_file', args: { AbsolutePath: file } } }));
+  });
 }
 
 function quoteShellArg(arg, platform = process.platform) {
@@ -296,7 +314,7 @@ export async function prepareIsolatedMcpInvocation(
                     {
                       type: 'command',
                       command: hookCommand,
-                      timeout: 10,
+                      timeout: one ? 60 : 10, // late counts as allowed
                     },
                   ],
                 },
@@ -305,6 +323,11 @@ export async function prepareIsolatedMcpInvocation(
           }),
           { encoding: 'utf8', mode: 0o600 }
         );
+        // Antigravity takes a guard that cannot run for a yes, and with a picture to look at nothing else keeps it from
+        // other files. So the guard is tried first, and without it nothing is asked.
+        if (one && !(await guardRefuses(hookCommand, agentsDir, settingsPath))) {
+          throw new Error('Antigravity was not asked: what keeps it from opening other files than the picture does not run here.');
+        }
 
         if (attachMcp) {
           tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);
