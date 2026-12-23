@@ -78,7 +78,7 @@ export function mount(host, route, ctx) {
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
-  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake(); if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200); }
+  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : 2200); }; if (!long) wait(); }
   function hush() { clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
@@ -141,11 +141,13 @@ export function mount(host, route, ctx) {
     'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
-  // In a panel Tab goes round, as it does in Search: a panel is the last thing in the window, so past its end the keyboard would be nowhere.
+  // In a panel Tab goes round, as it does in Search: past the end of the window the keyboard would be nowhere. What the foot offers just now, like Undo, belongs to it.
   function round(e) {
-    const el = e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest?.('.desk-panel'); if (!el) return false;
-    const all = [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true })), out = e.shiftKey ? all[0] : all.at(-1);
-    if (!out || (e.target !== out && !(e.shiftKey && e.target === el))) return false; (e.shiftKey ? all.at(-1) : all[0]).focus(); return true;
+    if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return false;
+    const offered = status.querySelector('button'), at = e.target, el = at === offered ? root.querySelector(':is(.desk-panel, .sug-line):not([hidden])') : at.closest?.('.desk-panel, .sug-line'); if (!el) return false;
+    const all = [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
+    const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING, inside = at !== offered; if (inside && all.some((x) => at.compareDocumentPosition(x) & way)) return false;   // the window's own way
+    const to = (inside && offered) || (e.shiftKey ? all.at(-1) : all[0]); if (!to) return false; to.focus(); return true;
   }
   function key(e) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
