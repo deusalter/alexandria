@@ -44,6 +44,7 @@ function syncLive(force = false) {
   emit('manuscripts:changed', { id });
 }
 on('search:open', () => syncLive());
+on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -99,6 +100,8 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
+    again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
