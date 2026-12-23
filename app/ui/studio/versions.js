@@ -22,7 +22,8 @@ export function makeVersions(o) {
   function differ(v) {
     const now = sections(st()).filter((s) => s.kind === 'chapter'), was = v.order.filter((e) => e.n != null), out = [], names = (l) => l.map((e) => (e.n != null && e.kind !== 'part' ? '' : '# ') + (e.title.trim() || 'Untitled')).join('\n\n');
     const order = names(entries(v.order)), here = names(sections(st())); if (order !== here) out.push({ key: 'order', name: 'Order and names', then: order, now: here, d: null, order: true });
-    const put = (n, s, w) => { const text = w ? v.texts[nn(n)] ?? '' : '', body = s ? bodyOf(st(), s) : ''; if (s && w && same(text, body) && (s.title === (w.title || ''))) return; out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(body) - wordsIn(text) }); };
+    const put = (n, s, w) => { const text = w ? v.texts[nn(n)] ?? '' : '', body = s ? bodyOf(st(), s) : ''; if (s && w && same(text.trimEnd(), body.trimEnd()) && (s.title === (w.title || ''))) return;   // an empty line at the end is no change
+      out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(body) - wordsIn(text) }); };
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
@@ -37,8 +38,8 @@ export function makeVersions(o) {
   const line = () => box.querySelector('.eg-list');
   // A version opens on the chapter you are in, or on the first that differs. One that is as the text is now leaves the page as it is.
   async function see(id, key) {
-    const mine = ++turn, v = list.find((x) => x.id === id); if (!v) return; on = id; let full = got.get(id);
-    if (!full) { try { full = await draft.version(id); } catch { if (mine === turn && open) o.say('This version could not be read.'); return; } got.set(id, full); if (got.size > 12) got.delete(got.keys().next().value); } if (mine !== turn || !open) return;
+    const mine = ++turn, v = list.find((x) => x.id === id); if (!v) return; on = id; let full = got.get(id); one.disabled = all.disabled = !full;   // what can be brought back is always the version you have chosen
+    if (!full) { try { full = await draft.version(id); } catch { if (mine === turn && open) { shown = null; page(null); foot.hidden = true; o.say('This version could not be read.'); } return; } got.set(id, full); if (got.size > 12) got.delete(got.keys().next().value); } if (mine !== turn || !open) return; one.disabled = all.disabled = false;
     const diff = differ(full), here = section(st(), indexAt(st(), st().selection.main.head)), c = diff.find((x) => x.key === key) || diff.find((x) => x.n === here?.n) || diff.find((x) => !x.order) || diff[0], again = box.contains(document.activeElement) && document.activeElement.matches('.vs-ch'); shown = { full, c };
     strip.beneath(h('div', { class: 'vs-in' }, h('p', { class: 'vs-when' }, `${day(v.at)}, ${time(v.at)}`), ...(diff.length ? [] : [h('p', { class: 'vs-same' }, 'As it is now')]), ...diff.map((x) => h('button', { type: 'button', class: 'vs-ch', 'aria-pressed': String(x === c), onclick: () => see(id, x.key) }, h('span', { class: 'pp-t' }, x.name), h('span', { class: 'pp-w' }, !x.w && !x.order ? 'new' : !x.s && !x.order ? 'removed' : x.d == null ? '' : sign(x.d))))));
     const its = box.querySelector('.vs-ch[aria-pressed=true]'), under = box.querySelector('.eg-beneath'); under.classList.toggle('long', under.scrollHeight > under.clientHeight + 2); if (again) its?.focus({ preventScroll: true });
@@ -73,6 +74,7 @@ export function makeVersions(o) {
     const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else close(); return; }
     if (!at.matches?.('.vs-ch')) return; if (k === 'Enter' && at.getAttribute('aria-pressed') === 'true') { done(); then.focus({ preventScroll: true }); } else if (k === 'ArrowDown' || k === 'ArrowUp') { done(); const to = k === 'ArrowDown' ? at.nextElementSibling : at.previousElementSibling; if (to?.matches('.vs-ch')) { to.focus(); to.click(); } }
   };
+  box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by) { from = by || null; open = true; el.hidden = false; got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
