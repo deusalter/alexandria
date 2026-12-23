@@ -203,6 +203,8 @@ async function run() {
       assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', ship: { sails: '[jib' } });
       const quoted = parseFrontMatter("---\naliases: ['Tom''s boat, the red one', Tern]\nboats: [{ name: 'Ebb, or [Flood]' },\n  Heron]\n---\n").data;
       assert.deepEqual(quoted, { aliases: ["Tom's boat, the red one", 'Tern'], boats: ["{ name: 'Ebb, or [Flood]' }", 'Heron'] });
+      const loose = parseFrontMatter("---\ntags: ['90s]\nafter: d\nera: ['80s, rock 'n' roll,\n  \"low, water\", #mine\n  # not \"one\" of them\n  tide] # the end\naliases:\n  # below its name\n  [Ebb,\n  Flood]\nkept: # all of them\n  - [garden,\n    pond]\n  - shelves:\n      - Dune\n  - rope\nmarked: [#a, #b]\n---\n").data;
+      assert.deepEqual(loose, { tags: ["'90s"], after: 'd', era: ["'80s", "rock 'n' roll", 'low, water', 'tide'], aliases: ['Ebb', 'Flood'], kept: [['garden', 'pond'], 'shelves:', 'rope'], marked: ['#a', '#b'] });
       assert.equal(parseFrontMatter('---\ntags: [\n' + '  tide,\n'.repeat(900) + '  rope]\n---\n').data.tags.length, 901);
       const since = performance.now();
       parseFrontMatter('---\n' + 'a b: [\n'.repeat(4000) + '---\n');
