@@ -302,6 +302,37 @@ try {
     assert.equal(pMdIn.chapters.length, partNames.length);
     assert.deepEqual(pMdIn.chapters.map((c) => c.part), [1, 2, 3, 4, 5]);
   });
+
+  await check('Very long part titles, titles ending in "?" and lowercase titles come back as parts, numbered once', async () => {
+    const { manuscript: lms } = await createManuscript(tmpDir, { title: 'Awkward Parts', kind: 'essay' });
+    const titles = [
+      'The Long Account of How the Harbour Was Rebuilt After the Second Winter Storm',
+      'Where do we go when the light is gone?',
+      'what the tide left',
+      'Part IV: and then?',
+    ];
+    for (let i = 0; i < titles.length; i++) {
+      await saveManuscriptChapter(tmpDir, lms.id, i + 1, { title: `Chapter ${i + 1}`, text: `Chapter ${i + 1} text.` });
+    }
+    const metaPath = safeResolve(tmpDir, 'manuscripts', lms.id, 'manuscript.json');
+    const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+    meta.parts = titles.map((title, i) => ({ n: i + 1, title }));
+    meta.chapters = meta.chapters.map((c) => ({ ...c, part: Number(c.n) }));
+    await atomicWriteJson(metaPath, meta);
+    const expected = [`Part 1: ${titles[0]}`, `Part 2: ${titles[1]}`, `Part 3: ${titles[2]}`, titles[3]];
+
+    for (const [kind, make] of [
+      ['Word', () => exportManuscriptDocx(tmpDir, lms.id, { preset: 'essay', includeTitlePage: false, smartTypography: false })],
+      ['Markdown', () => exportManuscriptMarkdown(tmpDir, lms.id, { layout: 'single' })],
+    ]) {
+      const out = await make();
+      const back = await importDraftBuffer(tmpDir, out.buffer, out.filename);
+      assert.deepEqual((back.manuscript.parts || []).map((p) => p.title), expected, `${kind} parts`);
+      assert.deepEqual(back.chapters.map((c) => c.part), [1, 2, 3, 4], `${kind} chapters`);
+      const again = await exportManuscriptMarkdown(tmpDir, back.manuscript.id, { layout: 'single' });
+      assert.ok(!/Part \d: Part /.test(again.buffer.toString('utf8')), `${kind}: a part was numbered twice`);
+    }
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
