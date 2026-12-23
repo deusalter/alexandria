@@ -281,13 +281,15 @@ export function createLabels(host, S) {
     const x0 = Math.min(sx - m.nw / 2, sx - 8) - 2, x1 = Math.max(sx + m.nw / 2, m.sw ? sx + 13 + m.sw : sx + 8) + 2;
     return dy < 0 ? [x0, sy + dy - 1, x1, sy + 10] : [x0, sy - 10, x1, sy + dy + m.nh + 1];
   }
-  function position(toScreen) {
+  /** still: nothing moves, so a name stands on whole pixels, where its letters are sharp. */
+  function position(toScreen, still = false) {
+    const fine = window.devicePixelRatio || 1, px = (v) => (still ? Math.round(v * fine) / fine : v).toFixed(2);
     for (const [, rec] of shown) {
       const it = rec.item; const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e);
       const rot = rec.rot ?? it.rot ?? 0;
       rec.sx = sx; rec.sy = sy;
       const tr = rot ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${rot.toFixed(3)}rad) translate(${rec.place[0].toFixed(1)}px, ${rec.place[1].toFixed(1)}px)`
-        : `translate3d(${(sx + rec.place[0]).toFixed(1)}px, ${(sy + rec.place[1]).toFixed(1)}px, 0)`;
+        : `translate3d(${px(sx + rec.place[0])}px, ${px(sy + rec.place[1])}px, 0)`;
       if (rec.tr !== tr) { rec.el.style.transform = tr; rec.tr = tr; }
     }
   }

@@ -1854,7 +1854,7 @@ function frame(now, dt, wind, real = dt) {
     L.place(labelSet(), toScreen, routeScreenPoints(), pr, 28, camMoving || forceL);
     if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
   }
-  L.position(toScreen);
+  L.position(toScreen, !camMoving);
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
