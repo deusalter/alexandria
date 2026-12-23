@@ -220,8 +220,3 @@ html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }
 
 /* Its months are set in a wide face. */
 html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
-
-/* Under the folders: three words of wide letters go on one line when they stand a little nearer. */
-html[data-theme=proof] .nc-foot { margin-left: calc(-1 * var(--s-2)); }
-html[data-theme=proof] .nc-foot .mbt { padding: 0 var(--s-2); }
-html[data-theme=proof] .nc-foot .mbt:last-child { margin-right: calc(-1 * var(--s-2)); }
