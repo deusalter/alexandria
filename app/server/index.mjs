@@ -13,6 +13,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
+import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
@@ -37,6 +38,8 @@ import {
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
+import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
   recordArchiveActivity,
@@ -193,6 +196,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           parsedUrl.pathname === '/api/events' ||
           parsedUrl.pathname === '/api/backup/restore' ||
           parsedUrl.pathname === '/api/backup/recover' ||
+          parsedUrl.pathname === '/api/history/recover' ||
+          /^\/api\/history\/days\/[^/]+\/restore$/.test(parsedUrl.pathname) ||
           parsedUrl.pathname === '/api/discoveries/activity';
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
@@ -307,6 +312,7 @@ export async function startServer({
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
+  await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -319,6 +325,7 @@ export async function startServer({
     throw err;
   }
   attachArchiveEvents(resolvedArchiveDir);
+  const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -343,6 +350,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    entryRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -386,10 +394,12 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
+          await entryRules.stop();
         } finally {
           releaseIndexOnce();
         }
@@ -443,6 +453,11 @@ function parseCliArgs(argv) {
   return { archiveDir, port };
 }
 
+const OPTIONS = `npm start -- [options]
+  --port <number>     The port to listen on (${DEFAULT_PORT}; 0 takes a free one)
+  --archive <folder>  The archive to open (dev-archive, inside app)
+  --help, -h          Print this and stop`;
+
 function isDirectEntry() {
   if (!process.argv[1]) return false;
   const entry = path.resolve(process.argv[1]);
@@ -455,6 +470,7 @@ function isDirectEntry() {
 
 if (isDirectEntry()) {
   (async () => {
+    if (process.argv.slice(2).some((arg) => arg === '--help' || arg === '-h')) return console.log(OPTIONS);
     const { archiveDir, port } = parseCliArgs(process.argv.slice(2));
     const envToken = process.env.ALEXANDRIA_TOKEN ? process.env.ALEXANDRIA_TOKEN.trim() : undefined;
     const started = await startServer({ archiveDir, port, token: envToken });

@@ -4,7 +4,7 @@ import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { ASKS, setWhileWriting, whileWriting } from '../while-writing.js';
+import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
@@ -35,7 +35,9 @@ function over(ref) {
 function reader(rules) {
   const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
   const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
-  return { may: ref => first([ref, ...over(ref)]), mayAbove: ref => first(over(ref)) };
+  const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
+  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
@@ -96,7 +98,7 @@ export function mayRead(host) {
   async function draw() {
     if (!rules) return;
     const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const said = new Map([...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
+    const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
       const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
@@ -131,15 +133,15 @@ export function writing(host) {
   const draw = (now, held) => {
     // Arrows only move along it: a yes that sends your words is pressed, never passed over.
     const answer = h('div', { class: 'choice' + (now.allowed === null ? ' open' : ''), role: 'radiogroup', 'aria-label': 'While you write' }, [[false, 'No'], [true, 'Yes']].map(([may, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set({ allowed: may }); } }, label)));
+      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
-    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
+    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
   let last = null;
-  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); draw(last, held); }); };
+  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); return whileWriting().then(now => { last = now; }).catch(() => {}).then(() => draw(last, held)); }); };   // another agent may have been chosen since
   whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
