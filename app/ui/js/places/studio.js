@@ -39,7 +39,7 @@ function syncLive(force = false) {
   x.title = title;
   x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
     const old = byN.get(s.n) || {}, body = bodyOf(st, s);
-    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
   });
   emit('manuscripts:changed', { id });
 }
@@ -111,7 +111,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { syncLive(); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
