@@ -31,8 +31,15 @@ const A_WORD = new Set([...ARTICLES, ...list('der die das den dem des ein eine e
 const ONE_OF = list('a an another every each no any many some two three few several ein eine einen einem einer kein keine keinen keiner viele vielen viel wenige einige einigen alle allen aller zwei drei vier fünf mehrere paar manche solche solcher jede jeder jeden jedes welche welcher welchen etwas nichts mehr un une una uno chaque cada ogni');
 export const GOES_ON = list(`is was were are be been being had has have did does do will would could should might must may can and or but nor as at in on of to by for from with without into upon over under through that which who whom when while where than then so if not never now all also only still ever just again too
   war ist hatte hat und oder aber in im an am auf mit von zu als wie nicht nun auch noch est était avait a et ou mais dans sur avec pour que qui ne se era fue y o con por no è e ma che non si`);
+const TO_BE_IN = list('into at near through across toward towards around round outside inside beyond aboard leaving reached reach off nach hacia desde verso');   // of a writer one says only “in Homer”
+const BEINGS = list('angel angels devil deity creator maker saviour redeemer baptist evangelist apostle virgin muse muses fates furies griffin turk jew jews greek greeks teufel engel schöpfer diable ange diablo ángel diavolo angelo');
+const OF_A_PEOPLE = /(?:[iecm]ans?|[^aeiou]ites?|ese)$/;
 const HERE = list(`europe asia africa america england scotland wales britain atlantic pacific arctic mediterranean baltic caribbean adriatic aegean thames rhine danube nile seine alps andes himalaya siberia bavaria prussia saxony
-  europa asien afrika amerika schottland atlantik pazifik rhein donau themse alpen preußen bayern sachsen pommern angleterre écosse afrique amérique rhin normandie bretagne`);
+  europa asien afrika amerika schottland atlantik pazifik rhein donau themse alpen preußen bayern sachsen pommern angleterre écosse afrique amérique rhin normandie bretagne
+  paradise alabama alaska arizona arkansas california carolina colorado connecticut dakota delaware florida idaho illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas utah vermont virginia wisconsin wyoming ontario quebec
+  manhattan brooklyn philadelphia baltimore niagara hudson potomac orinoco amazon ganges indus euphrates tigris volga elbe weser oder neckar isar rhone rhône loire garonne tiber arno po severn tweed pyrenees apennines caucasus cordillera
+  oxford cambridge edinburgh glasgow liverpool manchester york canterbury norwich florence venice naples milan turin genoa pisa siena lucca verona padua ravenna bologna mantua syracuse sicily tuscany lombardy romagna provence burgundy geneva cologne leipzig dresden hamburg munich frankfurt
+  troy thebes sparta corinth carthage babylon nineveh jerusalem bethlehem nazareth galilee judea palestine persia mesopotamia assyria phoenicia macedonia thrace attica hellas delphi dodona olympus ithaca crete ephesus antioch alexandria constantinople byzantium pompeii`);
 
 // What the computer knows of the world without asking anybody: countries, the cities clocks are named for, and languages, which name no one.
 let world;
@@ -87,7 +94,7 @@ function phrases(chapters) {
     if (NOBODY.has(key) || key.length < 2 || !s.mid || tongues.has(key)) is = '';
     else if (s.one > 1 && s.one / caps > .08) is = '';   // a Quaker, every Englishman
     else if (nouns && (common(key) || /(?:ung|heit|keit|schaft|tum|nis|ion|tät|sucht|ungen|heiten|keiten)$/.test(key) || !(s.said > 1 || s.titled || places.has(key) || (s.from?.size > 1 && s.from.has('nach'))))) is = '';
-    else if (/(?:ish|ese|[ie]ans?|ch|men|man)$/.test(key) && !s.said && (s.adj + s.det) / caps > .5) is = '';   // the Spanish ships
+    else if (/(?:ish|ese|[iecm]ans?|ch|men|man|atic|onic|ern|ine|polar)$/.test(key) && !places.has(key) && !s.said && (s.adj + s.det) / caps > .5) is = '';   // the Spanish ships
     else if (share < .72) is = !nouns && s.mid > 3 && s.said > 1 && s.det / s.mid < .25 ? 'risky' : '';
     known.set(key, is); return is;
   };
@@ -100,8 +107,8 @@ function phrases(chapters) {
       if (!LINKS.has(x.key) || (x.key === 'of' && !OF_WHAT.has(t[j - 1].key))) break; let y = j + 1; if (t[y]?.next && !t[y].cap && (x.key === 'of' ? t[y].key === 'the' : LINKS.has(t[y].key))) y++; if (!(t[y]?.next && t[y].cap && !t[y].caps && judge(t[y].key))) break; j = y + 1;
     }
     const run = t.slice(i, j); if (run.length === 1 && (!is || BEFORE.has(w.key) || PLAIN.has(w.key))) continue;
-    const id = run.map((x) => x.key).join(' '), p = w.next ? t[i - 1] : null, pp = p?.next && A_WORD.has(p.key) ? t[i - 2] : null, end = run.at(-1), q = t[j]; let f = found.get(id); if (!f) found.set(id, f = { id, keys: run.map((x) => x.key), forms: new Map(), count: 0, person: 0, place: 0, the: 0, said: 0 });
-    const speaks = (p && SAID.has(p.key) ? 2 : 0) + (q?.next && !end.own && SAID.has(q.key) ? 1.5 : 0); f.count++; add(f.forms, run.map((x, k) => (k ? x.dot + ' ' : '') + x.word).join('')); if (p?.key === 'the') f.the++; if (SPOKE.has(pp ? pp.key : p?.key) || (q?.next && !end.own && SPOKE.has(q.key))) f.said++;
+    const id = run.map((x) => x.key).join(' '), p = w.next ? t[i - 1] : null, pp = p?.next && A_WORD.has(p.key) ? t[i - 2] : null, end = run.at(-1), q = t[j]; let f = found.get(id); if (!f) found.set(id, f = { id, keys: run.map((x) => x.key), forms: new Map(), count: 0, person: 0, place: 0, there: 0, own: 0, who: 0, the: 0, said: 0 });
+    const speaks = (p && SAID.has(p.key) ? 2 : 0) + (q?.next && !end.own && SAID.has(q.key) ? 1.5 : 0); f.count++; add(f.forms, run.map((x, k) => (k ? x.dot + ' ' : '') + x.word).join('')); if (p?.key === 'the') f.the++; if (end.own) f.own++; if (q?.next && !end.own && /^(?:who|whose|whom)$/.test(q.key)) f.who++; if (TO_BE_IN.has(pp ? pp.key : p?.key)) f.there++; if (SPOKE.has(pp ? pp.key : p?.key) || (q?.next && !end.own && SPOKE.has(q.key))) f.said++;
     f.person += speaks + (end.own ? .15 : 0) + (q?.comma && /^(?:who|whose|qui)$/.test(q.key) ? 2 : 0) + (p && /^(?:dear|poor|young|old|lieber|liebe|cher|chère|querido|caro)$/.test(p.key) ? 1.5 : 0); f.place += WHERE[p?.key] || (pp ? (WHERE[pp.key] || 0) * .6 : 0); i = j - 1;
   }
   return { found, total, nouns, words };
@@ -140,9 +147,11 @@ export function findNames(chapters) {
   const seen = phrases(chapters), { groups, maybe } = gather(seen), least = Math.min(8, 2 + Math.floor(seen.total / 50000)), names = [], of = new Map();
   for (const [top, g] of groups) {
     const sum = (key) => g.reduce((n, f) => n + f[key], 0), count = sum('count'); if (count < least) continue; const lead = g.some((f) => f.lead), geo = g.some((f) => f.geo), main = (g.some((f) => !f.lead) ? g.filter((f) => !f.lead) : g).toSorted((a, b) => b.count - a.count)[0];
-    const person = sum('person') / count + (lead ? 1 : 0), place = sum('place') / count + (geo ? 1.5 : 0) + (main.known ? .25 : 0), the = sum('the') / count > .6;
+    const person = sum('person') / count + (lead ? 1 : 0), place = sum('place') / count + (geo ? 1.5 : 0) + (main.known ? .25 : 0), the = sum('the') / count > .6, spoken = sum('said') / count > .03;
+    // “In Homer” is said of what he wrote: nobody is ever near him, or on the way there.
+    const quoted = !geo && !main.known && !the && !sum('there') && (sum('own') / count > .12 || person >= .3);
     // The Pequod is somewhere to be; the Vicar speaks.
-    const kind = TITLES.has(main.core) ? 'people' : the && !lead ? (sum('said') / count > .03 ? 'people' : 'places') : place > person * 1.2 && place > .16 && (geo || main.known || sum('place') > 2.4) ? 'places' : 'people';
+    const kind = TITLES.has(main.core) ? 'people' : the && !lead ? (spoken || sum('who') / count > .05 || (!main.known && !geo && (BEINGS.has(main.last) || OF_A_PEOPLE.test(main.last))) ? 'people' : 'places') : !quoted && place > person * 1.2 && place > .16 && (geo || main.known || sum('place') > 2.4) ? 'places' : 'people';
     const entry = { kind, name: (the ? 'The ' : '') + written(main), also: g.filter((f) => f !== main).toSorted((a, b) => b.count - a.count).map(written), count }; names.push(entry); of.set(top, entry);
   }
   return { names: names.sort((a, b) => b.count - a.count), perhaps: maybe.map((pair) => pair.map((f) => of.get(f)?.name)).filter(([a, b]) => a && b) };
