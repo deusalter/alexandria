@@ -208,7 +208,7 @@ function findLinkEnd(str, openBracketIdx, end, bracketMatches, parenMatches) {
 }
 
 function parseMarkdownInline(rawText, footnoteDefs = null) {
-  const input = decodeHtmlEntities(stripSoftHyphens(rawText || '')).replace(/\u00A0/g, ' ');
+  const input = stripSoftHyphens(rawText || '').replace(/\u00A0/g, ' ');
   const segments = [];
   // Precompute bracket/paren pairs ONCE over `input` so both unmatched brackets and deeply nested links stay O(N) time & memory
   const bracketMatches = input.includes('[') ? computePairMatches(input, '[', ']') : null;
@@ -245,6 +245,16 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
           }
           segments.push({ text: code, ...flags });
           i = close + ticks;
+          continue;
+        }
+      }
+
+      // A named or numbered character, as in prose. In code it stays as typed.
+      if (ch === '&') {
+        const entity = /^&(?:#x[0-9a-f]+|#\d+|[a-z]+);/i.exec(input.slice(i, i + 40));
+        if (entity && i + entity[0].length <= end) {
+          segments.push({ text: decodeHtmlEntities(entity[0]).replace(/\u00A0/g, ' '), ...flags });
+          i += entity[0].length;
           continue;
         }
       }
@@ -610,15 +620,18 @@ function splitTableRow(line) {
       cur += '|';
       i++;
     } else if (s[i] === '|') {
-      cells.push(parseMarkdownInline(cur, null).text);
+      cells.push(cur.trim());
       cur = '';
     } else {
       cur += s[i];
     }
   }
-  cells.push(parseMarkdownInline(cur, null).text);
+  cells.push(cur.trim());
   return cells;
 }
+
+// An indented bullet or number. A number that long is a year at the start of a wrapped line.
+const NESTED_ITEM_RE = /^\s+(?:[-*+]|\d{1,3}[.)])[ \t]+/;
 
 const STANDALONE_IMG_RE = /^ {0,3}!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\)[ \t]*$/;
 
@@ -626,6 +639,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
   const lines = bodyText.split('\n');
   const items = [];
   let i = 0;
+  let listEnd = -1; // how many items there were when the last list item ended
 
   const makeResolvedRefs = (refPoints) => {
     const out = [];
@@ -658,7 +672,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           i++;
           break;
         }
-        codeLines.push(stripSoftHyphens(cl));
+        codeLines.push(stripSoftHyphens(cl).replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, '    ')));
         i++;
       }
       while (codeLines.length && !codeLines[0].trim()) codeLines.shift();
@@ -711,18 +725,20 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
       const alt = collapseProseWhitespace(stripSoftHyphens(imgMatch[1] || ''));
       const rawSrc = imgMatch[2] || '';
       const caption = collapseProseWhitespace(stripSoftHyphens(imgMatch[3] || imgMatch[4] || ''));
-      if (resolveLocalImage) {
-        const resolved = await resolveLocalImage(rawSrc);
-        if (resolved) {
-          items.push({
-            kind: 'image',
-            src: resolved.src,
-            ...(resolved.width ? { width: resolved.width } : {}),
-            ...(resolved.height ? { height: resolved.height } : {}),
-            alt,
-            caption,
-            text: caption || alt,
-          });
+      const resolved = resolveLocalImage ? await resolveLocalImage(rawSrc) : null;
+      if (resolved) {
+        items.push({
+          kind: 'image',
+          src: resolved.src,
+          ...(resolved.width ? { width: resolved.width } : {}),
+          ...(resolved.height ? { height: resolved.height } : {}),
+          alt,
+          caption,
+          text: caption || alt,
+        });
+      } else {
+        for (const words of new Set([alt, caption])) {
+          if (words) items.push({ kind: 'p', text: words, em: [], strong: [], sc: [], resolvedRefSpecs: [] });
         }
       }
       i++;
@@ -815,8 +831,11 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
 
     // Unordered or Ordered List item (- / * / + / 1.)
     // Preserve ordered numbers (e.g. "1. Boil water", "1984. That was the year.") so numbers are never deleted!
-    const unorderedMatch = /^ {0,3}[-*+][ \t]+(.*)$/.exec(line);
-    const orderedMatch = !unorderedMatch ? /^ {0,3}(\d+[.)])[ \t]+(.*)$/.exec(line) : null;
+    const under = items.length > 0 && items.length === listEnd ? NESTED_ITEM_RE.exec(line) : null;
+    const unorderedMatch = /^ {0,3}[-*+][ \t]+(.*)$/.exec(line) || (under && /^\s*[-*+][ \t]+(.*)$/.exec(line));
+    const orderedMatch = !unorderedMatch
+      ? /^ {0,3}(\d+[.)])[ \t]+(.*)$/.exec(line) || (under && /^\s*(\d+[.)])[ \t]+(.*)$/.exec(line))
+      : null;
     if (unorderedMatch || orderedMatch) {
       const firstLine = orderedMatch
         ? `${orderedMatch[1]} ${orderedMatch[2].trim()}`
@@ -827,6 +846,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         i < lines.length &&
         lines[i].trim() &&
         !/^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/.test(lines[i]) &&
+        !NESTED_ITEM_RE.test(lines[i]) &&
         !/^ {0,3}#{1,6}\s/.test(lines[i]) &&
         !/^ {0,3}(?:`{3,}|~{3,})/.test(lines[i]) &&
         !/^ {0,3}>\s?/.test(lines[i]) &&
@@ -846,6 +866,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
         });
       }
+      listEnd = items.length;
       continue;
     }
 

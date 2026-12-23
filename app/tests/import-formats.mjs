@@ -945,6 +945,50 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.ok(rDeep.work && rDeep.work.id);
     });
 
+    await check('Markdown keeps your words: pictures that stay behind, code, table cells and lists under lists', async () => {
+      const md = [
+        '# Kept',
+        '',
+        '![A map of the harbour](missing.png "Low water, 1902")',
+        '',
+        '![Remote chart](https://example.test/chart.png)',
+        '',
+        'Write `&amp;` for &amp; and `&lt;b&gt;` in full; &lt;script&gt; is only a word here.',
+        '',
+        '| Sign | Meaning |',
+        '| --- | --- |',
+        '| `a_b_` | \\*not stressed\\* |',
+        '',
+        '- Outer item',
+        '    - Inner item',
+        '    1. Numbered inside',
+        '        wrapped line',
+        '- Second outer',
+        '',
+        '```',
+        'def tide():',
+        '\treturn 1',
+        '```',
+        '',
+      ].join('\n');
+      const res = await importMarkdownBuffer(tmpArchive, Buffer.from(md, 'utf8'), 'kept.md');
+      const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      const texts = ch.blocks.map((b) => b.text);
+      for (const want of [
+        'A map of the harbour',
+        'Low water, 1902',
+        'Remote chart',
+        'Write &amp; for & and &lt;b&gt; in full; <script> is only a word here.',
+        'Outer item',
+        'Inner item',
+        '1. Numbered inside wrapped line',
+        'Second outer',
+      ]) assert.ok(texts.includes(want), `missing "${want}" in ${JSON.stringify(texts)}`);
+      const table = ch.blocks.find((b) => b.kind === 'table');
+      assert.deepEqual(table.rows, [['a_b_', '*not stressed*']]);
+      assert.deepEqual(ch.blocks.find((b) => b.kind === 'verse').lines.map((l) => l.indent || 0), [0, 2]);
+    });
+
     await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {
       const good = 'Café naïve — “żółć” déjà. ';
       const broken = Buffer.concat([Buffer.from(good), Buffer.from([0x92]), Buffer.from('s end')]);
