@@ -23,6 +23,7 @@ Both places are the same page. A leaf with one column of text, your words in the
 **The margins**
 
 - A thing stands beside the line it belongs to. Things never overlap.
+- What stands there grows with the page on a large screen, as the words do.
 - *Empty*: the margin is paper. No placeholder.
 - *Busy*: things move down to clear each other, and a thin line joins each to its words.
 - *Crowded*: when anything would stand more than 130 px from its line, the longest fold to two lines until everything is near its line again. Pressing one opens it.
@@ -30,13 +31,13 @@ Both places are the same page. A leaf with one column of text, your words in the
 - On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text. An agent's words about the right page stand across the left one in the same way.
 - When the window is too narrow for margins, a thing opens under its line instead.
 
-A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
+A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. What it draws is whole: the bar and the foot do not cut it, a note does not cross it, and it is fainter than the words. It may set your note in another hand; it changes no letter of it. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
 
 ## The Reader
 
 **Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
 
-**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words leave while you read and return when you move the pointer, press Tab, or stop at a chapter's end. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
+**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words grow faint while you read, never gone, and come back when you move the pointer, press Tab, or stop at a chapter's end. While you write they do leave. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
 
 **Contents** (`C`) opens over the left margin at `--list-w`: the book's own list, the open chapter marked, and under the same head *Bookmarks* and *Notes*, each with the words it belongs to. Typing narrows it.
 

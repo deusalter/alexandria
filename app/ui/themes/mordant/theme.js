@@ -11,7 +11,7 @@ const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (
 // Pools of colour that ran to the edges of the sheet: [pigment, x, y, size], as parts of the sheet, size in units.
 // They keep to the margins, where nothing is written.
 const POOLS = { ochre: [.95, .72, .3], rose: [.93, .55, .45], sage: [.62, .75, .68], slate: [.65, .72, .8] };
-const EDGES = [['sage', 1.012, .2, 84], ['ochre', -.014, .56, 92], ['rose', 1.02, .93, 96], ['slate', -.012, 1.02, 84]];
+const EDGES = [['sage', 1.012, .2, 84], ['ochre', -.014, .42, 92], ['rose', 1.02, .74, 96], ['slate', -.016, .8, 84]];
 let pools = null; // painted once for a size and a light, away from the page, then carried from place to place
 function washes(host) {
   const w = host.clientWidth, H = host.clientHeight, u = kit.scale, night = kit.state.light === 'night', key = [w, H, u, night].join();
@@ -45,19 +45,20 @@ kit.registerTheme({
       const room = pageR.width - marginRight;
       // On a very narrow viewport (e.g. 1024 Reader) there is no outside gutter for the vine without touching text.
       if (room < 22 * z) return;
-      const padIn = 12 * z, padOut = 10 * z;
+      const padIn = 20 * z, padOut = 20 * z;   // clear of the words on one side and of the window’s scroll bar on the other
       const x0 = Math.min(marginRight + padIn, pageR.width - padOut);
-      const sway = Math.min(11 * z, Math.max(2, Math.min(x0 - marginRight - 4 * z, pageR.width - x0 - 4 * z)));
+      const sway = Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
       const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z;
       const g = svg('svg', { class: 'm-vine', width: pageR.width, height: top + H + 40 });
       const R = rnd(42);
-      let d = `M${x0},${top}`; const step = 140 * z;
-      for (let y = top; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
+      // in a book it grows down from its flower, which stands at the head of each chapter
+      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), step = 140 * z; let d = `M${x0},${head}`;
+      for (let y = head; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
       const vine = x0, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
         if (it._top == null) return; const y = top + (it._top + 10) * z;
-        const reach = Math.min(14 * z, Math.max(6 * z, vine - marginRight - 2 * z));
+        const reach = Math.min(14 * z, Math.max(6 * z, vine - marginRight - 6 * z));
         into.append(svg('path', { d: `M${x0},${y + 18 * z} Q${x0 - reach * .3},${y + 4 * z} ${x0 - reach},${y}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
         if (pageR.width - vine >= 12 * z) {
           into.append(svg('ellipse', { cx: x0 + 7 * z, cy: y + 6 * z, rx: 7 * z, ry: 3.4 * z, fill: PIG[(it.leaf ?? i) % 5], opacity: .8, transform: `rotate(-28 ${x0 + 7 * z} ${y + 6 * z})` }));
@@ -69,12 +70,12 @@ kit.registerTheme({
       } else leaves(g, P.items.right || [], vine, top);
       // the crown at the head of the reading: one flower per reading of this book, kept clear of the window edge
       const n = 5;
-      const cMax = pageR.width - 10 * z;
-      const cSpan = Math.min(72 * z, Math.max(36 * z, room * 1.4));
+      const cMax = pageR.width - 24 * z;
+      const cSpan = Math.min(72 * z, Math.max(36 * z, room * .95));
       const cStart = Math.min(x0 - cSpan * .55, cMax - cSpan);
       for (let k = 0; k < n; k++) {
-        const cx = cStart + k * (cSpan / (n - 1)), cy = top + (28 - (k % 2) * 16) * z;
-        g.append(svg('path', { d: `M${x0},${top + 58 * z} Q${x0 - 6 * z},${top + 38 * z} ${cx},${cy}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
+        const cx = cStart + k * (cSpan / (n - 1)), cy = top + (40 - (k % 2) * 16) * z;
+        g.append(svg('path', { d: `M${x0},${top + 70 * z} Q${x0 - 6 * z},${top + 50 * z} ${cx},${cy}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
         g.append(svg('circle', { cx, cy, r: (6 + (k % 3) * 2) * z, fill: PIG[k], opacity: .75 }));
       }
       el.append(g);
