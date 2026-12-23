@@ -916,6 +916,75 @@ async function main() {
         }),
         /scripts/i
       );
+
+      // 16. Known gaps from #40:
+      // (a) Headerless 2-row table with one long multi-paragraph cell and a 3+ link cell stays a table keeping all names
+      const twoRowTblHtml = `<html><head><title>Two Row Data</title></head><body><article>
+        ${repeatP(10)}
+        <table>
+          <tr><td><a href="/a">AdaLovelace</a>, <a href="/b">CharlesBabbage</a>, <a href="/c">GraceHopper</a></td><td><p>${p30}</p><p>${p30}</p><p>${p30}</p><p>${p30}</p></td></tr>
+          <tr><td><a href="/d">AlanTuring</a></td><td>Short summary entry.</td></tr>
+        </table>
+      </article></body></html>`;
+      const rTwoRow = await importWebPage(dir, 'https://example.org/two-row-data', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowTblHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-data',
+      });
+      const chTwoRow = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRow.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chTwoRow.blocks.some((b) => b.type === 'table'), 'Headerless 2-row data table without nested table must remain a table');
+      const sTwoRow = JSON.stringify(chTwoRow.blocks);
+      assert.ok(sTwoRow.includes('AdaLovelace') && sTwoRow.includes('GraceHopper') && sTwoRow.includes('AlanTuring'), 'All linked names in 2-row table must survive');
+
+      // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
+      const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
+        ${Array.from({ length: 10 }, (_, i) => `<tr><td>RowLead${i} ${p30}<ul><li>Item${i}</li></ul>RowTail${i}</td></tr>`).join('')}
+      </table></body></html>`;
+      const rMix = await importWebPage(dir, 'https://example.org/mixed-cells', {
+        _prefetchedHtmlBuffer: Buffer.from(mixColHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/mixed-cells',
+      });
+      const chMix = JSON.parse(await fs.readFile(path.join(dir, 'books', rMix.work.id, 'text', '001.json'), 'utf8'));
+      const mixJoined = chMix.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(!/RowTail0RowLead1/.test(mixJoined), 'Adjacent rows in mixed one-column table must not glue without separation');
+
+      // (c) Sidebar-named layout wrapper around a plain prose div (.row.right-sidebar > .col-md-8) saves cleanly
+      const plainSidebarWrap = `<!doctype html><html><head><title>Plain Col</title></head><body>
+        <div class="row right-sidebar">
+          <div class="col-md-8">${repeatP(10)}<p>PLAIN_COL_SURVIVED</p></div>
+          <div class="sidebar"><p>SIDEBAR_WIDGET_DROPPED</p></div>
+        </div>
+      </body></html>`;
+      const rPlainCol = await importWebPage(dir, 'https://example.org/plain-col', {
+        _prefetchedHtmlBuffer: Buffer.from(plainSidebarWrap, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/plain-col',
+      });
+      const chPlainCol = JSON.parse(await fs.readFile(path.join(dir, 'books', rPlainCol.work.id, 'text', '001.json'), 'utf8'));
+      const txtPlainCol = chPlainCol.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtPlainCol.includes('PLAIN_COL_SURVIVED'), 'Plain .col-md-8 inside .row.right-sidebar must be saved');
+      assert.ok(!txtPlainCol.includes('SIDEBAR_WIDGET_DROPPED'), 'Inner .sidebar must still be stripped');
+
+      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately
+      const latin1Html = `<!doctype html><html><head><meta charset="windows-1252"><title>Caf\xE9 Essay</title></head><body><article>${repeatP(10)}<p>The caf\xE9 in Zur\xFCch served cr\xE8me br\xFBl\xE9e.</p></article></body></html>`;
+      const rLatin = await importWebPage(dir, 'https://example.org/latin1', {
+        _prefetchedHtmlBuffer: Buffer.from(latin1Html, 'latin1'),
+        _prefetchedFinalUrl: 'https://example.org/latin1',
+        _prefetchedContentType: 'text/html; charset=windows-1252',
+      });
+      const chLatin = JSON.parse(await fs.readFile(path.join(dir, 'books', rLatin.work.id, 'text', '001.json'), 'utf8'));
+      const txtLatin = chLatin.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtLatin.includes('café') && txtLatin.includes('crème brûlée'), `Expected windows-1252 accented text, got: ${txtLatin.slice(-120)}`);
+
+      // (e) DNS lookup obeys timeoutMs cleanly
+      await assert.rejects(
+        () => safeFetchUrl('https://slow-dns.example/page', {
+          timeoutMs: 120,
+          _testNetwork: {
+            allowHosts: ['slow-dns.example'],
+            dnsLookup: () => new Promise(() => {}),
+          },
+        }),
+        /too long/i
+      );
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));

@@ -260,7 +260,7 @@ export function validateWebUrlSyntax(rawUrl, { _testNetwork = null } = {}) {
   return { parsed, bareHost };
 }
 
-async function resolveAndPinHost(bareHost, { _testNetwork = null } = {}) {
+async function resolveAndPinHost(bareHost, { _testNetwork = null, timeoutMs = WEB_HTML_TIMEOUT_MS } = {}) {
   const testAllowed = isHostAllowedForTest(bareHost, _testNetwork);
 
   // IP literal: no DNS lookup needed — validate directly and pin
@@ -277,10 +277,21 @@ async function resolveAndPinHost(bareHost, { _testNetwork = null } = {}) {
     : (h, opts) => dns.promises.lookup(h, opts);
 
   let records;
+  const dnsTimeout = Math.max(100, Math.min(timeoutMs, 10_000));
+  let timer;
   try {
-    records = await lookupFn(bareHost, { all: true, verbatim: true });
-  } catch {
+    records = await Promise.race([
+      lookupFn(bareHost, { all: true, verbatim: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(httpError(504, 'The website took too long to respond.')), dnsTimeout);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } catch (err) {
+    if (err && err.statusCode === 504) throw err;
     throw httpError(502, 'Could not find that website. Check the address and try again.');
+  } finally {
+    clearTimeout(timer);
   }
 
   const list = Array.isArray(records)
@@ -465,14 +476,23 @@ export async function safeFetchUrl(rawUrl, {
   _testNetwork = null,
 } = {}) {
   let currentUrlStr = rawUrl;
+  const deadline = Date.now() + timeoutMs;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw httpError(504, 'The website took too long to respond.');
+    }
     const { parsed, bareHost } = validateWebUrlSyntax(currentUrlStr, { _testNetwork });
-    const pinned = await resolveAndPinHost(bareHost, { _testNetwork });
+    const pinned = await resolveAndPinHost(bareHost, { _testNetwork, timeoutMs: remainingMs });
+    const afterDnsMs = deadline - Date.now();
+    if (afterDnsMs <= 0) {
+      throw httpError(504, 'The website took too long to respond.');
+    }
     const resp = await singlePinnedRequest(parsed, bareHost, pinned, {
       accept,
       maxBytes,
-      timeoutMs,
+      timeoutMs: afterDnsMs,
       signal,
     });
 
@@ -955,9 +975,35 @@ function isBoilerplateContainer(node, { insideArticle = false, pageHasMainArticl
   }
   if (!matchedChrome) return false;
 
-  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "wrap sidebar", "post comments")
-  // that encloses the actual <article>, <main>, or .entry-content; comment/card articles are skipped inside containsProtectedArticle.
+  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "row right-sidebar > .col-md-8", "wrap sidebar")
+  // that encloses the actual <article>, <main>, .entry-content, or a substantial prose column.
   if (containsProtectedArticle(node)) return false;
+  if (
+    /\b(?:sidebar|side-bar|right-sidebar|left-sidebar)\b/i.test(sig) &&
+    /\b(?:row|container|wrap|wrapper|layout|grid|page|site|content|main)\b/i.test(sig)
+  ) {
+    for (const ch of node.children || []) {
+      if (!isElement(ch)) continue;
+      const ct = tagName(ch);
+      if (PRUNE_TAGS.has(ct) || isHiddenElement(ch)) continue;
+      const csig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
+      if (/\b(?:sidebar|side-bar|right-sidebar|left-sidebar|widget|widgets)\b/i.test(csig)) continue;
+      let pCount = 0;
+      const scanP = (n) => {
+        if (!n) return;
+        if (isElement(n)) {
+          const nt = tagName(n);
+          if (PRUNE_TAGS.has(nt) || isHiddenElement(n)) return;
+          if (nt === 'p') pCount += 1;
+        }
+        if (n.children) for (const k of n.children) scanP(k);
+      };
+      scanP(ch);
+      if (pCount >= 3 && wordCount(collapseProseWhitespace(extractPlainTextSimple(ch))) >= MIN_ARTICLE_WORDS) {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -1248,7 +1294,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       };
       walkTable(node);
       const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
-      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || hasLongProseCell);
+      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || (rowCount === 1 && hasLongProseCell));
       if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
@@ -1268,7 +1314,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
               const trimmedCell = cellHtml.trim();
               if (trimmedCell) {
                 const hasBlock = /<(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)\b/i.test(trimmedCell);
-                unwrapped += hasBlock ? trimmedCell : `<p>${trimmedCell}</p>`;
+                unwrapped += hasBlock ? `<div>${trimmedCell}</div>` : `<p>${trimmedCell}</p>`;
               }
             } else if (ct === 'tr' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
               collectCells(ch);
@@ -1410,6 +1456,33 @@ export function urlDisplayName(urlStr) {
   }
 }
 
+function decodeHtmlBuffer(buf, rawContentType = '') {
+  if (!buf || buf.length === 0) return '';
+  if (
+    (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) ||
+    (buf.length >= 2 && ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)))
+  ) {
+    return decodeTextBuffer(buf);
+  }
+  let charset = '';
+  const ctMatch = /charset\s*=\s*["']?([a-z0-9._-]+)/i.exec(String(rawContentType || ''));
+  if (ctMatch) charset = ctMatch[1].trim().toLowerCase();
+  if (!charset) {
+    const headAscii = buf.subarray(0, Math.min(buf.length, 2048)).toString('latin1');
+    const meta1 = /<meta\b[^>]*\bcharset\s*=\s*["']?\s*([a-z0-9._-]+)/i.exec(headAscii);
+    const meta2 = /<meta\b[^>]*http-equiv\s*=\s*["']?content-type["']?[^>]*content\s*=\s*["'][^"']*charset\s*=\s*([a-z0-9._-]+)/i.exec(headAscii);
+    charset = (meta1?.[1] || meta2?.[1] || '').trim().toLowerCase();
+  }
+  if (charset && charset !== 'utf-8' && charset !== 'utf8') {
+    try {
+      return new TextDecoder(charset).decode(buf);
+    } catch {
+      // Unknown charset label -> fall back cleanly
+    }
+  }
+  return decodeTextBuffer(buf);
+}
+
 export async function importWebPage(archiveDir, rawUrl, options = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
     throw httpError(400, 'Archive directory is required.');
@@ -1420,7 +1493,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
 
   let htmlBuffer = options._prefetchedHtmlBuffer || null;
   let finalUrl = options._prefetchedFinalUrl || null;
-  let contentType = options._prefetchedContentType || '';
+  let rawContentType = options._prefetchedContentType || '';
+  let contentType = rawContentType.split(';')[0].trim().toLowerCase();
 
   if (!htmlBuffer) {
     const fetched = await safeFetchUrl(rawUrl, {
@@ -1442,7 +1516,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
       throw httpError(502, `The website returned status ${fetched.status}.`);
     }
 
-    contentType = String(fetched.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    rawContentType = String(fetched.headers['content-type'] || '');
+    contentType = rawContentType.split(';')[0].trim().toLowerCase();
     if (contentType && !['text/html', 'application/xhtml+xml', 'text/plain'].includes(contentType)) {
       throw httpError(400, 'That address does not point to a web page.');
     }
@@ -1454,7 +1529,7 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     throw httpError(422, 'That web page was empty.');
   }
 
-  const rawHtml = decodeTextBuffer(htmlBuffer);
+  const rawHtml = decodeHtmlBuffer(htmlBuffer, rawContentType);
   if (!rawHtml.trim()) {
     throw httpError(422, 'That web page contained no readable text.');
   }
