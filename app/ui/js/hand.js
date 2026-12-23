@@ -518,26 +518,35 @@ hand.direct = function (list) {
 };
 
 /** What gave way to these comes back. Then where you were before the first of them took you to the page you are on, or nothing. */
-const whence = entries => {
-  entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
-  return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
-};
+const giveBack = entries => entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
+const cameFrom = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+const whence = entries => { giveBack(entries); return cameFrom(entries); };
 // What is taken back is decided and saved at once. Only how it looks may wait for the page to turn
-// (mind/travel.js, given as `show`), so a window closed in between loses nothing.
+// (mind/travel.js, given as `show`), so a window closed in between loses nothing, not even the place you go back
+// to. Each step is still drawn as it left things, one after another, and asks where to go only then: a step waiting
+// before it may move you first.
 const now = draw => draw();
+function takeBack(entries, show, then) {
+  giveBack(entries);
+  const left = derive(), made = hand.log.length; // how this step left things
+  saveState(false);
+  const back = cameFrom(entries);
+  if (back) { store.set('lastPlace', back); store.set('lastPlaceState', null); }
+  return show(() => {
+    const from = cameFrom(entries);
+    apply(hand.log.length === made ? left : derive(), { noRender: !!from }); // unless an agent has acted since
+    saveState();
+    then();
+    return from ? backTo(from) : true;
+  });
+}
 function stepBackEntries(entries, show = now) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
   });
-  const from = whence(entries), last = entries[entries.length - 1];
-  saveState(false);
-  return show(() => {
-    apply(derive(), { noRender: !!from });
-    saveState();
-    toast('Stepped back: ' + sentence(last.d));
-    return from ? backTo(from) : true;
-  });
+  const last = entries[entries.length - 1];
+  return takeBack(entries, show, () => toast('Stepped back: ' + sentence(last.d)));
 }
 
 hand.stepBack = function (show) {
@@ -560,16 +569,12 @@ hand.stepBackBatch = function (batchId, show) {
 hand.revertAll = function (show = now) {
   if (!hand.anyActive()) { toast('No agent change to revert.'); return; }
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
-  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent'), from = whence(active);
+  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent');
   active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
-  saveState(false);
-  return show(() => {
-    apply(derive(), { noRender: !!from });
-    saveState();
+  return takeBack(active, show, () => {
     const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
     toast('Reverted: as it was before any agent touched it.');
-    return from ? backTo(from) : true;
   });
 };
 
