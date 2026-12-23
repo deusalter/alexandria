@@ -18,6 +18,7 @@ import {
   wordCount,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { formerFiles } from './manuscripts/former-files.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 
@@ -899,6 +900,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
+      ...formerFiles(existing, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,
