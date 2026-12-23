@@ -50,7 +50,7 @@ export function mount(host, route, ctx) {
     const css = getComputedStyle(page), rail = Math.max(parseFloat(css.getPropertyValue('--rail-l')) || 0, parseFloat(css.getPropertyValue('--rail-r')) || 0) * scale, edge = 24 * scale + rail, gutter = Math.round((W < 1200 ? 30 : 46) * scale);
     let wide = Math.round(avg * t.chars); const narrow = W - 2 * edge < wide + 2 * (gutter + 188 * scale); if (narrow) wide = Math.max(120, Math.min(wide, W - 2 * edge - 24));
     geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
-    for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); roomy();
+    for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); roomy(); if (view) beside?.dress();
   }
   // The words of the foot have the room they need: in a small window, or with a book beside it, they stand closer, and then
   // those that write something in wait for more of it (they have their keys).
@@ -137,7 +137,7 @@ export function mount(host, route, ctx) {
 
   // ---- what stays while you write ----
   let resting = 0, typing = 0; const away = (yes) => { if (root.classList.contains('away') !== yes) { root.classList.toggle('away', yes); ctx.quiet?.(yes); } };
-  const busy = () => contents?.open || people?.open || find?.open || versions?.open || days?.open || desk?.sources.open || line.open || aloud?.line.open || desk?.open || foot.classList.contains('saying') || foot.contains(document.activeElement);
+  const busy = () => contents?.open || people?.open || find?.open || versions?.open || days?.open || desk?.sources.open || line.open || desk?.open || foot.classList.contains('saying') || foot.contains(document.activeElement);
   function wake() { away(false); clearTimeout(resting); clearTimeout(typing); typing = 0; }
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
   root.addEventListener('pointerdown', () => { tabbed = false; }, true);
@@ -150,8 +150,8 @@ export function mount(host, route, ctx) {
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
   // The panels at the left leave free the mark that hangs before a quotation (.ed-from), also where a scroll bar moves the page a little.
   const leftRoom = () => { const g = geo, col = (g.W - g.measure) / 2; return Math.round(col > 228 * g.scale ? Math.min(380 * g.scale, col - Math.max(18 * g.scale, g.write * .95 + 12 * g.scale)) : 320 * g.scale); }; let contents = null, people = null, find = null, versions = null, days = null; const panelWidth = () => { contents?.resize(); people?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); };
-  const line = makeTypeLine({ host: root, get: () => type, choices: [['curl', 'Curly quotes'], ['held', 'Hold the line'], ...(ctx.near ? [['near', 'While you write']] : [])], set: (t) => { const c = t.curl !== type.curl; type = { ...type, ...t }; store.set('type.studio', type); if (c) ed.setCurl(type.curl); desk?.near.retune(); dress(); if (type.held) requestAnimationFrame(hold); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  const shut = (but) => { if (but !== contents) contents?.close(); if (but !== people) people?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); aloud?.line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
+  const line = makeTypeLine({ host: root, more: () => aloud?.choice(), get: () => type, choices: [['curl', 'Curly quotes'], ['held', 'Hold the line'], ...(ctx.near ? [['near', 'While you write']] : [])], set: (t) => { const c = t.curl !== type.curl; type = { ...type, ...t }; store.set('type.studio', type); if (c) ed.setCurl(type.curl); desk?.near.retune(); dress(); if (type.held) requestAnimationFrame(hold); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
+  const shut = (but) => { if (but !== contents) contents?.close(); if (but !== people) people?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
   const uncover = () => { people?.close(true); days?.close(); if (versions?.covers) versions.close(); }, onPage = (fn) => { uncover(); fn(); };
   // Whatever changes the words, or goes to a place in them, does it where you can see it. Not the words of a note you had just written, nor what comes from the archive.
   const seen = (t) => (t.docChanged || t.selection || t.isUserEvent('suggestion')) && t.annotation(Transaction.addToHistory) !== false && !['input.note', 'delete.note', 'structure.kept'].some((x) => t.isUserEvent(x));
@@ -177,8 +177,10 @@ export function mount(host, route, ctx) {
   // Esc closes what you called for, and only then the page alone.
   root.addEventListener('keydown', (e) => { if (!only || e.key !== 'Escape' || e.defaultPrevented || ctx.over?.(e)) return; e.preventDefault(); e.stopPropagation(); if (openNow()) { shut(null); view.focus(); } else onlyPage(false); });
 
-  // ---- a book beside it ----
-  const beside = ctx.reader && makeBeside({ host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
+  // ---- a book beside it, or another chapter ----
+  const refs = (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id);
+  const leaf = { of: st, geo: () => geo, at: () => { const p = st().selection.main.head, r = view.coordsAtPos(p), b = page.getBoundingClientRect(); return r && r.top >= b.top && r.bottom <= b.bottom ? p : stood().from; }, go: (pos) => go(pos), name: (s) => nameOf(s), over: (s) => over(s.i, st()), within: (s) => { const e = s.kind === 'chapter' && sections(st()).findLast((x) => x.kind === 'part' && x.i < s.i); return e ? nameOf(e) : draft.meta.title || ms.title; }, set: { label: over, unnamed: generic, refs, picture: (...a) => desk?.pictures.draw(...a) }, lang: ms.lang || 'en', kept: 'second.' + ms.id, get essay() { return essay ? draft.meta.title || ms.title : ''; } };
+  const beside = ctx.reader && makeBeside({ page: leaf, host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(...a) { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything.
   function stand(yes) { if (!view || !beside || beside.open === yes) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
@@ -217,7 +219,7 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return false; }
+    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return false; }
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
@@ -226,14 +228,15 @@ export function mount(host, route, ctx) {
   // ---- read aloud ----
   let aloud = null, draftVoice = null, voicePage = null, drawing = 0;
   function speaking() {
-    const { voice } = ctx, [near, , far] = foot.children; if (!voice) return; const text = draftVoice = draftText({ id: ms.id, title: draft.meta.title || ms.title, lang: ms.lang, store, voice }); text.open(view);
+    const { voice } = ctx, near = foot.firstElementChild; if (!voice) return; const text = draftVoice = draftText({ id: ms.id, title: draft.meta.title || ms.title, lang: ms.lang, store, voice }); text.open(view);
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
     const { free } = voicePage; voicePage.free = () => { if (!voice.now?.on) uncover(); free(); };   // begun or gone on with, it reads where you can follow it
-    aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, far, refocus, onLine() { shut(null); wake(); } });
+    aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, onVoice() { if (line.open) line.draw(); } });
   }
 
   // ---- opening it ----
   function update(u) {
+    if (u.docChanged) beside?.follow(u);
     if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
     if ((days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
@@ -247,7 +250,7 @@ export function mount(host, route, ctx) {
   async function start() {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m) => { named.textContent = m.title; if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); }, onKept: () => ctx.unsaved?.(), onSaved: () => noteDay(1200), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), to: (pos) => go(pos), told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id), picture: desk?.pictures.draw, onChange: update, extensions: [hits, clear, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs, picture: desk?.pictures.draw, onChange: update, extensions: [hits, clear, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
     sides = makeSides({ printed: desk?.printed, press: desk?.press, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(told(from, to))), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };

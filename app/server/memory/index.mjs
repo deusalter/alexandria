@@ -41,6 +41,7 @@ export {
   filterOutboundItems,
   previewOutbound,
   recordOutbound,
+  markUnsent,
   listOutbound,
 } from './privacy.mjs';
 
