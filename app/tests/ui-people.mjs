@@ -68,7 +68,9 @@ const checks = [
     } }
   }),
   () => check('a thread of your own is a line too, and one that is nowhere yet is said to be so', async () => {
-    const [a, p] = await open(); await people(p); await has(p, 'Will'); await p.fill('.pl-new', 'the lantern'); await p.keyboard.press('Enter'); await p.waitForSelector('.pl-line.is-threads.on .pl-name'); equal(await names(p, 'threads'), ['the lantern'], 'its line'); await within(() => a.said()?.threads[0]?.name === 'the lantern', 'kept');
+    const [a, p] = await open(); await people(p); await has(p, 'Will'); let free; const held = new Promise((r) => { free = r; }); await p.route('**/people*', async (r) => { if (r.request().method() === 'PUT') await held; await r.continue(); }); await p.fill('.pl-new', 'the lantern'); await p.keyboard.press('Enter');
+    const wide = await p.$eval('.pl-list', (e) => e.clientWidth); await p.setViewportSize({ width: 1180, height: 800 }); await p.waitForFunction((w) => document.querySelector('.pl-list').clientWidth < w, wide); await p.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 200))); free();   // the window changes while its line is looked for
+    await p.waitForSelector('.pl-line.is-threads.on .pl-name'); equal(await names(p, 'threads'), ['the lantern'], 'its line'); await within(() => a.said()?.threads[0]?.name === 'the lantern', 'kept');
     await p.keyboard.press('Escape'); await p.fill('.pl-new', 'the harpoon'); await hears(p, 'harpoon” is not in the text yet', () => p.keyboard.press('Enter')); equal(await names(p, 'threads'), ['the lantern'], 'no line for what is not there');
   }),
   () => check('what you have just written is counted, and what you are typing here is not lost when the lines are drawn again', async () => {
