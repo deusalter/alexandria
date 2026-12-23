@@ -191,7 +191,7 @@ async function offerOwnFile(base, items, before, { full, until }) {
   let untried = false;
   for (const item of items) {
     const was = known.get(item.id);
-    if (!full && was?.stamp === item.stamp && !was.untried) { item.fix = was.fix; continue; }
+    if (!full && was?.stamp === item.stamp && String(was.meta) === String(item.meta) && !was.untried) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
     const rels = (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
     if (rels.length) item.fix = { kind: 'book', label: rels.length === 1 ? 'Bring it back' : 'Bring them back', rels };
