@@ -30,6 +30,8 @@
      zoom(times)                about the middle of the window
      whole()                    all of it
      pickLink(x, y)             the link under the pointer, or -1 */
+import { pictureOf } from './picture.js';
+
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
@@ -216,6 +218,7 @@ export function hosted(g) {
     view: g.view,
     at: g.at,
     resting: g.sched.isResting,
+    picture: how => pictureOf(g.sched, how),
     lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
   });
   say({ type: 'graph.ready', index: indexNodes() });
