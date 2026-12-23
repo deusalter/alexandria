@@ -172,7 +172,6 @@ html[data-theme=tacet] .place-title .ep {
 
 html[data-theme=tacet] .page.library .shelf {
   margin: 6px 0 0;
-  overflow: hidden;
 }
 
 /* The score: books as notes, their titles as words */
