@@ -933,6 +933,35 @@ try {
     same((await hand()).at, 'main', 'In the bar, with nothing left to step back, the focus is on');
   });
 
+  await runner.check('the bar and the hand say only what is so: after Keep, with a long name, from an agent that has no hand here, and after U', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.evaluate(name => {
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 20 }, reason: 'Larger letters.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'view.keep', params: { name }, reason: 'For later.' }]);
+      window.alexandria.direct([{ agent: 'somebody', verb: 'tokens.tune', params: { size: 19 }, reason: 'Mine.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 21 }, reason: 'Larger still.' }]);
+    }, 'N'.repeat(90));
+    const shown = () => page.evaluate(() => [...document.getElementById('stamp').childNodes].map(n => n.nodeType === 3 ? 'words: ' + n.data : n.className).filter(x => x !== 'words: '));
+    const is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}`); };
+    is(await shown(), ['st-name', 'st-what', 'st-back', 'st-keep'], 'In the bar');
+    await page.focus('#stamp .st-back');
+    await page.keyboard.down('u');
+    await page.waitForSelector('body.holding', { timeout: 5000 });
+    await page.keyboard.up('u');
+    await page.waitForSelector('body:not(.holding)', { timeout: 5000 });
+    is(await page.evaluate(() => document.activeElement.className), 'st-back', 'After U the focus is on');
+    await page.locator('#stamp .st-keep').click();
+    await page.waitForSelector('#stamp .st-keep', { state: 'detached', timeout: 5000 });
+    is(await shown(), ['st-name', 'st-what', 'st-back'], 'In the bar, once it is kept');
+
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand:not([hidden]) .views .word', { timeout: 5000 });
+    const seen = await page.evaluate(() => { const el = document.getElementById('hand'), b = el.querySelector('.he.st-refused .mk-name'); return { wide: el.scrollWidth - el.clientWidth, name: b.textContent, agent: b.dataset.agent, said: b.closest('.hs').textContent.slice(0, 26) }; });
+    is(seen, { wide: 0, name: 'somebody', said: 'somebody retuned the page:' }, 'In the hand');
+    await page.keyboard.press('Escape');
+  });
+
   // 9. Zero uncaught page errors
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
