@@ -1,81 +1,162 @@
 // The daily history keeps your words. What it does not keep (the chapters of a book, its pictures, the file it came
 // from) may still be in a backup. The newest one that holds it whole gives it back.
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { readChapter, chapterIds } from './books.mjs';
+import { chapterIds, coverFile, hashOf, isChapter, isSource, readChapter, sourceFile } from './books.mjs';
 import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
-const hashOf = (meta) => (typeof meta?.sourceHash === 'string' && meta.sourceHash.trim() ? meta.sourceHash.trim().toLowerCase() : null);
+const holdsSomething = (buf) => buf.subarray(0, 16).some((b) => b !== 0);
 
-/** The backups in your backup folder, newest first. One that is only in the cloud is left there: a look would fetch it. */
+/**
+ * The backups in your backup folder, newest first, those of another archive after your own. One that is only in the
+ * cloud is left there: a look would fetch it.
+ */
 export async function backupsHere(base) {
   const { getBackupSettings, listBackups } = await import('../export/backup.mjs');
   const { folder } = await getBackupSettings(base).catch(() => ({}));
   if (!folder) return [];
+  const own = new Set((await listBackups(folder, { archiveDir: base }).catch(() => [])).map((b) => b.path));
   const here = [];
   for (const b of await listBackups(folder).catch(() => [])) {
     const stat = await statOrNull(b.path).catch(() => null);
     if (stat?.isFile() && !isOnlineOnly(stat, isSyncedFolder(folder))) here.push({ file: b.path, at: b.mtime });
   }
-  return here;
+  return here.sort((a, b) => own.has(b.file) - own.has(a.file));
 }
 
-/** What is asked of each backup, for several books at once: opening one reads the list of everything in it. */
+/**
+ * What each book asked for can have from a backup, for several at once: opening one reads the list of everything in it.
+ * A book whose folder is gone gets `whole`, the newest backup from which all of it can be read, or else the one that
+ * lacks least: `lacks` of its parts, `without` the files that cannot be read there, and `damaged`, the file it came from
+ * when it is not as it was. Any other gets `from`, for each part the newest backup that has it as it was. When the time
+ * is up one more book is finished, and the rest are `late`.
+ */
 export async function findInBackups(base, books, { backups, until = Infinity }) {
   const { openBackup } = await import('../export/backup.mjs');
   const found = new Map(books.map((b) => [b.dir, { from: {}, at: null }]));
   const open = new Set(books);
+  const hurry = () => {
+    if (Date.now() <= until) return;
+    for (const b of [...open].slice(1)) { found.get(b.dir).late = true; open.delete(b); }
+  };
   for (const { file, at } of backups) {
-    if (!open.size || Date.now() > until) break;
+    hurry();
+    if (!open.size) break;
     const dirs = new Set([...open].map((b) => b.dir));
     let backup = null;
     try {
       backup = await openBackup(file, (rel) => dirs.has(rel.split('/', 2).join('/')));
-      for (const book of [...open]) {
-        const got = found.get(book.dir);
+    } catch { continue; } // a backup that cannot be read holds nothing
+    for (const book of [...open]) {
+      hurry();
+      if (!open.has(book)) continue;
+      const got = found.get(book.dir);
+      try {
         const metaRel = `${book.dir}/meta.json`;
         const meta = backup.files.has(metaRel) ? parse(await backup.read(metaRel)) : null;
         // The same book: brought in from the same file. A newer edition under the old name has other words.
-        if (!meta || (book.hash ? hashOf(meta) !== book.hash : !book.whole && hashOf(meta))) continue;
+        if (!meta || (book.hash !== undefined && hashOf(meta) !== book.hash)) continue;
         if (book.whole) {
-          const text = [...backup.files.keys()].filter((rel) => rel.startsWith(`${book.dir}/text/`));
-          if (text.length < chapterIds(meta).length) continue;
-          Object.assign(got, { whole: file, at });
-          open.delete(book);
+          const { rank, ...how } = await lackingIn(backup, book, meta);
+          if (rank < (got.rank ?? Infinity)) Object.assign(got, { whole: file, at, rank, ...how });
+          if (!rank) open.delete(book);
           continue;
         }
         for (const part of book.parts) {
-          if (got.from[part.rel] || !backup.files.get(part.rel) || !(await isSound(backup, part, meta))) continue;
+          if (got.from[part.rel] || !backup.files.get(part.rel) || !(await isSound(backup, part, meta).catch(() => false))) continue;
           got.from[part.rel] = file;
           got.at ||= at;
         }
         if (book.parts.every((p) => got.from[p.rel])) open.delete(book);
-      }
-    } catch { /* a backup that cannot be read holds nothing */ } finally {
-      await backup?.close().catch(() => {});
+      } catch { /* its details cannot be read there */ }
     }
+    await backup.close().catch(() => {});
   }
   return found;
+}
+
+/**
+ * What a backup does not have of a whole book, or has only broken: every file of it is read. `rank` is nought when it
+ * lacks nothing; a chapter counts for more than anything else.
+ */
+async function lackingIn(backup, { dir, ids: known = [] }, meta) {
+  const own = chapterIds(meta);
+  const ids = new Set(own.length ? own : known);
+  const total = ids.size;
+  const wanted = new Set();
+  const sound = new Set();
+  const without = [];
+  let damaged;
+  const source = sourceFile(meta);
+  for (const rel of backup.files.keys()) {
+    if (!rel.startsWith(`${dir}/`)) continue;
+    try {
+      if (isChapter(rel)) {
+        const chapter = readChapter(await backup.read(rel));
+        if (chapter) for (const name of chapter.pictures) wanted.add(`${dir}/assets/${name}`);
+        if (chapter) ids.delete(chapter.id);
+      } else if (isSource(rel)) {
+        if (await backup.hash(rel) === hashOf(meta) || !hashOf(meta)) sound.add('source');
+        else damaged = rel;
+      } else if (rel.startsWith(`${dir}/assets/`) || rel === `${dir}/${coverFile(meta)}`) {
+        if (holdsSomething(await backup.read(rel))) sound.add(rel);
+        else wanted.add(rel);
+      } else await backup.hash(rel);
+    } catch {
+      without.push(rel);
+      if (!isChapter(rel)) wanted.add(isSource(rel) ? 'source' : rel);
+    }
+  }
+  if (coverFile(meta)) wanted.add(`${dir}/${coverFile(meta)}`);
+  if (source) wanted.add('source');
+  const others = [...wanted].filter((rel) => !sound.has(rel)).length;
+  let rank = ids.size * 1e6 + others;
+  if (total && ids.size === total && !sound.has('source')) rank = Infinity; // nothing of its words
+  else if (!total && source) rank += 1e12; // from a file, and yet without a chapter: its details lost them, most likely
+  return { without, damaged, lacks: ids.size + others, rank };
 }
 
 async function isSound(backup, part, meta) {
   if (part.is === 'chapter') return readChapter(await backup.read(part.rel))?.id === part.textId;
   if (part.is === 'source') return (await backup.hash(part.rel)) === hashOf(meta);
-  return (await backup.read(part.rel)).subarray(0, 16).some((b) => b !== 0);
+  return holdsSomething(await backup.read(part.rel));
 }
 
-/** Write what was found to `stage`: single files, or the whole folder of a book. */
-export async function takeFromBackup(stage, file, dir, rels) {
+/**
+ * Write what was found to `stage`: single files, or the whole folder of a book, `without` those that cannot be read. A
+ * chapter by itself brings the pictures it shows that are no longer there.
+ */
+export async function takeFromBackup(stage, file, dir, rels, { without = [], base } = {}) {
   const { openBackup } = await import('../export/backup.mjs');
   const wanted = rels && new Set(rels);
-  const backup = await openBackup(file, (rel) => (wanted ? wanted.has(rel) : rel.startsWith(`${dir}/`)));
+  const backup = await openBackup(file, (rel) => (wanted ? wanted.has(rel) || rel.startsWith(`${dir}/assets/`) : rel.startsWith(`${dir}/`) && !without.includes(rel)));
   const out = [];
   try {
-    for (const rel of backup.files.keys()) {
-      const to = wanted ? path.join(stage, crypto.randomBytes(6).toString('hex')) : path.join(stage, ...rel.split('/').slice(2));
+    if (!wanted) {
+      for (const rel of backup.files.keys()) {
+        const to = path.join(stage, ...rel.split('/').slice(2));
+        out.push({ rel, file: to, put: await backup.copy(rel, to) });
+      }
+      return out;
+    }
+    const take = async (rel) => {
+      const to = path.join(stage, crypto.randomBytes(6).toString('hex'));
       out.push({ rel, file: to, put: await backup.copy(rel, to) });
+      return to;
+    };
+    const pictures = new Set();
+    for (const rel of wanted) {
+      if (!backup.files.has(rel)) continue;
+      const to = await take(rel);
+      if (isChapter(rel)) for (const name of readChapter(await fs.readFile(to))?.pictures || []) pictures.add(`${dir}/assets/${name}`);
+    }
+    for (const rel of pictures) {
+      if (wanted.has(rel) || await statOrNull(path.join(base, ...rel.split('/')))) continue;
+      if (backup.files.has(rel)) await take(rel).catch(() => {});
+      if (out.at(-1)?.rel !== rel) out.push({ rel, lost: true });
     }
   } finally {
     await backup.close();

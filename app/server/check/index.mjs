@@ -164,6 +164,9 @@ async function asideName(dir, rel) {
   }
 }
 
+/** Where what is gone is kept in the list of what is gone. A whole book is known by its details. */
+const goneAt = (item) => (item.whole ? `${item.dir}/meta.json` : item.file);
+
 const DOABLE = new Set(['bring', 'keep', 'restore', 'book']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -201,10 +204,10 @@ async function keepPrivate(dir, items) {
 /** The parts of a book, read again from its own file by the worker, each put in its place. */
 async function makeWhole(a, item, made) {
   return inItsTurn(a.dir, item.dir, async () => {
-    if (!made?.length || !(await partsStand(a.dir, item))) return null;
+    if (!made?.some((m) => !m.lost) || !(await partsStand(a.dir, item))) return null;
     const parts = [];
     let failure = null;
-    for (const { rel, file, put } of made) {
+    for (const { rel, file, put } of made.filter((m) => !m.lost)) {
       const to = path.join(a.dir, ...rel.split('/'));
       try {
         let kept = null;
@@ -221,8 +224,14 @@ async function makeWhole(a, item, made) {
       }
     }
     if (!parts.length) throw failure;
-    return { item, parts, kept: parts.some((p) => p.kept), left: item.parts.filter((p) => !parts.some((d) => d.rel === p.rel)).length };
+    return { item, parts, kept: parts.some((p) => p.kept), left: [...item.parts, ...made.filter((m) => m.lost)].filter((p) => !parts.some((d) => d.rel === p.rel)).length };
   });
+}
+
+/** That the file a book came from is damaged was found by reading all of it: it is known until it is read again. */
+async function damagedSource(dir, rel) {
+  const stat = rel && await statOrNull(path.join(dir, ...rel.split('/')));
+  return stat ? { stamp: [stat.size, stat.mtimeMs].join(), ok: false, at: Date.now() } : null;
 }
 
 /** A book whose folder was gone, put back in one move. */
@@ -232,7 +241,7 @@ async function putBookBack(a, item, made) {
     const to = path.join(a.dir, ...item.dir.split('/'));
     await fs.mkdir(path.dirname(to), { recursive: true });
     await renameWithRetry(made.folder, to);
-    return { item, folder: to, parts: made.files.map(({ rel, put }) => ({ rel, put })) };
+    return { item, folder: to, parts: made.files.map(({ rel, put }) => ({ rel, put })), left: item.fix.lacks || 0, damaged: await damagedSource(a.dir, item.fix.damaged) };
   });
 }
 
@@ -395,7 +404,11 @@ export async function resolveCheck(archiveDir, body) {
       if (stuck.length) a.undo.set(body.undo, stuck);
       else a.undo.delete(body.undo);
       // Undo put these into the trash, not you: they are still gone.
-      for (const was of done) if (was.known) state.gone = { ...state.gone, [was.item.file]: { ...was.known, after: Date.now() + 1 } };
+      for (const was of done) if (was.known) state.gone = { ...state.gone, [goneAt(was.item)]: { ...was.known, after: Date.now() + 1 } };
+      for (const item of back) {
+        const proof = await damagedSource(a.dir, item.parts?.find((p) => p.is === 'source' && p.why === 'broken')?.rel);
+        if (proof) state.books = { ...state.books, [item.dir]: { ...state.books?.[item.dir], proof } };
+      }
       state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
       await writeState(a.dir, state);
       await tell(a, done);
@@ -417,18 +430,22 @@ export async function resolveCheck(archiveDir, body) {
     let failure = null;
     const madePrivate = new Set(await keepPrivate(a.dir, items)); // before any of them can be read
     const books = items.filter((i) => i.fix.kind === 'book');
-    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole })) }) : [];
+    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without })) }) : [];
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
         const did = await act(a, item, made[books.indexOf(item)]);
-        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[item.file] } : {}) });
+        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}) });
+        if (did?.damaged) state.books = { ...state.books, [item.dir]: { proof: did.damaged } };
       } catch (err) {
         failure = err;
       }
     }
     if (books.length) await clearStaging(a.dir);
+    // A backup or a file that no longer gives what it gave is looked at anew, and passed over.
+    for (const item of books) if (!done.some((d) => d.item === item)) item.untried = true;
     if (!done.length) {
+      if (books.length) await writeState(a.dir, state);
       if (failure) throw failure;
       throw await changedSince(a, state);
     }
@@ -436,7 +453,7 @@ export async function resolveCheck(archiveDir, body) {
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     await writeState(a.dir, state);
     await tell(a, done);
-    if (done.some((d) => d.left)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
+    if (done.some((d) => d.left) || books.some((i) => i.untried)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
     return { items: state.items.map(shown), done: said(done, items.length), undo: token };
   });
 }
