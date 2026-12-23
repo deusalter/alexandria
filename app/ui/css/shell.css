@@ -262,7 +262,6 @@ body { --hand-w: 380px; } body.hand-slim { --hand-w: 272px; }
 .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .he .hw { color: var(--accent); margin-top: 3px; }
 .he.st-stepped-back, .he.st-superseded { color: var(--ink-soft); border-left-style: dotted; }
-.empty { padding: 6px 0; }
 .hand-ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .hand-ctl button, .view { font-size: 13px; padding: 6px 10px; border: 1px solid var(--ink); }
 .hand-ctl button:disabled { opacity: .45; cursor: default; }
