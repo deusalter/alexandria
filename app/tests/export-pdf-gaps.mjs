@@ -286,7 +286,8 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     assert.equal(res.overflowSheets, 0, `Overflow sheets: ${res.overflowSheets}`);
 
     const minBodyY = TRIM_SIZES['6x9'].margin.bottom * 72; // 67.68pt from bottom of 6x9 sheet
-    const pdfDoc = await getDocument({ data: new Uint8Array(res.buffer), disableWorker: true }).promise;
+    const pdfTask = getDocument({ data: new Uint8Array(res.buffer), disableWorker: true, verbosity: 0 });
+    const pdfDoc = await pdfTask.promise;
     let foundTokens = 0;
     const belowMargin = [];
     for (let p = 1; p <= pdfDoc.numPages; p++) {
@@ -304,16 +305,21 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
         }
       }
     }
-    await pdfDoc.destroy();
+    await pdfTask.destroy();
     assert.equal(foundTokens, 70 * 6, `Lost tokens in 6x9 nested quotation PDF: got ${foundTokens} of ${70 * 6}`);
     assert.equal(belowMargin.length, 0, `Lines printed below 6x9 bottom margin: ${JSON.stringify(belowMargin.slice(0, 5))}`);
   });
 
   await check('Facing verso/recto spreads balance when verso ends one line short, without adding a sparse extra last page', async () => {
-    // 1. Real spread balancing check using actual sheet padding bounds (not a nonexistent class)
-    const p3 = 'Along the northern headland the lantern burned steadily through the salt mist while the boatmen tallied the winter soundings by hand. '.repeat(2).trim();
-    const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(3).trim();
-    const spreadMd = Array.from({ length: 18 }, (_, i) => (i % 3 === 0 ? p3 : pLong)).join('\n\n');
+    // 1. Real spread balancing check using actual sheet padding bounds (not a nonexistent class).
+    // Two-line paragraphs ensure a verso page leaves a 1-line widow/orphan gap at the foot, while
+    // the long paragraphs following it run across the facing recto page so balancing is actively exercised.
+    const p2 = 'Along the northern headland the lantern burned steadily through the mist while the watchmen checked the moorings.';
+    const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(5).trim();
+    const spreadMd = [
+      ...Array.from({ length: 28 }, (_, i) => `${p2} Entry ${i + 1}.`),
+      ...Array.from({ length: 6 }, () => pLong),
+    ].join('\n\n');
     const spreadMs = await makeMs('ms-spread-balance', 'Spread Balance', spreadMd);
     const spreadBuilt = await buildBook(archiveDir, spreadMs, {
       trimSize: '5x8',
