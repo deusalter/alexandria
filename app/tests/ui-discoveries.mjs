@@ -113,7 +113,7 @@ try {
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
       const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('looking', { left: words[0], right: null }) + say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
       return route.fulfill({
@@ -142,6 +142,20 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    // A name too long for one line still ends where the page's words end, on every line it takes.
+    const short = await page.evaluate(() => {
+      const r = document.querySelector('.leaf.r'),
+        name = r.querySelector('.lf-book'),
+        was = name.textContent;
+      name.textContent = 'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races';
+      const all = document.createRange();
+      all.selectNodeContents(name);
+      const lines = [...all.getClientRects()],
+        edge = r.querySelector('.lf-view').getBoundingClientRect().right;
+      name.textContent = was;
+      return { lines: lines.length, gaps: lines.map(l => Math.round(edge - l.right)) };
+    });
+    must(short.lines > 1 && short.gaps.every(g => Math.abs(g) <= 3), `a long name stands off the edge: ${JSON.stringify(short)}`);
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
     await page.waitForFunction(() => {
       const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -291,6 +305,8 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
     must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    must((await page.textContent('.looking .leaf.l .lf-words')).trim() === words[0].quote, 'the page it began with does not lie open');
+    must((await page.textContent('.looking .leaf.r')) === '', 'there is something on the other page');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
     await pause();
@@ -329,11 +345,28 @@ try {
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
     must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(/^New discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
     await page.keyboard.press('Escape');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
+  });
+
+  await runner.check('in a narrow window everything at the foot is still in it', async () => {
+    const was = items;
+    items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
+    await at('discovery');
+    await page.waitForSelector('.fd-step');
+    for (const width of [1040, 960, 683, 600]) {
+      await page.setViewportSize({ width, height: 800 }); // beside another window, half of two common screens, and the narrowest window
+      const all = await page.locator('.fd-foot :is(a, button)').evaluateAll(all => all.map(e => e.getBoundingClientRect().toJSON()));
+      must(all.length > 7 && all.every(r => r.left >= 0 && r.right <= width && r.bottom <= 800), `the foot does not fit in ${width}: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    items = was;
+    await at('discovery');
+    await page.waitForSelector('.fd-foot');
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {

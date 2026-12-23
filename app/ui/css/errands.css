@@ -82,7 +82,7 @@ time.ea-do { color: var(--ground-soft); }
 .en > .pick { justify-self: end; max-height: 100%; }
 .en-ask { align-self: center; min-width: 0; z-index: 2; }
 .en-q { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--ground-soft); background: none; color: var(--ground-ink); font: 400 var(--t-6)/1.16 var(--f-you); padding: 0 0 var(--s-2); resize: none; overflow: hidden; }
-.errands .en-q:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; border-color: var(--accent); }
+.errands .en-q:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; border-color: var(--focus, var(--accent)); }
 .en-q::placeholder { color: var(--ground-soft); opacity: 1; }
 .en-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); }
 .en-acts .mbt:disabled { opacity: .45; }

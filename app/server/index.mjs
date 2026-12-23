@@ -15,7 +15,8 @@ import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
-import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
+import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
+import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -48,6 +49,7 @@ import {
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
 import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
+import { saidAtStart } from './vectors-fetch.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -62,6 +64,9 @@ function isLongRunningAgentRoute(pathname) {
   );
 }
 
+// A fetch from the network for the app's own caches. Nothing of yours is written, so nothing waits for it.
+const FETCH_FOR_APP = '/api/app/vectors';
+
 function resolveServerToken(explicitToken) {
   if (explicitToken !== undefined && explicitToken !== null) {
     if (!isValidConfiguredToken(explicitToken)) {
@@ -75,6 +80,7 @@ function resolveServerToken(explicitToken) {
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/dictionary/folder') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
@@ -201,18 +207,21 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           parsedUrl.pathname === '/api/backup/recover' ||
           parsedUrl.pathname === '/api/history/recover' ||
           /^\/api\/history\/days\/[^/]+\/restore$/.test(parsedUrl.pathname) ||
-          parsedUrl.pathname === '/api/discoveries/activity';
+          parsedUrl.pathname === '/api/discoveries/activity' ||
+          parsedUrl.pathname === FETCH_FOR_APP;
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
-            parsedUrl.pathname !== '/api/connections/while-writing';
+            parsedUrl.pathname !== '/api/connections/while-writing' &&
+            parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
             recordArchiveActivity(resolvedArchiveDir);
+            notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
@@ -350,6 +359,7 @@ export async function startServer({
     if (releasedIndex) return;
     releasedIndex = true;
     shutdownAllOcrWorkers();
+    closeImportQueue(resolvedArchiveDir);
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
@@ -388,13 +398,17 @@ export async function startServer({
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
 
+  resumeImportQueueIfPending(resolvedArchiveDir).catch(() => {});
+
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
       const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
           await errandsClosed;
+          await queueClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
@@ -486,6 +500,8 @@ if (isDirectEntry()) {
     console.log(
       `Open http://${started.host}:${started.port}/?token=${started.token}`
     );
+    const missing = await saidAtStart(started.archiveDir);
+    if (missing) console.warn(missing);
   })().catch((err) => {
     console.error(`Failed to start Alexandria server: ${err?.message || err}`);
     process.exit(1);

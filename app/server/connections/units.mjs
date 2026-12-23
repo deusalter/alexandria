@@ -18,6 +18,12 @@ import {
 } from './text-utils.mjs';
 import { blank } from '../../ui/desk/withheld.js';
 
+/** The chapters of the books in an archive. The guide is about the app: nothing is looked for between it and your books. */
+function chaptersOf(archive) {
+  const guide = new Set((archive?.works || []).filter((w) => w.guide).map((w) => w.id));
+  return (archive?.texts || []).filter((t) => !guide.has(t.workId));
+}
+
 export function isEditorialFootnote(text, author) {
   const s = String(text || '').trim();
   if (!s) return true;
@@ -353,7 +359,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     : null;
 
   const works = Array.isArray(archive?.works) ? archive.works : [];
-  const texts = Array.isArray(archive?.texts) ? archive.texts : [];
+  const texts = chaptersOf(archive);
   const annotations = Array.isArray(archive?.annotations) ? archive.annotations : [];
   const manuscripts = Array.isArray(archive?.manuscripts) ? archive.manuscripts : [];
   const memories = Array.isArray(archive?.memories) ? archive.memories : [];
@@ -520,7 +526,7 @@ export async function extractArchiveUnitsAsync(archive, opts = {}) {
     : null;
 
   const works = Array.isArray(archive?.works) ? archive.works : [];
-  const texts = Array.isArray(archive?.texts) ? archive.texts : [];
+  const texts = chaptersOf(archive);
   const annotations = Array.isArray(archive?.annotations) ? archive.annotations : [];
   const manuscripts = Array.isArray(archive?.manuscripts) ? archive.manuscripts : [];
   const memories = Array.isArray(archive?.memories) ? archive.memories : [];
@@ -798,7 +804,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
     if (h.id === ref) {
       const base = Array.isArray(h.text) ? h.text.filter((x) => String(x || '').trim().length > 0) : [];
       const turns = Array.isArray(h.turns) ? h.turns.filter((t) => String(t?.text || '').trim().length > 0) : [];
-      const arr = (h.text || []).concat((Array.isArray(h.turns) ? h.turns : []).map((t) => t.text || ''));
+      const arr = (h.text || []).concat((Array.isArray(h.turns) ? h.turns : []).map((t) => t?.text || ''));
       const baseProv = h.voice === 'correspondent' ? 'correspondent' : 'human';
       const baseAuthor = baseProv === 'correspondent' ? (h.with || 'Correspondent') : 'You';
 

@@ -1,7 +1,7 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
 import { voice } from '../aloud.js';
-import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
+import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { on } from '../bus.js';
 import { h, lead } from '../dom.js';
@@ -56,7 +56,7 @@ function glosses(P) {
   const has = id => P.blocks.has(id);
   const readings = AGENTS.flatMap(agent => (A.agent(agent)?.memory?.interpretations || []).filter(x => has(x.target)).map(x => {
     const { lead: text, rest } = lead(x.text, 34);
-    return { agent, target: x.target, el: agentGloss(agent, {
+    return { id: agent + '/' + x.id, agent, target: x.target, el: agentGloss(agent, {
       kind: 'reading', title: x.title, text, fullText: rest ? x.text : null,
       foot: h('a', { href: '#agent-memory/' + agent + '/' + x.id }, 'in ' + agentName(agent) + '’s memory'),
     }) };
@@ -135,7 +135,7 @@ function open(it, route, shell) {
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
-  (isChapter(id) ? openChapter(id) : A.loadWorkTexts(id)).then(() => {
+  (isChapter(id) ? openChapter(id) : openBook(id)).then(() => {
     if (now !== it) return;
     if (toOpen(route.arg) === id && !listed(id)) throw new Error('The chapters of this book could not be loaded.');
     wait.remove(); open(it, route, shell); focusHere(it);
@@ -158,7 +158,7 @@ function pageOf(it, id) {
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
