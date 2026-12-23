@@ -1,9 +1,10 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { agentName } from '../archive.js';
-import { h, md } from '../dom.js';
+import { curly, h, md } from '../dom.js';
+import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, near, runs, today } from '../morning.js';
+import { clause, dayOf, madeFor, near, runs, today } from '../morning.js';
 import { leftOff } from '../router.js';
 import { currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
@@ -24,6 +25,7 @@ function plate(work) {
   const room = () => ({ row: shelf.clientHeight, case: shelf.clientHeight }), noop = () => {};
   const ctx = { all: [work], works: [work], groups: [{ name: '', ids: [work.id] }], selected: null, matches: null, plate: true, select: noop, open: noop, room, onMode: noop, index: () => 0 };
   // A theme draws a book with air around it, for a shelf. It is given more room than there is, and what it drew is brought down to it.
+  // data-over says how far something of the book stands above it.
   el._draw = () => {
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
     new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true });
@@ -32,35 +34,37 @@ function plate(work) {
   el._settle = () => {
     const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
     stage.style.transform = '';
-    const b = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
-    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = (low ? H * .97 - b.height * k : H * .05) - (b.top - s.top) * k;
+    const r = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), over = Number(book.dataset.over) || 0, b = { left: r.left, top: r.top - over, width: r.width, height: r.height + over }, s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
+    // It stands on the foot of the page. What is much lower than the page would leave a hole above it: that stands level with the first words.
+    const words = low && b.height * k < H * .45 && el.parentNode.querySelector('.mn-lead .mn-words'), head = words ? words.getBoundingClientRect().top - el.getBoundingClientRect().top : low ? H * .97 - b.height * k : H * .05;
+    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = head - (b.top - s.top) * k;
     stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; el.classList.add('is-set');
   };
   return el;
 }
 
-/** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
+/** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
-  writing: (t, big, w = near(t.words, t.at, big ? 90 : 34)) => [
-    t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+  writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
+    t.before && w.whole && (big ? most > 80 : t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
-  reading: (t, big, on = t.said(big ? {} : { least: 14, most: 32 })) => [
-    big ? null : plate(t.work),
+  reading: (t, big, book, most = big ? 58 : 32, on = t.said(big ? { most } : { least: 14, most })) => [
+    book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
         on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
       of(t.name, t.part || t.work.author)),
   ],
-  found: (t, big) => [
+  found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
-      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, t.thought), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
+      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
+      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, most)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
-    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
+    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.agent ? curly(t.words) : t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };
@@ -106,17 +110,47 @@ export function mount(main, route, ctx) {
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
   const onward = () => { const left = leftOff(); ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
-  today(now).then(made => {
+  // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
+  const lay = async () => {
+    const day = dayOf(now);
+    if (hand.log.some(e => e.d.verb === 'morning.compose' && e.d.params.day === day)) return;
+    const made = await madeFor(day);
+    if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
+  };
+  lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i)));
+    let drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
+    const bare = t => { const was = drawn; drawn ||= formOf(t) === 'reading'; return was; };
+    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t))));
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
-    keepSettled(sheet, () => { fit(lead); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
+    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
+    // a passage that leads or was found ends sooner, and of a long sentence of yours the end is shown.
+    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
+    const say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
+    // So many words each: your sentence under the rule, and where it leads; a passage that leads; the two that were found.
+    const STEPS = [[34, 90, 58, 30], [34, 90, 42, 30], [34, 90, 42, 30, true], [26, 90, 42, 22, true], [26, 70, 30, 22, true], [18, 54, 30, 16, true], [12, 40, 24, 12, true], [12, 30, 18, 12, true]], mine = draft ? 0 : 1;
+    /** Lays the page out so, and says by how much it is too tall. That what leads stays off the rule counts most. */
+    const over = ([under, first, most, ends, full]) => {
+      sheet.classList.toggle('is-full', !!full);
+      if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
+      if (find) say(find, had, false, ends);
+      if (passages) say(lead, book, true, most);
+      fit(lead);
+      return 1000 * Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
+    };
+    // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
+    const settle = () => {
+      let least = Infinity, best;
+      for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
+      if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+    };
+    keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 

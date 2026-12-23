@@ -35,6 +35,7 @@ const desktopApi = Object.freeze({
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
   setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
+  suspendQuickNoteShortcut: (suspend) => ipcRenderer.invoke('desktop:suspend-quick-note-shortcut', Boolean(suspend)),
   openQuickNote: () => ipcRenderer.invoke('desktop:open-quick-note'),
   onMemoryAdded: (listener) => {
     if (typeof listener !== 'function') return () => {};
@@ -53,6 +54,7 @@ const desktopApi = Object.freeze({
   },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
+  stopUpdate: () => ipcRenderer.invoke('desktop:stop-update'),
   openDownloadedUpdate: () => ipcRenderer.invoke('desktop:open-downloaded-update'),
   getUpdateState: () => ipcRenderer.invoke('desktop:get-update-state'),
   onUpdateState: (listener) => {
@@ -505,7 +507,12 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   const studio = studioSaved(), notes = [...keptUnsaved].some((key) => key.startsWith('unsaved:-notes')) && notesSettled(), saved = await studio;
   await notes;
   await copyUnsaved('last');
-  if (studio) { ready({ saved, dirty: !saved }); return; }
+  if (studio) {
+    const typed = saved ? findOpenUnsavedComposers() : []; // the manuscript is safe; a question beside it is not sent yet
+    if (freeze) for (const field of typed) field.readOnly = true;
+    ready(typed.length ? { saved: false, dirty: true, reason: 'open-composer' } : { saved, dirty: !saved });
+    return;
+  }
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
