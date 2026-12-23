@@ -7,9 +7,10 @@ import path from 'node:path';
 
 import { closeArchiveIndex } from '../server/archive.mjs';
 import { getCheck, resolveCheck, runCheck, startCheckScheduler, stopCheckScheduler } from '../server/check/index.mjs';
-import { atomicWriteFile, copyToTrash, lastWritten, todayIso } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, contentRevision, copyToTrash, lastWritten, todayIso } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { saveNote } from '../server/notes/store.mjs';
 import { createAnnotation, deleteAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -170,6 +171,107 @@ check('marks that vanished come back after the ones that are there, and one you 
   await close(dir);
 });
 
+check('a chapter that was damaged, written on and damaged again comes back as it was written last', async () => {
+  const dir = await archive('written-on');
+  const two = 'manuscripts/ms-door/02-two.md';
+  await put(dir, two, 'The sea came in, and w');
+  assert.deepEqual((await run(dir)).map((i) => i.code), ['cut']);
+  await atomicWriteFile(path.join(dir, two), 'The sea came in, and never went.\n');
+  await keepDay(dir, Date.now());
+  await put(dir, two, '');
+  const [item, ...rest] = await run(dir);
+  assert.deepEqual([rest.length, item.code], [0, 'empty']);
+  await resolveCheck(dir, { id: item.id });
+  assert.equal(await read(dir, two), 'The sea came in, and never went.\n');
+  await close(dir);
+});
+
+check('of a chapter known to be cut off, a day that holds it so gives nothing back', async () => {
+  const dir = await archive('cut-kept');
+  const two = 'manuscripts/ms-door/02-two.md';
+  await put(dir, two, 'The sea came in, and w');
+  await run(dir);
+  await keepDay(dir, Date.now());
+  await put(dir, two, '');
+  const [item] = await run(dir);
+  await resolveCheck(dir, { id: item.id });
+  assert.equal(await read(dir, two), FILES[two]);
+  await close(dir);
+});
+
+check('marks that go one after the other are all named, and all come back, each from the newest day that has it', async () => {
+  for (const how of ['emptied', 'kept', 'later']) {
+    const dir = await archive('one-by-one-' + how);
+    const rel = 'notes/w-sea.jsonl';
+    await put(dir, rel, mark(1, 'salt') + mark(3, 'tide'));
+    assert.equal((await run(dir))[0].problem, 'A mark in it is gone.');
+    let back = MARKS;
+    if (how === 'emptied') await put(dir, rel, '');
+    if (how === 'kept') { await put(dir, rel, mark(3, 'tide')); await keepDay(dir, Date.now()); back = mark(3, 'tide') + mark(1, 'salt') + mark(2, 'foam'); }
+    if (how === 'later') {
+      await updateAnnotation(dir, 'a-001', { note: 'more salt' });
+      await keepDay(dir, Date.now());
+      const day = await read(dir, rel);
+      await put(dir, rel, '');
+      back = day + mark(2, 'foam');
+    }
+    const items = await run(dir);
+    assert.deepEqual(items.map((i) => i.problem), [how === 'kept' ? '2 marks in it are gone.' : '3 marks in it are gone.'], how);
+    const done = await resolveCheck(dir, { id: items[0].id });
+    assert.match(done.done, /^It is mended\./, how);
+    assert.deepEqual((await read(dir, rel)).split('\n').sort(), back.split('\n').sort(), how);
+    assert.deepEqual(await run(dir), [], how);
+    await close(dir);
+  }
+});
+
+check('marks you left as they are are not spoken of again, and others that go later are', async () => {
+  const dir = await archive('left-so');
+  const rel = 'notes/w-sea.jsonl';
+  await put(dir, rel, mark(1, 'salt') + mark(3, 'tide'));
+  const left = await resolveCheck(dir, { id: (await run(dir))[0].id, leave: true });
+  await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
+  assert.deepEqual(await run(dir), [], 'a new mark beside them says nothing of them');
+  const now = await read(dir, rel);
+  await put(dir, rel, now.replace(mark(1, 'salt'), ''));
+  const [item] = await run(dir);
+  assert.equal(item.problem, 'A mark in it is gone.');
+  await resolveCheck(dir, { id: item.id });
+  assert.deepEqual((await read(dir, rel)).split('\n').sort(), now.split('\n').sort());
+  assert.deepEqual(await run(dir), []);
+  await resolveCheck(dir, { undo: left.undo });
+  assert.equal((await run(dir))[0]?.problem, 'A mark in it is gone.', 'and Undo says it again');
+  await close(dir);
+});
+
+check('the copy a mending leaves in the trash hides no mark that goes afterwards, also after the app was closed', async () => {
+  for (const closed of [false, true]) {
+    const dir = await archive('after-mending-' + closed);
+    const rel = 'notes/w-sea.jsonl';
+    await put(dir, rel, mark(1, 'salt') + mark(3, 'tide'));
+    await resolveCheck(dir, { id: (await run(dir))[0].id });
+    if (closed) for (const file of lastWritten().keys()) if (file.startsWith(dir)) lastWritten().delete(file);
+    await put(dir, rel, (await read(dir, rel)).replace(mark(1, 'salt'), ''));
+    await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
+    assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
+    await deleteAnnotation(dir, 'a-003');
+    const [item] = await run(dir);
+    assert.equal(item.problem, 'A mark in it is gone.', 'and one you remove is yours');
+    await resolveCheck(dir, { id: item.id });
+    assert.deepEqual((await read(dir, rel)).split('\n').map((l) => /a-00[1-3]/.exec(l)?.[0]).filter(Boolean).sort(), ['a-001', 'a-002']);
+    await close(dir);
+  }
+});
+
+check('a mark removed on another computer is not missed, though this one wrote it later', async () => {
+  const dir = await archive('elsewhere');
+  await updateAnnotation(dir, 'a-001', { note: 'more salt' });
+  await put(dir, '.trash/' + new Date(Date.now() - 60_000).toISOString().replace(/[-:.]/g, '') + '-0a1b2c3d-notes__w-sea__a-002__removed.jsonl', mark(2, 'foam'));
+  await put(dir, 'notes/w-sea.jsonl', (await read(dir, 'notes/w-sea.jsonl')).replace(mark(2, 'foam'), ''));
+  assert.deepEqual(await run(dir), []);
+  await close(dir);
+});
+
 check('a file of marks cut in the middle of a line gets that line and the ones after it back', async () => {
   const dir = await archive('torn');
   await put(dir, 'notes/w-sea.jsonl', MARKS.slice(0, mark(1, 'salt').length + 20));
@@ -221,6 +323,19 @@ check('a page you emptied in the app is not taken for damage, also after the app
   await stopCheckScheduler(dir);
   for (const file of lastWritten().keys()) if (file.startsWith(dir)) lastWritten().delete(file);
   assert.deepEqual(await run(dir, { full: true }), []);
+  await close(dir);
+});
+
+check('a note you emptied is yours, whatever kind of file it is and however fast it was saved', async () => {
+  const dir = await archive('notes');
+  await put(dir, 'memory/notes/table.csv', 'a,b\n1,2\n');
+  await keepDay(dir, Date.now() - 60_000);
+  assert.deepEqual(await run(dir), []);
+  const soon = new Date(Date.now() + 5000);
+  await fs.utimes(path.join(dir, 'memory/notes/idea.md'), soon, soon);
+  await saveNote(dir, 'idea.md', '', { expectedRev: contentRevision(FILES['memory/notes/idea.md']) });
+  await saveNote(dir, 'table.csv', '', { expectedRev: contentRevision('a,b\n1,2\n') });
+  assert.deepEqual(await run(dir), []);
   await close(dir);
 });
 

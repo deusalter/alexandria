@@ -16,7 +16,7 @@ import { hasWords, mend } from './mend.mjs';
 import { dayName, nameFor } from './names.mjs';
 import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
 import { ownFileStamp, rebuildParts, sparedIn } from './rebuild.mjs';
-import { findSpoiled } from './spoiled.mjs';
+import { findSpoiled, joinWritten, marksOf } from './spoiled.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
 export const STATE_REL = ['.alexandria', 'check.json'];
@@ -424,14 +424,15 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   let books = before.books || {};
   let arriving = false;
   let spoiled = before.spoiled || {};
-  let written = { ...before.written, ...own };
+  let written = joinWritten(before.written, own);
+  const leftMarks = { ...before.leftMarks };
   let was = new Map();
   let history = before.past;
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
     const past = await readPast(base, { known: gone, settled, since: before.checkedAt, inCloud });
     gone = await findGone(base, { files: all, unread, past, known: gone, settled, wasRead: (rel) => rel in before.files, inCloud, now });
-    spoiled = await findSpoiled(base, { files: all, past, known: spoiled, own: written, inCloud });
+    spoiled = await findSpoiled(base, { files: all, past, known: spoiled, own: written, leftSo: leftMarks, inCloud });
     // What a day of the history holds as it was written says no more than the day does.
     written = Object.fromEntries(Object.entries(written).filter(([rel, [, , when]]) => all.has(rel) && !(when < Date.parse(past.versions.get(rel)?.at(-1).at))));
     // A program that saves by moving files about may be in the middle of it.
@@ -445,9 +446,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       if (!stat || String([stat.size, stat.mtimeMs]) !== String(s.stamp)) { delete spoiled[rel]; continue; } // being written just now
       if (inCloud && now - stat.mtimeMs < ARRIVING_MS) { delete spoiled[rel]; arriving = true; continue; }
       const listed = found.find((i) => i.file === rel);
-      const more = { known: rel, was: s.sha, stamp: s.stamp, leave: 'Leave it', ...(s.ids ? { ids: s.ids, problem: s.ids.length === 1 ? 'A mark in it is gone.' : `${s.ids.length.toLocaleString('en')} marks in it are gone.` } : {}) };
+      const more = { known: rel, was: s.sha, stamp: s.stamp, leave: 'Leave it', ...(s.ids ? { ids: s.ids, more: s.more, problem: marksOf(s).length === 1 ? 'A mark in it is gone.' : `${marksOf(s).length.toLocaleString('en')} marks in it are gone.` } : {}) };
       if (!listed) found.push(makeItem(s.code, rel, more));
-      else if (s.ids) Object.assign(listed, { known: rel, was: s.sha, ids: s.ids }); // a torn line, and marks after it
+      else if (s.ids) Object.assign(listed, { known: rel, was: s.sha, ids: s.ids, more: s.more }); // a torn line, and marks after it
     }
     const whole = await lookAtBooks(base, { files: all, states: files, pictures, unread, before: books, full, inCloud, retryMs, now });
     books = whole.books;
@@ -501,7 +502,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
-  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, books, backups: backups.map((b) => b.file), past: history, left: settledNow };
+  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, leftMarks, books, backups: backups.map((b) => b.file), past: history, left: settledNow };
   const again = untried ? RETRY_MS : arriving || (inCloud && Object.values(gone).some((g) => now - g.seen < ARRIVING_MS)) ? ARRIVING_MS : 0;
   const signs = (list) => list.map((i) => `${i.id} ${i.stamp} ${i.fix.kind}`).join();
   // On a full disk the list is still a list: it is kept in memory until there is room.
