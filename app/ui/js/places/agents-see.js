@@ -71,7 +71,7 @@ const LIMIT = 12, MORE = 200; // how many stand there at first, and how many com
 
 export function mayRead(host) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', oninput: () => { upTo.found = LIMIT; draw(); } });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
   let rules = null, vaults = new Set(), files = null;
   const upTo = { all: LIMIT, found: LIMIT };
@@ -151,16 +151,25 @@ export function writing(host) {
   const draw = (now, held) => {
     // Arrows only move along it: a yes that sends your words is pressed, never passed over.
     const answer = h('div', { class: 'choice' + (now.allowed === null ? ' open' : ''), role: 'radiogroup', 'aria-label': 'While you write' }, [[false, 'No'], [true, 'Yes']].map(([may, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
+      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (wanted !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
-  let last = null;
-  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); return whileWriting().then(now => { last = now; }).catch(() => {}).then(() => draw(last, held)); }); };   // another agent may have been chosen since
-  whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // One after another, and only the newest is drawn: what you pressed last is what is said and kept.
+  let last = null, wanted = null, turn = 0, waiting = 0, going = Promise.resolve();
+  const set = change => {
+    const mine = ++turn, held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`, send = () => setWhileWriting(change);
+    const settle = now => { last = now; if (mine === turn) { wanted = now.allowed; draw(now, held); } };
+    if ('allowed' in change) wanted = change.allowed;
+    if (wanted === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
+    if (change.allowed === false && waiting) send().catch(() => {});   // nor does it wait for what is slow; it is sent again after that
+    waiting++;
+    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle); }).finally(() => { waiting--; });   // another agent may have been chosen since
+  };
+  whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------
