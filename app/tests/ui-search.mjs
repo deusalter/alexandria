@@ -51,6 +51,16 @@ try {
     await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
     await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
   });
+  await runner.check('a note written elsewhere while you search comes in, and what was found stands until it does', async () => {
+    await post('/api/notes/file', { path: 'Coast/Breakwater.md', content: 'Rubble and halyard.\n' });
+    ok(/Breakwater/.test((await type('halyard'))[0] || ''), 'it is not found'); await page.waitForTimeout(600);
+    await page.evaluate(() => { const l = document.querySelector('#finder .fi-list'); window.gone = 0; window.watching = new MutationObserver(() => { if (!l.querySelector('.fi-hit')) window.gone++; }); watching.observe(l, { childList: true }); });
+    await page.route('**/api/notes/list?*', async (r) => { await new Promise((s) => setTimeout(s, 300)); await r.continue().catch(() => {}); });
+    await post('/api/notes/file', { path: 'Coast/Jetty.md', content: 'A halyard on a post.\n' });
+    await waitForCondition(async () => (await rows()).some((x) => /Jetty/.test(x)), 'the new one does not come');
+    ok((await page.evaluate(() => { watching.disconnect(); return window.gone; })) === 0, 'the list went empty in between'); ok((await rows()).some((x) => /Breakwater/.test(x)), 'the first one went away');
+    await page.unroute('**/api/notes/list?*'); await page.keyboard.press('Escape');
+  });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
     ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
   });

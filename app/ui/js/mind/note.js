@@ -224,7 +224,7 @@ export async function note(P, at) {
       learn(s.note);
       aside.say(s.note);
     } catch (e) {
-      if (e.status !== 409 && e.status !== 404) {
+      if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         timer = setTimeout(save, 4000);
         return;
@@ -240,6 +240,30 @@ export async function note(P, at) {
       }
     }
   }
+  /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
+     words you chose are in what changed. What is not saved yet meets it in write(). */
+  let later = null;
+  async function catchUp() {
+    clearTimeout(later);
+    if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
+    let now;
+    try {
+      now = (await ask('/api/notes/file', { path: P.path })).note;
+    } catch (e) {
+      return; // it is gone: yours stays on the page, and is kept when you write in it
+    }
+    if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));
+    mtime = now.mtimeMs;
+    rev = now.rev || null;
+    saved = body.text();
+    learn(now);
+    aside.say(now);
+  }
+  P.follow = () => inTurn(catchUp);
+  P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');
@@ -339,11 +363,15 @@ export async function note(P, at) {
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
-      mtime = now.mtimeMs;
-      rev = now.rev || null;
-      // A link to itself is renamed too: take that over, unless you have written more since.
-      if (now.content !== saved && body.text() === saved) body.set(now.content);
-      saved = now.content;
+      const same = now.content === saved;
+      // What the file says now is taken over (a link to itself is renamed too), unless you have written more since.
+      // Then the next save must not take that text for one you have seen: it finds it, and puts yours beside it.
+      if (same || body.text() === saved) {
+        mtime = now.mtimeMs;
+        rev = now.rev || null;
+        if (!same) body.set(now.content);
+        saved = now.content;
+      }
     } catch (e) {
       title.value = stem(P.path);
       fit();

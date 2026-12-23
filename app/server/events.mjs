@@ -268,6 +268,14 @@ export function attachArchiveEvents(archiveDir) {
 }
 
 /**
+ * The last change told of so far, as a Last-Event-ID; null when nobody has listened yet.
+ */
+export function lastArchiveEvent(archiveDir) {
+  const hub = hubs.get(path.resolve(archiveDir));
+  return hub ? `${hub.epoch}:${hub.seq}` : null;
+}
+
+/**
  * Stream archive changes as Server-Sent Events to an HTTP client.
  */
 export function subscribeArchiveEvents(archiveDir, req, res, opts = {}) {
