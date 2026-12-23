@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
@@ -281,19 +282,98 @@ try {
     }
   });
 
-  await check('a file you added whose name the Studio writes in small letters: its first day is its own', async () => {
-    const a = await archive('capitals');
-    await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
-    await fs.writeFile(path.join(a.at, '02-By-Hand.md'), 'Written by hand.\n');
+  await check('a removed chapter that you bring back stands in the draft again, at its place, with its name', async () => {
+    const a = await archive('in-the-draft');
+    await a.save([[1, 'Quay'], [2, 'Toll'], [3, 'Hill']], { 1: 'The quay.\n', 2: 'First wording.\n', 3: 'The hill.\n' });
     await a.day(1);
-    await a.save([[1, 'Quay'], [2, 'By-Hand']], { 2: 'Written on.\n' });
-    // Where capitals make another file, the Studio leaves the first one there.
-    if ((await a.files()).length === 3) await fs.unlink(path.join(a.at, '02-By-Hand.md'));
+    await a.save([[1, 'Quay'], [3, 'Hill']]);
     await a.day(2);
-    assert.deepEqual(await a.files(), ['01-quay.md', '02-by-hand.md']);
-    assert.deepEqual(await a.listed('02-by-hand.md'), DAYS.slice(0, 2));
-    await a.forget('02-by-hand.md');
-    assert.deepEqual([await a.held(), await a.trashed()], [['The quay.\n'], []]);
+    // While the list cannot be written nothing has come back, and you can try again.
+    setAtomicFsHooks({ rename: (from, to) => (to.endsWith('manuscript.json') ? Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' })) : fs.rename(from, to)) });
+    await assert.rejects(a.bringBack('02-toll.md', (v) => v.day === DAYS[0]), { statusCode: 507 }).finally(resetAtomicFsHooks);
+    assert.deepEqual(await a.files(), ['01-quay.md', '03-hill.md']);
+    await a.bringBack('02-toll.md', (v) => v.day === DAYS[0]);
+    const { manuscript, texts } = await getDraft(a.dir, a.id);
+    assert.equal(manuscript.words, 6);
+    assert.deepEqual(manuscript.chapters.map((c) => [c.n, c.title, c.file, texts['0' + c.n].text]), [[1, 'Quay', '01-quay.md', 'The quay.\n'], [2, 'Toll', '02-toll.md', 'First wording.\n'], [3, 'Hill', '03-hill.md', 'The hill.\n']]);
+  });
+
+  await check('a removed chapter that you bring back does not take a file of yours that had its name before it, or while it was gone', async () => {
+    const a = await archive('back-and-own');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    await a.day(1);
+    await fs.unlink(path.join(a.at, '02-toll-house.md'));
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay']]);
+    await fs.writeFile(path.join(a.at, '02-toll.md'), 'My notes.\n');
+    await a.day(3);
+    const mine = ['My notes.\n', 'My outline.\n', 'The quay.\n'];
+    await a.bringBack('02-toll-house.md', (v) => v.day === DAYS[1]);
+    assert.deepEqual([await a.listed('02-toll-house.md'), await a.listed('02-toll.md')], [DAYS.slice(0, 2), DAYS.slice(2, 3)]);
+    for (let i = 0; i < 2; i += 1) {
+      await a.forget('02-toll-house.md');
+      assert.deepEqual([await a.listed('02-toll-house.md'), await a.held()], [[], mine]);
+    }
+    assert.equal(await fs.readFile(path.join(a.at, '02-toll.md'), 'utf8'), 'My notes.\n');
+  });
+
+  await check('a file of yours that has a name of a removed chapter stays itself when you bring back a day of it', async () => {
+    const a = await archive('own-brought-back');
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await a.day(1);
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay']]);
+    await a.day(3);
+    await fs.writeFile(path.join(a.at, '02-toll.md'), 'My notes v1.\n');
+    await a.day(4);
+    await fs.writeFile(path.join(a.at, '02-toll.md'), 'My notes v2.\n');
+    await a.day(5);
+    await a.bringBack('02-toll.md', (v) => v.day === DAYS[3]);
+    assert.deepEqual([(await a.listed('02-toll.md')).slice(0, 2), await a.listed('02-toll-house.md')], [[DAYS[3], '2026-12-05'], DAYS.slice(0, 2)]);
+    await a.forget('02-toll-house.md');
+    assert.deepEqual([await a.held(), await a.trashed()], [['My notes v1.\n', 'My notes v2.\n', 'The quay.\n'], ['My notes v2.\n']]);
+  });
+
+  await check('a file of yours that made way for a new name of a chapter stays yours', async () => {
+    const a = await archive('made-way');
+    await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    await a.day(1);
+    await fs.unlink(path.join(a.at, '02-toll-house.md'));
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 2: 'First wording.\n' });
+    await a.day(2);
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+    await a.day(3);
+    assert.deepEqual(await a.listed('02-toll-house.md'), DAYS.slice(1, 3));
+    await a.forget('02-toll-house.md');
+    assert.deepEqual([await a.held(), await a.trashed()], [['My outline.\n', 'The quay.\n'], ['My outline.\n']]);
+  });
+
+  await check('a file you added whose name the Studio writes in small letters: its first day is its own, by either name', async () => {
+    const ways = [['02-by-hand.md', 'there', 'a day before'], ['02-By-Hand.md', 'there', 'a day before'], ['02-By-Hand.md', 'removed', 'a day before']];
+    // Its copy in the trash has the first name too. Where capitals make another name, only a day tells of that.
+    if (process.platform !== 'linux') ways.push(['02-by-hand.md', 'there', 'no day before']);
+    for (const [i, [by, now, before]] of ways.entries()) {
+      const removed = now === 'removed', first = before === 'a day before';
+      const a = await archive('capitals-' + i);
+      await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+      await fs.writeFile(path.join(a.at, '02-By-Hand.md'), 'Written by hand.\n');
+      if (first) await a.day(1);
+      await a.save([[1, 'Quay'], [2, 'By-Hand']], { 2: 'Written on.\n' });
+      // Where capitals make another file, the Studio leaves the first one there.
+      if ((await a.files()).length === 3) await fs.unlink(path.join(a.at, '02-By-Hand.md'));
+      await a.day(2);
+      assert.deepEqual(await a.files(), ['01-quay.md', '02-by-hand.md']);
+      if (removed) await a.save([[1, 'Quay']]);
+      if (removed) await a.day(3);
+      assert.deepEqual(await a.listed(by), DAYS.slice(first ? 0 : 1, 2));
+      await a.forget(by);
+      assert.deepEqual([await a.held(), await a.trashed()], [['The quay.\n'], []]);
+    }
   });
 
   await check('a file of yours that was gone before a chapter of its name began is not its day', async () => {

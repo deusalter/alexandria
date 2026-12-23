@@ -369,6 +369,30 @@ function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, 
 }
 
 /**
+ * Lists a removed chapter again, once its file is there: `was` is its entry of the day that had it, `order` the chapters of
+ * that day, and `names` are those its file had. It is not listed when another has its number or its file by now.
+ */
+export function bringChapterBack(archiveDir, msId, { was, order, names, file }) {
+  return withManuscriptLock(archiveDir, msId, async () => {
+    const metaPath = manuscriptMetaPath(archiveDir, msId);
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return false;
+    const n = Number(was.n);
+    const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
+    if (chapters.some((c) => c && (Number(c.n) === n || (typeof c.file === 'string' && isSameFileName(c.file, file))))) return false;
+    const read = await readChapterBytes(manuscriptDir(archiveDir, msId), { n, file });
+    if (!read.exists) return false;
+    const part = (Array.isArray(meta.parts) ? meta.parts : []).some((p) => p && (p.n ?? p.part) === was.part) ? was.part : null;
+    const words = wordCount(read.text);
+    const back = { ...was, n, file, ...formerFiles({ formerFiles: names }, file), part, words, rev: read.rev, lastEdited: todayIso(), ...(words ? { status: 'drafted' } : {}) };
+    chapters.splice(findRestoreInsertIndex(chapters, meta.parts, order, n, part), 0, back);
+    const nextN = await computeNextN(archiveDir, msId, meta, [n]);
+    await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });
+    return true;
+  });
+}
+
+/**
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
  * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
