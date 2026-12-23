@@ -404,7 +404,7 @@ export async function note(P, at) {
     if (t) t.scrollIntoView();
   }
   let again = null;
-  const later = () => (clearTimeout(again), (again = setTimeout(keepUp, 400))); // you are in the middle of a press or a word
+  const later = () => (clearTimeout(again), (again = setTimeout(keepUp, 100))); // you are in the middle of a press or a word
   const offElsewhere = on('notes:elsewhere', ({ paths }) => P.path && (!paths || paths.has(P.path)) && keepUp());
   P.stop.push(async () => {
     offElsewhere();
