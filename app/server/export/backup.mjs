@@ -1340,6 +1340,7 @@ async function streamZipEntry(
         );
       } catch (err) {
         if (err && err.statusCode) throw err;
+        if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') throw httpError(507, 'The disk is full: there is no room to unpack the backup.');
         throw httpError(400, `Backup entry could not be decompressed (${entry.name}): ${err.message}`);
       }
     }

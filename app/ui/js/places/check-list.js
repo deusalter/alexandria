@@ -34,7 +34,7 @@ export function checkList(host) {
     } catch (e) {
       if (button) button.disabled = false;
       if (e.status === 409 && e.data?.items) { draw(e.data.items); toast('It has just changed. Look again.', 6000); }
-      else toast('Not done. Try again.');
+      else toast(e.status === 507 ? e.message : 'Not done. Try again.', 8000);
       if (keys) list.querySelector('.word')?.focus({ preventScroll: true });
     }
     busy = false;
@@ -58,7 +58,7 @@ export function checkList(host) {
   // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
     it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
-    said || it.code === 'book' ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
+    [said || it.code === 'book' ? it.problem : null, it.lost].filter(Boolean).join(' ') || null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
   const all = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
@@ -66,14 +66,14 @@ export function checkList(host) {
 
   function rows() {
     const kinds = new Map();
-    for (const it of items) kinds.set(it.code, [...(kinds.get(it.code) || []), it]);
+    for (const it of items) kinds.set(it.head || it.code, [...(kinds.get(it.head || it.code) || []), it]);
     const headed = [...kinds.values()].some(group => group.length > 1);
-    return [...kinds].flatMap(([code, group]) => {
+    return [...kinds].flatMap(([kind, group]) => {
       const head = headed && group[0].head ? [h('h2', null, group[0].head)] : [];
       if (group.length <= MANY) return [...head, ...group.map(it => row(it, !head.length))];
-      const shown = open.has(code);
-      const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} ${code === 'book' ? 'books' : 'files'}`), null, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+      const shown = open.has(kind);
+      const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), onclick: () => { if (!open.delete(kind)) open.add(kind); draw(items); } }, shown ? 'Fold away' : 'Show');
+      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} ${group[0].code === 'book' ? 'books' : 'files'}`), null, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 

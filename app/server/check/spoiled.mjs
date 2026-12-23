@@ -55,7 +55,7 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, inC
     if (!then || (page ? !hasWords(then) : nothing(then))) continue;
     const { knows: inTrash } = await past.trash();
     if (inTrash(rel, was)) continue; // written over by you, with a copy kept
-    const found = (code, more = {}) => { spoiled[rel] = { code, sha: was.sha, size: was.size, obj: was.obj, at: was.at, stamp, ...more }; };
+    const found = (code, more = {}) => { spoiled[rel] = { code, sha: was.sha, size: was.size, obj: was.obj, at: was.at, ...(was.words ? { words: was.words } : {}), stamp, ...more }; };
 
     const work = MARKS.exec(rel)?.[1];
     if (work) {

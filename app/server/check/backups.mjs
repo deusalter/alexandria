@@ -60,6 +60,47 @@ export async function findInBackups(base, books, { backups, until = Infinity }) 
   return found;
 }
 
+/**
+ * The newest backup that holds each of these files whole, as `sound(path, bytes)` says. By path: { backup, at }. `left`
+ * has those that there was no time to look for.
+ */
+export async function findFilesInBackups(rels, { backups, sound, until = Infinity }) {
+  const { openBackup } = await import('../export/backup.mjs');
+  const found = new Map();
+  const open = new Set(rels);
+  for (const { file, at } of backups) {
+    if (!open.size) break;
+    if (Date.now() > until) return { found, left: open };
+    let backup = null;
+    try {
+      backup = await openBackup(file, (rel) => open.has(rel));
+      for (const rel of backup.files.keys()) {
+        const buf = await backup.read(rel).catch(() => null);
+        if (!buf || !sound(rel, buf)) continue;
+        found.set(rel, { backup: file, at });
+        open.delete(rel);
+      }
+    } catch { /* a backup that cannot be read holds nothing */ } finally {
+      await backup?.close().catch(() => {});
+    }
+  }
+  return { found, left: new Set() };
+}
+
+/** One file as a backup has it, or null when the backup is no longer there. */
+export async function readFromBackup(file, rel) {
+  const { openBackup } = await import('../export/backup.mjs');
+  let backup = null;
+  try {
+    backup = await openBackup(file, (one) => one === rel);
+    return backup.files.has(rel) ? await backup.read(rel) : null;
+  } catch {
+    return null;
+  } finally {
+    await backup?.close().catch(() => {});
+  }
+}
+
 async function isSound(backup, part, meta) {
   if (part.is === 'chapter') return readChapter(await backup.read(part.rel))?.id === part.textId;
   if (part.is === 'source') return (await backup.hash(part.rel)) === hashOf(meta);

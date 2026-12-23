@@ -7,7 +7,7 @@ import path from 'node:path';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { takeFromBackup } from './backups.mjs';
 import { chapterIds, chapterPlaces, coverFile, isChapter, readChapter, tocOf } from './books.mjs';
-import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
+import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const MOST_BYTES = 1024 * 1024 * 1024;
 const SAMPLE = 8;
@@ -111,7 +111,8 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
 
 /**
  * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
- * in `from`, or its whole folder from the backup `whole`. A book that fails gives nothing.
+ * in `from`, or its whole folder from the backup `whole`. A book that fails gives nothing, or `{ full: true }` when there
+ * was no room for it.
  */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
@@ -126,8 +127,10 @@ export async function rebuildBooks(archiveDir, books) {
       }
       const own = rels.filter((rel) => !from[rel]);
       if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
-      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file)).catch(() => []));
-    } catch { /* it changed, or the backup is no longer there */ }
+      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file)).catch((err) => { if (isFull(err)) throw err; return []; }));
+    } catch (err) { // full, or it changed, or the backup is no longer there
+      if (isFull(err)) { out.push({ full: true }); continue; }
+    }
     out.push(made);
   }
   return out;

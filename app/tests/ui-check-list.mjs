@@ -131,6 +131,25 @@ try {
     await line.waitFor({ state: 'detached' });
     await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(JSON.parse(was).id)}`, { headers: { 'X-Alexandria-Token': srv.token } })).text()).includes('The water came back.'), 'the reader does not have it');
   });
+  await runner.check('when nothing holds it, the heading says so, each line what is lost, and it can be put away', async () => {
+    const list = page.locator('.set-wrong'), objects = path.join(dir, 'history/objects');
+    for (const name of ['Jetty', 'Mole']) await put(`memory/notes/${name}.md`, `${name} by the sea.`);
+    ok((await fetch(`${srv.baseUrl}/api/history/snapshot`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Two more' }) })).ok, 'no snapshot');
+    for (const e of await fs.readdir(objects, { recursive: true, withFileTypes: true })) {
+      const file = path.join(e.parentPath, e.name);
+      if (e.isFile() && /^(Jetty|Mole) by the sea\.$/.test(await fs.readFile(file, 'utf8'))) await fs.writeFile(file, 'no longer whole');
+    }
+    for (const name of ['Jetty', 'Mole']) await fs.rm(path.join(dir, `memory/notes/${name}.md`));
+    await check();
+    await open('settings/archive'); await list.getByText('memory/notes/Jetty.md').waitFor();
+    ok((await list.locator('h2').allTextContents()).includes('Gone, and no copy was found'), 'not said');
+    const line = list.locator('.set-line', { hasText: 'Jetty' });
+    ok(/It had 4 words on \d/.test(await line.textContent()), 'not what is lost');
+    await line.getByRole('button', { name: 'Leave it' }).press('Enter');
+    await list.getByText('memory/notes/Jetty.md').waitFor({ state: 'detached' });
+    await list.locator('.set-line', { hasText: 'Mole' }).getByRole('button', { name: 'Leave it' }).click();
+    await list.getByText('memory/notes/Mole.md').waitFor({ state: 'detached' });
+  });
   await runner.check('a long title takes two lines, and is whole in its tooltip', async () => {
     const title = 'The Strange and Surprising History of the Tides, Their Causes, Their Seasons and Their Many Admirers on Every Shore of the Known World';
     const { work } = await importBuffer(dir, Buffer.from(`# ${title}\n\n## Ebb\n\nThe water left.\n\n## Flood\n\nThe water came back.\n`), 'long.md');
