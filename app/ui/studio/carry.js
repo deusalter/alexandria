@@ -29,7 +29,7 @@ export function leaving(text, state) {
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
     const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), as = new Map();
     let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
-    for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + part.slice(n.to + 1);   // chosen unseen, and its number was not
+    for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + (/(^|\n\n)$/.test(part.slice(0, n.from)) ? part.slice(n.to).replace(/^\n+/, '') : part.slice(n.to + 1));   // chosen unseen, and its number was not
     const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
     for (const id of ids) { if (used.has(id)) as.set(id, free(new Set([...used, ...ids, ...as.values()]))); used.add(as.get(id) || id); }
     for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, as.get(id) || id)); }
@@ -58,7 +58,7 @@ function settle(doc, a, b, { body, end }, more, notes, came) {
 // Footnotes that stand one under the other are a run: what is left of it stays a run, and nothing of it leaves no gap.
 function runs(text, notes) { const out = []; for (const n of notes) { const last = out.at(-1)?.at(-1); if (last && !text.slice(last.to, n.from).trim()) out.at(-1).push(n); else out.push([n]); } return out; }
 function without(text, run, goes, at, more) {
-  if (run.every(goes)) { let { from } = run[0]; while (text[from - 1] === '\n') from--; if (from < run.at(-1).to) more.push({ from: at + from, to: at + run.at(-1).to }); return; }
+  if (run.every(goes)) { let { from } = run[0], { to } = run.at(-1); while (text[from - 1] === '\n') from--; if (!from) while (text[to] === '\n') to++; if (from < to) more.push({ from: at + from, to: at + to }); return; }
   let kept = false; run.forEach((n, i) => { if (!goes(n)) kept = true; else more.push(kept ? { from: at + run[i - 1].to, to: at + n.to } : { from: at + n.from, to: at + run[i + 1].from }); });
 }
 // Runs when everything else has had its say about a change, and adds to it, so one undo takes all of it back.
