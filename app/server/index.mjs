@@ -37,6 +37,7 @@ import {
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
+import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -194,6 +195,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           parsedUrl.pathname === '/api/events' ||
           parsedUrl.pathname === '/api/backup/restore' ||
           parsedUrl.pathname === '/api/backup/recover' ||
+          parsedUrl.pathname === '/api/history/recover' ||
+          /^\/api\/history\/days\/[^/]+\/restore$/.test(parsedUrl.pathname) ||
           parsedUrl.pathname === '/api/discoveries/activity';
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
@@ -308,6 +311,7 @@ export async function startServer({
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
+  await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
