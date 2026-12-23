@@ -1,3 +1,4 @@
+import { normalizeAgentId } from '../agents/cli.mjs';
 import {
   askForComposition,
   compositionToHandOn,
@@ -9,6 +10,7 @@ import {
   pictureOfComposition,
   removeComposition,
 } from '../compositions.mjs';
+import { untilGone } from '../http.mjs';
 
 const asking = new Set(); // `${archive}::${agent}`: an agent makes one at a time
 
@@ -35,17 +37,15 @@ export const routes = [
     },
   },
   {
-    // One look: SSE colour { name, hex }, title { title }, then done { composition } | { refused } | { done } or error { message, code }.
+    // One look: SSE asked {} when it has gone to the agent, colour { name, hex }, title { title }, then done { composition } | { refused } | { done } or error { message, code }.
     method: 'POST',
     path: '/api/compositions/ask',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const body = (await readJsonBody(req, MOST_BYTES)) || {},
-        key = `${archiveDir}::${body.agent}`;
+      const { signal } = untilGone(res),
+        body = (await readJsonBody(req, MOST_BYTES)) || {},
+        key = `${archiveDir}::${normalizeAgentId(body.agent)}`;
       if (asking.has(key)) return sendJson(res, 409, { error: `${nameOf(body.agent)} is already making one. Wait for it, or stop it.` });
       asking.add(key);
-      const stop = new AbortController(),
-        gone = () => stop.abort();
-      res.on('close', gone);
       const open = () => {
         if (res.headersSent) return;
         res.writeHead(200, {
@@ -56,18 +56,17 @@ export const routes = [
         });
       };
       const tell = (event, data) => {
-        if (res.writableEnded || stop.signal.aborted) return;
+        if (res.writableEnded || signal.aborted) return;
         open();
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
       try {
-        tell('done', await askForComposition(archiveDir, body, { signal: stop.signal, tell }));
+        tell('done', await askForComposition(archiveDir, body, { signal, tell }));
       } catch (e) {
         if (e.statusCode && !res.headersSent)
           return sendJson(res, e.statusCode, { error: e.message, ...(e.errorCode ? { code: e.errorCode } : {}) });
         if (!e.aborted) tell('error', { message: e.message, code: e.errorCode || 'cli_error' });
       } finally {
-        res.off('close', gone);
         asking.delete(key);
         if (res.headersSent && !res.writableEnded) res.end();
       }
