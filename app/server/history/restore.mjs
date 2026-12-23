@@ -23,6 +23,7 @@ import {
   eachAtOnce,
   getMachineHistoryTag,
   readHistoryObject,
+  sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
@@ -287,6 +288,7 @@ export async function restoreArchiveToDay(
       // 1. Verify every required object blob BEFORE touching any live file.
       //    Only the bytes that differ from the live file are kept in memory.
       const warnings = [];
+      const notKept = [];
       const toRestore = [];
       let unchangedFiles = 0;
       const snapshotPathSet = new Set();
@@ -311,12 +313,17 @@ export async function restoreArchiveToDay(
         if (staysAsItIs(rel)) return;
         if (rel.startsWith('books/') && deletedBooks.has(rel.split('/')[1])) return;
         if (f.referenceOnly || !f.obj) {
-          // Book source binaries (EPUB/PDF) are never copied into history/objects/.
+          // The file of a book is never copied into history/objects/, and a large file may have made way for days of words.
           const liveAbs = safeResolve(base, ...rel.split('/'));
           const liveSt = await safeStat(liveAbs);
           if (!liveSt || !liveSt.isFile()) {
-            warnings.push(`Book source "${rel}" is recorded by hash only and is not currently on disk.`);
+            warnings.push(`Only the name of "${rel}" was kept on that day, and it is not in the archive now.`);
           }
+          if (undo || rel.startsWith('books/')) return;
+          const asThen =
+            liveSt?.size === f.size &&
+            (Math.round(liveSt.mtimeMs) === f.mtimeMs || (await sha256FileStreaming(liveAbs).catch(() => null)) === f.sha256);
+          if (!asThen) notKept.push(rel);
           return;
         }
         const did = byThatRestore.get(rel);
@@ -355,6 +362,7 @@ export async function restoreArchiveToDay(
       });
 
       toRestore.sort((a, b) => (a.path < b.path ? -1 : 1));
+      notKept.sort();
 
       // 2. Files that came after that day.
       //    On Windows and macOS a file renamed only in upper or lower case is still the same file.
@@ -427,6 +435,7 @@ export async function restoreArchiveToDay(
           madePrivate: [],
           changedMeanwhile: [],
           leftFiles,
+          notKept,
           booksNotBroughtBack,
           preservedAt: null,
           warnings,
@@ -625,6 +634,7 @@ export async function restoreArchiveToDay(
         madePrivate: madePrivate.filter((rel) => !changedMeanwhile.includes(rel)),
         changedMeanwhile,
         leftFiles,
+        notKept,
         booksNotBroughtBack,
         preservedAt: preservedRel,
         warnings,

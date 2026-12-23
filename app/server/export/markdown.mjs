@@ -247,9 +247,25 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
     .join('\n');
 }
 
+/** Headings inside a chapter, moved below the chapter's own, each as far as the others. */
+function headingsBelow(body, level) {
+  const lines = body.split('\n'), at = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null; continue; }
+    if (mark) { fence = mark; continue; }
+    const m = /^(#{1,6})(?=\s+\S)/.exec(lines[i]);
+    if (m) at.push([i, m[1].length]);
+  }
+  const down = at.length ? level + 1 - Math.min(...at.map(([, n]) => n)) : 0;
+  if (down > 0) for (const [i, n] of at) lines[i] = '#'.repeat(Math.min(6, n + down)) + lines[i].slice(n);
+  return lines.join('\n');
+}
+
 /**
  * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
- * The person's chapter prose is preserved verbatim.
+ * The person's chapter prose is preserved verbatim, but for the level of its headings in a single file.
  */
 export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
@@ -364,7 +380,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const partLabel = isPartHeading(rawPartTitle)
+      const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       sections.push(`## ${partLabel}`);
@@ -381,6 +397,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (includeChapterHeadings && (ch.title || ms.chapters.length > 1)) {
       const headingLevel = partTitles.size > 0 ? '###' : '##';
       const headingLabel = ch.title || `Chapter ${ch.order}`;
+      cleanBody = headingsBelow(cleanBody, headingLevel.length);
       sections.push(cleanBody ? `${headingLevel} ${headingLabel}\n\n${cleanBody}` : `${headingLevel} ${headingLabel}`);
     } else if (cleanBody) {
       sections.push(cleanBody);
@@ -628,25 +645,33 @@ function parsePassageLocator(rawLocator) {
   return { label: 'page', value: s };
 }
 
+// A chapter's number, or two of them: "Chapter 2-3" and "Chapter II–IV" name both.
+// The second of two roman numbers must be one, below a hundred: "Chapter I-Civil" is a chapter and its name.
+const TO = '(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})(?![a-z])';
+const NUMBER = `(?:\\d+(?:[-\\u2013]\\d+)?|[ivxlcdm]+(?:[-\\u2013]${TO})?)`;
+const NUMBERED = new RegExp(`^chapter\\s+(${NUMBER})\\b`, 'i');
+const BARE = new RegExp(`^chapter\\s+(${NUMBER})\\s*$`, 'i');
+const TITLED = new RegExp(`^chapter\\s+(${NUMBER})\\s*[:.\\-\\u2013\\u2014]\\s*(.+)$`, 'i');
+
 function formatChapterLocatorParts(chapter, chapterLabel) {
   const ch = String(chapter || '').trim();
   const lbl = String(chapterLabel || '').trim();
 
   // Only emit a chapter number when the book's own label or title states one (never from file index `ch.n`).
-  const lblNum = /^chapter\s+(\d+|[ivxlcdm]+)\b/i.exec(lbl);
+  const lblNum = NUMBERED.exec(lbl);
   if (lblNum) {
     const chLower = ch.toLowerCase();
     const lblLower = lbl.toLowerCase();
-    const extraTitle = ch && chLower !== lblLower && !/^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.test(ch)
+    const extraTitle = ch && chLower !== lblLower && !BARE.test(ch)
       ? `, \u201C${ch}\u201D`
       : '';
     return { chNum: lblNum[1], extraTitle, sectionTitle: '' };
   }
 
   if (ch) {
-    const bareNum = /^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.exec(ch);
+    const bareNum = BARE.exec(ch);
     if (bareNum) return { chNum: bareNum[1], extraTitle: '', sectionTitle: '' };
-    const numbered = /^chapter\s+(\d+|[ivxlcdm]+)\s*[:.\-\u2013\u2014]\s*(.+)$/i.exec(ch);
+    const numbered = TITLED.exec(ch);
     if (numbered) return { chNum: numbered[1], extraTitle: `, \u201C${numbered[2].trim()}\u201D`, sectionTitle: '' };
     return { chNum: '', extraTitle: '', sectionTitle: ch };
   }

@@ -1,6 +1,7 @@
 // The contents of the book, your bookmarks and notes in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { h } from './set.js';
+import { runs } from '../js/script.js';
 
 // o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), highlight(q), onClose() }
 export function makePanel(o) {
@@ -11,7 +12,7 @@ export function makePanel(o) {
   const NAMES = { contents: 'Contents', bookmarks: 'Bookmarks', notes: 'Notes' };
 
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t', style: c.depth ? `padding-inline-start:${c.depth}em` : null }, c.title || c.label));
+  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t', ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, c.title || c.label));
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {
@@ -21,7 +22,7 @@ export function makePanel(o) {
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
     else if (tab === 'contents') { list.append(...o.book.chapters.map(chapterRow)); const i = o.book.chapters.findIndex((c) => c.id === here?.textId); if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); } }
-    else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note' }, x.note) : null, h('span', { class: 'pp-q' }, x.quote)) : head(x)));
+    else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, x.note) : null, h('span', { class: 'pp-q', ...runs(x.quote) }, x.quote)) : head(x)));
     o.highlight(q);
   }
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, [c?.label, c?.title].filter(Boolean).join('  ')); };
@@ -31,7 +32,7 @@ export function makePanel(o) {
     const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [];
     if (!hits) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
     list.append(...names.map(chapterRow));
-    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('span', { class: 'pp-line' }, x.before, h('b', null, x.hit), x.after)) : head(x)));
+    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('span', { class: 'pp-line', ...runs(x.before + x.hit + x.after) }, x.before, h('b', null, x.hit), x.after)) : head(x)));
     count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length ? '' : 'Not in this book';
   }
 
