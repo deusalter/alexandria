@@ -104,6 +104,15 @@ try {
     assert.ok(who(one.id, from).includes('another program'), who(one.id, from).join());
   });
 
+  await check('what a window writes by itself is told with its name, so that it need not read it again', async () => {
+    const from = told.length;
+    const made = await (await ask('POST', '/api/manuscripts', 'window-a', { title: 'Three', kind: 'novel' })).json();
+    await write({ id: made.manuscript.id }, 'window-a', 'It hailed.');
+    const said = await (await ask('POST', '/api/memory', 'window-a', { title: 'A thought', body: 'Rain again.', kind: 'note' })).json();
+    assert.ok(await until(() => told.length >= from + 3), 'told of all three: ' + JSON.stringify([made, said, told.slice(from)]));
+    assert.deepEqual([...new Set(told.slice(from).map((e) => e.clientId || 'another program'))], ['window-a'], JSON.stringify([said.error, told.slice(from)]));
+  });
+
   await check('two windows that write in the same moment are each told of the other', async () => {
     const from = told.length;
     const { open, wait } = gate();
@@ -118,7 +127,8 @@ try {
     open();
     await b;
     assert.ok(await until(() => who(one.id, from).length > 0 && who(two.id, from).length > 0), 'both are told');
-    assert.deepEqual([[...new Set(who(one.id, from))], [...new Set(who(two.id, from))]], [['window-a'], ['window-b']]);
+    // Told together they are nobody's, and both windows read them.
+    assert.ok(!who(one.id, from).includes('window-b') && !who(two.id, from).includes('window-a'), JSON.stringify(told.slice(from)));
   });
 } finally {
   listening.abort();

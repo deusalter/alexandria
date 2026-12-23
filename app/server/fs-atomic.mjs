@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { didMove, willWrite } from './writer.mjs';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
 
@@ -254,6 +255,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     const handleToClose = fh;
     fh = null;
     await ops.close(handleToClose);
+    await willWrite(filePath, tmpPath);
 
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -369,6 +371,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       }
     }
     if (lastErr) throw lastErr;
+    await didMove(srcPath, dstPath);
 
     const dstDir = path.dirname(dstPath);
     const srcDir = path.dirname(srcPath);
@@ -548,6 +551,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
       }
     }
     if (lastErr) throw lastErr;
+    await didMove(resolvedTarget);
 
     await ops.syncDir(trashDir);
     await ops.syncDir(path.dirname(resolvedTarget));

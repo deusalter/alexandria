@@ -19,6 +19,7 @@ import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engi
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
+import { beginWriting } from './writer.mjs';
 import {
   API_SECURITY_HEADERS,
   PREVIEW_ENDPOINT,
@@ -230,6 +231,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
             beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
           }
+          const writer = isMutation ? beginWriting(clientId) : null;
           let settleMutation = null;
           let mutationToken = null;
           if (isMutation) {
@@ -237,18 +239,21 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             mutationPool.add(mutationToken);
           }
           try {
-            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            await (writer ? writer.run(answer) : answer());
           } finally {
             if (tracksIndexMutation) {
               try {
                 await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
               } finally {
+                writer.end();
                 if (isMutation) {
                   mutationPool.delete(mutationToken);
                   settleMutation();
                 }
               }
             } else if (isMutation) {
+              writer.end();
               mutationPool.delete(mutationToken);
               settleMutation();
             }

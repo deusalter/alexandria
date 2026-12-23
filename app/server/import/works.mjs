@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
+import { didMove } from '../writer.mjs';
 import { httpError } from '../http.mjs';
 import {
   inspectAndSanitizeImage,
@@ -52,6 +53,7 @@ async function renameWithRetry(srcPath, destPath) {
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       await fs.rename(srcPath, destPath);
+      await didMove(srcPath, destPath);
       return;
     } catch (err) {
       lastErr = err;
