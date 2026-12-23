@@ -48,6 +48,7 @@ import {
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
 import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
+import { saidAtStart } from './vectors-fetch.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -61,6 +62,9 @@ function isLongRunningAgentRoute(pathname) {
     pathname.startsWith('/api/arrange/')
   );
 }
+
+// A fetch from the network for the app's own caches. Nothing of yours is written, so nothing waits for it.
+const FETCH_FOR_APP = '/api/app/vectors';
 
 function resolveServerToken(explicitToken) {
   if (explicitToken !== undefined && explicitToken !== null) {
@@ -200,13 +204,15 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           parsedUrl.pathname === '/api/backup/recover' ||
           parsedUrl.pathname === '/api/history/recover' ||
           /^\/api\/history\/days\/[^/]+\/restore$/.test(parsedUrl.pathname) ||
-          parsedUrl.pathname === '/api/discoveries/activity';
+          parsedUrl.pathname === '/api/discoveries/activity' ||
+          parsedUrl.pathname === FETCH_FOR_APP;
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
-            parsedUrl.pathname !== '/api/connections/while-writing';
+            parsedUrl.pathname !== '/api/connections/while-writing' &&
+            parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
@@ -484,6 +490,8 @@ if (isDirectEntry()) {
     console.log(
       `Open http://${started.host}:${started.port}/?token=${started.token}`
     );
+    const missing = await saidAtStart(started.archiveDir);
+    if (missing) console.warn(missing);
   })().catch((err) => {
     console.error(`Failed to start Alexandria server: ${err?.message || err}`);
     process.exit(1);

@@ -1,4 +1,5 @@
 import { searchArchive } from '../search.mjs';
+import { inTurn } from '../turns.mjs';
 
 export const routes = [
   {
@@ -6,7 +7,7 @@ export const routes = [
     path: '/api/search',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const kinds = query.getAll('kind');
-      const result = await searchArchive(archiveDir, {
+      const result = await inTurn(res, () => searchArchive(archiveDir, {
         q: query.get('q') || '',
         limit: query.get('limit'),
         offset: query.get('offset'),
@@ -15,8 +16,8 @@ export const routes = [
         manuscript: query.get('manuscript') || null,
         author: query.get('author') || null,
         order: query.get('order') || 'relevance',
-      });
-      sendJson(res, 200, result);
+      }));
+      if (result) sendJson(res, 200, result);
     },
   },
 ];
