@@ -637,6 +637,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.usedFootnoteLabels?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const num = ctx.addFootnote(fnBlocks);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;

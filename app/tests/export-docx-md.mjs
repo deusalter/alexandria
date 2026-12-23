@@ -11,6 +11,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { buildBook } from '../server/export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
 import { parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
 import { getExportOptions } from '../server/export/options.mjs';
@@ -1059,6 +1061,34 @@ try {
     assert.ok(!md.content.includes('PRIVATE'), 'Commented-out quote leaked in Markdown');
     assert.ok(md.content.includes('KEEPME paragraph.'));
   });
+  await check('A note referred to from inside a note is printed in it, with its citation, in Word, EPUB and PDF', async () => {
+    const { manuscript: nm } = await createManuscript(tmpDir, { title: 'Notes On Notes', kind: 'essay' });
+    await saveManuscriptChapter(tmpDir, nm.id, 1, {
+      title: 'One',
+      text: 'Said once.[^d]\n\n[^d]: Refers onward.[^e]\n\n[^e]: The onward note, see [@plato-phaedrus, 275a].[^f]\n\n[^f]: The last of them.',
+    });
+    const { parseMarkdown: parse } = await import('../server/export/markdown-ast.mjs');
+    const folded = parse('A.[^a]\n\n[^a]: One.[^b]\n\n[^b]: Two, back to [^a] and [^b].').footnotes.get('a');
+    assert.deepEqual(folded.folds, ['b'], 'a circle of notes ends');
+
+    const word = await exportManuscriptDocx(tmpDir, nm.id, { preset: 'essay' });
+    const book = await exportManuscriptEpub(tmpDir, nm.id, {});
+    const print = await buildBook(tmpDir, nm.id, {});
+    const inZip = (buffer, pick) => new AdmZip(buffer).getEntries().filter((e) => pick(e.entryName)).map((e) => e.getData().toString('utf8')).join('');
+    for (const [kind, out, text] of [
+      ['Word', word, inZip(word.buffer, (n) => n === 'word/footnotes.xml')],
+      ['EPUB', book, inZip(book.buffer, (n) => n.endsWith('.xhtml'))],
+      ['PDF', print, print.html],
+    ]) {
+      if (text !== undefined) {
+        const plain = text.replace(/<[^>]+>/g, '').replace(/\u00AD/g, '');
+        assert.ok(!/\[\^?[def]\]/.test(plain), kind + ' prints a label');
+        for (const words of ['Refers onward.*', '* The onward note', '275a', '\u2020 The last of them.']) assert.ok(plain.includes(words), kind + ' lacks ' + words);
+      }
+      assert.ok(!(out.warnings || []).some((w) => w.includes('never referenced')), kind + ': ' + out.warnings);
+    }
+  });
+
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

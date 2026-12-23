@@ -220,6 +220,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         ctx.usedFootnoteLabels?.add(node.label);
+        for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
         out = out.replace(/ +$/, '');
