@@ -269,7 +269,10 @@ try {
     must((await page.getAttribute('.nc-list >> text=Marks', 'aria-current')) === 'page' && !(await page.locator('.nc-day.on', { hasText: 'Daybook' }).count()), 'the column does not say where you are');
     must((await page.locator('.db-write').count()) === 0, 'a box to write in stands among the marks');
     const row = page.locator('.db-note', { hasText: marked });
-    must((await row.locator('.mk-you').count()) === 0 && (await row.locator('.db-from').innerText()).length > 3, 'it does not say which book it is from');
+    must((await row.locator('.mk-you').count()) === 0, 'it has a note nobody wrote');
+    const order = await page.locator('.db-note').evaluateAll(rows => rows.map(r => [!!r.querySelector('.db-from'), !!r.querySelector('.mk-you')]));
+    must(JSON.stringify(order) === '[[true,true],[false,false]]', 'they do not stand as you read them, under the name of their chapter: ' + JSON.stringify(order));
+    must((await page.innerText('.db-from')).length > 3, 'it does not say which book they are from');
     await row.locator('.db-quote').click();
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });

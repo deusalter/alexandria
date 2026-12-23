@@ -159,10 +159,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     for (const a of A.annotations)
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
   days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id < y.id ? 1 : -1));
+  if (only === 'marks') asRead(days);
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
 
-  const scroll = h('div', { class: 'db scroller' }),
+  const scroll = h('div', { class: 'db scroller' + (only === 'marks' ? ' marks' : '') }),
     at = [];
   let head = '',
     last = '';
@@ -197,10 +198,16 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Your words on their way: what the server may already have of them is not set beside them.
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
+  let from = '';
   for (const x of days) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
-    else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
+    else {
+      // Among marks a book and its chapter are named once, over all that you marked there that day.
+      const here = x.date + ' ' + x.a.workId + ' ' + x.a.textId;
+      add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), (x.a.note || x.a.quote || '').length);
+      from = here;
+    }
   }
   if (!writing && !days.length)
     scroll.append(
@@ -400,8 +407,20 @@ function theirs(m) {
         ),
   );
 }
-/** What you wrote beside a book, with the words it was written beside. */
-function inBook(a, alone) {
+/** The marks of one day by book, the book you marked last first, and in each as you read it. */
+function asRead(days) {
+  const first = new Map(),
+    of = x => x.date + ' ' + x.a.workId,
+    at = ({ a }) => [(A.get(a.workId)?.anchorTexts || []).indexOf(a.textId), +String(a.target || a.block || '').split(':').pop() || 0, a.start || 0];
+  days.forEach((x, i) => first.has(of(x)) || first.set(of(x), i));
+  days.sort((x, y) => {
+    const [p, q] = [at(x), at(y)];
+    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || p[1] - q[1] || p[2] - q[2];
+  });
+}
+/** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
+    'over' them, or 'said' already. */
+function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
     href = hrefFor(a.id) || '#reader/' + (a.textId || a.workId),
@@ -412,11 +431,12 @@ function inBook(a, alone) {
   const row = h(
     'div',
     { class: 'db-note', ...runs(a.note || quote || '') },
+    source === 'over' ? h('a', { class: 'db-from', href: '#reader/' + (a.textId || a.workId) }, where || 'Open') : null,
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
   row.append(
-    h('div', { class: 'live-hn-actions db-do' }, h('a', { class: 'db-from', href }, where || 'Open'), noteActions(a, row, redraw)),
+    h('div', { class: 'live-hn-actions db-do' }, source === 'under' ? h('a', { class: 'db-from', href }, where || 'Open') : null, noteActions(a, row, redraw)),
   );
   return row;
 }
