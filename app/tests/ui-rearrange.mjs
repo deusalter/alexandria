@@ -233,6 +233,18 @@ try {
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
       await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
+      await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
       await page.keyboard.press(']');
