@@ -26,10 +26,10 @@
 .look-words.verse > span { padding-inline-start: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
 .look[aria-checked=true] .look-name { display: none; } .look[aria-checked=true] .look-in { display: block; }
 
-.set-sheet { columns: 4 calc(180 * var(--u)); column-gap: var(--s-6); }
+.set-sheet { columns: 4 calc(224 * var(--u)); column-gap: var(--s-6); }
 .set-lines + .set-sheet { margin-top: var(--s-5); }
 .set-sheet section { break-inside: avoid; padding-bottom: var(--s-5); } .set-sheet h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
-.set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
+.set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); padding: calc(3 * var(--u)) 0; box-sizing: border-box; } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
 .set-sheet dd { margin: 0; color: var(--ground-soft); font-size: var(--t-2); white-space: pre; }
 @media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); column-gap: var(--s-3); } }
 /* In a small window the parts stand in a row above, and what is open has the whole width. */
