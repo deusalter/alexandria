@@ -77,7 +77,9 @@ function whenHere(main, name, coming, options) {
     return state.place.arriving;
   }, e => {
     console.error(e);
-    if (mine === drawing) main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+    if (mine !== drawing) return;
+    main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+    setTimeout(() => { if (mine === drawing) render(options); }, 2000); // the server may only have been away
   });
   if (drawn !== name) { leave(main); drawn = null; state.place = { arriving: done }; drawHead(); }
   return done;
