@@ -2,7 +2,7 @@
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { hand } from './hand.js';
@@ -215,7 +215,10 @@ export function askOnRedraw(stays) {
 const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
+/** What lies over the margin goes: a question is never asked out of sight. */
+const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
 function begin(about, { id = null, turns = [], crux = null } = {}) {
+  uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
     send: words => send(o, words),
@@ -256,7 +259,7 @@ async function findWho(o) {
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
-  if (open && !chosen) { open.view.focus(); return; }
+  if (open && !chosen) { uncover(open.about); open.view.focus(); return; }
   closeAsk();
   const o = begin(about);
   findWho(o);
