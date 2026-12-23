@@ -31,9 +31,11 @@ import {
   queryOutgoingLinks,
   queryUnresolvedLinks,
   queryListSearch,
+  queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
+import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -454,6 +456,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
       return;
     } catch (err) {
@@ -696,6 +699,7 @@ export async function listNotes(
     limit = 500,
     offset = 0,
     sync = false,
+    among = [],
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
@@ -705,8 +709,8 @@ export async function listNotes(
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
 
-  if (typeof q === 'string' && q.trim()) {
-    const { total, rows } = queryListSearch(db, q, {
+  if (among.length || (typeof q === 'string' && q.trim())) {
+    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, q, {
       folder: folderNorm,
       recursive,
       tag,
@@ -718,7 +722,7 @@ export async function listNotes(
       total,
       limit: cap,
       offset: off,
-      q: q.trim(),
+      q: (q || '').trim(),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -737,6 +741,7 @@ export async function listNotes(
         aliases: JSON.parse(r.aliases_json || '[]'),
         allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
         ...(r.match ? { match: r.match } : {}),
+        ...(r.shared ? { shared: true } : {}),
       })),
     };
   }

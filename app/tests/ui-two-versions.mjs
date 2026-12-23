@@ -162,6 +162,43 @@ try {
     const kept = fs.readFileSync(path.join(notes, work + '.jsonl'), 'utf8');
     must(kept.includes('the masts') && kept.includes('the men'), kept);
   });
+  await runner.check('a second version that comes while the page is open is said at once, and so is its going', async () => {
+    await goTo(note('One')); await page.waitForSelector('.ns .sheet'); must(!(await page.locator('#two').count()), 'a tab before there are two');
+    fs.writeFileSync(file(`One.${COPY}.md`), 'Somebody else did.\n'); await page.waitForSelector('a#two');
+    fs.unlinkSync(file(`One.${COPY}.md`)); await page.waitForSelector('a#two', { state: 'detached' });
+  });
+  await runner.check('both versions follow what is written elsewhere, but not while you have taken something', async () => {
+    two('Live'); await open('Live');
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForFunction(() => /Six feet/.test(document.querySelector('.tw-text').textContent));
+    await page.locator('.tw-side').first().click();
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Five')); await page.waitForTimeout(1000);
+    must(/Six feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
+    await page.locator('.tw-side').first().click();
+    fs.unlinkSync(file(`Live.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Live');
+  });
+  await runner.check('words you wrote by hand stay when the other version changes, also after you went back to both', async () => {
+    two('Words'); await open('Words'); await button('Put together').press('Enter');
+    await page.fill('.tw-hand', 'My own words.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    fs.writeFileSync(file(`Words.${COPY}.md`), theirs.replace('Seven', 'Ten')); await page.waitForTimeout(1000);
+    await button('Put together').press('Enter'); must((await page.inputValue('.tw-hand')) === 'My own words.', 'they are gone');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('what you write by hand is not thrown away when the page was settled elsewhere', async () => {
+    two('Settled'); await open('Settled'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Only here.');
+    fs.unlinkSync(file(`Settled.${COPY}.md`)); await page.waitForTimeout(600); await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /Your words are still here/.test(document.querySelector('#toast').textContent)); must((await page.inputValue('.tw-hand')) === 'Only here.', 'they are gone');
+    must(read('Settled.md') === mine, 'the page was written over');
+  });
+  await runner.check('when it is settled and then parts again, both come back', async () => {
+    two('Again'); await open('Again'); fs.unlinkSync(file(`Again.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).waitFor();
+    two('Again'); await page.waitForSelector('.tw-fork');
+  });
+  await runner.check('when the last one in the archive is settled elsewhere, the page and the tab know', async () => {
+    const all = dir => fs.readdirSync(dir, { recursive: true }).map(x => path.join(dir, String(x))).filter(x => /sync-conflict/.test(x)), copies = () => all(path.join(srv.archiveDir, 'memory')).concat(all(path.join(srv.archiveDir, 'notes')));
+    two('Last'); await open('Last'); for (const x of copies()) fs.unlinkSync(x);
+    await page.getByRole('link', { name: 'Open the page' }).waitFor(); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Last');
+    await page.waitForSelector('a#two', { state: 'detached' });
+  });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {
   await runner.check('the page could be driven', () => { throw e; });
