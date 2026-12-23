@@ -149,6 +149,27 @@ export function begun(text) {
 /* page: { el, src, blocks, open, edit, close, swap, replace, write, step, onEdgeLine } of sheet.js */
 export function grid(page) {
   const { el } = page;
+  /* While you write in a cell the columns stay as wide as they are. Yours may take what is free beside the table, and is
+     never narrower than its longest word; after that its line grows taller. → sets your column, by the words in `as`. */
+  function hold(d, td, as) {
+    const table = d.querySelector('table'),
+      long = [...table.rows].reduce((a, b) => (b.cells.length > a.cells.length ? b : a)),
+      wide = [...long.cells].map(x => x.getBoundingClientRect().width),
+      cols = wide.map(w => h('col', { style: `width:${w}px` })),
+      sum = wide.reduce((a, b) => a + b, 0),
+      c = td.cellIndex,
+      room = wide[c] + Math.max(0, d.clientWidth - sum),
+      beside = parseFloat(getComputedStyle(td).paddingInlineEnd),
+      size = w => ((as.style.width = w), as.getBoundingClientRect().width + beside);
+    table.prepend(h('colgroup', null, cols));
+    table.style.tableLayout = 'fixed';
+    return () => {
+      const own = Math.max(wide[c], Math.min(size('max-content'), room), size('min-content'));
+      as.style.width = '';
+      cols[c].style.width = own + 'px';
+      table.style.width = sum - wide[c] + own + 'px';
+    };
+  }
   /** Opens a cell of the block i for writing; the caret after n letters, or after the last. from: the column a line of cells began in. */
   function go(i, r, c, n, from = c) {
     const b = page.blocks[i],
@@ -158,7 +179,8 @@ export function grid(page) {
       words = readCell(rows[r], c),
       td = d.querySelector('table').rows[r && r - 1].cells[c],
       as = h('span', { class: 'md-cell-as' }),
-      room = h('span', { class: 'md-cell' }, as);
+      room = h('span', { class: 'md-cell' }, as),
+      wide = hold(d, td, as);
     d.reads = null; // it is drawn anew when you leave it
     page.edit(b, n ?? words.length, d, {
       r,
@@ -168,7 +190,7 @@ export function grid(page) {
       words,
       write: v => writeCell(was, r, c, v),
       put: box => (room.append(box), td.replaceChildren(room)),
-      fit: box => ((as.textContent = box.value + '\u200b'), (room.dir = box.dir), room.classList.toggle('long', /\S{30}/.test(box.value))),
+      fit: box => ((as.textContent = box.value + '\u200b'), (room.dir = box.dir), room.classList.toggle('long', /\S{30}/.test(box.value)), wide()),
     });
     const [x, y] = [td.getBoundingClientRect(), d.getBoundingClientRect()];
     if (x.right > y.right) d.scrollLeft += Math.min(x.right - y.right, x.left - y.left);
