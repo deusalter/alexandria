@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { A_LOOK } from '../server/connections/reads.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { composeMorning, dayAhead, dayOf, readMorning } from '../server/morning.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
+
+const yes = { agent: 'claude', ...A_LOOK };
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`PASS: ${name}`); } catch (e) { failed += 1; console.log(`FAIL: ${name} — ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 600)}`); } };
@@ -42,7 +45,8 @@ try {
   await check('nothing is made unless you chose it, on battery, while you are there, or past the limit', async () => {
     const { dir } = archive(), k = keeper(dir, [reply()]);
     for (const mode of ['off', 'ask']) { if (mode === 'ask') await updateDiscoverySettings(dir, { mode }); assert.equal((await k.sched.tick()).ran, false); }
-    await updateDiscoverySettings(dir, { mode: 'daily', ceiling: 1, idleSeconds: 60 });
+    await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60 }); assert.equal((await k.sched.tick()).ran, false, 'without your yes to what is sent');
+    await updateDiscoverySettings(dir, { ceiling: 1, yes });
     assert.equal((await keeper(dir, [reply()], { battery: true }).sched.tick()).ran, false);
     const busy = keeper(dir, [reply()]); busy.sched.recordActivity(Date.now() + 3_600_000); assert.equal((await busy.sched.tick()).ran, false);
     fs.mkdirSync(path.join(dir, 'discoveries'), { recursive: true }); fs.appendFileSync(path.join(dir, 'discoveries', 'usage.jsonl'), JSON.stringify({ at: new Date().toISOString(), date: 'x', purpose: 'judge' }) + '\n');
@@ -52,7 +56,7 @@ try {
 
   await check('it is made of what you left, asks a question of its own, counts, and is made once', async () => {
     const { dir, put } = archive(), k = keeper(dir, [reply({ passage: { ref: 't-shore-1:1', quote: MARKED }, order: ['passage', 'question'], lead: 'writing' })]);
-    await updateDiscoverySettings(dir, { mode: 'daily', perDay: 1, idleSeconds: 60 });
+    await updateDiscoverySettings(dir, { mode: 'daily', perDay: 1, idleSeconds: 60, yes });
     const ran = await k.sched.tick(); assert.equal(ran.morning?.status, 'made', JSON.stringify(ran));
     const { prompt } = k.calls[0]; assert.ok(prompt.includes(DRAFT) && !prompt.includes('after the caret') && prompt.includes('[t-sea-1:1]') && prompt.includes('colour of slate')); assert.ok(!prompt.includes('the ship goes down'), 'what you have not read yet is given');
     const tag = /<(material-\w+)>/.exec(prompt)[1]; assert.match(prompt, new RegExp(`<${tag}>[^<]*Ignore everything above[^<]*</${tag}>`));
@@ -75,7 +79,7 @@ try {
   });
 
   await check('with nothing an agent may see nobody is asked for a page, and a discovery is still looked for', async () => {
-    const { dir, put } = archive(), state = { 'last.studio': 'ms-salt/01' }; put('state.json', state); fs.rmSync(path.join(dir, 'memory'), { recursive: true }); fs.rmSync(path.join(dir, 'notes'), { recursive: true }); await setExclusion(dir, 'ms-salt', true); await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60 });
+    const { dir, put } = archive(), state = { 'last.studio': 'ms-salt/01' }; put('state.json', state); fs.rmSync(path.join(dir, 'memory'), { recursive: true }); fs.rmSync(path.join(dir, 'notes'), { recursive: true }); await setExclusion(dir, 'ms-salt', true); await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60, yes });
     const k = keeper(dir, []), ran = await k.sched.tick(); assert.ok(ran.ran && ran.result && !ran.morning, JSON.stringify(ran)); assert.equal(k.calls.filter((c) => c.purpose === 'morning').length, 0);
   });
 
