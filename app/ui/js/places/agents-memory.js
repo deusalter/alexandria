@@ -322,7 +322,7 @@ function foot(agent, count, none) {
       }),
     );
   return b(
-    count ? 'Have it read you again' : 'Have it read you',
+    count ? 'Let it look again' : 'Let it get to know you',
     () => {
       about = agent;
       redraw();

@@ -60,7 +60,7 @@ try {
     await at('agent-memory');
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
-    await page.click('.vc[data-agent=claude] >> text=Have it read you');
+    await page.click('.vc[data-agent=claude] >> text=Let it get to know you');
     must(
       /notes, journal entries and drafts will be sent to Claude Code/.test(await page.textContent('.vc-ask p')),
       'it does not say what is sent',
@@ -392,7 +392,7 @@ try {
         body: frames.map(([k, d]) => `event: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join(''),
       });
     });
-    await page.click('.vc[data-agent=claude] >> text=Have it read you again');
+    await page.click('.vc[data-agent=claude] >> text=Let it look again');
     await page.click('text=Send them');
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
