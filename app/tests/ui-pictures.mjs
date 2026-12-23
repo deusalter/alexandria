@@ -198,6 +198,29 @@ try {
     fs.rmSync(file);
   });
 
+  await runner.check(
+    'a painting you stop at is drawn again with what has come since, and the one that is kept stays as it was',
+    async () => {
+      const file = path.join(srv.archiveDir, 'compositions', 'embers-under-glass.jpg'),
+        was = fs.readFileSync(file, 'base64');
+      await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Low Tide', author: 'Clara Fenwick', year: '1901' }), 'two.epub');
+      await open();
+      for (let i = 0; i < 9 && (await page.getAttribute('.sh[data-here]', 'data-id')) !== 'embers-under-glass'; i++) {
+        await page.keyboard.press('ArrowRight');
+        await page.waitForTimeout(150);
+      }
+      const now = page.locator('.sh[data-here][data-id=embers-under-glass] .sh-pic[src^="blob:"]');
+      await now.waitFor();
+      const is = await now.evaluate(async img => {
+        const read = new FileReader();
+        const blob = await (await fetch(img.src)).blob();
+        return new Promise(done => ((read.onload = () => done(read.result.split(',')[1])), read.readAsDataURL(blob)));
+      });
+      must(is.startsWith('/9j/') && is !== was, 'the picture is not of today');
+      must(fs.readFileSync(file, 'base64') === was, 'the one that is kept was changed');
+    },
+  );
+
   await runner.check('arrows leaf from sheet to sheet', async () => {
     const at = () => page.evaluate(() => [...document.querySelectorAll('.sh')].findIndex(s => 'here' in s.dataset));
     for (const [key, want] of [
