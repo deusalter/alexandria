@@ -27,7 +27,7 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page two' }), id = decodeURIComponent(route.arg || '');
   main.append(page);
   let back = null; // from your hand to both
-  let one = false; // it was settled elsewhere
+  let one = false, wrote = false; // it was settled elsewhere; you have written here
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
   const says = v => h('div', { class: 'tw-who' }, h('b', null, v.by || (v === c.current ? 'This page' : 'The other')), h('span', null, when(v.mtime)));
@@ -45,7 +45,8 @@ export function mount(main, route, ctx) {
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
-      if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
+      if (e.status === 404 && page.querySelector('.tw-hand') && !gone) { look(); toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000); }
+      else if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
       else if (e.status === 409) { const mine = page.querySelector('.tw-hand')?.value; if (await read() && mine !== undefined) byHand(mine); toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
@@ -83,10 +84,10 @@ export function mount(main, route, ctx) {
     const from = id + '\n' + together(parts, picks);
     box.value = typeof words === 'string' ? words : written.get(from) ?? together(parts, picks); // the words you had written stay when the page changed under them
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
-    box.addEventListener('input', () => { fit(); written.set(from, box.value); });
+    box.addEventListener('input', () => { fit(); wrote = true; written.set(from, box.value); });
     if (typeof words === 'string') written.set(from, words);
     left.set(id, { rev: JSON.stringify(c.rev), picks, hand: true });
-    back = () => { both(); page.querySelector('.tw-go').focus(); };
+    back = () => { both(); page.querySelector('.tw-go').focus(); follow(); };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } });
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
     page.classList.remove('taking');
@@ -96,31 +97,37 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
   /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
-  const yours = () => busy || gone || !!back || [...written.keys()].some(k => k.startsWith(id + '\n')) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
+  const yours = () => busy || gone || !!back || wrote || written.has(id + '\n' + together(parts, picks)) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
   async function follow() {
-    if (!c || one || yours()) return;
+    if (!c || yours()) return;
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; } catch (e) { if (e.status !== 404) return; }
-    if (yours() || (now && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
+    if (yours() || (one && !now) || (now && !one && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
     const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], had = all().indexOf(document.activeElement), same = () => [...page.querySelectorAll('.tw-same')], opened = same().map(x => !x.querySelector('.tw-more'));
-    await read();
-    if (gone) return;
+    show(now);
     if (same().length === opened.length) same().forEach((x, i) => opened[i] && x.querySelector('.tw-more')?.click());
     if (page.querySelector('.tw')) page.querySelector('.tw').scrollTop = top;
     if (had >= 0) (all()[had] || page.querySelector('a, button'))?.focus({ preventScroll: true });
   }
   const stops = [on('sync', follow), on('notes:elsewhere', follow), on('archive:changed', follow)];
   async function read() {
-    try { c = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }
+    let now = null;
+    try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }
     catch (e) {
-      if (gone) return;
+      if (gone) return false;
+      if (e.status !== 404) { back = null; page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'It could not be read'), press('Try again', read, 'main big'))); return false; }
+    }
+    return !gone && show(now);
+  }
+  /** Draws what there is now; null: one version. */
+  function show(now) {
+    one = !now;
+    if (one) {
       back = null;
-      one = e.status === 404;
-      page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, e.status === 404 ? 'There is one version now' : 'It could not be read'),
-        e.status === 404 ? h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes') : press('Try again', read, 'main big')));
+      page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'There is one version now'), h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes')));
       return false;
     }
-    if (gone) return false;
+    c = now;
     parts = c.recordConflicts ? c.recordConflicts.map(r => ({ mine: wordsOf(r.current), theirs: wordsOf(r.other) })) : forks(c.diff); picks = [];
     const was = left.get(id);
     if (was && was.rev === JSON.stringify(c.rev)) picks = was.picks;

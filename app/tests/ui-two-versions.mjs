@@ -165,6 +165,16 @@ try {
     await button('Put together').press('Enter'); must((await page.inputValue('.tw-hand')) === 'My own words.', 'they are gone');
     await page.keyboard.press('Escape');
   });
+  await runner.check('what you write by hand is not thrown away when the page was settled elsewhere', async () => {
+    two('Settled'); await open('Settled'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Only here.');
+    fs.unlinkSync(file(`Settled.${COPY}.md`)); await page.waitForTimeout(600); await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /Your words are still here/.test(document.querySelector('#toast').textContent)); must((await page.inputValue('.tw-hand')) === 'Only here.', 'they are gone');
+    must(read('Settled.md') === mine, 'the page was written over');
+  });
+  await runner.check('when it is settled and then parts again, both come back', async () => {
+    two('Again'); await open('Again'); fs.unlinkSync(file(`Again.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).waitFor();
+    two('Again'); await page.waitForSelector('.tw-fork');
+  });
   await runner.check('when the last one in the archive is settled elsewhere, the page and the tab know', async () => {
     const all = dir => fs.readdirSync(dir, { recursive: true }).map(x => path.join(dir, String(x))).filter(x => /sync-conflict/.test(x)), copies = () => all(path.join(srv.archiveDir, 'memory')).concat(all(path.join(srv.archiveDir, 'notes')));
     two('Last'); await open('Last'); for (const x of copies()) fs.unlinkSync(x);
