@@ -21,6 +21,7 @@ put('memory/agents/claude/understanding.jsonl', JSON.stringify({ id: 'cl-u-01', 
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
 page.on('pageerror', (e) => pageErrors.push(e.message));
+page.on('filechooser', () => {}); // from the start: a browser without a window closes one at once that nobody waits for yet
 const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
 const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const at = () => page.evaluate(() => location.hash);
