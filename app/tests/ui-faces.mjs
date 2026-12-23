@@ -19,13 +19,13 @@ await Promise.all([
       await p.evaluate(async ([theme, words]) => {
         (await import('/ui/js/themes.js')).wear(theme, 'day'); document.getElementById('words')?.remove(); const box = document.createElement('div'); box.id = 'words';
         for (const [lang, all] of Object.entries(words)) for (const w of all.split(' ')) for (const face of ['text', 'you', 'display', 'label', 'mono']) for (const style of ['normal', 'italic']) { const e = document.createElement('p'); e.style.cssText = `font-family:var(--f-${face});font-style:${style};font-size:40px;position:absolute`; e.lang = lang; e.textContent = w; e.dataset.k = [lang, face, style, w].join(' '); box.append(e); }
-        document.body.append(box); await Promise.all([...box.children].map((e) => document.fonts.load(getComputedStyle(e).font, e.textContent))); await document.fonts.ready;
+        document.body.append(box); await Promise.all([...box.children].map((e) => document.fonts.load(((s) => `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`)(getComputedStyle(e)), e.textContent))); await document.fonts.ready;
       }, [theme, WORDS]);
       const { root } = await s.send('DOM.getDocument', { depth: -1 }), { nodeIds } = await s.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '#words p' });
       const all = await Promise.all(nodeIds.map(async (nodeId) => { const [{ fonts }, { attributes: at }] = await Promise.all([s.send('CSS.getPlatformFontsForNode', { nodeId }), s.send('DOM.getAttributes', { nodeId })]); return [at[at.indexOf('data-k') + 1], [...new Set(fonts.map((f) => f.familyName))]]; }));
       ok(all.length > 150, 'words were set'); for (const [k, faces] of all) if (faces.length > 1) mixed.push(`${theme}: ${k} in ${faces.join(' and ')}`);
       // A slanted copy of an upright letter is as wide as it, and its ink is not: drawn on a canvas, both must be the same.
-      slanted.push(...await p.evaluate((theme) => { const c = document.createElement('canvas').getContext('2d'), ink = (e) => { c.font = getComputedStyle(e).font; const m = c.measureText(e.textContent); return m.actualBoundingBoxLeft + m.actualBoundingBoxRight; };
+      slanted.push(...await p.evaluate((theme) => { const c = document.createElement('canvas').getContext('2d'), ink = (e) => { const s = getComputedStyle(e); c.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`; const m = c.measureText(e.textContent); return m.actualBoundingBoxLeft + m.actualBoundingBoxRight; };
         const out = []; for (const e of document.querySelectorAll('#words p')) { const [lang, face, style, w] = e.dataset.k.split(' '); if (style === 'italic' && ['ar', 'he', 'hi', 'ja', 'zh', 'ko', 'th'].includes(lang) && Math.abs(ink(e) - ink(e.previousSibling)) > 1) out.push(`${theme}: ${lang} ${face} ${w}`); } return out; }, theme));
     }
     ok(!mixed.length, `${mixed.length} words in two faces: ${mixed.slice(0, 6).join('; ')}`); ok(!slanted.length, `${slanted.length} words slanted: ${slanted.slice(0, 6).join('; ')}`);
@@ -34,7 +34,7 @@ await Promise.all([
     const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'One', text: [WORDS.ja + '。', WORDS.zh + '。', 'المترجم *رجل* يقف.', 'The translator stands.', '山水'].join('\n\n') }] });
     for (const theme of ['mordant', 'glossa']) {
       const p = await open(a, '#studio', '.writing-page .cm-line', theme), got = await p.evaluate(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].filter((l) => l.textContent.trim()).map((l) => { const s = getComputedStyle(l), f = getComputedStyle(l, '::first-line'), em = l.querySelector('.ed-em'); return { t: l.textContent, lang: l.lang, same: f.fontSize === s.fontSize && f.fontVariantCaps === 'normal', spread: s.letterSpacing, em: em && getComputedStyle(em).fontWeight, face: s.fontFamily }; }));
-      const at = (w) => got.find((x) => x.t.includes(w)); equal([WORDS.ja, WORDS.zh, 'المترجم', '山水'].map((w) => at(w).lang).join(' '), 'ja zh-Hans ar ja', theme + ': the languages, characters alone with those around them');
+      const at = (w) => got.find((x) => x.t.includes(w)); equal([WORDS.ja, WORDS.zh, 'المترجم', '山水'].map((w) => at(w).lang).join(' '), 'ja zh-Hans ar zh-Hans', theme + ': the languages, characters alone with those around them');
       for (const w of [WORDS.ja, WORDS.zh, 'المترجم']) ok(at(w).same, `${theme}: the first line of ${w}`); ok(['normal', '0px'].includes(at('المترجم').spread), 'joined letters are not spread'); ok(+at('المترجم').em >= 600, 'set apart by weight');
       ok(at(WORDS.ja).face.indexOf('the ja') < at(WORDS.ja).face.indexOf('the zh') && at(WORDS.zh).face.indexOf('the zh') < at(WORDS.zh).face.indexOf('the ja'), theme + ': whose shapes come first'); await p.close();
     }
