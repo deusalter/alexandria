@@ -5,12 +5,13 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -1552,12 +1553,12 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts.updateSearchDoc.run(
         kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     } else {
       const info = this._stmts.insertSearchDoc.run(
         refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     }
   }
 
@@ -5476,7 +5477,7 @@ export class ArchiveIndex extends EventEmitter {
   searchTextsByName(rawQuery, { limit = 40 } = {}) {
     this._ensureOpen();
     const norm = (s) =>
-      String(s || '')
+      bare(s)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
