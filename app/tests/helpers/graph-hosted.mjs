@@ -236,7 +236,9 @@ async function behaves(name) {
     // A link between a note and a book: both are in sight, wherever in the drawing the book lies.
     const across = await page.evaluate(() => {
       const note = i => G.nodes[i].id.startsWith('note:');
-      return G.edges.flatMap((e, id) => (note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }]));
+      return G.edges.flatMap((e, id) =>
+        note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }],
+      );
     });
     must(across.length > 1, 'the notes of this archive share nothing with its books');
     for (const { id, ends } of across) {
@@ -259,6 +261,28 @@ async function behaves(name) {
     await page.evaluate(() => graph().focus());
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, mine.id);
+
+    // The legend ends above what the app shows at the foot. The keyboard is on it, its keys scroll it, and those it names work here.
+    await ask({ op: 'clear', back: false });
+    await still();
+    const before = await view();
+    await ask({ op: 'room', ...ROOM, bottom: 64 });
+    must(await ask({ op: 'legend', on: true }), 'the legend was refused');
+    await until(() => graph().graph.legend() && graph().document.activeElement?.id === 'legend');
+    await page.keyboard.press('PageDown');
+    await until(() => graph().document.getElementById('legend').scrollTop > 0);
+    const legend = await page.evaluate(() => {
+      const l = graph().document.getElementById('legend');
+      return { ends: l.getBoundingClientRect().bottom, words: l.innerText };
+    });
+    must(legend.ends <= SIZE.height - 64 + 0.5, `the legend ends at ${legend.ends} of ${SIZE.height}`);
+    const dead = legend.words.match(/ambient|timing|errata|backspace|\bjson\b|\bwasd\b/i);
+    must(!dead, `the legend speaks of “${dead}”, and the app has no such key`);
+    must(/shift d/i.test(legend.words), 'the legend does not say how to take the ornament away');
+    must(near(await view(), before), 'the keys that scroll the legend moved the graph');
+    await page.frameLocator('#g').locator('#legend :is(.shut, .lg-close, [data-close])').click();
+    await until(() => !graph().graph.legend());
+    await ask({ op: 'room', ...ROOM });
     must(!errors.length, errors.join(' | '));
   } finally {
     await context.close();
