@@ -10,7 +10,7 @@ import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
-import { agentGloss } from './page.js';
+import { agentGloss, said } from './page.js';
 import { announce, toast } from './pieces.js';
 import { go, lastText } from './router.js';
 import { state } from './state.js';
@@ -163,6 +163,8 @@ function leave(o) {
   if (said && P && P.col.isConnected) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
+    item.answering = () => !!o.run; // what the archive has of it is behind until then
+    item.whole = () => wholeGloss(o.id);
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
@@ -308,8 +310,8 @@ function send(o, words) {
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
-    closeAsk();
-    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId });
+    closeAsk(); draft = ''; // it has been sent
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => { draft = draft || words.trim(); } });
   } else ask(o, { agent, prompt: say });
   return true;
 }
@@ -436,6 +438,7 @@ export function glossOf(s) {
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36);
   const el = agentGloss(t ? t.by : s.agent, { kind: '', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
   el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
+  el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text]));
   return el;
 }
 /** Two answers have a page of their own. Here stands where they disagree first, or only what was asked: never one of them as if it were the answer. */
@@ -444,6 +447,13 @@ function glossOfTwo(s) {
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
   return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
     at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, 'Read both'));
+}
+/** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
+async function wholeGloss(id) {
+  try {
+    const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(id));
+    return c.turns.some(t => t.status === 'streaming') ? undefined : { el: glossOf(c), agent: c.agent };
+  } catch (e) { if (e.status === 404) return null; throw e; }
 }
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el) {
