@@ -3752,6 +3752,7 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
+    if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {
       hasExplicitId,
       norm,
