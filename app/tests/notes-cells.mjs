@@ -29,8 +29,9 @@ const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
 const lay = async (text) => {
   const p = await t.page({ body: '<div class="mind"><div id="d" class="scroller" style="width:620px;height:640px;overflow:auto;padding:20px"></div></div>' });
   await p.evaluate(async (text) => {
-    const { sheet } = await import('/ui/js/mind/sheet.js'), { h } = await import('/ui/js/dom.js'); window.now = text;
-    window.s = sheet({ text, ctx: { link: (t, s) => h('span', { class: 'wl' }, s), tag: (t) => '#' + t, address: (u, kids) => h('a', { href: u }, kids), embed: (t) => h('span', null, t) }, onChange: (x) => { window.now = x; } }); document.getElementById('d').append(s.el);
+    const { sheet } = await import('/ui/js/mind/sheet.js'), { h } = await import('/ui/js/dom.js');
+    window.lay = (text) => { window.s?.destroy(); window.now = text; window.s = sheet({ text, ctx: { link: (t, s) => h('span', { class: 'wl' }, s), tag: (t) => '#' + t, address: (u, kids) => h('a', { href: u }, kids), embed: (t) => h('span', null, t) }, onChange: (x) => { window.now = x; } }); document.getElementById('d').replaceChildren(s.el); };
+    lay(text);
   }, text); return p;
 };
 const now = (p) => p.evaluate(() => now), keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); };
@@ -76,9 +77,14 @@ await Promise.all([
     const p = await lay(BEDS); await p.click('.sheet > p'); await keys(p, 'Home', 'ArrowDown'); equal(await at(p), '|Bed', 'in from above'); await keys(p, 'ArrowDown', 'ArrowDown'); equal(await at(p), '|Middle', 'down'); await keys(p, 'End', 'ArrowRight'); equal(await at(p), '|onions', 'on'); await keys(p, 'ArrowLeft'); equal(await at(p), 'Middle|', 'and back');
     await keys(p, 'ArrowDown'); equal(await at(p), 'not a cell: |That is all.', 'out below'); await keys(p, 'Backspace'); ok(!(await at(p)).startsWith('not'), 'Backspace there goes into the table'); equal(await now(p), BEDS, 'and joins nothing'); await keys(p, 'Backspace', 'Control+z', 'Control+z'); equal(await now(p), BEDS, 'undone');
     await cell(p, '12').click(); await keys(p, 'Tab'); await keys(p, 'Backspace'); equal(await now(p), BEDS, 'the empty line is gone again'); equal(await at(p), '12|', 'and you are at the end of the one above'); await keys(p, 'Home', 'Backspace'); equal(await now(p), BEDS, 'one with words stays');
+    await p.evaluate((t) => lay(t), '| Year | Value |\n| --- | --- |\n| Water | Tower |\n| Lower | Yarrow |\n'); for (const [a, b] of [['Water', 'Lower'], ['Tower', 'Yarrow'], ['Year', 'Water']]) { await cell(p, a).click(); await keys(p, 'Home', 'ArrowRight', 'ArrowRight', 'ArrowDown'); equal((await at(p)).replace('|', ''), b, 'one press leads down out of ' + a); }
+    await p.evaluate((t) => lay(t), '| מיטה | אביב |\n| --- | --- |\n| עליונה | 12 |\n'); await cell(p, '12').click(); await keys(p, 'End', 'ArrowRight'); equal(await at(p), 'עליונה|', 'to the right is to the right'); await keys(p, 'ArrowLeft'); equal(await at(p), '12|', 'and back');
   }),
   t.runner.check('| a | b | and Enter begins a table; F2 shows its signs and goes back; a table can be chosen whole and taken out', async () => {
     const p = await lay('Beds.\n'); await p.click('.sheet-end'); await p.keyboard.type('| Bed | Spring |'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n|  |  |', 'begun'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | beans |', 'and written');
+    await keys(p, 'Shift+Tab', 'Tab', 'Control+a'); await p.keyboard.type('--- | ---'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | --- \\| --- |\n|  |  |', 'dashes beside words are words'); await keys(p, 'Backspace', ...Array(3).fill('Shift+Tab')); equal(await at(p), 'Lower|', 'in the first cell again');
+    for (const line of ['| - |  |', '| - | : |', '| -:- | - |', '| - - | - |']) { await p.evaluate((t) => lay(t), '| Bed | Spring |\n| --- | --- |\n|  |  |'); await p.locator('.sheet td').first().click(); await p.keyboard.type(line); await keys(p, 'Enter'); equal(await now(p), '| Bed | Spring |\n| --- | --- |\n| ' + line.replaceAll('|', '\\|') + ' |  |\n|  |  |', 'no line of dashes: ' + line); }
+    await p.evaluate((t) => lay(t), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | beans |'); await cell(p, 'beans').click();
     await keys(p, 'Shift+Tab', 'Control+a', 'Backspace', 'Tab', 'Control+a', 'Backspace', 'Shift+Tab'); await p.keyboard.type('|:--|--:|'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n|:--|--:|\n|  |  |', 'the line under the head, by your own hand'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans');
     await keys(p, 'ArrowLeft', 'F2'); equal(await at(p), 'not a cell: | Bed | Spring |\n|:--|--:|\n| Lower | bean|s |', 'its signs, the caret where it was'); await keys(p, 'F2'); equal(await at(p), 'bean|s', 'and back');
     await keys(p, 'Shift+ArrowUp', 'Delete'); equal(await now(p), 'Beds.', 'taken out whole'); await keys(p, 'Control+z'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n|:--|--:|\n| Lower | beans |', 'and one undo gives it back');

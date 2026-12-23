@@ -219,10 +219,10 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.stopPropagation();
       close();
       el.focus({ preventScroll: true });
-    } else if (e.key === 'ArrowUp' && flat && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
+    } else if (e.key === 'ArrowUp' && flat && !e.shiftKey && !box.value.slice(0, at).includes('\n') && onEdgeLine(box, at, -1)) {
       e.preventDefault();
       step(-1);
-    } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
+    } else if (e.key === 'ArrowDown' && flat && !e.shiftKey && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
       if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
@@ -562,7 +562,7 @@ export function sheet({ text, ctx, onChange, complete }) {
 }
 
 // ---------- where the cursor is ----------
-function mirror(box, upTo) {
+function twin(box) {
   const c = getComputedStyle(box),
     m = h('div', {
       style: {
@@ -574,7 +574,11 @@ function mirror(box, upTo) {
       },
     });
   for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];
-  const mark = h('span', null, '\u200b');
+  return m;
+}
+function mirror(box, upTo) {
+  const m = twin(box),
+    mark = h('span', null, '\u200b');
   m.append(box.value.slice(0, upTo), mark, box.value.slice(upTo));
   box.parentElement.append(m);
   const y = mark.offsetTop,
@@ -589,9 +593,23 @@ const caretSpot = (box, at) => {
     m = mirror(box, at);
   return { x: r.left + m.x, y: r.top + m.y + m.line + 6 };
 };
+/* The words stay in one piece here: a mark between two letters would make a word wider than the cell it fits in. */
 const onEdgeLine = (box, at, dir) => {
-  const m = mirror(box, at);
-  return dir < 0 ? m.y < m.line : m.y + m.line * 1.6 > m.all;
+  const m = twin(box),
+    r = document.createRange();
+  m.append(box.value + '\u200b');
+  box.parentElement.append(m);
+  let here;
+  for (const i of [at, at - 1]) {
+    // a line's end has no place of its own everywhere: the letter before it has
+    if (i < 0 || here?.height) continue;
+    r.setStart(m.firstChild, i);
+    r.setEnd(m.firstChild, i + 1);
+    here = r.getBoundingClientRect();
+  }
+  const all = m.getBoundingClientRect();
+  m.remove();
+  return dir < 0 ? here.top - all.top < here.height : here.top - all.top + here.height * 1.6 > all.height;
 };
 function seeCaret(box) {
   const s = box.closest('.scroller');

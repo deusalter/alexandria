@@ -1,7 +1,7 @@
 /* A table on the page of a note, written one cell at a time: where each cell stands in the Markdown, how one is changed
    while the rest of the table stays to the letter, and the keys that lead from cell to cell. */
 import { h } from '../dom.js';
-import { sourceOffset } from './markdown.js';
+import { sourceOffset, TABLE_RULE } from './markdown.js';
 
 // ---------- the Markdown ----------
 /* A line of a cell's own ends it, also between two backticks. Only a row that would have too many cells then is read with
@@ -141,7 +141,7 @@ export function begun(text) {
     line = head.trim();
   if (more != null || !/^\|.*[^\s|\\].*\|$/.test(line)) return null;
   const n = split(line, false).length;
-  if (n < 2 || (rule != null && (!/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(rule) || split(rule, false).length !== n))) return null;
+  if (n < 2 || (rule != null && (!TABLE_RULE.test(rule) || split(rule, false).length !== n))) return null;
   return addRow(head + '\n' + (rule ?? '|' + ' --- |'.repeat(n)));
 }
 
@@ -285,7 +285,7 @@ export function grid(page) {
         else if (!e.shiftKey) down > last ? move(last + 1, 0, null, 0, addRow(src)) : move(down, 0, null, 0);
         else if (up >= 0) move(up, cols - 1, null, from);
       } else if (e.key === 'Enter' && bare) {
-        const rule = r === 2 && last === 2 && box.value.includes('|') && begun(rows[0].line + '\n' + box.value);
+        const rule = r === 2 && last === 2 && !c && rows[2].cells.every((_, k) => !k || !readCell(rows[2], k)) && box.value.includes('|') && begun(rows[0].line + '\n' + box.value);
         if (rule) move(2, 0, 0, 0, rule); // you wrote the line under the head yourself
         else if (down <= last) move(down, from, null);
         else if (r && empty(rows[r])) {
@@ -299,10 +299,14 @@ export function grid(page) {
         if (to < 0 || to > last) page.step(to < 0 ? -1 : 1);
         else move(to, c, Math.min(n, readCell(rows[to], c).length));
       } else if (/^Arrow(Left|Right)$/.test(e.key) && !e.altKey && !e.metaKey && !e.shiftKey && flat) {
-        const on = (e.key === 'ArrowRight') !== (box.dir === 'rtl');
-        if (n !== (on ? box.value.length : 0)) return false;
+        const right = e.key === 'ArrowRight',
+          rtl = x => getComputedStyle(x).direction === 'rtl',
+          on = right !== rtl(cell.td.closest('table')); // the way the columns go, whatever the words in this one do
+        if (n !== (right !== rtl(box) ? box.value.length : 0)) return false;
         if (on && (c < cols - 1 || down <= last)) c < cols - 1 ? move(r, c + 1, 0) : move(down, 0, 0);
         else if (!on && (c || up >= 0)) c ? move(r, c - 1) : move(up, cols - 1);
+        const to = page.open.box; // in at the side you come from
+        if (to !== box && rtl(to) !== rtl(to.closest('table'))) to.setSelectionRange(...(on ? [to.value.length, to.value.length] : [0, 0]));
       } else if (e.key === 'Backspace' && flat && !n) {
         if (rows.every((x, i) => i === 1 || empty(x))) {
           const above = page.src.slice(0, start).trimEnd(),

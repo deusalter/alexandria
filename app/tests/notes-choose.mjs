@@ -1,6 +1,7 @@
 // Choosing in a note as in one text: on into the next paragraph by keyboard and with the mouse, or all of it, and what is
 // taken out, copied or written over is exactly that. Real keys and a real mouse; then many choices at random. The words are invented.
 import { openBare, equal, ok } from './helpers/bare.mjs';
+import { deeper } from '../ui/js/mind/indent.js';
 
 const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
 const lay = async (text) => {
@@ -50,6 +51,20 @@ await Promise.all([
     await keys(p, 'Shift+Tab', 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), '1. one\n2. two\n   - deep\n3. three\n\nEnd', 'each undone'); ok(await p.evaluate(() => document.activeElement.className.includes('md-edit')), 'and you are still in it'); await keys(p, 'Escape', 'Tab'); ok(await p.evaluate(() => !document.activeElement.className.includes('md-edit')), 'and out');
     await press(p, 'End'); await keys(p, 'Tab'); equal(await now(p), '1. one\n2. two\n   - deep\n3. three\n\nEnd', 'elsewhere Tab goes on');
   }),
+  t.runner.check('the properties above a note are never chosen with its words, by keyboard or with the mouse', async () => {
+    const T = '---\n# only a comment\n---\n\nFirst line.\n\nSecond line.\n', p = await lay(T); await press(p, 'Second', false); await keys(p, 'Shift+Control+Home'); equal(await chosen(p), 'First line.', 'up to the top'); await keys(p, 'Delete'); equal(await now(p), '---\n# only a comment\n---\n\nSecond line.\n', 'they stay'); await keys(p, 'Control+z'); equal(await now(p), T, 'undone'); await keys(p, 'Escape');
+    await press(p, 'First'); await keys(p, 'Shift+ArrowUp', 'Shift+ArrowUp', 'Delete'); equal(await now(p), T.replace('First', ''), 'no further than the first line'); await p.evaluate((t) => lay(t), T.replace('# only a comment', 'tags: garden')); const from = await word(p, 'Second'), top = await p.locator('.sheet').boundingBox(); await press(p, 'Second', false);
+    await p.mouse.move(from.x, from.y); await p.mouse.down(); await p.mouse.move(from.x, from.y - 20, { steps: 3 }); await p.mouse.move(top.x + 2, top.y + 2, { steps: 5 }); await p.mouse.up(); await keys(p, 'Delete'); equal(await now(p), '---\ntags: garden\n---\n\nSecond line.\n', 'with the mouse too');
+  }),
+  t.runner.check('a formula and an embedded note go whole, also when they were drawn anew; a table alone in a note goes by Ctrl A; a link keeps its address', async () => {
+    const T = 'Before $x^2 + y^2$ after.\n\nThen ![[Heap]] and on.\n', p = await lay(T), into = async (s, sel) => { const a = await word(p, s), b = await p.locator('.sheet ' + sel).boundingBox(); await p.mouse.move(a.x, a.y); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2 - 2, b.y + b.height / 2, { steps: 5 }); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.up(); };
+    await into('Before', '.md-math'); equal(await p.evaluate(() => clip('copy')), 'Before $x^2 + y^2$', 'into the middle of a formula'); await into('Then', '.md-embed'); equal(await p.evaluate(() => clip('copy')), 'Then ![[Heap]]', 'and of a note');
+    await p.evaluate(() => { const x = document.createElement('div'); x.className = 'md-embed'; x.textContent = 'Two winters in the bin'; document.querySelector('.sheet .md-embed').replaceWith(x); getSelection().removeAllRanges(); }); await into('Then', '.md-embed'); equal(await p.evaluate(() => clip('copy')), 'Then ![[Heap]]', 'drawn anew'); await keys(p, 'Delete'); equal(await now(p), T.replace('Then ![[Heap]]', ''), 'taken');
+    await p.evaluate(() => lay('| a | b |\n| --- | --- |\n| c | d |\n')); await p.evaluate(() => s.el.focus()); await keys(p, 'Control+a'); equal(await p.evaluate(() => clip('copy')), '| a | b |\n| --- | --- |\n| c | d |', 'a table'); await keys(p, 'Delete'); equal((await now(p)).trim(), '', 'gone');
+    const L = 'See https://a.example [important](https://b.example/secret) end.'; await p.evaluate((t) => lay(t), L); await p.evaluate(() => { const [a, b] = document.querySelectorAll('.sheet a'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(a.nextSibling, 0, b.previousSibling, b.previousSibling.length); }); await keys(p, 'Delete'); equal(await now(p), L.replace('example [', 'example['), 'the space goes, the address stays');
+    await p.evaluate(() => { lay('So $x^2$ is not $y^2$.'); const [a, b] = document.querySelectorAll('.sheet .md-math'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(a.nextSibling, 0, b.previousSibling, b.previousSibling.length); }); await keys(p, 'Delete'); equal(await now(p), 'So $x^2$ $y^2$.', 'two formulas stay two');
+    const set = (text, at, back) => deeper(text, text.indexOf(at), text.indexOf(at), back).words; equal([set('- one\n- two\n\n  - child\n\nEnd', 'two'), set('- one\n  - two\n\t- deep', 'two', true)], ['  - two\n\n    - child', '- two\n  - deep'], 'what hangs on an item goes along, over an empty line and past a tab');
+  }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {
       const { sheet } = await import('/ui/js/mind/sheet.js'), { lettersIn } = await import('/ui/js/mind/places.js');
@@ -62,9 +77,9 @@ await Promise.all([
       while (ops < many && log.length < 3) {
         const src = Array.from({ length: 1 + rnd(6) }, block).join('\n\n') + pick(['', '\n']); let now = src; const s = sheet({ text: src, ctx, onChange: (x) => { now = x; } }); d.replaceChildren(s.el);
         for (let k = 0; k < 3; k++) {
-          s.close(); const was = s.text(), all = lettersIn(s.el), nodes = [], walk = document.createTreeWalker(s.el, NodeFilter.SHOW_TEXT); for (let x = walk.nextNode(); x; x = walk.nextNode()) if (x.data.trim() && !x.parentElement.closest('.md-embed, .md-math')) nodes.push(x); if (!nodes.length) break;
+          s.close(); const was = s.text(), all = lettersIn(s.el), nodes = [], walk = document.createTreeWalker(s.el, NodeFilter.SHOW_TEXT); for (let x = walk.nextNode(); x; x = walk.nextNode()) if (x.data.trim()) nodes.push(x); if (!nodes.length) break;
           const a = pick(nodes), b = pick(nodes), i = rnd(a.length + 1), j = rnd(b.length + 1); s.el.focus(); getSelection().setBaseAndExtent(a, i, b, j); dispatchEvent(new PointerEvent('pointerup')); if (getSelection().isCollapsed) continue;   // what can only go whole is chosen whole by then
-          const r = getSelection().getRangeAt(0), at = (node, off) => { const c = document.createRange(); c.setStart(node, off); let n = 0; for (const x of all.runs) { if (x.node === node) return x.n + x.at.filter((y) => y < off).length; const text = x.node.nodeType === 3, up = text ? x.node : x.node.parentNode, after = text ? x.node.length : [...up.childNodes].indexOf(x.node) + 1; if (c.comparePoint(up, after) > 0) return n; n = x.n + x.at.length; } return n; };
+          const r = getSelection().getRangeAt(0), at = (node, off) => { const c = document.createRange(); c.setStart(node, off); let n = 0; for (const x of all.runs) { if (x.node === node) return x.n + x.at.filter((y) => y < off).length; if (x.node.nodeType === 1 && x.node.contains(node)) return x.n + (off === 0 ? 0 : off === node.length ? 1 : NaN); /* never in the middle of one */ const text = x.node.nodeType === 3, up = text ? x.node : x.node.parentNode, after = text ? x.node.length : [...up.childNodes].indexOf(x.node) + 1; if (c.comparePoint(up, after) > 0) return n; n = x.n + x.at.length; } return n; };
           const n1 = at(r.startContainer, r.startOffset), n2 = at(r.endContainer, r.endOffset), data = new DataTransfer(); s.el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); const copied = data.getData('text/plain');
           s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); ops++; const open = s.isOpen(); s.close(); const got = lettersIn(s.el).text, res = s.text(); let why = '';
           if (res === was) { if (n2 > n1 && open) why = 'nothing went'; }

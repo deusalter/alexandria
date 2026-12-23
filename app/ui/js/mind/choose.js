@@ -9,12 +9,15 @@ const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?
 export function chooser(page) {
   const { el } = page,
     known = new WeakMap(); // the letters of a block, while it reads the same
+  /* What stands above the page (its properties) is not chosen with the words. */
+  const first = () => (page.blocks[0]?.kind === 'front' ? 1 : 0);
   let writing = false; // you came here from writing, so letters are written and are not keys
 
   function maps(i) {
     const d = el.children[i],
       b = page.blocks[i];
-    if (!known.has(d)) {
+    if (!known.get(d)?.D.runs.every(r => d.contains(r.node))) {
+      // or a diagram, an embedded note has been drawn in it since
       const src = page.src.slice(page.moved(b.start), page.moved(b.start) + b.end - b.start),
         L = lettersOf({ ...b, start: 0, end: src.length }, src),
         D = lettersIn(d);
@@ -31,6 +34,18 @@ export function chooser(page) {
     here.collapse(true);
     let n = 0;
     for (const r of D.runs) {
+      if (r.node.nodeType === 1 && r.node.contains(node)) {
+        // a formula, an embedded note: before it, after it, or in the middle of it
+        const all = document.createRange(),
+          upTo = document.createRange();
+        all.selectNodeContents(r.node);
+        upTo.setStart(r.node, 0);
+        upTo.setEnd(node, offset);
+        const [a, z] = [upTo, all].map(x => x.toString().trim().length);
+        if (a && a < z) return { n: r.n, within: true };
+        n = r.n + (a || (node === r.node && offset) ? 1 : 0);
+        break;
+      }
       if (r.node === node) {
         n = r.n + r.at.filter(x => x < offset).length;
         break;
@@ -66,8 +81,9 @@ export function chooser(page) {
       at = page.moved(b.start),
       { L, D } = maps(i);
     if (past) return { i, L, from: at + b.end - b.start, to: at + b.end - b.start, last: true, at };
-    const { n, spaces, next } = count(D, node, offset);
-    if (!L) return { i, L, first: n === 0, from: at, to: at, at };
+    const { n, spaces, next, within } = count(D, node, offset);
+    if (!L) return { i, L, first: n === 0 && !within, from: at, to: at, at };
+    if (within) return { i, L, from: at + L.from[n], to: at + L.to[n], at };
     if (!n) return { i, L, first: true, from: at + L.from[0], to: at + L.from[0], at };
     if (n === L.text.length) {
       const end = L.to[n - 1],
@@ -90,11 +106,23 @@ export function chooser(page) {
   /** → { from, to: the stretch of the source, words: its beginning without the sign of its line, a, z: its first and last block,
       shut, begin: the signs to close where it begins and to begin again where it ends }, or null. */
   function ends(r) {
-    const a = placeOf(r.startContainer, r.startOffset);
+    let a = placeOf(r.startContainer, r.startOffset);
     let z = placeOf(r.endContainer, r.endOffset, true);
     if (z.i > a.i && z.first && (a.first || a.next || !a.L)) z = placeOf(el, z.i, true); // up to the beginning of the next one
+    if (z.i > a.i && a.i < first()) a = { ...placeOf(el, first()), moved: true };
     const across = z.i > a.i;
     return { a, z, across, whole: p => !p.L || (p.L.shut && across) };
+  }
+  /** Whether a choice takes in every letter of a block. */
+  function holds(r, d) {
+    const [before, after] = [document.createRange(), document.createRange()];
+    before.selectNodeContents(d);
+    after.selectNodeContents(d);
+    if (r.comparePoint(d, 0) < 0) before.setEnd(r.startContainer, r.startOffset);
+    else before.collapse(true);
+    if (r.comparePoint(d, d.childNodes.length) > 0) after.setStart(r.endContainer, r.endOffset);
+    else after.collapse(false);
+    return !(before.toString() + after.toString()).trim();
   }
   function chosen() {
     const r = inside();
@@ -103,7 +131,7 @@ export function chooser(page) {
       start = p => page.moved(page.blocks[p.i].start),
       end = p => start(p) + page.blocks[p.i].end - page.blocks[p.i].start;
     if (!across && !a.L) {
-      if (r.startContainer !== el || r.endContainer !== el) return null; // part of a table, a formula: the browser's own
+      if (a.i < first() || !holds(r, el.children[a.i])) return null; // part of a table, a formula: the browser's own
       return { from: start(a), to: end(a), words: start(a), bare: end(a), a: a.i, z: a.i, all: true, cut: [], into: [], next: [] };
     }
     let from = whole(a) ? start(a) : a.from,
@@ -161,7 +189,7 @@ export function chooser(page) {
     const shut = cut.toReversed().map(m => m.close).join(''),
       begun = [...into, ...c.next],
       left = (words || src.slice(Math.max(0, a - 300), a)) + shut,
-      lost = begun.length && b === c.to && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
+      lost = begun.length && b === c.to && begun.every(m => m.open !== '[') && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
       end = Math.max(b, ...lost.map(m => m.to));
     let after = '';
     for (let i = b; i < end; i++) if (!lost.some(m => (i >= m.b && i < m.to) || (i >= m.from && i < m.a))) after += src[i];
@@ -196,12 +224,14 @@ export function chooser(page) {
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
       lines = src[from - 1] === '\n' || from === first,
-      ends = to === last || src[to] === '\n';
-    if (lines && ends && from > first) return page.replace(from - 1, to, '', from - 1); // lines of a list, a quotation, a paragraph
+      ends = to === last || src[to] === '\n',
+      apart = blocks[c.a].kind === blocks[c.z].kind || to === last ? '' : '\n'; // what is left of a quotation does not go on in a list
+    if (lines && ends && from > first) return page.replace(from - 1, to, apart, from - 1); // lines of a list, a quotation, a paragraph
     if (lines && from === first && (src[to] === '\n' || src[to - 1] === '\n')) return page.replace(from, src[to - 1] === '\n' ? to : to + 1, '', from + LEAD.exec(src.slice(src[to - 1] === '\n' ? to : to + 1))[0].length);
-    if (lines && src[to - 1] === '\n') return page.replace(from, to, '', from + LEAD.exec(src.slice(to))[0].length);
-    const [before, after, a, b] = mended(c, '');
-    page.replace(a, b, before + after, a + before.length);
+    if (lines && src[to - 1] === '\n') return page.replace(from, to, apart, from + apart.length + LEAD.exec(src.slice(to))[0].length);
+    const [before, after, a, b] = mended(c, ''),
+      two = (src.slice(0, a) + before).endsWith('$') && (after + src.slice(b)).startsWith('$') ? ' ' : ''; // two formulas stay two
+    page.replace(a, b, before + two + after, a + before.length);
   }
 
   // ---------- by keyboard ----------
@@ -209,16 +239,17 @@ export function chooser(page) {
   function spot(pos) {
     const i = Math.max(
         0,
-        page.blocks.findLastIndex(b => b.start <= pos),
+        page.blocks.findLastIndex(b => page.moved(b.start) <= pos),
       ),
       b = page.blocks[i],
+      start = page.moved(b.start),
       { L, D } = maps(i);
-    if (!L) return [el, pos * 2 > b.start + b.end ? i + 1 : i];
-    const p = pos - b.start,
+    if (!L) return [el, (pos - start) * 2 > b.end - b.start ? i + 1 : i];
+    const p = pos - start,
       m = L.from.findIndex(x => x >= p),
       n = m < 0 ? L.text.length : m,
       run = k => D.runs.findLast(r => r.n <= k),
-      gap = n ? page.src.slice(b.start + L.to[n - 1], pos) : '';
+      gap = n ? page.src.slice(start + L.to[n - 1], pos) : '';
     if (!n || (n < L.text.length && gap.includes('\n'))) {
       const r = run(n);
       return r.node.nodeType === 3 ? [r.node, r.at[n - r.n]] : [r.node.parentNode, [...r.node.parentNode.childNodes].indexOf(r.node)];
@@ -236,7 +267,7 @@ export function chooser(page) {
       { a, z, across, whole } = ends(r),
       down = r.endContainer === s.focusNode && r.endOffset === s.focusOffset;
     if (!across && !a.L) return;
-    const at = (p, up, was) => (across && whole(p) ? [el, p.i + (up ? 0 : 1)] : p.from !== p.to ? spot(up ? p.from : p.to) : was), // a table, a formula, a link
+    const at = (p, up, was) => (p.moved || (across && whole(p)) ? [el, p.i + (up ? 0 : 1)] : p.from !== p.to ? spot(up ? p.from : p.to) : was), // a table, a formula, a link
       [near, far] = down ? [a, z] : [z, a];
     s.setBaseAndExtent(...at(near, down, [s.anchorNode, s.anchorOffset]), ...at(far, back ?? !down, [s.focusNode, s.focusOffset]));
   }
@@ -258,10 +289,9 @@ export function chooser(page) {
     writing = true;
   }
   function all() {
-    const i = page.blocks.findIndex(b => b.kind !== 'front');
-    if (i < 0) return;
+    if (first() >= page.blocks.length) return;
     el.focus({ preventScroll: true });
-    getSelection().setBaseAndExtent(el, i, el, page.blocks.length);
+    getSelection().setBaseAndExtent(el, first(), el, page.blocks.length);
     writing = true;
   }
   /** Moves the far end of what is chosen as a key asks for. */
@@ -269,15 +299,19 @@ export function chooser(page) {
     const s = getSelection(),
       whole = e.ctrlKey || e.metaKey || e.altKey,
       [node, offset] = [s.focusNode, s.focusOffset];
-    if (/^(Home|End)$/.test(e.key) && whole) return void s.extend(el, e.key === 'Home' ? 0 : page.blocks.length);
+    if (/^(Home|End)$/.test(e.key) && whole) {
+      s.extend(el, e.key === 'Home' ? first() : page.blocks.length);
+      return show();
+    }
     const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
     for (let k = /^Page/.test(e.key) ? 15 : 1; k; k--) s.modify('extend', STEPS[e.key], by);
     const end = el.children[page.blocks.length];
     if (!el.contains(s.focusNode) || (end && end.contains(s.focusNode))) {
       const back = STEPS[e.key] === 'backward' || (s.focusNode && el.compareDocumentPosition(s.focusNode) & 2);
-      s.extend(...(back ? spot(page.blocks[0].start) : spot(page.blocks.at(-1).end)));
+      s.extend(...(back ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
     }
-    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[0].start) : spot(page.blocks.at(-1).end)));
+    if (first() && el.children[0].contains(s.focusNode)) s.extend(el, 1);
+    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
     snap(STEPS[e.key] === 'backward' || STEPS[e.key] === 'left');
     show();
   }
@@ -310,7 +344,7 @@ export function chooser(page) {
       if (!/^Arrow/.test(e.key)) further(e);
       return true;
     }
-    if (!edge || !(down ? page.blocks.some(b => page.moved(b.start) > page.open.end) : page.blocks.some(b => b.end < start))) return false;
+    if (!edge || !(down ? page.blocks.some(b => page.moved(b.start) > page.open.end) : page.blocks.some(b => b.kind !== 'front' && b.end < start))) return false;
     e.preventDefault();
     e.stopPropagation();
     page.close();
@@ -419,12 +453,15 @@ export function chooser(page) {
       box = el.closest('.scroller'),
       v = box?.getBoundingClientRect(),
       r = el.getBoundingClientRect();
-    if (to) getSelection().extend(...to);
-    else if (e.clientY < r.top) getSelection().extend(el, 0);
+    if (to && !(first() && el.children[0].contains(to[0]))) getSelection().extend(...to);
+    else if (to || e.clientY < r.top) getSelection().extend(el, first());
+    else if (el.children[page.blocks.length - 1]?.getBoundingClientRect().bottom < e.clientY) getSelection().extend(el, page.blocks.length);
     if (v && e.clientY > v.bottom - 30) box.scrollTop += 24;
     else if (v && e.clientY < v.top + 30) box.scrollTop -= 24;
   }
   const up = () => {
+    const s = getSelection();
+    if (dragged && !dragged.box && s.anchorNode && s.focusNode && !el.contains(s.focusNode)) s.extend(el, el.compareDocumentPosition(s.focusNode) & 2 ? first() : page.blocks.length); // let go outside the page
     dragged = null;
     if (!page.open) snap();
   };
