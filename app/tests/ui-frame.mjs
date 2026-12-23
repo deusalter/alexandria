@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
@@ -37,6 +38,55 @@ try {
       ok(!wrong.length, `at ${width}: ${wrong.join(', ')}`);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('in the smallest windows the bar stands on two lines, no higher, inside the margins, and is not in small print', async () => {
+    for (const width of [600, 700, 799]) {
+      await page.setViewportSize({ width, height: 800 });
+      const wrong = await page.evaluate(async (list) => {
+        const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme, box = (e) => e.getBoundingClientRect();
+        for (const t of list) {
+          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
+          const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
+          if (places.length !== 7 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
+          for (const line of [[mark, ...tools], places]) line.forEach((e, i) => {
+            const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
+            if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
+          });
+          const add = document.querySelector('.lib-do'); if (add && box(add).right > right + 1) out.push(`${t}: Add books ends at ${Math.round(box(add).right)}`);
+          if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
+          if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
+        }
+        html.dataset.theme = was; return out;
+      }, themes);
+      ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('in the smallest window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+    await open(page, '#settings/look'); await page.setViewportSize({ width: 600, height: 800 }); const wrong = [];
+    for (const t of themes) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
+      const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
+      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t}: ${w}`));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
+  });
+
+  await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
+    await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); }); const seen = [];
+    for (const t of themes) {
+      await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library .lib-by span + span'); await page.evaluate(() => document.fonts.ready);
+      seen.push(await page.evaluate((t) => {
+        const by = document.querySelector('.lib-by'), book = by.closest('.lib-book'); by.closest('.page').dataset.shelf = 'case'; book.querySelector('.lib-title').className = 'lib-title longest'; book.style.width = '300px'; // as many books make it
+        const box = by.getBoundingClientRect(), [who, more] = [...by.children].map((e) => { const r = e.getBoundingClientRect(); return r.top >= box.bottom - 1 ? 'left out' : r.right <= box.right + 1 && r.bottom <= box.bottom + 1 && e.scrollWidth <= e.clientWidth + 1 ? 'whole' : 'cut'; });
+        return `${t}: ${who}, ${more}`;
+      }, t));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole, left out$/.test(x)), seen.join('; '));
   });
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
@@ -154,6 +204,45 @@ try {
     await open(page, '#library'); ok(await light() === 'night', 'forgotten after a reload');
     await pressShortcut(page, 'd'); await page.waitForFunction(() => document.documentElement.dataset.light === 'day');
     await waitForCondition(async () => (await saved())['light.computer'] === false, 'D did not take the choice back');
+  });
+
+  await runner.check('Mordant’s stains end before the line where words begin, at every size and while the window changes', async () => {
+    const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 800 }); await open(p, '#human-memory', '&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
+    for (const [width, height] of [[1280, 800], [1199, 800], [1024, 720], [1040, 1000], [1280, 960], [1280, 1024], [1600, 900], [1920, 1080], [2560, 1440]]) { // one page, resized, and nobody goes anywhere
+      await p.setViewportSize({ width, height }); await p.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      const { stains, edge } = await p.evaluate(() => ({ edge: document.querySelector('.wordmark').getBoundingClientRect().left, stains: [...document.querySelectorAll('.m-washes canvas')].map((c) => {
+        const W = c.width, H = c.height, v = new OffscreenCanvas(W, H).getContext('2d'); v.drawImage(c, 0, 0); const d = v.getImageData(0, 0, W, H).data, at = c.getBoundingClientRect(); let from = W, to = 0;
+        for (let i = 0, n = 0; i < d.length; i += 4, n++) if (Math.min(d[i], d[i + 1], d[i + 2]) < 238) { from = Math.min(from, n % W); to = Math.max(to, n % W + 1); }
+        return c.classList.contains('left') ? at.left + to * at.width / W : innerWidth - at.left - from * at.width / W; // how far it comes in from its side
+      }) }));
+      ok(stains.length === 4 && stains.every((x) => x > 20 && x < edge), `${width}x${height}: they reach ${stains.map(Math.round)}, words begin at ${edge}`);
+    }
+    await p.close();
+  });
+
+  await runner.check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
+    const told = [];
+    for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
+      const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
+      await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
+      const words = await p.evaluate(() => [...document.querySelectorAll('#head :is(.place, .tool:not([hidden]))')].map((w) => {
+        const line = document.createRange(); line.selectNodeContents(w); const b = line.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(w).color; c.fillRect(0, 0, 1, 1);
+        return { word: w.textContent.trim(), box: [b.left, b.top, b.width, b.height].map(Math.round), ink: [...c.getImageData(0, 0, 1, 1).data] };
+      }));
+      await p.addStyleTag({ content: '#head * { color: transparent !important; } #head *::after { background: none !important; }' });
+      const picture = (await p.screenshot({ animations: 'disabled' })).toString('base64');
+      told.push(...await p.evaluate(async ({ words, picture, at }) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(picture), (x) => x.charCodeAt(0))])), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0);
+        const light = (rgb) => rgb.map((x) => ((x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0.05);
+        return words.map(({ word, box, ink }) => {
+          const d = c.getImageData(...box).data; let least = 99;
+          for (let i = 0; i < d.length; i += 4) { const under = [d[i], d[i + 1], d[i + 2]], a = ink[3] / 255; least = Math.min(least, light(under.map((x, n) => ink[n] * a + x * (1 - a))) / light(under)); }
+          return { word, at, least: Math.round(least * 100) / 100 };
+        });
+      }, { words, picture, at: `${place} ${width} at ${text}` })); await p.close();
+    }
+    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
+    ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
   await runner.check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {

@@ -551,6 +551,29 @@ try {
     assert.ok(found.has(rel), 'the archive check offers it when the file is broken');
   });
 
+  await check('a chapter has its earlier days while the list of chapters is broken, empty or gone', async () => {
+    let k = 0;
+    for (const bad of ['\0'.repeat(64), '{"title":"The Har', '', 'null', '{"chapters":"x"}', null]) {
+      const a = await archive(`list-broken-${k++}`);
+      await a.save([[1, 'Tides']], { 1: 'The tide came in.\n' });
+      await a.day(1);
+      const rel = a.rel((await a.files())[0]);
+      const list = path.join(a.dir, a.rel('manuscript.json'));
+      await fs.writeFile(path.join(a.dir, rel), '');
+      if (bad === null) await fs.rm(list);
+      else await fs.writeFile(list, bad);
+      for (const day of [1, 2]) {
+        if (day === 2) await a.day(2); // the next copy has them as they are, broken
+        const found = await findSoundVersions(a.dir, [rel], { sound: (_, buf) => buf.length > 0, here: async () => true });
+        assert.equal(found.get(rel)?.day, DAYS[0], `offered on day ${day}, list: ${JSON.stringify(bad)}`);
+      }
+      const { versions } = await listPageHistory(a.dir, { relPath: rel });
+      const whole = versions.find((v) => v.day === DAYS[0]);
+      await restorePageVersion(a.dir, { relPath: rel, versionId: whole.id });
+      assert.equal(await fs.readFile(path.join(a.dir, rel), 'utf8'), 'The tide came in.\n');
+    }
+  });
+
   await check('a file of yours from before the chapter, under a name that the chapter had only later, is not its day', async () => {
     const a = await archive('early');
     await a.save([[1, 'Quay']], { 1: 'The quay.\n' });

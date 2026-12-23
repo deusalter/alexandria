@@ -9,6 +9,7 @@ import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -167,6 +168,7 @@ function toRoman(num) {
 function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {}, notesBefore = 0 }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = notesBefore + footnotes.length + 1;
@@ -184,6 +186,7 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
     book,
     footnotes,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
@@ -230,9 +233,10 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
         ctx.usedFootnoteLabels?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
+        const again = ctx.numberOf.get(node.label), { id, num } = again ? { num: again } : ctx.addFootnote(fnBlocks, renderBlocksFn);
+        ctx.numberOf.set(node.label, num);
         out = out.replace(/ +$/, '');
-        out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
+        out += `&#8288;<sup class="fn-ref"${again ? '' : ` data-fn-id="${id}"`}>${num}</sup>`; // the note stands at the foot of the first page that has its number
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -1236,7 +1240,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         blank: false,
       });
       if (isFirstChapterPage) {
-        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side });
+        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side, files: [sec.dataset.file].filter(Boolean) });
       }
       isFirstChapterPage = false;
 
@@ -1428,10 +1432,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
   }
 
-  // The parts of an essay begin where their titles stand.
+  // The parts of an essay begin where their titles stand; several can begin on one page.
   for (const el of output.querySelectorAll('.section-title')) {
     const sh = el.closest('.book-sheet'), page = Number(sh.dataset.page), last = chapterStarts[chapterStarts.length - 1];
-    if (last && last.physicalPage < page) chapterStarts.push({ title: el.textContent.replace(/\\u00AD/g, ''), physicalPage: page, folio: last.folio + page - last.physicalPage, side: sh.dataset.side });
+    if (last && last.physicalPage < page) chapterStarts.push({ title: el.textContent.replace(/\\u00AD/g, ''), physicalPage: page, folio: last.folio + page - last.physicalPage, side: sh.dataset.side, files: [el.dataset.file].filter(Boolean) });
+    else if (last && el.dataset.file && !last.files.includes(el.dataset.file)) last.files.push(el.dataset.file);
   }
   source.remove();
   let overflowSheets = 0;
@@ -2554,7 +2559,6 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, sig
   }
 }
 
-const ESSAY_WORDS = 20000;
 /**
  * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
  * from it, and the preview shows it, so that what is seen before saving is what is saved.
@@ -2568,7 +2572,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
   // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
-  const runsOn = ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0 && options.rectoChapters !== true;
+  const runsOn = isShortEssay(ms) && options.rectoChapters !== true;
   const includeHalfTitle = runsOn ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
@@ -2581,7 +2585,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
   const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
   const line = (text) => wayAttrs(lineWay(text, book), book); // what a title or a name is written with
 
@@ -2691,7 +2695,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
 
     if (runsOn) {
       const own = chDisplayTitle && (ms.chapters.length > 1 || headingInlines?.some((n) => n.type !== 'text') || chDisplayTitle.toLowerCase() !== displayTitle.toLowerCase());
-      if (own) essay.flow.push(`<h2 class="flow-block flow-heading section-title"${line(chDisplayTitle)}>${h1Html}</h2>`);
+      if (own) essay.flow.push(`<h2 class="flow-block flow-heading section-title" data-file="${escapeXml(ch.file)}"${line(chDisplayTitle)}>${h1Html}</h2>`);
       else if (idx > 0) essay.flow.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
       essay.flow.push(flowHtml);
       essay.notes.push(fnTemplates);
@@ -2699,7 +2703,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     }
 
     sections.push(
-      `<section data-kind="chapter" data-running-head="${escapeXml(runningLabel)}">` +
+      `<section data-kind="chapter" data-file="${escapeXml(ch.file)}" data-running-head="${escapeXml(runningLabel)}">` +
       `<header class="chapter-opener">${numLine}${titleLine}<div class="ch-rule"></div></header>` +
       `<div class="flow-content">${flowHtml || '<p class="flow-block body-para first-para">&#160;</p>'}</div>` +
       `${fnTemplates}</section>`
@@ -2735,7 +2739,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   if (runsOn) {
     const words = ms.epigraph ? (typeof ms.epigraph === 'string' ? ms.epigraph : ms.epigraph.text) : '', from = ms.epigraph?.source || ms.epigraph?.attribution || '', smart = (t) => (smartTypography ? smartenText(t) : t);
     sections.push(
-      `<section data-kind="chapter" data-running-head="${escapeXml(bookRunningHead)}">` +
+      `<section data-kind="chapter" data-file="${escapeXml(ms.chapters[0].file)}" data-running-head="${escapeXml(bookRunningHead)}">` +
       `<header class="chapter-opener essay-opener"><h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1>` +
       (displaySubtitle ? `<p class="es-subtitle"${line(displaySubtitle)}>${escapeXml(displaySubtitle)}</p>` : '') +
       (displayAuthor ? `<p class="es-author"${line(displayAuthor)}>${escapeXml(displayAuthor)}</p>` : '') +
