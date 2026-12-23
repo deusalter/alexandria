@@ -44,6 +44,7 @@ function syncLive(force = false) {
   emit('manuscripts:changed', { id });
 }
 on('search:open', () => syncLive());
+on('studio:only', () => now?.studio.only?.());
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 // Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
@@ -68,6 +69,9 @@ const context = shell => ({
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
+  // A target an agent has laid over your own: yours again as soon as you set one yourself.
+  aim: id => (hand.layout.laid.aim?.manuscript === id ? hand.layout.laid.aim : null),
+  aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
@@ -75,6 +79,7 @@ const context = shell => ({
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
+  only: yes => document.body.classList.toggle('only-page', yes),
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
@@ -111,7 +116,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {

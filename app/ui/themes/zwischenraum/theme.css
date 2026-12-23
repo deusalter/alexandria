@@ -148,6 +148,11 @@ html[data-theme=zwischenraum] .summon.composer .mk-name[data-agent=codex],
 html[data-theme=zwischenraum] .menu .mk-name[data-agent=codex] { color: #1d4656; }
 html[data-theme=zwischenraum] .summon.composer .mk-name[data-agent=antigravity],
 html[data-theme=zwischenraum] .menu .mk-name[data-agent=antigravity] { color: #5c430e; }
+/* Only the page: what stands in the margin stands on the leaf, and the agents' names with it. */
+html[data-theme=zwischenraum][data-light=day] body.only-page { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; }
+html[data-theme=zwischenraum][data-light=day] body.only-page .dlg .mk-name[data-agent=claude]:not(.mk-agent *) { color: var(--v-claude); }
+html[data-theme=zwischenraum][data-light=day] body.only-page .dlg .mk-name[data-agent=codex]:not(.mk-agent *) { color: var(--v-codex); }
+html[data-theme=zwischenraum][data-light=day] body.only-page .dlg .mk-name[data-agent=antigravity]:not(.mk-agent *) { color: var(--v-antigravity); }
 html[data-theme=zwischenraum][data-light=night] .summon.composer {
   background: #1c1b18; color: #d4cdc0; border-color: #46433d;
   --ink: #d4cdc0; --ink-soft: #a39e92; --soft: #a39e92; --rule: #46433d;
