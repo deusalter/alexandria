@@ -79,6 +79,7 @@ try {
   await runner.check('the links of a template lead on from the folder of the new note, before you write', async () => {
     const sub = path.join(notes, 'Sub'), links = path.join(tpl, 'note', 'With links.md');
     fs.mkdirSync(sub);
+    fs.mkdirSync(path.dirname(links), { recursive: true });
     fs.writeFileSync(path.join(notes, 'Near.md'), 'At the top.\n');
     fs.writeFileSync(path.join(sub, 'Near.md'), 'In the folder.\n');
     fs.writeFileSync(links, '[near](./Near.md) [below](#Heard)\n' + '\nA line.\n'.repeat(60) + '\n## Heard\n');
