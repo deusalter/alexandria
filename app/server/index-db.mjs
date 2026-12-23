@@ -2842,6 +2842,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
+    if (this.closed || !this.db) return this._emptySyncResult(t0);
     const changed = changes.length > 0 || filesUpdated > 0 || filesRemoved > 0;
     const revision = changed ? this._bumpRevision() : this.getRevision();
     this._hasSyncedOnce = true;
@@ -4262,6 +4263,7 @@ export class ArchiveIndex extends EventEmitter {
    * the id that the page and the privacy rules know it by.
    */
   _settleEntryIds() {
+    if (this.closed || !this.db) return [];
     const was = new Map(this._stmts.allMemoryIds.all().map((r) => [r.rel_path, r.id]));
     const moved = memoryEntries(this.db).filter(({ rel_path: rel, m }) => was.get(rel) !== m.id);
     if (!moved.length) return [];
