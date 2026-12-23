@@ -19,6 +19,10 @@ await runner.check('a book without a picture faces you only where its title has 
   const books = shelf(8).map((b, i) => ({ ...b, least: i === 0 || i === 3 ? 110 : 0 })), at = (H) => plan({ books, groups: [{ name: '', ids: books.map((b) => b.id) }], W: 1000, H, caseH: H + 60, u: 1, chosen: 'w0', measure });
   const low = all(at(300)), high = all(at(420)); ok(!low.some((b) => b.face && ['w0', 'w3'].includes(b.id)), 'its cover is too narrow'); ok(low.some((b) => b.face), 'no other takes its place'); ok(high.find((b) => b.id === 'w0').face, 'there is room, and it shows its spine');
 });
+await runner.check('in a low window ten books stand as tall as they can, not in a row of small ones', () => {
+  const tallest = (p) => Math.max(...all(p).map((b) => b.h)), p = lay(10, { W: 540, H: 200, caseH: 290, air: 60 }); ok(p.mode === 'case' && !p.scrolls, `${p.mode}, ${p.rows.length} rows`); ok(tallest(p) > 180, `only ${tallest(p).toFixed()} high`);
+  const same = lay(10, { W: 1176, H: 200, caseH: 200, air: 60 }); ok(same.mode === 'row', 'a case would have no more room here');
+});
 await runner.check('on the first shelf, choosing a book moves nothing', () => { const a = lay(10, { chosen: 'w1', still: true }), b = lay(10, { chosen: 'w8', still: true }); ok(JSON.stringify(a) === JSON.stringify(b), 'the books moved'); });
 await runner.check('a case fits the window while it can, then scrolls', () => {
   const mid = lay(70), many = lay(500); ok(mid.mode === 'case' && mid.rows.length <= 4 && mid.rows.length * mid.rowH + mid.over <= 560, `${mid.rows.length} rows of ${mid.rowH}`);

@@ -81,12 +81,13 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
   if (books.length <= 6) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1) return p; }
   const row = (facing) => lay('row', H, air * u, 40 * u, facing);
   let p = row();
-  if (p.width <= W) {
+  const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
+  if (p.width <= W && !low) {
     const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (b.marks || 0) * 10 + (b.times || 0);
     const facing = new Set();
     for (const b of [...books].sort((a, c) => use(c) - use(a) || String(c.came || '').localeCompare(String(a.came || '')))) {
       const q = row(new Set([...facing, b.id]));
-      if (b.least && q.rows[0].books.find((x) => x.id === b.id).w < b.least) continue; // its title would be in pieces: on its spine it is whole
+      if (b.least && q.rows[0].books.find((x) => x.id === b.id).w < b.least) continue; // a word of it would be in pieces: on its spine its title is whole
       if (q.width > W) break;
       facing.add(b.id); p = q;
     }

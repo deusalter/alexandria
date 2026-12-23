@@ -139,7 +139,7 @@ One field over the whole window. It finds things by name and by the words in the
 
 The shelf fills the window with however many books there are, and stands above one strip that holds the chosen book: whose it is, its title in full, its length, your note, and one action.
 
-- **3** books face you. **10** stand in a row, some facing. **80** stand in a case that fits. **500** scroll, with letters or years beside them. Between those the shelf decides by what fits (`shelf-plan.js`), never by a fixed number.
+- **3** books face you. **10** stand in a row, some facing. **80** stand in a case that fits. **500** scroll, with letters or years beside them. Between those the shelf decides by what fits (`shelf-plan.js`), never by a fixed number. In a low window ten stand in a case as well, because the strip below a case is smaller and the books can be taller. A book without a picture faces you only where every word of its title and its author has room.
 - The line above says what is on the shelf and in what order, and is how both are changed. A choice that would show nothing is not offered.
 - A shelf that scrolls shows whole rows, never half a name at its edge: as many as can be read, sharing the height between them, and it comes to rest on them after the wheel too. A bent shelf is seen through a window with the same bend.
 - Choosing never moves the page. The strip keeps its height, so the action is always in the same spot.
