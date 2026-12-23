@@ -154,6 +154,25 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
     return id;
   };
 
+  // A footnote you refer to more than once is one note with one number: Word's own cross-reference to it stands at the
+  // later places. The first place is marked at the end, when it is known which are referred to again.
+  let ofChapter = new Map(), before = 0;
+  const again = new Set();
+  const refer = (label, blocks) => {
+    const known = ofChapter.get(label), mark = '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>';
+    if (!known) {
+      ofChapter.set(label, addFootnote(blocks));
+      return `${mark}<w:footnoteReference w:id="${ofChapter.get(label)}"/></w:r>`;
+    }
+    again.add(known);
+    return `${mark}<w:fldChar w:fldCharType="begin"/></w:r>${mark}<w:instrText xml:space="preserve"> NOTEREF _RefNote${known} \\f \\h </w:instrText></w:r>` +
+      `${mark}<w:fldChar w:fldCharType="separate"/></w:r>${mark}<w:t>${known - before}</w:t></w:r>${mark}<w:fldChar w:fldCharType="end"/></w:r>`;
+  };
+  const markReferred = (xml) => again.size === 0 ? xml : xml.replace(
+    /<w:r><w:rPr>(?:(?!<\/w:rPr>).)*<\/w:rPr><w:footnoteReference w:id="(\d+)"\/><\/w:r>/g,
+    (run, id) => again.has(Number(id)) ? `<w:bookmarkStart w:id="${id}" w:name="_RefNote${id}"/>${run}<w:bookmarkEnd w:id="${id}"/>` : run
+  );
+
   const addHyperlink = (href, inFootnote = false) => {
     if (inFootnote) {
       if (footnoteHyperlinkByUrl.has(href)) return footnoteHyperlinkByUrl.get(href);
@@ -178,9 +197,11 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
     hyperlinks,
     footnoteHyperlinks,
     orderedLists,
-    setChapterCitations(map) { chapterCitations = map; },
+    setChapterCitations(map) { chapterCitations = map; ofChapter = new Map(); before = footnotes.length; },
     getChapterCitation(index) { return chapterCitations ? chapterCitations.get(index) : null; },
     addFootnote,
+    refer,
+    markReferred,
     addHyperlink,
     addOrderedList,
     pictures,
@@ -230,8 +251,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         ctx.chapterUsedFootnotes?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const fnId = ctx.addFootnote(fnBlocks);
-        xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
+        xml += ctx.refer(node.label, fnBlocks);
       } else {
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
@@ -1313,7 +1333,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     continuous: !runsOn && ms.chapters.length > 1,
   });
 
-  const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${bodyParas.join('\n')}\n${sectPr}\n</w:body>\n</w:document>\n`;
+  const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${ctx.markReferred(bodyParas.join('\n'))}\n${sectPr}\n</w:body>\n</w:document>\n`;
 
   const footnotesXml = buildFootnotesXml(ctx);
   const entries = [

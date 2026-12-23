@@ -88,5 +88,5 @@ export function inScripts(runsXml, { dir = null, lang = null } = {}) {
     return out;
   });
   // The number of a footnote runs with the words it stands among.
-  return { xml: bidi ? xml.replace(/(<w:rStyle w:val="FootnoteReference"\/>)(?=<\/w:rPr><w:footnoteRef)/g, '$1<w:rtl/>') : xml, bidi };
+  return { xml: bidi ? xml.replace(/(<w:rStyle w:val="FootnoteReference"\/>)(?=<\/w:rPr><w:(?:footnoteRef|t>))/g, '$1<w:rtl/>') : xml, bidi };
 }
