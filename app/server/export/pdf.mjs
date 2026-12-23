@@ -194,12 +194,15 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
   };
 }
 
+// A long web address goes on in the next line where it has a joint: after `://`, `=` and `&`, before every other sign. So no line seems to end in a full stop or a hyphen.
+const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=:\/\/)(?=.)|(?<=[=&])(?=.)|(?<![:/])(?=\/[^/])|(?=[.,?#%~_-][\p{L}\p{N}])/u;
+const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOINT).map(escapeXml).join('<wbr>') : escapeXml(x))).join('');
+
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
   let out = '';
   for (const node of inlines || []) {
     if (node.type === 'text') {
-      const txt = ctx.hyphenate && allowHyphen ? ctx.hyphenate(node.text) : node.text;
-      out += escapeXml(txt);
+      out += printed(ctx.hyphenate && allowHyphen ? ctx.hyphenate(node.text) : node.text);
     } else if (node.type === 'em') {
       out += `<em>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</em>`;
     } else if (node.type === 'strong') {
@@ -268,7 +271,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
 function applySmallCapsLeadIn(html) {
   const match = /^([^<]+)/.exec(html);
   if (!match) return html;
-  const lead = match[1];
+  const lead = html.startsWith('<wbr>', match[1].length) ? match[1].replace(/\S+$/, '') : match[1]; // no part of a web address
   const words = lead.match(/\S+\s*/g);
   if (!words || words.length < 2) return html;
   const take = words[0].trim().length <= 3 && words.length >= 4 ? 4 : Math.min(3, words.length);
@@ -1528,6 +1531,7 @@ ${facesFor(face)}
 html, body {
   margin: 0;
   padding: 0;
+  overflow-wrap: break-word;
   background: #ffffff;
   color: #161412;
   font-family: ${around(face)};

@@ -43,6 +43,14 @@ try {
     for (const words of [230, 26]) for (const quoted of [1, 2, 3, 4, 5, 6]) for (const lines of [12, 13, 14, 15]) await saveManuscriptChapter(dir, manuscript.id, ++n, { title: `Part ${n}`, text: [Array(quoted).fill('> Short.').join('\n>\n'), '', ...Array(lines).fill('One line.\n'), '## Inside', '', 'and some more words '.repeat(words) + 'end.', ''].join('\n') });
     const last = (await pagesOf((await exportManuscriptPdf(dir, manuscript.id)).buffer)).map(([t]) => t.trim()); assert.ok(last.filter((t) => /Inside/.test(t)).length >= n); assert.deepEqual(last.filter((t) => /Inside$/.test(t)), []);
   });
+  await check('a web address longer than a line goes on in the next one, whole, and so does any word', async () => {
+    const { manuscript } = await createManuscript(dir, { title: 'Addresses', kind: 'novel' }), long = 'https://example.org/' + Array.from({ length: 9 }, (_, i) => `shelf-${i}/box_${i}.html`).join('/') + '?page=12&line=3', word = '1234567890'.repeat(18);
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: `${'Some ordinary words of a page. '.repeat(12)}\n\nIt stands at ${long}, he said.[^1]\n\nAnd ${word} too.\n\n- In a list: ${long}\n\n> In a quotation: ${long}\n\n[^1]: Below: ${long}.` });
+    const pdf = await getDocument({ data: new Uint8Array((await exportManuscriptPdf(dir, manuscript.id)).buffer), verbosity: 0 }).promise, items = []; for (let n = 1; n <= pdf.numPages; n++) items.push(...(await (await pdf.getPage(n)).getTextContent()).items.filter((i) => i.str.trim()));
+    const right = (i) => i.transform[4] + i.width, edge = Math.max(...items.filter((i) => /ordinary|words/.test(i.str)).map(right)), all = items.map((i) => i.str).join('').replace(/\s+/g, '');
+    assert.deepEqual(items.filter((i) => right(i) > edge + 1).map((i) => i.str.slice(0, 40)), [], 'past the edge'); assert.equal(all.split(long).length - 1, 4, 'each whole'); assert.ok(all.includes(word));
+    const ends = items.map((i) => i.str.trim()).filter((s) => /shelf|box/.test(s)); assert.ok(ends.length > 8 && !ends.some((s) => /[a-z\d][.\-_]$/.test(s) && !/line=3\.$/.test(s)), 'a line ends at a joint: ' + ends.join(' | '));
+  });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
 console.log('failed: ' + failed);
 process.exit(failed ? 1 : 0);
