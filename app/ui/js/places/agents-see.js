@@ -146,7 +146,7 @@ export function writing(host) {
   const draw = (now, held) => {
     // Arrows only move along it: a yes that sends your words is pressed, never passed over.
     const answer = h('div', { class: 'choice' + (now.allowed === null ? ' open' : ''), role: 'radiogroup', 'aria-label': 'While you write' }, [[false, 'No'], [true, 'Yes']].map(([may, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set({ allowed: may }); } }, label)));
+      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, asks(now.agent)), answer),
@@ -154,7 +154,7 @@ export function writing(host) {
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
   let last = null;
-  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); draw(last, held); }); };
+  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); return whileWriting().then(now => { last = now; }).catch(() => {}).then(() => draw(last, held)); }); };   // another agent may have been chosen since
   whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
