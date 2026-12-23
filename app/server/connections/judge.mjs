@@ -383,6 +383,7 @@ export async function runIsolatedAgentPrompt({
   bin = null,
   onDelta = null,
   allowContestAgents = false,
+  model = null,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -418,6 +419,7 @@ export async function runIsolatedAgentPrompt({
       useMcp: false,
       timeoutMs,
       bin: resolvedBin,
+      model,
     });
     return String(out || '').trim();
   } catch (err) {
