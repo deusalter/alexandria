@@ -148,14 +148,16 @@ export function mount(host, route, ctx) {
   // Over the line you read the words that stand there, and a press goes to them.
   const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
   function tellLine() {
-    if (over == null || dead) return; const c = chapterAt(over), p = wordsAt(over); label.replaceChildren(h('span', { class: 'thread-name' }, nameOf(c)), p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''); label.hidden = false;
+    if (over == null || dead) return; const c = chapterAt(over), p = wordsAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
+    // They end with a whole word.
+    if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + ' …'; }
     const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(root.clientWidth - w - 8, over - w / 2)) + 'px';
   }
   thread.addEventListener('pointerenter', () => { if (!scan) book.words().then(tellLine, () => {}); });
   thread.addEventListener('pointermove', (e) => { over = e.clientX - root.getBoundingClientRect().left; tellLine(); });
-  thread.addEventListener('pointerleave', () => { over = null; label.hidden = true; });
+  thread.addEventListener('pointerleave', () => { over = null; label.hidden = true; root.classList.remove('telling'); });
   thread.addEventListener('click', async (e) => {
-    const x = e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
+    const x = over ?? e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
     await book.words().catch(() => {}); if (!dead) jump(wordsAt(x) || { textId: chapterAt(x).id });
   });
 

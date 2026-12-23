@@ -26,15 +26,19 @@ await check('a share of a book is the words that stand there; near its name it i
 });
 await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
-  const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20, shown); await p.mouse.click(line.width * .612, line.y + 1);
+  const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20 && shown.endsWith(' …'), shown);
+  await p.waitForFunction(() => { const s = document.querySelector('.page-run'), end = parseFloat(getComputedStyle(s).getPropertyValue('--fade-end')); return end > 0 && s.getBoundingClientRect().bottom - end <= document.querySelector('.thread-label').getBoundingClientRect().top; });   // no line of the text behind it
+  await p.mouse.click(line.width * .612, line.y + 1);
   await p.waitForFunction(() => AX.state.page.id !== 't-moby-dick-44' && document.querySelector('.way-back')); const at = await p.evaluate(() => { const x = AX.state.page.flow.place(), el = AX.state.page.flow.active.blocks.get(x.block)?.el; return { book: x.book, words: el?._text.slice(x.at).replace(/\s+/g, ' ') || '', name: AX.state.page.flow.active.title }; });
-  ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, 20)), at.words.slice(0, 60) + ' / ' + shown);
+  ok(Math.abs(at.book - .612) < .01, 'at ' + at.book); ok(name.includes(at.name), name + ' / ' + at.name); ok(at.words.startsWith(shown.slice(0, -2)) && /^\s/.test(at.words.slice(shown.length - 2)), 'whole words: ' + at.words.slice(0, 60) + ' / ' + shown);
   await p.click('.way-back'); await p.waitForFunction(() => AX.state.page.id === 't-moby-dick-44'); await p.close();
 });
 await check('Find knows "37%" and "page 214", and says when a book has no such page', async () => {
-  const p = await t.page('#reader/t-moby-dick-44'), find = async (q) => { await p.keyboard.press('f'); await p.fill('.pp-find', q); }, place = () => p.evaluate(() => { const x = AX.state.page.flow.place(), b = AX.state.page.flow.active.blocks.get(x.block)?.b; return { book: x.book, at: x.at, label: b?.pageLabel }; });
-  await find('37%'); await p.waitForSelector('.pp-row.words .pp-q'); await p.keyboard.press('Enter'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await p.waitForFunction(() => document.querySelector('.page-panel').hidden);
-  for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((q) => document.querySelector('.pp-find').value === q && document.querySelector('.pp-row .pp-q'), q); const says = await p.textContent('.pp-row .pp-q'); await p.keyboard.press('Enter'); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return f.active.blocks.get(x.block)?.b.pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); ok(says.length > 0, 'its words'); await p.waitForFunction(() => document.querySelector('.page-panel').hidden); }
+  const p = await t.page('#reader/t-moby-dick-44'), find = async (q) => { await p.keyboard.press('f'); await p.fill('.pp-find', q); await p.keyboard.press('Enter'); }, shut = () => p.waitForFunction(() => document.querySelector('.page-panel').hidden), place = () => p.evaluate(() => { const x = AX.state.page.flow.place(), b = AX.state.page.flow.active.blocks.get(x.block)?.b; return { book: x.book, at: x.at, label: b?.pageLabel }; });
+  // Enter at once, before the list has caught up with what was typed, and the first time before the book's words are here.
+  await find('37%'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await shut();
+  for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return f.active.blocks.get(x.block)?.b.pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); await shut(); }
+  await p.keyboard.press('f'); await p.fill('.pp-find', 'page 214'); await p.waitForFunction(() => document.querySelector('.pp-row .pp-q')?.textContent.length > 20 && document.querySelector('.pp-head').textContent);
   await find('page 99999'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book'); await p.keyboard.press('Escape'); await p.close();
 });
 await t.finish();
