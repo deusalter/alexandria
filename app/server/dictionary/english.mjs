@@ -49,7 +49,7 @@ const formsOf = (dict, word) => (dict.find('forms', word) || [])
   .filter((of) => !(of.startsWith(word) && of.length - word.length > 2) && !(word === 'can' && of === 'begin'));
 
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
-function keysFor(dict, asked) {
+function keysFor(dict, asked, allowCompound = true) {
   const parts = !has(dict, asked) && contraction(asked);
   if (parts) return { lemmas: parts.filter((key) => has(dict, key)) };
   // Quotation marks picked up with a word, or the apostrophe of "the whales' road".
@@ -67,7 +67,21 @@ function keysFor(dict, asked) {
     else if (own === undefined && base.length > 2) for (const further of formsOf(dict, base)) lemmas.add(further);
   }
   lemmas.delete(own);
-  return { own, lemmas: [...lemmas].filter((key) => has(dict, key)).slice(0, 4) };
+  const found = [...lemmas].filter((key) => has(dict, key)).slice(0, 4);
+  // A hyphenated compound that neither dictionary lists ("whale-fishers"): answer its parts only when every part is known.
+  if (own === undefined && !found.length && allowCompound && bare.includes('-')) {
+    const pieces = bare.split('-');
+    if (pieces.length >= 2 && pieces.length <= 4 && pieces.every((p) => p.length >= 2)) {
+      const resolved = pieces.map((p) => {
+        const sub = keysFor(dict, p, false);
+        return sub.own !== undefined ? [sub.own] : sub.lemmas.slice(0, 1);
+      });
+      if (resolved.every((r) => r.length > 0)) {
+        return { own: undefined, lemmas: [...new Set(resolved.flat())].slice(0, 4) };
+      }
+    }
+  }
+  return { own, lemmas: found };
 }
 
 /** Everything kept under one key, each entry signed with where it comes from. */
