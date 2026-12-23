@@ -107,12 +107,13 @@ export function makeNotes(o) {
   }
   const isEmptied = (m) => { const w = safe.find(m.id)?.entry; return !!w && !w.note && !w.conflict; };
   const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
+  const BOTH = 'This note changed elsewhere. Both versions are kept here.';
   function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
   // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
   function showConflict(page, m, cur, opts = {}) {
     if (!m.conflict) m.baseRev = m.baseRev || m.rev || null;
     m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, { note: m.note, kind: cur.kind, rev: m.rev });
-    const hostEl = m._words?.parentElement; if (!hostEl) return;
+    const hostEl = m._words?.parentElement; if (!hostEl) { m.conflict ||= !!m.gone; return; }   // Remove was pressed: it is told, and takes nothing
     clearConflict(m); m.conflict = true; taken(m); m._words.setAttribute('data-unsaved', '');
     const mineNow = opts.mine !== undefined ? opts.mine : (m._words.isConnected ? m._words.innerText.replace(/\n$/, '') : m._words.textContent);
     m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mineNow, ...(m.baseRev ? { rev: m.baseRev } : {}), conflict: true }, m._keepKey);
@@ -136,7 +137,7 @@ export function makeNotes(o) {
         h('button', { type: 'button', onclick: keepBoth }, 'Keep both'),
         h('button', { type: 'button', onclick: replaceMine }, 'Keep mine'),
         h('button', { type: 'button', onclick: useNewer }, 'Use newer'))));
-    if (!opts.quiet) o.say('This note changed elsewhere. Both versions are kept here.');
+    if (!opts.quiet) o.say(BOTH);
     flow().settle(page);
   }
   // It changed there once more while both stand here: the choice is about the newest.
@@ -250,6 +251,7 @@ export function makeNotes(o) {
   }
 
   function remove(page, m) {
+    if (m.conflict && !m.gone) { begin(page, m); o.say(BOTH); return; }   // changed elsewhere: which words stay comes first
     const live = !m.conflict && m._words ? m._words.innerText.replace(/\n$/, '') : null;
     const unsavedEdit = live !== null && live.trim() !== '' && live !== (m.note || '');
     const note = unsavedEdit ? live : (m.note || '');
@@ -261,6 +263,7 @@ export function makeNotes(o) {
     const job = (async () => {
       try {
         await (m.chain || null);
+        if (m.conflict) throw Object.assign(new Error('changed elsewhere'), { status: 409, data: { annotation: { note: m.note, kind: m.kind, rev: m.rev } } });   // your last words met newer ones
         if (!m.draft) {
           const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m);
           const res = await ctx.api('DELETE', delUrl);
@@ -270,8 +273,9 @@ export function makeNotes(o) {
       } catch (e) {
         if (entry) { entry.failed = true; const i = removed.indexOf(entry); if (i >= 0) removed.splice(i, 1); }
         m.gone = false;
-        if (e.status === 409 && e.data?.annotation) { const cur = e.data.annotation; m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
-        page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); flow().settle(page);
+        const cur = e.status === 409 && e.data?.annotation, base = m.baseRev || m.rev || null, two = cur && unsavedEdit && note !== (cur.note || ''); m.conflict = false;
+        if (cur) { m.note = cur.note || ''; m.rev = cur.rev || null; memory(m, cur); }
+        page.chapter.marks.push(m); flow().replaceBlock(page, m.block); if (m.note || note) flow().add(page, 'right', item(page, m)); if (two) { m._words.textContent = note; m.baseRev = base; showConflict(page, m, cur, { mine: note }); return; } flow().settle(page);
         o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : why(e, 'It could not be removed.')); return;
       } finally { leaving.delete(m); }
       if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => restore(entry) });
