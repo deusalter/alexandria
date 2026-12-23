@@ -23,6 +23,7 @@ import {
   noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
 import {
@@ -35,11 +36,11 @@ import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
-const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose']);
+const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'morning.compose', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
@@ -1406,6 +1407,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
     });
+    if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
 
   if (existingThread && (replyToTurn || reusedPromptTurn)) {

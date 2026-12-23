@@ -550,6 +550,22 @@ async function main() {
       );
       const mems = await listAgentMemory(archiveDir, { agent: 'claude' });
       assert.ok(mems.some((m) => m.claim.includes('dawn openings')));
+
+      // "By March" needs to know what day it is; nobody else is told.
+      assert.ok(!promptSeen.includes('Today is '));
+      const { dayOf } = await import('../server/manuscripts/days.mjs'), days = [dayOf(Date.now())];
+      await runConversationTurn(archiveDir, {
+        agent: 'claude',
+        prompt: 'Ninety thousand words by March.',
+        place: 'studio',
+        state: { supportedVerbs: ['draft.aim'] },
+        runner: async ({ prompt, onDelta }) => {
+          promptSeen = prompt;
+          onDelta('Yes.');
+        },
+      });
+      days.push(dayOf(Date.now()));
+      assert.ok(days.some((d) => promptSeen.includes(`Today is ${d}.`)), 'The day is told with the verb that needs it');
     });
 
     await check('Privacy & prompt-injection: blocks excluded anchor, logs outbound, and fences hostile book text', async () => {
