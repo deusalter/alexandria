@@ -9,7 +9,8 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { objectsIn } from '../manuscripts/suggestions.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
-import { anchor } from '../../ui/desk/passage.js';
+import { anchor, locate } from '../../ui/desk/passage.js';
+import { closed, struck } from '../../ui/desk/withheld.js';
 import { keyOf } from './cast.mjs';
 import { castFor } from './index.mjs';
 
@@ -37,10 +38,11 @@ export async function settleDisagreements(archiveDir, id, states) {
 }
 
 // ---- what is sent ----
-const plain = (t) => t.replace(/\r\n?/g, '\n'), HELD = /<!--[\s\S]*?(?:-->|$)|^\[\^[^\]\s]+\]:.*$/gm, sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });   // HELD: notes to self and footnotes stay here
+// Notes to self and footnotes stay here: they are struck from a whole chapter before any place is cut out of it.
+const plain = (t) => t.replace(/\r\n?/g, '\n'), sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 // Where a name stands: [[from, to]]. With wide, its paragraph, as far as that is near; else its sentence and the one after.
 export function placesOf(text, offsets, wide = true) {
-  const held = [...text.matchAll(HELD)].map((m) => [m.index, m.index + m[0].length]), out = []; let a = 0; const at = offsets.filter((o) => !held.some(([x, y]) => o >= x && o < y)).sort((x, y) => x - y); let i = 0;
+  text = struck(text); const out = [], at = offsets.filter((o) => text[o] !== '\0').sort((x, y) => x - y); let a = 0, i = 0;
   for (const m of [...text.matchAll(/\n\s*\n/g), { index: text.length, 0: '' }]) {
     const b = m.index, mine = []; while (i < at.length && at[i] < b) mine.push(at[i++]);
     if (mine.length) { const all = [...sentences.segment(text.slice(a, b))].map((s) => [a + s.index, a + s.index + s.segment.length]), want = new Set(); for (const o of mine) { const k = all.findIndex(([x, y]) => o >= x && o < y); want.add(k); if (k + 1 < all.length) want.add(k + 1); if (wide) all.forEach(([x, y], j) => { if (y > o - NEAR && x < o + NEAR) want.add(j); }); }
@@ -62,11 +64,15 @@ export function promptFor({ places, meant = [], ...who }) {
 export const siftFor = ({ places, most, ...who }) => [opening(who), `Below are places in the draft where that name stands, each with its number. Which of them say something lasting that another place could contradict: an age, a look, a date, a number, who somebody is to somebody, what someone has or knows or can do, where or how a thing is made? Name at most ${most}, those that matter most.`, 'Answer with one JSON object and nothing else: {"keep":[<numbers>]}', `<places>\n${listed(places)}\n</places>`].join('\n\n');
 
 // ---- what comes back ----
-const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[\u00A0\n]/g, ' ');   // sign for sign, so that places stay
+const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
+// A place as it was sent, with where each of its signs stands in the chapter.
+function spelled(p) {
+  const at = []; let s = ''; for (let i = p.from; i < p.to; i++) { const c = p.open[i]; if (c === '\0') continue; if (/[\s\uE000-\uF8FF]/.test(c)) { if (s.endsWith(' ')) continue; s += ' '; } else s += flat(c); at.push(i); } return { s, at };
+}
 function side(raw, places) {
   const p = places.find((x) => x.i === raw?.at), words = typeof raw?.words === 'string' ? raw.words.trim().replace(/^["“”]+|["“”.,;:]+$/g, '') : ''; if (!p || !words || words.length > 200) return null;
-  const mine = flat(p.text.slice(p.from, p.to)), i = mine.indexOf(flat(words)); if (i < 0 || mine.indexOf(flat(words), i + 1) >= 0) return null; const a = p.from + i, b = a + words.length;
-  return /\n/.test(p.text.slice(a, b)) ? null : { chapter: p.n, ...anchor(p.text, a, b) };
+  const { s, at } = spelled(p), said = flat(words), i = s.indexOf(said); if (i < 0 || s.indexOf(said, i + 1) >= 0) return null; const a = at[i], b = at[i + said.length - 1] + 1;
+  return p.open.slice(a, b).includes('\0') ? null : { chapter: p.n, ...anchor(p.text, a, b) };   // your note stands between them
 }
 // One disagreement as it will be kept, the earlier place first, or null: both have to stand in the text exactly, each in a place of its own.
 export function pairOf(raw, places) {
@@ -74,7 +80,7 @@ export function pairOf(raw, places) {
   const order = (s) => places.findIndex((p) => p.n === s.chapter), later = a.chapter === b.chapter ? a.at > b.at : order(a) > order(b), about = typeof raw.about === 'string' ? raw.about.replace(/[\s\uE000-\uF8FF]+/g, ' ').trim().slice(0, 60) : '';
   return { about, first: later ? b : a, second: later ? a : b };
 }
-const alike = (a, b) => a.chapter === b.chapter && a.words === b.words && a.before.slice(-12) === b.before.slice(-12), samePair = (x, y) => (alike(x.first, y.first) && alike(x.second, y.second)) || (alike(x.first, y.second) && alike(x.second, y.first));
+const alike = (a, b) => a.chapter === b.chapter && (a.words.includes(b.words) || b.words.includes(a.words)), samePair = (x, y) => (alike(x.first, y.first) && alike(x.second, y.second)) || (alike(x.first, y.second) && alike(x.second, y.first));
 
 // ---- asking ----
 const running = new Set();
@@ -84,7 +90,7 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
   await assertAgentAllowedOnArchive(archiveDir, agent); const key = archiveDir + '::' + id; if (running.has(key)) throw httpError(409, 'An agent is reading this draft already.'); running.add(key);
   try {
     const [cast, { manuscript, texts }] = await Promise.all([castFor(archiveDir, id, { now: true }), getDraft(archiveDir, id)]), line = cast.lines.find((l) => [l.name, ...l.also].some((n) => keyOf(n) === keyOf(name))); if (!line) throw httpError(404, `“${name.trim()}” is not in the draft.`);
-    const all = (wide) => manuscript.chapters.flatMap((c) => { const k = formatChapterKey(c.n), text = plain(texts[k]?.text || ''); return line.at[k] ? placesOf(text, line.at[k], wide).map(([from, to]) => ({ n: c.n, title: c.title || '', text, from, to, sent: text.slice(from, to).replace(HELD, '').replace(/[\s\uE000-\uF8FF]+/g, ' ').trim() })).filter((p) => p.sent) : []; }), long = (list) => list.reduce((n, p) => n + p.sent.length + 8, 0);
+    const all = (wide) => manuscript.chapters.flatMap((c) => { const k = formatChapterKey(c.n), text = plain(texts[k]?.text || ''), open = struck(text); return line.at[k] ? placesOf(open, line.at[k], wide).map(([from, to]) => ({ n: c.n, title: c.title || '', text, open, from, to, sent: closed(open.slice(from, to)).replace(/[\s\uE000-\uF8FF]+/g, ' ').trim() })).filter((p) => p.sent) : []; }), long = (list) => list.reduce((n, p) => n + p.sent.length + 8, 0);
     let places = all(true); if (long(places) > MOST) places = all(false);
     const items = [...new Set(places.map((p) => p.n))].map((n) => ({ ref: formatChapterId(id, n), manuscriptId: id, kind: 'chapter', title: places.find((p) => p.n === n).title || manuscript.title, text: places.filter((p) => p.n === n).map((p) => p.sent).join('\n') }));
     const seen = await previewOutbound(archiveDir, { agent, prompt: line.name, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), sent = (list) => items.filter((x) => list.some((p) => formatChapterId(id, p.n) === x.ref)).map((x) => ({ ...x, text: list.filter((p) => formatChapterId(id, p.n) === x.ref).map((p) => p.sent).join('\n') }));
@@ -99,7 +105,9 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
         for (const part of parts) await say(part, siftFor({ ...who, places: part, most }), objectsIn((o) => { for (const n of (Array.isArray(o.keep) ? o.keep : []).slice(0, most)) keep.add(n); })); places = places.filter((p) => keep.has(p.i));
       }
       if (places.length > 1) {
-        const meant = (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === 'meant' && keyOf(d.name) === keyOf(line.name)); let last = Promise.resolve(), wrong = null;
+        // What you have said is meant goes along where both of its passages are among the places that are sent anyway.
+        const goes = (s) => { const i = places.findIndex((p) => p.n === s.chapter), at = i < 0 ? -1 : locate(places[i].text, s), to = at + s.words.length; return at >= 0 && !places[i].open.slice(at, to).includes('\0') && places.some((p) => p.n === s.chapter && p.from <= at && p.to >= to); };
+        const meant = (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === 'meant' && keyOf(d.name) === keyOf(line.name) && goes(d.first) && goes(d.second)); let last = Promise.resolve(), wrong = null;
         // Kept before it is shown. One that is there already, or that the person has put away, is not brought again.
         const keep = async (p) => { const d = await change(archiveDir, id, (list) => { if (list.some((x) => isOne(x) && samePair(x, p))) return null; const n = 1 + list.reduce((m, x) => Math.max(m, Number(/^d-(\d+)$/.exec(x?.id)?.[1]) || 0), 0), one = { id: 'd-' + String(n).padStart(4, '0'), agent, date: new Date().toISOString(), name: line.name, ...p, state: 'open' }; list.push(one); return one; }); if (d) { added++; tell('found', { disagreement: d }); } };
         const take = objectsIn((o) => { for (const x of Array.isArray(o.disagreements) ? o.disagreements : [o]) { if (x?.none) continue; const p = pairOf(x, places); if (!p) { dropped++; continue; } last = last.then(() => keep(p)).catch((e) => { wrong ||= e; }); } });

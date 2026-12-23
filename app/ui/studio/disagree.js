@@ -10,8 +10,8 @@ const many = (n) => (n === 1 ? 'a contradiction' : n + ' contradictions');
 export function makeDisagreements(o) {
   const url = `/api/manuscripts/${encodeURIComponent(o.id)}/disagreements`; let list = [], who = [], run = null, dead = false, left = 0, told = Promise.resolve();
   async function load() {
-    if (!o.agents) return; const [d, a] = await Promise.all([o.api('GET', url).catch(() => null), who.length ? null : o.api('GET', '/api/agents').catch(() => null)]); if (dead) return; if (d) list = d.disagreements;
-    if (a) { const all = Array.isArray(a) ? a : a.agents || [], last = o.store.get('lastAgent', null); who = o.agents.ids.filter((id) => all.find((x) => x.id === id)?.installed).sort((x, y) => (y === last) - (x === last)); }
+    if (!o.agents) return; if (!who.length) o.api('GET', '/api/agents').then((a) => { const all = Array.isArray(a) ? a : a.agents || [], last = o.store.get('lastAgent', null); who = o.agents.ids.filter((id) => all.find((x) => x.id === id)?.installed).sort((x, y) => (y === last) - (x === last)); if (who.length && !dead) o.drawn(); }).catch(() => { /* then there are none to ask */ });
+    const d = await o.api('GET', url).catch(() => null); if (d && !dead) list = d.disagreements;
   }
   // Those about this line whose two passages both stand in the text now: [{ d, first: { n, off, long }, second }].
   function of(line) {
