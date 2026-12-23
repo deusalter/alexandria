@@ -379,8 +379,8 @@ try {
     for (const [typed, set] of [
       ['The *drug*". Then.', 'The drug\u201d. Then.'],
       ['\'*"Hamlet"* bores me,\'', '\u2018\u201cHamlet\u201d bores me,\u2019'],
-      ['\'"Yes," she said.\'', '\u2018\u201cYes,\u201d she said.\u2019'],
-      ['[^1]"Hello," she said.', '\u201cHello,\u201d she said.'],
+      ['\'"Yes," they said.\'', '\u2018\u201cYes,\u201d they said.\u2019'],
+      ['[^1]"Hello," they said.', '\u201cHello,\u201d they said.'],
       ['![a](b.png)"Hello."', 'a\u201cHello.\u201d'], // the picture's words, then yours
       ['A half-*"truth"* and/*"or"*.', 'A half-\u201ctruth\u201d and/\u201cor\u201d.'],
       ['Wait\u2014*"...and then."*', 'Wait\u2014\u201c\u2026and then.\u201d'],
