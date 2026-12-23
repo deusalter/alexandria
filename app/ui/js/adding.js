@@ -221,7 +221,7 @@ async function act(item, action) {
   }
 }
 /** What was left when the window closed goes on, or is still asked. */
-export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
+export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
 const asks = (folder, kinds = KINDS) => {

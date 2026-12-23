@@ -119,7 +119,8 @@ try {
     fs.mkdirSync(shelf); for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(shelf, `Log ${i}.md`), words(`Log ${i}`));
     const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
     await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
-    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line');
+    let hears; const held = new Promise((go) => { hears = go; }); await page.route('**/api/import/events*', async (route) => { await held; await route.continue(); }); // the first answer is enough for it
+    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line'); hears();
     const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }], [{ ...one, name: 'Old laptop, books from the years in Lisbon and after' }], [one, one, one]].map(cannotBeFound); });
     ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them. | “Old laptop, books fro…on and after” cannot be found. 1 book waits for it. | 3 folders cannot be found. 3 books wait for them.', said.join(' | '));
   });
