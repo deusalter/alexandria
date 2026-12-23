@@ -8,3 +8,4 @@ export { fitTitle, grid, hasPicture, onBoard, sizesFor, stand } from './stand.js
 export { state } from './state.js';
 export { store } from './store.js';
 export { currentTheme, registerTheme } from './themes.js';
+export { shape, wander } from '../studio/strand.js';
