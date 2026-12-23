@@ -7,7 +7,8 @@ import path from 'node:path';
 import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
-import { agentAccess, copiesLeft, evaluateAgentAccess, movedRules, readPrivacyDoc } from './privacy.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
+import { agentAccess, copiesLeft, movedRules, readPrivacyDoc } from './privacy.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -76,6 +77,13 @@ async function printOf(archiveDir, rel, known = null) {
   }
 }
 
+/** `Map(what `key` says of it -> all of these)` */
+function groupsOf(list, key) {
+  const out = new Map();
+  for (const x of list) out.get(key(x))?.push(x) || out.set(key(x), [x]);
+  return out;
+}
+
 async function each(list, fn) {
   const out = [];
   for (let i = 0; i < list.length; i += 32) out.push(...await Promise.all(list.slice(i, i + 32).map(fn)));
@@ -114,32 +122,37 @@ function followed(rules, come, { names, folders }, prints) {
     if (now) opened.add(now.rel);
   }
   const found = new Set();
+  const newWith = groupsOf(come.filter((c) => c.isNew), (c) => c.print.hash);
 
   // Folders first: what is not known by its words, because it was changed too, is private with the others.
-  for (const from of shut.filter(gone)) {
-    const its = rules.items.filter((x) => x.ref.startsWith(FOLDER)).map((x) => x.ref.slice(FOLDER.length))
-      .filter((folder) => low(from).startsWith(`${low(folder)}/`) && !dirs.has(low(folder)))
-      .sort((a, b) => a.length - b.length);
-    for (const c of its.length ? come : []) {
-      if (!c.isNew || !same(c.print, prints.files[from])) continue;
+  const goneFolders = rules.items.filter((x) => x.ref.startsWith(FOLDER)).map((x) => x.ref.slice(FOLDER.length))
+    .filter((folder) => folder !== '.' && !dirs.has(low(folder)))
+    .sort((a, b) => a.length - b.length);
+  const moves = new Set();
+  for (const from of goneFolders.length ? shut.filter(gone) : []) {
+    const its = goneFolders.filter((folder) => low(from).startsWith(`${low(folder)}/`));
+    for (const { rel } of its.length ? newWith.get(prints.files[from].hash) || [] : []) {
       for (const folder of its) {
-        const to = folderNow(folder, from, c.rel);
+        const to = folderNow(folder, from, rel);
         if (!to || !dirs.has(low(to)) || dirsBefore.has(low(to))) continue;
-        next = { ...next, ...movedRules(next, folder, to, true) };
         found.add(from);
+        if (moves.has(`${folder}\n${to}`)) continue;
+        moves.add(`${folder}\n${to}`);
+        next = { ...next, ...movedRules(next, folder, to, true) };
       }
     }
   }
 
+  let asked = { rules: null, access: null };
   const mark = (rel, from) => {
-    const access = evaluateAgentAccess(next, rel);
+    if (asked.rules !== next) asked = { rules: next, access: agentAccess(next) };
+    const access = asked.access(rel);
     if (!access.allowed || low(access.matchedRule || '') === low(NOTE + rel)) return;
     const its = from && next.items.find((x) => low(x.ref) === low(NOTE + from));
     const items = [...next.items.filter((x) => x !== its), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
     next = { ...next, items: its ? [...items, ...copiesLeft({ ...next, items }, from, names)] : items };
   };
-  const byHash = new Map();
-  for (const rel of shut) byHash.set(prints.files[rel].hash, [...(byHash.get(prints.files[rel].hash) || []), rel]);
+  const byHash = groupsOf(shut, (rel) => prints.files[rel].hash);
   const unknown = [];
   for (const { rel, print, isNew } of come) {
     if (opened.has(rel)) continue;
@@ -150,11 +163,10 @@ function followed(rules, come, { names, folders }, prints) {
     for (const from of went) found.add(from);
     mark(rel, like.length === 1 ? went[0] : null);
   }
-  for (const from of shut) {
-    if (!gone(from) || found.has(from) || !seen.has(low(from))) continue;
-    const near = unknown.filter((rel) => path.posix.dirname(rel) === path.posix.dirname(from) || path.posix.basename(rel) === path.posix.basename(from));
-    for (const rel of near) mark(rel, null);
-  }
+  const lost = shut.filter((from) => gone(from) && !found.has(from) && seen.has(low(from)));
+  const lostDirs = new Set(lost.map((from) => path.posix.dirname(from)));
+  const lostNames = new Set(lost.map((from) => path.posix.basename(from)));
+  for (const rel of unknown) if (lostDirs.has(path.posix.dirname(rel)) || lostNames.has(path.posix.basename(rel))) mark(rel, null);
   return { next, found, opened };
 }
 
@@ -192,12 +204,15 @@ export function followNoteRules(archiveDir, index) {
   };
   index.on('change', onChange);
   index.on('notes-or-rules', later);
+  const onRules = (dir) => { if (path.resolve(dir) === path.resolve(archiveDir)) later(); };
+  rulesChanged.on('change', onRules);
   learn();
   return {
     async stop() {
       clearTimeout(soon);
       index.off('change', onChange);
       index.off('notes-or-rules', later);
+      rulesChanged.off('change', onRules);
       await running;
     },
   };

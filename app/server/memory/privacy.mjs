@@ -10,6 +10,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { rulesChanged } from './rules-changed.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -585,6 +586,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
@@ -630,6 +632,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
   // So that the file is known again when it is renamed.
@@ -661,6 +664,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
 }

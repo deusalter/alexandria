@@ -8,6 +8,7 @@ import {
 } from '../fs-atomic.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -284,6 +285,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
 }
@@ -366,6 +368,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
 }
@@ -439,5 +442,6 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
   });
 }
