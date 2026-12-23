@@ -20,7 +20,7 @@ try {
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(10000); page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] }));
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: false }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); // their own windows: ui-agents-own
   const start = async () => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await page.waitForSelector('.see-list .choice, .see-list .see-none'); };
   const row = name => page.locator('.see-row:not(.see-open)').filter({ has: page.locator('.see-name', { hasText: new RegExp(`^${name}$`) }) });
   const turn = (name, to) => row(name).getByRole('radio', { name: to }).click();
@@ -118,14 +118,6 @@ try {
     await sent.nth(1).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
     ok(/Kept from it: Beds$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
-  });
-
-  await check('the command is copied whole, for an agent that is here', async () => {
-    const { claude } = await (await fetch(srv.baseUrl + '/api/mcp/commands', { headers: srv.headers })).json();
-    equal(await page.locator('.see-command').count(), 1, 'Commands');
-    await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
-    await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
-    equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
   });
 
   await check('no script failed', () => equal(errors, [], 'Errors'));
