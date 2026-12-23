@@ -310,11 +310,11 @@ export async function restoreArchiveToDay(
         if (staysAsItIs(rel)) return;
         if (rel.startsWith('books/') && deletedBooks.has(rel.split('/')[1])) return;
         if (f.referenceOnly || !f.obj) {
-          // Book source binaries (EPUB/PDF) are never copied into history/objects/.
+          // The file of a book is never copied into history/objects/, and a large file may have made way for days of words.
           const liveAbs = safeResolve(base, ...rel.split('/'));
           const liveSt = await safeStat(liveAbs);
           if (!liveSt || !liveSt.isFile()) {
-            warnings.push(`Book source "${rel}" is recorded by hash only and is not currently on disk.`);
+            warnings.push(`Only the name of "${rel}" was kept on that day, and it is not in the archive now.`);
           }
           return;
         }
