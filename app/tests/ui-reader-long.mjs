@@ -25,7 +25,9 @@ const beside = async (p) => { for (const k of ['36', '38']) await p.waitForSelec
 const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-text="${id}"] *`).length, ID);
 
 await check('its words are styled once when it opens, and not again while you scroll', async () => {
-  const p = await t.page('#reader/' + BEFORE), opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
+  // The faces are in before the count: the browser styles every word again when a face it has not met comes in, once for each.
+  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
+  const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
   const read = await styled(p, () => p.evaluate(async () => { const s = document.querySelector('.page-run'); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } })); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
 });
 await check('nor while you turn its pages', async () => {
