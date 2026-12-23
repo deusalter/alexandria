@@ -1,7 +1,6 @@
 // Bringing a draft in: the whole of it, with a line across wherever it will be cut into chapters. A cut is made between two
 // paragraphs, taken away, or left; nothing is kept until it is right. The words are the person's, and are only divided.
 import { h } from '../js/dom.js';
-import { openMenu } from '../js/menu.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
 const count = (t) => t.match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu)?.length || 0, many = (n) => n.toLocaleString('en');
@@ -22,7 +21,7 @@ export function join(pieces, i) {
 export const FILES = '.docx,.md,.markdown,.txt,.zip';
 
 let kept = null, back = [], at = 0; // a draft half divided, and the way back through it, are still here when you come back
-// o: { host, api, still(), done(manuscript) }
+// o: { host, api, menu(button, items), still(), done(manuscript) }
 export function makeBringIn(o) {
   let d = kept, line = null, busy = false, dead = false, typing = false, put = -1; /* put: where the draft was scrolled to for you, and not by you */ let caret = null; /* the chapter whose name has the keyboard */ const drawn = new WeakMap(), counted = new WeakMap();
   const file = h('input', { type: 'file', hidden: true, accept: FILES, onchange: () => { if (file.files[0]) read(file.files[0]); file.value = ''; } }), choose = () => file.click();
@@ -53,7 +52,7 @@ export function makeBringIn(o) {
   function draw() {
     if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); return; }
     root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
-    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
+    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
   function pieces(focus) {
     const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
