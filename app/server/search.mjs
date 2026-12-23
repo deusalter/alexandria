@@ -1011,7 +1011,8 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
 function namedOnly(idx, parsed) {
   const any = [...parsed.phrases.map((p) => `"${p.words.join(' ')}"${p.prefix ? '*' : ''}`), ...parsed.terms.map((t) => `"${t.word}"${t.prefix ? '*' : ''}`)].join(' OR ');
   try {
-    const named = idx.db.prepare(`SELECT d.doc_id, d.subtitle FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
+    // CROSS JOIN: the text index first, or every chapter of the library is asked about one by one.
+    const named = idx.db.prepare(`SELECT d.doc_id, d.subtitle FROM search_fts CROSS JOIN search_docs d ON d.doc_id = search_fts.rowid
       WHERE search_fts MATCH ? AND d.kind = 'book' AND d.text_id IS NOT NULL`).all(`{title author} : (${any})`);
     if (!named.length) return new Set();
     const said = new Set(idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{content} : (${any})`).map((r) => r.rowid));
