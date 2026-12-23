@@ -38,6 +38,8 @@ on('archive:changed', () => {
   reading = null;
   if (kept) all().catch(() => {});
 });
+// An agent can be asked to put one on wherever you are.
+setTimeout(() => all().catch(() => {}), 1000);
 /** Those that have been read so far, at once. */
 export const known = () => kept || [];
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
@@ -53,15 +55,10 @@ async function keep(composition, agent, wish, picture) {
 export async function throwAway(c) {
   const picture = await (await fetch(pictureOf(c))).blob();
   await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
-  const was = worn()?.id === c.id;
-  if (was) wear(null);
+  if (worn()?.id === c.id) wear(null);
   kept = (kept || []).filter(x => x.id !== c.id);
   changed('gone');
-  return async () => {
-    const back = await keep(c, c.agent, c.wish, picture);
-    if (was) wear(back);
-    return back;
-  };
+  return () => keep(c, c.agent, c.wish, picture);
 }
 /** The file to hand to somebody else, and one that somebody handed to you: it is drawn on your graph, and kept. */
 export const toHandOn = async c =>

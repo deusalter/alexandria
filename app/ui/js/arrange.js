@@ -29,6 +29,8 @@ const STRONG_ARRANGE_RE = new RegExp(
     '\\bbears\\s+on\\b',
     '\\bpull\\s+forward\\b',
     '\\bmost\\s+marked\\b',
+    '\\b(?:re)?paint\\s+(?:me\\s+)?(?:my|the|a|this)\\s+graph\\b',
+    '\\bpicture\\s+of\\s+(?:my|the)\\s+graph\\b',
     '\\bby\\s+author\\b',
     '\\bby\\s+confidence\\b',
     '\\bkept\\s+only\\b',
@@ -190,9 +192,10 @@ export function arrangeState(place) {
   if (text) now.openText = text;
   const recent = lastOpenContext(place);
   if (recent) now.lastOpen = recent;
+  const kept = known().slice(0, 40).map(({ id, title, graph: of }) => ({ id, title, graph: of, ...(dressed()?.id === id ? { on: true } : {}) }));
+  if (kept.length) now.pictures = kept;
   if (graph) {
     Object.assign(now, { graphName: GRAPHS[graph].name, arrangeable: !!GRAPHS[graph].embed, graphReady: graphHost.ready, motifs: graphMotifs() });
-    now.pictures = known().slice(0, 40).map(({ id, title, graph: of }) => ({ id, title, graph: of, ...(dressed()?.id === id ? { on: true } : {}) }));
     const said = graphDescription();
     if (said) now.graphDescription = said;
   }
