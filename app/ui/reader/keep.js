@@ -19,29 +19,42 @@ async function gone() {
 }
 let away = () => false;      // as it was when last asked: until then nobody is gone
 
+// A note that is gone leaves its id to the next one made, so an id alone does not say which note some words belong to.
+// Its quote does, since the page may find it elsewhere in the paragraph than the archive has it written down.
+const sameNote = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && (w.quote && a.quote ? w.quote === a.quote : a.start === w.start && a.end === w.end);
+const sameSpot = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+
 export function makeKeep(ctx) {
   const { local } = ctx;
   lock(); gone(); const mine = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  const ownEntry = (id) => local ? parsed(rawOf(local, mine(id))) : null;
+  // What this window kept for a note that had this id before goes under a name of its own. Null when there is no room for that.
+  function aside(id, spot) {
+    const k = mine(id), w = ownEntry(id); if (!w || sameNote(w, spot)) return false;
+    dropEntry(local, k); if (!keepEntry(local, k + ' ' + w.at, w)) { keepEntry(local, k, w); return null; }
+    known.add(k + ' ' + w.at); return true;
+  }
   // Another's entry is only named here when that window was gone (find, recover), so nobody writes in it any more.
   function put(id, words, replaceKey) {
-    const k = mine(id); if (!local) return k;
+    const k = mine(id); if (!local || aside(id, words) === null) return k;
     known.add(k);
     if (keepEntry(local, k, { ...words, id, from: me, at: Date.now() }) && replaceKey && replaceKey !== k) dropEntry(local, replaceKey);
     ctx.unsaved?.();
     return k;
   }
-  function drop(id, extraKey) {
+  function drop(id, extraKey, spot) {
     if (!local) return;
-    if ([dropEntry(local, mine(id)), !!extraKey && dropEntry(local, extraKey)].includes(true)) ctx.unsaved?.();
+    const moved = !!spot && aside(id, spot);
+    if ([moved, moved !== null && dropEntry(local, mine(id)), !!extraKey && dropEntry(local, extraKey)].includes(true)) ctx.unsaved?.();
   }
-  const ownEntry = (id) => local ? parsed(rawOf(local, mine(id))) : null;
   // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict of one that is gone.
-  function find(id, currentRev) {
+  function find(id, currentRev, spot) {
     if (!local) return null;
-    const entry = ownEntry(id); if (entry) return { key: mine(id), entry };
+    if (aside(id, spot)) ctx.unsaved?.();
+    const entry = ownEntry(id); if (entry && sameNote(entry, spot)) return { key: mine(id), entry };
     for (const { key, w } of allEntries(local)) {
-      if (w.id !== id || w.from === me || !away(w)) continue;
+      if (w.id !== id || !sameNote(w, spot) || (w.from !== me && !away(w))) continue;
       if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
     }
     return null;
@@ -68,17 +81,17 @@ export function makeKeep(ctx) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const still = () => rawOf(local, key) === raw;
       const taken = !still() && [key, mine(w.id)].map((k) => ({ k, r: rawOf(local, k) })).find(({ r }) => { const x = parsed(r); return x?.conflict && x.note === w.note; }); if (taken) { key = taken.k; raw = taken.r; w = parsed(raw); }
-      const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => sameSpot(w, a) && w.note.startsWith(a.note || ''));
       const theirs = w.from !== me, whose = { theirs, was: w.id };   // was: the name it had here before the archive gave it one
       if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push({ ...a, ...whose }); continue; }   // it arrived while we waited
-      const was = now.get(w.id) || same(there);
+      const newer = now.get(w.id), was = newer && sameNote(w, newer) ? newer : same(there);
       if (!w.note && !was) { if (dropEntry(local, key)) ctx.unsaved?.(); continue; }   // emptied, and gone since
       // It waits for your choice. So it is never sent, only shown beside what the archive has now.
       if (w.conflict && was && (was.note || '') !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
       const send = (asked) => theirs ? asked : fly(asked);
       try {
         let a = was;
-        if (!was) a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key }))).annotation;
+        if (!was) a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: w.rev ? `${key} ${w.at}` : key }))).annotation;
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;
           const patch = (rev) => send(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, ...(rev ? { rev } : {}) })).catch(async (e) => {
@@ -101,5 +114,5 @@ export function makeKeep(ctx) {
     }
     return { done, refused };
   }
-  return { put, drop, find, words: (id) => ownEntry(id)?.note, drafts, fly, own, during, recover, name: mine };
+  return { put, drop, find, words: (id, spot) => { const w = ownEntry(id); return w && sameNote(w, spot) ? w.note : undefined; }, drafts, fly, own, during, recover, name: mine };
 }

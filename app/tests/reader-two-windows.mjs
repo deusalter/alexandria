@@ -107,7 +107,7 @@ await check('a window leaves the words of another alone as long as that is open,
   type(a, archive, 'Being written');
   archive.notes[0] = { ...archive.notes[0], note: 'Changed by an agent', rev: 'r9' };
   const b = await openWindow(archive);
-  const found = b.keep.find('a-1', 'r9');
+  const found = b.keep.find('a-1', 'r9', archive.at);
   if (found) b.keep.put('a-1', { ...archive.at, note: found.entry.note, rev: 'r0', conflict: true }, found.key);
   b.keep.drop('a-1', found?.key); // “Use newer”, there
   holds('Being written'); // the window that is still open may crash now
@@ -146,7 +146,7 @@ await check('both are closed: the next window has the words of both', async () =
   const [saved] = archive.notes, other = done.find((x) => x.conflict);
   assert.deepEqual([saved.note, other?.note].sort(), ['From the first', 'From the second'], 'one is saved, and the other stands beside it');
   holds(other.note);
-  const { entry, key } = c.keep.find('a-1', saved.rev); // the page shows both, and you decide
+  const { entry, key } = c.keep.find('a-1', saved.rev, archive.at); // the page shows both, and you decide
   assert.equal(entry.note, other.note);
   c.keep.put('a-1', { ...archive.at, note: entry.note, rev: 'r0', conflict: true }, key);
   holds(other.note);
@@ -172,7 +172,7 @@ await check('no room for more: what is there stays', async () => {
   type(a, archive, 'Before the crash');
   archive.notes[0] = { ...archive.notes[0], note: 'Theirs', rev: 'r9' };
   a.close();
-  const c = await openWindow(archive), { key, entry } = c.keep.find('a-1', 'r9');
+  const c = await openWindow(archive), { key, entry } = c.keep.find('a-1', 'r9', archive.at);
   c.local.setItem = () => { throw new Error('QuotaExceededError'); };
   c.keep.put('a-1', { ...archive.at, note: `${entry.note}, and more`, conflict: true }, key);
   holds('Before the crash');
