@@ -66,10 +66,10 @@ function drawTethers(P, body, col, view, z) {
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   for (const it of P.items.right) {
-    if (!it._shown || it.kind !== 'yours' || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
+    if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     // On a spread a line from the left page would cross the right one: that note answers to a number instead.
     if (view?.spread && it._ar.left < view.middle) continue;
-    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, it._top + 11 * z, 'you');
+    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, it._top + 11 * z, it.kind === 'back' ? 'back' : 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;

@@ -63,6 +63,11 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .margin.right > * { left: 0; right: 0; }
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
+/* What you marked elsewhere, come back beside words that speak of the same (reader/returns.js). */
+.book .cf { font-size: var(--t-2); line-height: var(--l-2); color: var(--ink); cursor: auto; } .book .cf p { margin: 0; } .cf-from { display: block; color: var(--ink-soft); text-decoration: none; font-family: var(--f-text); } .cf-from cite { font-style: italic; } .cf-from:hover, .cf-from:focus-visible { color: var(--ink); } .cf-from:hover cite { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.cf-quote { font-family: var(--f-text); text-wrap: pretty; } .cf-note { font-family: var(--f-you); font-style: italic; color: var(--p-you); margin-top: var(--s-1) !important; }
+.cf-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; } .cf-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .cf-acts button:hover { color: var(--ink); } .book .cf:is(:hover, :focus-within) .cf-acts { opacity: 1; pointer-events: auto; } .book .cf.folded .cf-acts { display: none; }
+.book .tether.back { stroke: var(--ink-soft); stroke-dasharray: 1 4; stroke-linecap: round; } ::highlight(page-cf) { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: .18em; }
 .book .note-conflict { margin-top: var(--s-2); padding-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; }
 .book .note-conflict .nc-head { font-family: var(--f-label); color: var(--ink-soft); margin-bottom: var(--s-1); }
 .book .note-conflict .nc-body { font-style: italic; white-space: pre-wrap; margin-bottom: var(--s-2); }
