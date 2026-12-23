@@ -65,7 +65,7 @@ export function makeNotes(o) {
   function stand(page, m) {
       const held = safe.find(m.id, m.rev);
       if (!m.note && !held) return;
-      if (held && !held.entry.note && !held.entry.conflict) { m.note = ''; return; }   // you emptied it: only the archive does not know yet
+      if (isEmptied(m)) { m.note = ''; return; }   // you emptied it: only the archive does not know yet
       flow().add(page, 'right', item(page, m));
       if (!held) return;
       const { key, entry: w } = held;
@@ -89,7 +89,7 @@ export function makeNotes(o) {
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
           if (!done) return; if (m.draft) return discard(page, m);
-          if (m.note) { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev })); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
+          if (m.note || isEmptied(m)) { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev })); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
         if (m.draft) await create(page, m, text); else { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: text, kind: 'note', ...rev })); if (other()) return; m.rev = annotation.rev; memory(m, { note: text, kind: 'note', rev: annotation.rev }); }
@@ -105,6 +105,7 @@ export function makeNotes(o) {
     }));
     return m.chain;
   }
+  const isEmptied = (m) => { const w = safe.find(m.id)?.entry; return !!w && !w.note && !w.conflict; };
   const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
   function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
   // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
@@ -172,7 +173,7 @@ export function makeNotes(o) {
   function follow(page, there) {
     const here = page.chapter.marks ||= [], byId = new Map(there.map((m) => [m.id, m])); let moved = false;
     const written = (m) => m._words ? m._words.innerText.replace(/\n$/, '') : '';
-    const yours = (m) => m.draft || m.conflict || unsent.has(m) || safe.find(m.id)?.entry.note === '' || !!m._words && (m._words === document.activeElement || written(m) !== m.note);
+    const yours = (m) => m.draft || m.conflict || unsent.has(m) || isEmptied(m) || !!m._words && (m._words === document.activeElement || written(m) !== m.note);
     const spot = (m) => m.block + ' ' + m.start + ' ' + m.end;
     for (const m of [...here]) {
       const n = byId.get(m.id), stays = n && spot(n) === spot(m); if (stays && n.note === m.note) { m.rev = n.rev || m.rev; continue; }
@@ -396,7 +397,7 @@ export function makeNotes(o) {
       }
       const here = page.chapter.marks || [], m = here.find((x) => x.id === a.id) || here.find((x) => x.draft && x.block === a.target && x.start === a.start && x.end === a.end);
       if (m?.draft) { rename(page, m, a.id); Object.assign(m, { draft: false, date: a.date }); }
-      if (!a.note) { if (m) { Object.assign(m, { note: '', kind: a.kind, rev: a.rev || m.rev, baseRev: null }); if (m._words && !m._words.innerText.trim()) drop(page, m); } else add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: '', date: a.date, rev: a.rev || null }); flow().settle(page); continue; }
+      if (!a.note) { if (m) { const now = m._words?.innerText.replace(/\n$/, ''), as = !now?.trim() || now === m.note; Object.assign(m, { note: '', kind: a.kind, rev: a.rev || m.rev, baseRev: null }); if (m._words && as) drop(page, m); } else add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: '', date: a.date, rev: a.rev || null }); flow().settle(page); continue; }
       if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
       else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
       else {   // what you have written since stays: only where it begins from is new
