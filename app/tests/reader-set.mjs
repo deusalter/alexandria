@@ -12,6 +12,11 @@ await check('words are broken only where the language allows, and nothing is los
   const soft = hy.soften(s); return [soft.replaceAll(SHY, '') === s, soft.replaceAll(SHY, '-').split(' ')];
 }, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantuck-eter,', 'hy-phen-ation,', 'water.', '‘Nantuck-eter’', '’con-sid-er-a-tion’', 'The', 'considerable']]);
 
+await check('a chapter whose title is its number is numbered once', async () => {
+  const { saysTheSame } = await import('/ui/reader/book.js');
+  return [['Chapter 12', 'CHAPTER XII'], ['Book 4', 'Book IV.'], ['Section 1', 'I'], ['Section 3', '3.'], ['Prologue', 'PROLOGUE'], ['Chapter 1', 'BOOK I'], ['Chapter 12', 'CHAPTER XIII'], ['Chapter 1', 'Loomings'], ['Chapter 5', 'V. Of the Schools'], ['Chapter 6', 'Mix']].map(([l, t]) => saysTheSame(l, t));
+}, [true, true, true, true, true, false, false, false, false, false]);
+
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
 await check('every offset in every kind of block goes to the page and back', async () => {
