@@ -222,13 +222,16 @@ try {
       // A short message and the list of changes end above it, and the message leaves the foot of the book free.
       const over = await page.evaluate(async () => {
         (await import('/ui/js/pieces.js')).toast('Copied.', 60000);
-        const list = document.getElementById('hand'), was = list.hidden;
+        const list = document.getElementById('hand'), was = list.hidden, high = () => document.getElementById('toast').offsetHeight, one = high();
+        (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+        const long = high() - one;
         list.hidden = false;
         const [path, toast, hand, foot] = [document.querySelector('.path'), document.getElementById('toast'), list, document.querySelector('.read-foot button')].map(e => e.getBoundingClientRect());
         list.hidden = was; document.getElementById('toast').hidden = true;
-        return [toast.bottom - path.top, hand.bottom - path.top, toast.bottom - foot.top];
+        return [toast.bottom - path.top, hand.bottom - path.top, toast.bottom - foot.top, long];
       });
       must(over[0] < 0 && over[1] <= 1 && over[2] <= 0, `the message and the list lie over the path or the foot: ${over}`);
+      must(over[3] === 0, `a long message breaks although there is room: ${over}`);
       await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
       await page.waitForFunction(() => {
         const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());
