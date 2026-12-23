@@ -29,8 +29,8 @@ export async function claimRecord(id, local, send) {
   return { key, free() { if (left) return; left = true; if (--it.users) return; here.delete(id); free(); } };   // you may have come back while the one you left was still being saved
 }
 async function claim(id, local, send) {
-  // A page that is loaded again may find its own lock from before for a moment.
-  const mine = (await Promise.all(recordsOf(local, id).map(async ({ key }) => ({ key, free: await hold(key, 600) })))).filter((x) => x.free).map((x) => ({ ...x, it: parsed(local.getItem(x.key)) }));
+  // The lock of a window that was just closed or loaded again may be there for a moment longer.
+  const mine = (await Promise.all(recordsOf(local, id).map(async ({ key, it }) => ({ key, free: await hold(key, it.clean ? 400 : 1500) })))).filter((x) => x.free).map((x) => ({ ...x, it: parsed(local.getItem(x.key)) }));
   const words = mine.filter((x) => x.it && !x.it.clean), chosen = words.at(-1) || mine.filter((x) => x.it).at(-1);
   for (const x of mine) if (x !== chosen) { try { if (x.it?.clean) local.removeItem(x.key); else if (x.it) await send(x.key); } catch { /* it stays, and is sent later */ } x.free(); }
   if (chosen) return chosen;

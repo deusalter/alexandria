@@ -17,6 +17,8 @@ async function open(a, ctx) {
   }, t.MS); return p;
 }
 const until = async (fn, what) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error("never: " + what); };
+// No save leaves these windows, not even as they close (a request that is only stopped on its way may slip through then).
+const shut = (...pages) => Promise.all(pages.map((p) => p.evaluate(() => { const real = window.fetch; window.fetch = (u, o) => o?.method === 'PUT' && u.endsWith('/draft') ? Promise.reject(new TypeError('no')) : real(u, o); })));
 const saved = (p) => p.waitForFunction(() => draft.settled(), null, { timeout: 8000 });
 
 await Promise.all([
@@ -93,9 +95,16 @@ await Promise.all([
   }),
   t.runner.check('a window that closes with everything saved leaves the words of another alone', async () => {
     const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); await p.evaluate(() => type(3, 'Saved. ')); await saved(p);
-    await q.route('**/draft', (r) => r.request().method() === 'PUT' ? r.abort() : r.continue()); await q.evaluate(() => type(1, 'Not yet. ')); await q.waitForFunction(() => said.length);
+    await shut(q); await q.evaluate(() => type(1, 'Not yet. ')); await q.waitForFunction(() => said.length);
     await p.evaluate(() => dispatchEvent(new Event('pagehide'))); await p.evaluate(() => draft.close()); await p.close(); ok((await q.evaluate(() => JSON.stringify({ ...localStorage }))).includes('Not yet. '), 'still there'); await q.close();
     const r = await open(a, c); await saved(r); ok(a.files()['01'].startsWith('Not yet. '), 'and saved by the next'); ok(a.files()['03'].startsWith('Saved. '), 'with what was there');
+  }),
+  t.runner.check('a name, a purpose and a place that one closed window had changed stand beside what the other wrote; the last word written is the one that stands', async () => {
+    const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); await shut(p, q);
+    await p.evaluate(() => { v.dispatch(M.rename(v.state, M.sectionOf(v.state, 'chapter', 2).i, 'The Toll House')); draft.tell(1, { summary: 'They arrive.' }); v.dispatch(M.move(v.state, M.sectionOf(v.state, 'chapter', 3).i, 1)); type(1, 'Older. '); }); await p.waitForFunction(() => said.length);
+    await q.evaluate(() => type(1, 'Newer. ')); await q.waitForFunction(() => said.length); await q.close(); await p.evaluate(() => draft.save()); await p.close(); equal([a.files()['01'].slice(0, 11), a.meta().chapters[1].title], ['The lorries', 'Toll'], 'the archive has heard of neither');
+    const r = await open(a, c); await saved(r); const m = a.meta(), at = (n) => m.chapters.find((x) => x.n === n); equal([m.chapters.map((x) => x.n), at(2).title, at(1).summary], [[3, 1, 2], 'The Toll House', 'They arrive.'], 'what the first had changed'); ok(a.files()['01'].startsWith('Newer. '), 'the last word: ' + a.files()['01']);
+    const all = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere'); equal(all.length, 1, 'the other text is a version'); equal(await r.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('alexandria.unsaved.') && !JSON.parse(localStorage[k]).clean)), [], 'nothing is left behind');
   }),
   t.runner.check('two windows: what one writes reaches the other', async () => {
     const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => type(1, 'First window. ')); await saved(p); await q.evaluate(() => draft.check(true)); ok((await q.evaluate(() => texts()[1])).startsWith('First window. '), 'there');
@@ -104,7 +113,7 @@ await Promise.all([
 ]);
 // Alone: a new archive signs every open context in, which fails for one with a crashed page.
 await t.runner.check('two windows write in one manuscript while the archive is away: neither takes the other’s words, and both arrive', async () => {
-    const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); for (const x of [p, q]) await x.route('**/draft', (r) => r.request().method() === 'PUT' ? r.abort() : r.continue());
+    const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); await shut(p, q);
     const there = (x) => x.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('alexandria.unsaved.')).map(([, v]) => v).join(' ')), both = async (x, ...all) => until(async () => { const s = await there(x); return all.every((w) => s.includes(w)); }, 'the words of both: ' + all);
     await p.evaluate(() => type(1, 'From the first. ')); await q.evaluate(() => type(1, 'From the second. ')); await both(q, 'From the first. ', 'From the second. '); await p.evaluate(() => type(2, 'And more. ')); await both(q, 'And more. ', 'From the second. ');
     await q.evaluate(() => dispatchEvent(new Event('pagehide'))); await both(p, 'And more. ', 'From the first. ', 'From the second. ');

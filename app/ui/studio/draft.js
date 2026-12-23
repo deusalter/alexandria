@@ -5,6 +5,7 @@ import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, repl
 import { packUndo } from './editor.js';
 import { tally } from './tally.js';
 import { claimRecord } from './records.js';
+import { mergeOrder } from './merge.js';
 
 const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 // Words that come in whole are told apart from those you type, for the record of writing days.
@@ -18,10 +19,10 @@ const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let 
 // o: { api(method, url, body), local, record, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
 // record: only what stands there is sent, and nothing is written there anew (unsent.js).
 export async function openDraft(id, o) {
-  const { key, free } = o.record ? { key: o.record, free() {} } : await claimRecord(id, o.local, async (record) => (await import('./unsent.js')).sendRecord(record, o));
-  try { return await load(id, o, key, free); } catch (e) { free(); throw e; }
+  let both = null; const { key, free } = o.record ? { key: o.record, free() {} } : await claimRecord(id, o.local, async (record) => (await import('./unsent.js')).sendRecord(record, { ...o, onOutside: (x) => { both = x; } }));
+  try { return await load(id, o, key, free, both); } catch (e) { free(); throw e; }
 }
-async function load(id, o, KEY, free) {
+async function load(id, o, KEY, free, both) {
   const url = '/api/manuscripts/' + encodeURIComponent(id), got = await o.api('GET', url + '/draft');
   let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
@@ -38,12 +39,15 @@ async function load(id, o, KEY, free) {
   let kept = null; try { kept = JSON.parse(copy = there()); } catch { /* not ours, or cut short */ }
   if (kept && !(Array.isArray(kept.order) && kept.texts && kept.base)) kept = null;
   const found = kept; if (kept?.clean) kept = null;  // everything was saved: only its undo history is of use
-  const crossed = [];                                // chapters changed both here and elsewhere
+  const crossed = []; let renamed = '';              // chapters changed both here and elsewhere; the names there, when those were
   if (kept) {
-    const names = new Set(kept.order.filter((e) => e.n != null).map((e) => nn(e.n))), chapters = first.filter((e) => e.kind === 'chapter');
-    for (const e of kept.order) if (e.n != null) more.set(e.n, { summary: e.summary || '', target: e.target ?? null });
-    for (const [key, text] of Object.entries(kept.texts)) { const now = had.get(key); if (now && now.rev !== kept.base[key] && now.body !== plain(text)) crossed.push(key); texts[key] = text; touched.add(Number(key)); }
-    first = [...entries(kept.order), ...chapters.filter((e) => !names.has(nn(e.n)) && !(nn(e.n) in kept.base))];
+    const names = new Set(kept.order.filter((e) => e.n != null).map((e) => nn(e.n))), chapters = first.filter((e) => e.kind === 'chapter'), rev = (n) => had.get(nn(n))?.rev;
+    // Only the names, the order and the rest that this window itself had changed. A record from before says not what it began from.
+    const merged = Array.isArray(kept.was) ? mergeOrder(kept.was, kept.order, JSON.parse(order), { wrote: (n) => nn(n) in kept.texts, changed: (n) => rev(n) !== kept.base[nn(n)] }) : null, now = merged?.order || kept.order;
+    if (merged && (merged.clash.length || merged.parts)) { renamed = order; crossed.push(...merged.clash.map(nn)); }
+    for (const e of now) if (e.n != null) more.set(e.n, { summary: e.summary || '', target: e.target ?? null });
+    for (const [key, text] of Object.entries(kept.texts)) { const now = had.get(key); if (now && now.rev !== kept.base[key] && now.body !== plain(text) && !crossed.includes(key)) crossed.push(key); texts[key] = text; touched.add(Number(key)); }
+    first = merged ? entries(now) : [...entries(now), ...chapters.filter((e) => !names.has(nn(e.n)) && !(nn(e.n) in kept.base))];
     for (const e of first) if (e.kind === 'chapter') nextN = Math.max(nextN, e.n + 1);
   }
   let came = Array.isArray(kept?.came) ? kept.came : [];
@@ -60,18 +64,19 @@ async function load(id, o, KEY, free) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
     if (o.record || (leaving && ![copy, null].includes(there()))) return;
-    const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) }, u = withUndo && packUndo(st);
+    const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) }, u = withUndo && packUndo(st);
     for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
     nowhere = !clean;
   }
 
   // ---- saving ----
   let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
+  let wrote = Date.parse(kept?.at) || 0;             // when the last word was written, not when it was last kept
   let denied = false, elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
-    st = u.state; if (!u.docChanged) return;
+    st = u.state; if (!u.docChanged) return; wrote = Date.now();
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
     for (const tr of u.transactions || []) { const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue; const went = [], text = []; tr.changes.iterChanges((a, b, _c, _d, t) => { went.push(tr.startState.sliceDoc(a, b)); text.push(t.toString()); }); const n = tally(went, text).added; if (n) came = [...came.slice(-999), { how, words: n, ...(tr.isUserEvent('structure.kept') && { kept: true }) }]; }
     later();
@@ -118,8 +123,8 @@ async function load(id, o, KEY, free) {
     if (both.length) { await keepOther(both, (key) => changed[key].rev); for (const key of both) took(key, changed[key].text, changed[key].rev); }
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
   }
-  async function keepOther(chapters, revOf) {
-    const them = chapters.map((key) => [id, key, revOf(key)].join(' '));
+  async function keepOther(chapters, revOf, names) {
+    const them = chapters.map((key) => [id, key, revOf(key)].join(' ')); if (names) them.push(id + ' ' + names);
     if (!them.every((x) => versioned.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) versioned.add(x); }
     o.onOutside?.({ chapters: chapters.map(Number) });
   }
@@ -140,9 +145,9 @@ async function load(id, o, KEY, free) {
 
   return {
     id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
+    async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
-    tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
+    tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); wrote = Date.now(); later(); },
     async patch(what) { const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
