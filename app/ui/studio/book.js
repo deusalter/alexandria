@@ -19,17 +19,18 @@ export const opening = (leaves) => Math.min(FLAT, 40 + 3.4 * leaves);
  */
 export function bind(data) {
   const { days, before = 0, target } = data, weigh = (h) => h.hand + h.came + h.out * HALF, all = days.map(held);
-  const written = before + all.reduce((n, h) => n + weigh(h), 0), rest = target?.left || 0, whole = Math.max(1, written + rest), open = opening(whole / LEAF);
+  const written = before + all.reduce((n, h) => n + weigh(h), 0), whole = Math.max(1, written + (target?.left || 0)), from = 90 + opening(Math.max(1, written) / LEAF) / 2, to = 90 - opening(whole / LEAF) / 2, open = from - to;
   const first = days.length ? number(days[0].day) : 0, empties = days.length ? number(days.at(-1).day) - first + 1 - days.length : 0, gap = empties ? Math.min(NONE, open * .15 / empties) : 0;
-  const per = (open - gap * empties) / whole, from = 90 + open / 2, out = { from, to: 180 - from, days: [], leaves: [], marks: [] }; let a = from, last = first - 1;
+  const per = (open - gap * empties) / whole, out = { from, to, days: [], leaves: [], marks: [] }; let a = from, last = first - 1;
   const lay = (words, i, kind, share = 1) => { if (!words) return; const n = kind === 'cut' ? Math.round(words / LEAF + (all[i].hand || all[i].came ? .2 : 1)) : Math.max(1, Math.round(words / LEAF)), wide = words * share * per; for (let k = 0; k < n; k++) out.leaves.push({ a: a - wide * (k + .5) / n, kind: kind === 'hand' && !k ? 'first' : kind, i }); a -= wide; };
   const several = days.length && number(days.at(-1).day) - first > 400; let named = null;
   lay(before, -1, 'before');
   days.forEach((d, i) => {
     a -= (number(d.day) - last - 1) * gap; last = number(d.day); const name = several ? d.day.slice(0, 4) : d.day.slice(0, 7);
-    if (name !== named) { named = name; out.marks.push({ text: several ? name : new Date(d.day + 'T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' }), a, size: 0 }); }
+    if (name !== named) { named = name; const say = (month) => new Date(d.day + 'T00:00:00Z').toLocaleDateString('en-GB', { month, timeZone: 'UTC' }); out.marks.push({ name, text: several ? name : say('long'), short: several ? name : say('short'), a, size: 0 }); }
     const start = a, h = all[i]; lay(h.hand, i, 'hand'); lay(h.came, i, 'came'); lay(h.out, i, 'cut', HALF); out.days.push({ day: d.day, from: start, to: a, at: (start + a) / 2 }); out.marks.at(-1).size += weigh(h);
   });
+  for (const m of out.marks) if (out.marks.some((x) => x !== m && x.text === m.text)) m.twice = true; for (const m of out.marks) { if (m.twice) for (const x of ['text', 'short']) m[x] += ' ' + m.name.slice(0, 4); delete m.twice; delete m.name; }
   return out;
 }
 
