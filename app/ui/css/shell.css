@@ -392,7 +392,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
-  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
+  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .set-nav a.on::after { background: Highlight; forced-color-adjust: none; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
   ::highlight(page-find), ::highlight(page-line) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }

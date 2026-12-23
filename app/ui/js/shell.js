@@ -34,6 +34,7 @@ function fitHead() {
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
   if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
+  if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
   if (textZoom() > 1.25) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;

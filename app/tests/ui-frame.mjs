@@ -65,6 +65,23 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('in the smallest window what is read aloud and what is not saved stand in the bar beside the rest, and its name gives way to them', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    const wrong = await page.evaluate(async (list) => {
+      const out = [], html = document.documentElement, was = html.dataset.theme, id = (x) => document.getElementById(x), head = id('head'), heard = id('heard'), unsent = id('unsent'), box = (e) => e.getBoundingClientRect(), kept = [heard, unsent].map((e) => [e, e.hidden, [...e.childNodes]]);
+      const tool = (words, name = '') => Object.assign(document.createElement('button'), { className: 'tool ' + name, textContent: words });
+      for (const both of [false, true]) for (const t of list) {
+        html.dataset.theme = t; await document.fonts.ready; heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), tool('Pause')); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
+        dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), mark = head.querySelector('.wordmark'), line = [mark, ...head.querySelectorAll('#tools .tool')].filter((e) => e.checkVisibility()), last = line.at(-1);
+        line.forEach((e, i) => { const r = box(e), n = line[i + 1] && box(line[i + 1]); if (n && n.left < r.right - 1) out.push(`${t}: ${e.textContent.trim()} runs into ${line[i + 1].textContent.trim()}`); });
+        if (box(last).right - parseFloat(getComputedStyle(last).paddingRight) > right + 1 || box(line[0]).left < left - parseFloat(getComputedStyle(line[0]).paddingLeft) - 1) out.push(`${t}: from ${Math.round(box(line[0]).left)} to ${Math.round(box(last).right)} of ${Math.round(right)}`);
+      }
+      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } html.dataset.theme = was; dispatchEvent(new Event('resize')); return out;
+    }, themes);
+    await page.setViewportSize({ width: 1280, height: 800 }); ok(!wrong.length, wrong.slice(0, 8).join('; '));
+  });
+
   await runner.check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
     await open(page, '#settings/look'); const wrong = [];
     for (const width of [600, 800]) for (const t of themes) {

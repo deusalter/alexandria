@@ -60,7 +60,7 @@ html[data-lines] #head .wordmark { display: block; font-size: var(--t-4); margin
 html[data-lines] :is(.place, .tool, #stamp button) { height: calc(30 * var(--u)); }
 html[data-lines] #tools { grid-area: 1 / 3; } html[data-lines] #places { grid-area: 2 / 1 / 3 / 4; justify-self: start; }
 html[data-lines] #stamp { grid-area: 1 / 1 / 2 / 3; justify-self: start; margin: 0; padding: 0; } html[data-lines] #stamp:not([hidden]) + #tools { margin-left: var(--s-2); }
-html[data-lines] #head:has(#stamp:not([hidden])) .wordmark { display: none; }
+html[data-lines]:not([data-hangs]) #head:has(#stamp:not([hidden])) .wordmark, html[data-lines=bare] #head .wordmark { display: none; }
 html[data-lines] #back { height: calc(30 * var(--u)); top: calc(4 * var(--u)); }
 /* In a window too narrow for all of it the signature hangs under the bar. */
 html[data-hangs] #stamp { grid-area: auto; position: absolute; top: 100%; right: var(--edge); padding: 0 var(--s-1); font-size: var(--t-2); background: var(--ground); border: solid currentColor; border-width: 0 1px 1px; }
