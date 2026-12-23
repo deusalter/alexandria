@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
-import { buildSiblingLookup, originalNameOf, parseConflictFilename } from './names.mjs';
+import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
 
@@ -154,6 +154,49 @@ export function originalsOfNote(rel) {
   const out = [];
   for (let name = originalNameOf(rel.slice(slash)); name; name = originalNameOf(name)) out.push(rel.slice(0, slash) + name);
   return out;
+}
+
+// What the import from Obsidian calls a chapter it keeps beside yours, because both had changed.
+const FROM_OBSIDIAN_RE = /^(.+) \((from Obsidian \d{4}-\d{2}-\d{2})(?:, \d+)?\)(?: \d+)?(\.md)$/i;
+export const isKeptFromObsidian = (name) => FROM_OBSIDIAN_RE.test(name);
+
+/** The file beside which a chapter was kept, by its name; and the name it has beside another file. */
+export const besideWhichKept = (name) => name.replace(FROM_OBSIDIAN_RE, '$1$3');
+export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slice(besideWhichKept(name).length - '.md'.length);
+
+/**
+ * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours that has its
+ * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
+ * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
+ * its number, it is a chapter itself.
+ */
+export function copyOfChapter(name, siblingNames) {
+  const m = FROM_OBSIDIAN_RE.exec(name);
+  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
+  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
+  const n = numberOf(named);
+  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
+  if (!mine) return null;
+  return {
+    provider: 'obsidian',
+    originalName: mine,
+    matchedSibling: mine,
+    device: 'Obsidian',
+    timestamp: null,
+    unambiguous: true,
+    detail: `Kept ${m[2]}`,
+  };
+}
+
+/** What a file in the folder `rel` of the archive is a copy of, by the rule of that folder; null when of nothing. */
+export async function copyIn(rel, dirAbs, name, siblingNames) {
+  if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
+  if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
+  if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
 }
 
 /**

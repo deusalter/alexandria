@@ -8,7 +8,7 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { copiesLeftAlone, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
@@ -3978,7 +3978,7 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
       .map((d) => d.name);
     const mdEntries = allMdNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allMdNames, { allowAmbiguous: true }) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && copyOfChapter(name, allMdNames) === null)
       .sort(naturalSort);
 
     let scanned = 1;

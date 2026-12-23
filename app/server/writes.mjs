@@ -20,6 +20,7 @@ import {
 import { getActiveArchiveIndex } from './archive.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { isKeptFromObsidian } from './sync/pages.mjs';
 import { takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -766,6 +767,7 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
         e.isFile() &&
         e.name.toLowerCase().endsWith('.md') &&
         !isSyncTempFile(e.name) &&
+        !isKeptFromObsidian(e.name) &&
         parseConflictFilename(e.name, msFileNames, { allowAmbiguous: true }) === null
     )
     .map((e) => e.name)
