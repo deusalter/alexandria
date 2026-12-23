@@ -225,6 +225,15 @@ try {
   });
 
   // 2. Every theme (all 11 themes, day & night): visible focus ring and control names across places
+  await runner.check('A field that shows the keyboard by a line of its own draws it in the focus colour, which every theme keeps strong', () => {
+    const dir = path.join(import.meta.dirname, '../ui/css'), weak = [];
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/:focus/.test(sel) || /\.menu-list \.on/.test(sel)) continue; // the bar in a menu says what is chosen
+      if (/(?:^|;)\s*(?:box-shadow|border[\w-]*|outline(?:-color)?)\s*:[^;]*var\(--accent\)/.test(body.replaceAll('var(--focus, var(--accent))', ''))) weak.push(`${f}: ${sel.trim()}`);
+    }
+    ok(!weak.length, 'drawn in the accent alone: ' + weak.join('; '));
+  });
+
   await runner.check(`All ${ALL_THEMES.length} themes (day and night) keep visible focus rings and control names`, async () => {
     const problems = [];
     const samplePlaces = [

@@ -156,7 +156,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:focus-within { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
-.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
+.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
 .book .note:focus-within .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }

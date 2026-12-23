@@ -10,7 +10,7 @@
 .det-row.tall { align-items: start; } .det-row.tall > label { padding-top: calc(12 * var(--u)); }
 .det-row.tall textarea { height: calc(92 * var(--u)); overflow: auto; field-sizing: fixed; font-family: var(--f-you, var(--f-label)); }
 .det-row textarea:hover { background: var(--wash-1); }
-.det-row textarea:focus { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 var(--accent) !important; background: var(--wash-1); }
+.det-row textarea:focus { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 var(--focus, var(--accent)) !important; background: var(--wash-1); }
 .det-row ::placeholder { color: var(--ground-soft); opacity: .7; font-style: italic; }
 .det-row .choice { margin-left: calc(var(--s-1) * -1); } .det-row .choice button { padding: 0 var(--s-2); } .det-row .choice [aria-checked=true]::after { left: var(--s-2); right: var(--s-2); }
 .det-row:has(.det-said:not(:empty)) textarea { padding-right: calc(150 * var(--u)); }
