@@ -10,7 +10,7 @@ import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
 import { agentGloss } from './page.js';
-import { toast } from './pieces.js';
+import { announce, toast } from './pieces.js';
 import { go, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -175,7 +175,9 @@ export function closeAsk() {
   if (!open) return;
   const o = open; open = null;
   draft = o.view.words.trim();
+  const { P } = o.about, held = o.view.el.contains(document.activeElement);
   leave(o);
+  if (held && P && P.view && P.col.isConnected) P.view.focus(); // where you write, you go on writing
 }
 let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
@@ -303,7 +305,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   o.crux = null;
   const run = o.run = { ctrl, turn };
   draw(o);
-  if (open === o) o.view.wait();
+  if (open === o) { o.view.wait(); announce(agentName(agent) + ' is answering.'); }
 
   const ended = (status, error) => {
     if (o.run !== run) return;
@@ -312,6 +314,11 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     const attended = open === o && o.view.attended;
     draw(o);
     if (attended) o.view.focus();
+    // Once, when it is all there: never word by word.
+    if (open === o) {
+      const words = o.view.aloud(turn);
+      announce(status === 'stopped' ? 'Stopped.' : words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`);
+    }
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) return;
