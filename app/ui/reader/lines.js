@@ -69,23 +69,29 @@ export function makeLines() {
     const want = new Map(), ask = (key, chain, s) => { const w = known.get(key)?.get(s); if (w != null) return w; let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0; };
     let all = els.map((el) => placesIn(el, ask));
     if (want.size) {                                       // what is not known yet is measured in one go
-      const boxes = [], rows = [];
+      const boxes = [], TALL = 80;                         // every piece a line of its own: a thousand of them are one text, set once and asked once
       for (const [key, { chain: [el, ...chain], all }] of want) {
-        const box = el.cloneNode(false); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0;white-space:pre;text-indent:0;text-align:start'; boxes.push(box);
-        for (const s of all) { const row = h('span', { style: 'display:block;width:max-content' }); let at = row; for (const e of chain) { const c = e.cloneNode(false); at.append(c); at = c; } at.append(s); box.append(row); rows.push([key, s, row]); }
+        const box = el.cloneNode(false); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
+        let at = box; for (const e of chain) { const c = e.cloneNode(false); at.append(c); at = c; } const list = [...all], text = document.createTextNode(list.join('\n')); at.append(text); boxes.push([key, box, text, list]);
       }
-      col.append(...boxes); for (const [key, s, row] of rows) { let m = known.get(key); if (!m) known.set(key, m = new Map()); m.set(s, row.getBoundingClientRect().width); } for (const box of boxes) box.remove(); all = els.map((el) => placesIn(el, ask));
+      col.append(...boxes.map((b) => b[1]));
+      for (const [key, box, text, list] of boxes) {
+        let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
+        for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
+      }
+      for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
-    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, P: all[i], em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), first: parseFloat(c.textIndent) || 0, line: parseFloat(c.lineHeight) }; }).filter((x) => x?.W > 0);
+    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, P: all[i], em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), first: parseFloat(c.textIndent) || 0 }; }).filter((x) => x?.W > 0);
     const done = [];
-    for (const { el, P, em, W, first, line } of jobs) {
+    for (const { el, P, em, W, first } of jobs) {
       const ends = choose(P, W, first, em), take = []; if (!ends) continue; let a = 0;
       for (const j of ends) { const room = W - (a ? 0 : first) + 1; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
       el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
-      done.push([el, ends.length * line, line]);
+      const z = P[ends.at(-2)]; if (z) done.push([el, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
     }
-    // Did it come out as it was reckoned? If not, the browser's own lines are better than half of each.
-    const odd = done.filter(([el, high, line]) => { let t = 0; for (const r of el.getClientRects()) t += r.height; return Math.abs(t - high) > line / 2; }).map(([el]) => el); free(odd); return { set: done.length - odd.length, odd: odd.length };
+    // Did it come out as it was reckoned? The last line says so, since each begins where the one before it ends. If not, the browser's own are better than half of each.
+    const r = document.createRange(), letter = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1); };
+    const odd = done.filter(([, n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && b.left > a.left && Math.abs(b.top - a.top) < a.height / 2; }).map(([el]) => el); free(odd); return { set: done.length - odd.length, odd: odd.length };
   }
   return { set, free };
 }
