@@ -265,7 +265,7 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .he .hw { color: var(--accent); }
 .he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
-.views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); white-space: normal; text-align: left; }
 body.holding .hand-was { background: var(--wash-2); }
 .empty { padding: 6px 0; }
 #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); max-width: calc(760 * var(--u)); }
