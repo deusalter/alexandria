@@ -35,6 +35,7 @@ const desktopApi = Object.freeze({
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
   setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
+  suspendQuickNoteShortcut: (suspend) => ipcRenderer.invoke('desktop:suspend-quick-note-shortcut', Boolean(suspend)),
   openQuickNote: () => ipcRenderer.invoke('desktop:open-quick-note'),
   onMemoryAdded: (listener) => {
     if (typeof listener !== 'function') return () => {};

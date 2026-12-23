@@ -9,7 +9,7 @@ import { COMMON, fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, fileName, forget, isNote, lastNotes, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
-import { languageOf, runs } from './script.js';
+import { capitals, languageOf, runs } from './script.js';
 import { choice, toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
@@ -32,7 +32,7 @@ let things = null;
 function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
-    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: msParas(m.premise), quiet: true });
+    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: msParas(m.premise), quiet: true, piece: m });
     for (const c of m.chapters) add({ group: 'yours', name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
@@ -295,6 +295,16 @@ function firstChapter(book) {
   const texts = A.isWorkTextsLoaded(book.id) ? (book.anchorTexts || []).map(id => A.get(id)).filter(Boolean) : [];
   return texts.find(t => /^\W*(chapter|book|canto|part|letter)?\s*(1|i|one|the first)\b/i.test([t.label, t.title].join(' '))) || texts.find(t => t.words > 800) || texts[0];
 }
+/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
+export const asSpoken = s => s
+  .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '')
+  .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2').trim();
+/** The same of what you write yourself: its first long paragraph, or its first words. */
+function firstWords(piece) {
+  for (const c of piece.chapters) { const all = msParas(c.text).map(asSpoken).filter(p => /[\p{L}\p{N}]/u.test(p)); if (all.length) return all.find(p => p.length > 160) || all[0]; }
+  return '';
+}
 /** Fetches what `show` needs of a chapter, or of the chapter a book begins with. Fails when there is none, so that it is not asked for twice. */
 async function bring(x) {
   if (x.chapter) return A.loadText(x.chapter.id, { prefetch: false });
@@ -310,6 +320,26 @@ function asKept(a, read) {
   const words = from < 0 ? paras(a.quote).map(q => p(paint(text(q)))) : [p(text(here.slice(0, from)), paint(text(a.quote)), text(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(text(b.text)))];
   return [...paras(a.note).map(n => h('p', { class: 'fi-text mk-you fi-beside' }, text(n))), ...words];
 }
+/** A paragraph as it is shown: from a sentence at most `before` letters ahead of your words where they stand further down in it, and about `most` letters of it. */
+function excerpt(s, before, most = Infinity) {
+  const folded = fold(s), telling = terms.filter(t => !COMMON.has(t.s)), at = Math.min(...(telling.length ? telling : terms).map(t => seek(folded, t)).filter(i => i >= 0), s.length);
+  let from = 0, to = s.length;
+  if (at < s.length && at > before * 1.5) { from = at - before; const ahead = s.slice(from, at), next = /[.!?…]["”’»)\]]*\s+/.exec(ahead) || /\s+/.exec(ahead); if (next) from += next.index + next[0].length; }
+  if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > (at < s.length ? at - from : 0) ? end : most); if (/[\uDC00-\uDFFF]/.test(s[to])) to++; } // where no space follows your words, as in Japanese, it ends anywhere
+  return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
+}
+/* The other places in the chapter that say it, in their order. Each opens there. */
+const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, fold(b.text)), foldedOf.get(b));
+const FEW = 40; // as many are drawn at once, and more when you come near the last
+function places(read, chapter) {
+  const all = read.filter(b => holds(inFold(b), terms)), telling = terms.filter(t => !COMMON.has(t.s));
+  return (all.length ? all : read.filter(b => telling.some(t => seek(inFold(b), t) >= 0))).map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+}
+function listOf(some) {
+  const el = h('div', { class: 'fi-places' });
+  el.more = () => { const n = el.children.length; el.append(...some.slice(n, n + FEW).map((x, i) => h('button', { type: 'button', class: 'fi-place', tabindex: n + i ? '-1' : null, onclick: () => open(x) }, h('span', { ...runs(x.b.text) }, text(excerpt(x.b.text, 80, 180)))))); };
+  el.more(); return el;
+}
 /** The chosen one, in its place. */
 function show(x) {
   see.replaceChildren(); see.scrollTop = 0;
@@ -319,17 +349,21 @@ function show(x) {
   // Where you were stands first before you type: its words are not asked for until you type or move among the rows.
   if (!read && (x.chapter || begins) && (terms.length || moved || chosen)) bring(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
   if (x.note && !x.drawn) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
+  const named = (name) => h('h2', { class: 'fi-title' + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null, ...capitals(name) }, name); // a question is yours, whoever answered it
   const header = () => h('header', null,
-    h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), h('h2', { class: 'fi-title' + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null }, // a question is yours, whoever answered it
-      x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
+    h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
   if (x.kept) return see.append(header(), ...asKept(x.kept, read));
-  const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
-  const first = begins && read && (read.find(b => b.text.length > 160) || read[0]); // its first long paragraph
-  const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
+  let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
+  const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
+  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 700); return fits; }); } // room for them
+  const besides = others.filter(p => !around.includes(p.b));
+  const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
+  const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 300, 700) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
-    first ? h('p', { class: 'fi-text' }, first.text) : null].filter(Boolean));
+    first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
+    besides.length ? listOf(besides) : null].filter(Boolean));
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
@@ -367,6 +401,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();
   });
+  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
@@ -378,8 +413,12 @@ export const searching = () => !host.hidden;
 
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
-  const inField = e.target === field, page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
+  const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
   if (e.key === 'Escape') searchFor(false);
+  else if (by && place) {
+    const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
+    const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
+  }
   else if (by && !e.target.closest('.choice')) { moved = true; chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(); }
   else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || (!chosen && rows[0].group === 'words'))) wanted = true; else open(rows[chosen]); } // a note on its way would stand before a passage
   else if (e.key === 'Tab') { // it goes round inside

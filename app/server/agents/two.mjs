@@ -12,7 +12,7 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { previewOutbound, recordOutbound } from '../memory/index.mjs';
+import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
@@ -268,8 +268,9 @@ async function call(archiveDir, { agent, prompt, items, excluded, thread, purpos
   // It may have been switched off for this archive since the first of the four.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
+  if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, archiveDir, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
