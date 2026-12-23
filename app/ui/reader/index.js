@@ -150,7 +150,7 @@ export function mount(host, route, ctx) {
   function tellLine() {
     if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
     // They end with a whole word.
-    if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + ' …'; }
+    if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
     const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(root.clientWidth - w - 8, over - w / 2)) + 'px';
   }
   thread.addEventListener('pointerenter', () => { if (!scan) book.words().then(tellLine, () => {}); });

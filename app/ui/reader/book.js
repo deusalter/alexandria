@@ -96,7 +96,7 @@ export function openBook(ctx, id) {
       for (let m; (m = re.exec(text));) {
         const s = m.index, e = s + m[0].length; let from = Math.max(0, s - 46), to = Math.min(text.length, e + 60);
         if (from) from = text.indexOf(' ', from) + 1 || from; if (from > s) from = s; if (to < text.length) to = Math.max(e, text.lastIndexOf(' ', to));
-        out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '… ' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? ' …' : '') });
+        out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '…\u00a0' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? '\u00a0…' : '') });
         if (out.length >= most) return out;
         if (m[0].length === 0) re.lastIndex++;
       }
@@ -105,7 +105,7 @@ export function openBook(ctx, id) {
   }
 
   // ---- a place by its share of the book, and by its printed page ----
-  const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + ' …' : t; };
+  const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + '\u00a0…' : t; };   // the dots never stand on a line alone
   // The words from there on. A picture has none: then it is its caption, or the words after it.
   function wordsFrom(blocks, i, at = 0) { for (; i < blocks.length; i++, at = 0) { const t = some(linesOf(blocks[i]), at) || (blocks[i].caption && some(blocks[i].caption, 0)); if (t) return t; } return ''; }
   /** The beginning of a chapter, with its first words: its name is not one of them. */
