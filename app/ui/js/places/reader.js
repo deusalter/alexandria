@@ -24,7 +24,7 @@ function glosses(P) {
   const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id;
   const readings = AGENTS.flatMap(agent => (A.agent(agent)?.memory?.interpretations || []).filter(x => has(x.target)).map(x => {
     const { lead: text, rest } = lead(x.text, 34);
-    return { id: agent + '/' + x.id, agent, target: x.target, el: agentGloss(agent, {
+    return { agent, target: x.target, el: agentGloss(agent, {
       kind: 'reading', title: x.title, text, fullText: rest ? x.text : null,
       foot: h('a', { href: '#agent-memory/' + agent + '/' + x.id }, 'in ' + agentName(agent) + '’s memory'),
     }) };

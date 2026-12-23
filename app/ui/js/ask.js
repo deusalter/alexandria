@@ -9,7 +9,7 @@ import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
-import { agentGloss, said } from './page.js';
+import { agentGloss } from './page.js';
 import { announce, toast } from './pieces.js';
 import { go, lastText } from './router.js';
 import { state } from './state.js';
@@ -159,7 +159,6 @@ function leave(o) {
   if (said && P && P.col.isConnected) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
-    item.answering = () => !!o.run; // what the archive has of it is behind until then
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
@@ -392,7 +391,6 @@ export function glossOf(s) {
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36);
   const el = agentGloss(t ? t.by : s.agent, { kind: '', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
   el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
-  el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text]));
   return el;
 }
 /** Opens a conversation again beside what it was about. */
