@@ -260,7 +260,7 @@ async function saveThreadRecord(archiveDir, thread) {
 
 function hydrateThread(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const turns = Array.isArray(raw.turns) ? raw.turns : [];
+  const turns = Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [];
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());

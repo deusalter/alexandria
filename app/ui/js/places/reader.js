@@ -1,7 +1,7 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. The book itself is ui/reader;
    this gives it the archive, the agents' words and an address. */
 import { voice } from '../aloud.js';
-import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openChapter, putNote } from '../archive.js';
+import { A, AGENTS, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
 import { hand } from '../hand.js';
@@ -103,7 +103,7 @@ function open(it, route, shell) {
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
-  (isChapter(id) ? openChapter(id) : A.loadWorkTexts(id)).then(() => {
+  (isChapter(id) ? openChapter(id) : openBook(id)).then(() => {
     if (now !== it) return;
     if (toOpen(route.arg) === id && !listed(id)) throw new Error('The chapters of this book could not be loaded.');
     wait.remove(); open(it, route, shell); focusHere(it);

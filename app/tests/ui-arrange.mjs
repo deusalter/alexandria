@@ -872,6 +872,42 @@ try {
     await page.click('.choice [data-id="day"]');
   });
 
+  await runner.check('beside the agents\' hand a place has all its buttons in reach, and the hand shows plainly when there is nothing to step back', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.keyboard.press('h');
+    await page.waitForSelector('#hand:not([hidden])', { timeout: 5000 });
+    const fresh = await page.evaluate(() => ({ said: document.querySelector('#hand .hand-none')?.textContent, buttons: document.querySelectorAll('#hand .hand-ctl button').length }));
+    if (fresh.said !== 'Nothing yet' || fresh.buttons) throw new Error('Nothing was arranged yet: ' + JSON.stringify(fresh));
+    await page.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'author' }, reason: 'By author.' }]); });
+    const look = () => page.$$eval('#hand .hand-ctl button', all => all.map(b => [b.disabled, Number(getComputedStyle(b).opacity)]));
+    await page.waitForSelector('#hand .hand-ctl button', { timeout: 5000 });
+    const alive = await look();
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForSelector('#hand .hand-ctl button:disabled', { timeout: 5000 });
+    const idle = await look();
+    if (alive.some(([off, opacity]) => off || opacity < 1) || idle.some(([off, opacity]) => !off || opacity > 0.6)) throw new Error('A button that does nothing looks like one that does: ' + JSON.stringify({ alive, idle }));
+
+    for (const [name, address, there] of [['Library', '#library', '.page.library .shelf'], ['Details', `#library/${imported.work.id}/details`, '.det-fields'], ['Notes', '#human-memory', '.page.nts .db-day.today'], ['Agents’ memory', '#agent-memory', '.page.memory, .mind'], ['Discoveries', '#discovery', '#main .page'], ['Sources', '#sources', '.page.sources'], ['Settings', '#settings', '.page.settings']]) {
+      await page.evaluate(to => { location.hash = to; }, address);
+      await page.waitForSelector(there, { timeout: 6000 });
+      const under = () => page.evaluate(() => {
+        const edge = document.getElementById('hand').getBoundingClientRect().left;
+        return [...document.querySelectorAll('#main :is(button, a, input, textarea, [role=radio], [role=option])')]
+          .filter(e => e.checkVisibility({ visibilityProperty: true }) && !e.closest('.sr-only') && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > edge + 1)
+          .map(e => (e.getAttribute('aria-label') || e.textContent || e.className).trim().slice(0, 30));
+      });
+      // The shelf measures itself again a moment after the hand has come.
+      for (let i = 0; i < 20 && (await under()).length; i++) await page.waitForTimeout(100);
+      const lost = await under();
+      if (await page.locator('#hand').isHidden()) throw new Error('The hand closed on the way to ' + name);
+      if (lost.length) throw new Error(`In ${name} this lies under the hand: ${lost.join(', ')}`);
+      if (name === 'Notes') { const wide = await page.locator('.nt-leaf').evaluate(e => e.getBoundingClientRect().width); if (wide < 440) throw new Error('The leaf you write on is only ' + Math.round(wide) + ' px wide'); }
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
+  });
+
   // 9. Zero uncaught page errors
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
