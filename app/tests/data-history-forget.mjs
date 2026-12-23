@@ -77,11 +77,44 @@ try {
 
     const res = await a.forget(NOTE);
     assert.deepEqual([res.removedEntries, res.removedObjects, res.unreadableDays], [1, 0, 1]);
+    // The next day is kept, and old ones are thinned, while the first is still cut off.
+    await a.write(NOTE, 'Other words.\n');
+    await a.day(3);
+    await pruneHistory(a.dir);
     await fs.writeFile(a.record(first.id), whole);
     assert.equal((await getHistoryDayFile(a.dir, first.id, OTHER)).text, 'The same words.\n');
     // Nor does it go later, now that the day is there.
     await pruneHistory(a.dir);
     assert.equal((await getHistoryDayFile(a.dir, first.id, OTHER)).text, 'The same words.\n');
+  });
+
+  await check('a day that is locked keeps the words where they are, and says so: they go once it can be read', async () => {
+    for (const shared of [false, true]) {
+      const a = await archive('locked-day-' + shared);
+      await a.write(OTHER, shared ? 'Words to forget.\n' : 'Of another page.\n');
+      const first = await a.day(1);
+      await a.remove(OTHER);
+      await a.write(NOTE, 'Words to forget.\n');
+      await a.day(2);
+      await a.remove(NOTE);
+      const { readFile } = fs;
+      fs.readFile = async (file, ...how) => {
+        if (String(file) === a.record(first.id)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+        return readFile(file, ...how);
+      };
+      try {
+        for (const time of ['first', 'second']) {
+          const res = await a.forget(NOTE);
+          assert.deepEqual([res.stuck, res.removedObjects, res.unreadableDays], [1, 0, 1], time);
+        }
+      } finally {
+        fs.readFile = readFile;
+      }
+      assert.ok((await a.held()).includes('Words to forget.\n'));
+      await a.day(3);
+      assert.equal((await a.held()).includes('Words to forget.\n'), shared);
+      assert.equal((await getHistoryDayFile(a.dir, first.id, OTHER)).text, shared ? 'Words to forget.\n' : 'Of another page.\n');
+    }
   });
 
   await check('a day that cannot be read names the words for the forgotten page alone: they go', async () => {
@@ -103,9 +136,9 @@ try {
       await a.day(2);
       await a.remove(NOTE);
       await cutAfter(a.record(first.id), NOTE);
-      const res = await locked(OBJECTS, () => a.forget(NOTE));
-      assert.equal(res.stuck, 1);
+      for (const time of ['first', 'second']) assert.equal((await locked(OBJECTS, () => a.forget(NOTE))).stuck, 1, time);
       assert.deepEqual(await a.held(), ['Words to forget.\n']);
+      await fs.rm(path.join(a.dir, '.alexandria'), { recursive: true, force: true }); // a cache, which may be deleted
       if (again === 'forget') assert.deepEqual([(await a.forget(NOTE)).stuck, (await a.held()).length], [0, 0]);
       else {
         await a.day(3);

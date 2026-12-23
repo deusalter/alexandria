@@ -673,12 +673,19 @@ export async function readAllSnapshotManifests(archiveDir) {
 
 /**
  * What the days that cannot be read still say: the pages they name for each object, as far as their text goes. A page is
- * null where its name is lost. The whole day may be back tomorrow, when the rest of it has arrived.
+ * null where its name is lost. The whole day may be back tomorrow, when the rest of it has arrived. `closed`: a day cannot
+ * even be opened, so it says nothing.
  */
-async function pagesInUnreadableDays(archiveDir, manifests) {
+async function pagesInUnreadableDays(archiveDir, names) {
   const pages = new Map();
-  for (const name of manifests._unreadable || []) {
-    const raw = (await safeReadBuf(safeResolve(historyDaysDir(archiveDir), name)))?.toString('utf8') || '';
+  let closed = false;
+  for (const name of names) {
+    let raw = '';
+    try {
+      raw = (await safeReadBuf(safeResolve(historyDaysDir(archiveDir), name)))?.toString('utf8') || '';
+    } catch {
+      closed = true;
+    }
     let page = null;
     for (const [, key, value] of raw.matchAll(/"(path|obj)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
       let text = null;
@@ -693,7 +700,7 @@ async function pagesInUnreadableDays(archiveDir, manifests) {
       }
     }
   }
-  return pages;
+  return { pages, closed };
 }
 
 const foldCase = process.platform === 'win32' || process.platform === 'darwin';
@@ -703,9 +710,9 @@ const pagePrint = (p) => sha256Buf(Buffer.from(pageKey(p), 'utf8'));
 /**
  * What was forgotten and is still to be removed from the disk: { file, pages }, with the prints of the names the page had.
  * No day names it any more, so a file that was locked, or a stop halfway, would otherwise leave it there for as long as one
- * day cannot be read.
+ * day cannot be read. Nothing can make this list again, so it is no cache.
  */
-const toRemoveFile = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'history-forgotten.json');
+const toRemoveFile = (archiveDir) => safeResolve(archiveDir, 'history', 'forgotten.json');
 async function readToRemove(archiveDir) {
   const list = await readJsonIfExists(toRemoveFile(archiveDir), null).catch(() => null);
   return (Array.isArray(list?.files) ? list.files : []).filter(
@@ -723,24 +730,29 @@ async function writeToRemove(archiveDir, files) {
 
 /**
  * Removes what was forgotten. An object that a day names is kept, and so is one that a day which cannot be read names for
- * another page: that one is looked at again later. `stuck` are the files that could not be removed.
+ * another page: that one is looked at again later. `stuck` is what could not be removed, also because a day is locked.
  */
-async function removeForgotten(archiveDir, files, manifests) {
+async function removeForgotten(archiveDir, files, manifests, unreadable = []) {
   const done = { removedObjects: 0, removedCopies: 0, freedBytes: 0, stuck: [] };
   if (!files.length) return done;
   const named = new Set(manifests.flatMap((m) => m.files.map((f) => f.obj)));
-  const doubtful = await pagesInUnreadableDays(archiveDir, manifests);
+  const doubtful = await pagesInUnreadableDays(archiveDir, unreadable);
   const left = [];
   for (const it of files) {
     const copy = it.file.startsWith('.trash/');
     const obj = it.file.slice('history/objects/'.length);
     if (!copy && named.has(obj)) continue;
-    if (!copy && [...(doubtful.get(obj) || [])].some((page) => page === null || !it.pages.includes(pagePrint(page)))) {
+    if (!copy && [...(doubtful.pages.get(obj) || [])].some((page) => page === null || !it.pages.includes(pagePrint(page)))) {
       left.push(it);
       continue;
     }
     const abs = safeResolve(archiveDir, ...it.file.split('/'));
     const st = await safeStat(abs);
+    if (!copy && doubtful.closed && st) {
+      left.push(it);
+      done.stuck.push(it);
+      continue;
+    }
     try {
       await fs.unlink(abs);
       done[copy ? 'removedCopies' : 'removedObjects'] += 1;
@@ -748,7 +760,7 @@ async function removeForgotten(archiveDir, files, manifests) {
     } catch (err) {
       if (err.code === 'ENOENT') continue;
       left.push(it);
-      done.stuck.push(it.file);
+      done.stuck.push(it);
     }
   }
   await writeToRemove(archiveDir, left);
@@ -1119,7 +1131,7 @@ async function pruneHistoryUnlocked(
   }
 
   // What was forgotten and could not be removed then goes now.
-  let { removedObjects } = await removeForgotten(base, await readToRemove(base), keptManifests);
+  let { removedObjects } = await removeForgotten(base, await readToRemove(base), keptManifests, manifests._unreadable);
 
   // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
   // object garbage collection so we never delete objects that manifest still references.
@@ -1242,10 +1254,10 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       updatedSnapshots += 1;
     }
     // stuck: kept copies of what was forgotten that are still on the disk
-    const gone = await removeForgotten(base, toRemove, manifests);
+    const gone = await removeForgotten(base, toRemove, manifests, manifests._unreadable);
     let { removedObjects, freedBytes } = gone;
     const { removedCopies } = gone;
-    const stuck = gone.stuck.filter((file) => now.has(file)).length;
+    const stuck = gone.stuck.filter((x) => now.has(x.file) || x.pages.some((p) => pages.includes(p))).length;
 
     // A damaged day may hold objects nothing else names, so other orphans stay while one exists, and so do fresh ones, which
     // may belong to a day that is still syncing from another computer.
