@@ -400,7 +400,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
-.ns-pdf { display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); }
+.ns.is-pdf { isolation: isolate; } .ns-pdf { position: relative; z-index: -1; display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); } /* the pages lie under the line that shows the keyboard, also by night */
 .ns-page { background: #fff; box-shadow: 0 0 0 1px var(--rule); }
 .ns-page canvas { display: block; width: 100%; height: 100%; }
 html[data-light=night] .ns-page { filter: brightness(.82); }
@@ -415,7 +415,7 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-head { display: flex; align-items: flex-start; gap: var(--s-3); max-width: calc(640 * var(--u)); margin-bottom: var(--s-5); }
 .ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
-.mind .ns-title { flex: 1; min-width: 0; width: 100%; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
+.mind .ns-title { flex: 1; min-width: 0; width: 100%; overflow-wrap: anywhere; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
 .mind :is(.ns-title, .md-edit, .db-write, .nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
 .nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }

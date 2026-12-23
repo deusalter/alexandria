@@ -352,11 +352,22 @@ try {
       const c = document.querySelector('.ns-page canvas');
       return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1;
     });
+    // A window too small to show any of it, and large again.
+    await page.evaluate(() => { document.querySelector('.ns-pdf').style.width = 0; });
+    await page.waitForFunction(() => !document.querySelector('.ns-pdf').clientWidth);
+    await page.waitForTimeout(300);
+    await page.evaluate(() => (document.querySelector('.ns-pdf').style.width = ''));
+    await page.waitForFunction(() => { const c = document.querySelector('.ns-page canvas'); return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1; });
+    await inked(1);
     await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.locator('.ns-page').count()) === count, 'pages are missing');
     await page.locator('.ns-page').last().scrollIntoViewIfNeeded();
     await inked(count);
     await page.waitForFunction(() => document.querySelectorAll('.ns-page canvas').length < 10);
+    // Files from elsewhere have names without a space.
+    put('Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf', pdf);
+    await at('/n/Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf');
+    await page.waitForFunction(() => { const e = document.querySelector('.is-pdf .ns-title'); return e?.textContent.startsWith('A_Survey') && e.scrollWidth <= e.clientWidth; });
   });
 
   await runner.check('a file that is not plain text is never opened for writing', async () => {
