@@ -12,6 +12,7 @@ import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { voice } from '../aloud.js';
+import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
@@ -97,6 +98,7 @@ export function mount(main, route, shell) {
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
     follow() {
+      if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
@@ -109,8 +111,10 @@ export function mount(main, route, shell) {
 }
 function close() {
   deskNow = null;
+  const id = now.studio.id;
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
-  const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
+  const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
+  const after = async () => { if (!wrote) return; wrote = false; await refresh(); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 

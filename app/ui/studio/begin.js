@@ -13,6 +13,9 @@ export function begin(host, { ctx, all }) {
   }
   const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
   const words = (m) => m.words ? Number(m.words).toLocaleString('en') : '';
-  const root = h('div', { class: 'page desk-begin even' }, h('div', { class: 'begin-in' }, form, list.length ? h('nav', { class: 'begin-list', 'aria-label': 'Manuscripts' }, list.map((m) => h('a', { href: '#studio/' + m.id }, h('span', { class: 'begin-name' }, m.title), h('span', { class: 'begin-n' }, words(m))))) : null)); host.append(root);
-  return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again() {}, retune() {}, focus: () => field.focus(), destroy() { root.remove(); } };
+  const row = (m) => h('a', { href: '#studio/' + m.id, 'data-id': m.id }, h('span', { class: 'begin-name' }, m.title), h('span', { class: 'begin-n' }, words(m)));
+  const root = h('div', { class: 'page desk-begin even' }, h('div', { class: 'begin-in' }, form, list.length ? h('nav', { class: 'begin-list', 'aria-label': 'Manuscripts' }, list.map(row)) : null)); host.append(root);
+  return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again() {}, retune() {}, focus: () => field.focus(),
+    // A manuscript was given another name meanwhile: its line says so, and the keyboard stays where it is.
+    follow(all) { for (const a of root.querySelectorAll('.begin-list a')) { const m = all.find((x) => x.id === a.dataset.id); if (m) { a.firstChild.textContent = m.title; a.lastChild.textContent = words(m); } } }, destroy() { root.remove(); } };
 }

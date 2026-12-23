@@ -27,7 +27,9 @@ export async function openDraft(id, o) {
 }
 async function load(id, o, free) {
   const url = '/api/manuscripts/' + encodeURIComponent(id), KEY = 'alexandria.unsaved.' + id, got = await o.api('GET', url + '/draft');
-  let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
+  // The title and the numbers count everywhere at once: `sure` is what the archive has said, `asked` what is on its way to it, `given` what it took.
+  let sure = got.manuscript, meta = sure; const asked = [], given = [], told = () => { meta = Object.assign({}, sure, ...asked); o.onMeta?.(meta); }, says = (m, since) => { sure = Object.assign({}, m, ...given.slice(since)); told(); };
+  let nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
   const took = (key, text, rev) => had.set(key, { body: plain(text), end: endings(text), tail: tailOf(text), rev });
   const learn = (m) => { for (const c of m.chapters) more.set(c.n, { summary: c.summary || '', target: c.target ?? null }); };
@@ -87,12 +89,12 @@ async function load(id, o, free) {
   }
   async function once() {
     const state = st; if (!state) return true; const words = dirty(state), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; came = []; say(null); journal(); return true; }
-    const whole = came;
+    const whole = came, since0 = given.length;
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
       for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
-      meta = r.manuscript; o.onMeta?.(meta); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
+      says(r.manuscript, since0); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return true;
     } catch (e) {
@@ -129,12 +131,12 @@ async function load(id, o, free) {
   }
   let looked = 0; const patching = new Set();   // the title and the numbers, on their way
   async function check(now) {
-    if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
+    if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); const before = given.length; let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
     if (dead || busy || !settled(st)) return;        // what is being written now meets the other text when it is saved
     const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript);
     if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
-    meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
+    nextN = Math.max(nextN, r.nextN); touched.clear(); says(r.manuscript, before);
   }
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
@@ -147,11 +149,10 @@ async function load(id, o, free) {
     async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
-    // It counts everywhere at once, and is taken back when the archive refuses it.
     async patch(what) {
-      const was = meta, now = (m) => { meta = m; o.onMeta?.(meta); }, sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); now({ ...meta, ...what }); let r;
-      try { r = await sent; } catch (e) { now({ ...meta, ...Object.fromEntries(Object.keys(what).filter((k) => meta[k] === what[k]).map((k) => [k, was[k]])) }); throw e; } finally { patching.delete(sent); }
-      if ('title' in what && meta.title === what.title && r.manuscript?.title) now({ ...meta, title: r.manuscript.title }); return meta;
+      const it = { ...what }, sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); asked.push(it); told();
+      try { const r = await sent; if ('title' in it && r.manuscript?.title) it.title = r.manuscript.title; given.push(it); sure = { ...sure, ...it }; return { ...meta, ...it }; }
+      finally { patching.delete(sent); asked.splice(asked.indexOf(it), 1); told(); }
     },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
