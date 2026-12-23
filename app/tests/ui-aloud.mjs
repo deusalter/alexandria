@@ -64,7 +64,7 @@ const checks = [
   () => check('it goes on while you are elsewhere, the bar says what, and its title brings you to the words', async () => {
     const p = await open(); await p.keyboard.press('l'); await count(p, 2); equal(await p.locator('#heard').isVisible(), false, 'not where the book is open'); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('#heard:not([hidden])'); const n = (await said(p)).length; await count(p, n + 2); equal(await p.locator('#heard button').allTextContents(), [await p.locator('#heard button').first().textContent(), 'Pause'], 'title and Pause');
     ok(/Moby/.test(await p.textContent('#heard')), 'its title'); await p.click('#heard button:has-text("Pause")'); equal((await p.locator('#heard button').allTextContents()).slice(1), ['Go on', 'Stop'], 'paused'); const at = await now(p); await p.click('#heard .heard-name'); await p.waitForSelector('.book .blk'); await until(p, () => [...(CSS.highlights.get('aloud-word') || [])].length || [...document.querySelectorAll('.read-foot button')].some((x) => x.textContent === 'Listen')); equal([(await now(p)).block, await p.locator('#heard').isVisible()], [at.block, false], 'there'); ok(await p.evaluate((id) => { const r = document.querySelector(`[data-block="${id}"]`).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }, at.block), 'the words are in sight');
-    await p.evaluate(() => AX.go('#library')); await p.click('#heard button:has-text("Stop")'); equal([await p.locator('#heard').isVisible(), await p.evaluate(() => document.activeElement.id)], [false, 'to-search'], 'gone');
+    await p.evaluate(() => AX.go('#library')); await p.focus('#heard button:has-text("Stop")'); await p.keyboard.press('Enter'); equal([await p.locator('#heard').isVisible(), await p.evaluate(() => document.activeElement.id)], [false, 'to-search'], 'gone');
   }),
   () => check('it reads on while you are elsewhere, and the book opens where it stopped; an open page keeps its own place; L in a note is a letter', async () => {
     const p = await open({ pace: 4 }), stored = (k) => p.evaluate(async (k) => (await import('/ui/js/store.js')).store.get(k + '.w-moby-dick', null), k); await p.keyboard.press('l'); await count(p, 3); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('#heard:not([hidden])'); await until(p, () => window.__said.length > 14); await p.click('#heard button:has-text("Pause")'); const at = await now(p), place = await stored('place'), n = (await said(p)).length;
@@ -151,6 +151,6 @@ const checks = [
   }),
 ];
 const all = checks.findIndex((c) => String(c).includes('readable in every theme')), [themes] = checks.splice(all, 1);
-await t.together(checks, 3);
+await t.together(checks, 2);   // a page that reads draws all the time: a third one beside them, and a small machine keeps them all waiting
 await themes();   // alone: it draws the page in one theme after another, and pages beside it would wait for their turn
 await t.finish();
