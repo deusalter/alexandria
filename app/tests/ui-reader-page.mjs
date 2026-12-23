@@ -221,7 +221,8 @@ await t.together([
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
   () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
-    const p = await t.page(M + '5', { reduced: false }); await settle(p);   // the end of the scroll that opened the page must not be taken for the end of the wheel's
+   for (const how of ['', 'another scroll has just ended', 'the computer is busy']) {
+    const p = await t.page(M + '5', { reduced: false }); await settle(p);
     await p.evaluate(() => {
       const f = window.fetch.bind(window);
       window.fetch = async (url, init) => { const res = await f(url, init); if (String(url).includes('/api/texts/t-moby-dick-70')) await new Promise((r) => { window.__release70 = r; }); return res; };
@@ -230,18 +231,20 @@ await t.together([
     await p.waitForFunction(() => window.__release70);
     // The wheel is still turning when the chapter arrives; the browser says the jump's scroll has ended, and only then moves.
     // The chapter above may come in between: the page is then put back to within a pixel, which is as fine as it scrolls.
-    const [was, is] = await p.evaluate(async () => {
+    const [was, is] = await p.evaluate(async (how) => {
       const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), block = () => document.querySelector('[data-block="t-moby-dick-70:3"]');
       const y = () => block().getBoundingClientRect().top - run.getBoundingClientRect().top;
-      run.dispatchEvent(new WheelEvent('wheel')); window.__release70();
+      run.dispatchEvent(new WheelEvent('wheel')); if (/ended/.test(how)) run.dispatchEvent(new Event('scrollend')); window.__release70();
       while (!block()) await frame();
+      if (/busy/.test(how)) { for (const t = performance.now(); performance.now() - t < 900;); await new Promise((r) => setTimeout(r, 5)); }
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
-    });
-    ok(Math.abs(is - was) < 1, `after a late scroll: ${is} instead of ${was}`);
+    }, how);
+    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
     ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+   }
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
