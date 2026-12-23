@@ -389,6 +389,7 @@ export async function runIsolatedAgentPrompt({
   model = null,
   typed = '',
   outboundId = null,
+  quick = false,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -424,6 +425,7 @@ export async function runIsolatedAgentPrompt({
       outboundId,
       bin: resolvedBin,
       model,
+      quick,
     });
     return String(out || '').trim();
   } catch (err) {

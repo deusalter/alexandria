@@ -75,10 +75,11 @@ The opened second set once more, on 22 December 2026, with Antigravity's own cho
 
 | Run | Found | The very passage | Wrong | False alarms | Median | Longest |
 |---|---|---|---|---|---|---|
-| as the app calls it, but three minutes a question | 13 of 16 | 10 | 1 | 0 of 24 | 57 s | 151 s |
-| the same command with `--effort low` | 13 of 16 | 10 | 0 | 0 of 24 | 34 s | 52 s |
+| as the app called it, but three minutes a question | 13 of 16 | 10 | 1 | 0 of 24 | 57 s | 151 s |
+| with `--effort low`, by a script with the same questions | 13 of 16 | 10 | 0 | 0 of 24 | 34 s | 52 s |
 
 - It finds about as well as Sonnet, a little less than Opus, and stays silent as they do.
-- It is too slow for this as it is called now. The app gives a question one minute. 10 of 61 took longer, in 7 paragraphs, and 1 of the 13 finds would have been lost. A paragraph with a passage took 79 seconds, at low effort 41, where Opus had half of all its answers within 11.
+- It was too slow for this as the app called it. The app gives a question one minute. 10 of 61 took longer, in 7 paragraphs, and 1 of the 13 finds would have been lost. A paragraph with a passage took 79 seconds, at low effort 41, where Opus had half of all its answers within 11.
 - The times are from a computer busy with other work, four paragraphs at once, so they are too long rather than too short.
+- So while you write, and only then, the app now asks Antigravity with `--effort low`.
 - One run each. The longest question had 12,520 characters, far below the 32,767 at which Windows ends a command line.
