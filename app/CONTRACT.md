@@ -328,7 +328,7 @@ What was written on each day, for each manuscript. A line of `days/<year>.jsonl`
 `{"id":"2026-12-22-3f9c01ab","day":"2026-12-22","written":612,"out":140,"came":{"pasted":900},"elsewhere":35,"before":11400,"from":"2026-12-22T08:02:11.000Z","at":"2026-12-22T21:40:03.000Z"}`
 
 - `written` and `out`: words you added and took away, by hand. A sitting is measured against the text as it stood when you sat down: a word typed and mended is one word, and a paragraph or phrase that only moved is none, also between chapters. A sitting ends as for versions, after 30 minutes.
-- `came`: words that came in whole. `pasted` and `restored` (a chapter from the trash, an undo) count from more than 250 words at a time; smaller ones are yours. `quoted`, `suggested` (taken from an agent) and what a version brings back count always.
+- `came`: words that came in whole. `pasted` and `restored` (a chapter from the trash, an undo) count from more than 250 words at a time; smaller ones are yours. `quoted`, `suggested` (taken from an agent) and what a version brings back count always. What went and comes back in the same sitting (carried, undone, brought back) is not among them: it is as if it had never gone.
 - `elsewhere`: how many words longer a chapter was than the app had left it. Another program changed it, and nobody can say whose words they are.
 - `before`: only on the first line of a manuscript, the words that stood there when the record began. An imported draft is all `before`.
 - `day` is the day where you are. Over midnight a new line begins. `from` and `at` are the first and the last save of the line; by them a version finds its day in any time zone.

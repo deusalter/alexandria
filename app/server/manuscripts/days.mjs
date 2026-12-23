@@ -9,7 +9,8 @@
 // from, at       the first and the last save of that day, by which a version finds its day in whatever time zone it is read
 //
 // A sitting is measured against the text as it stood when you sat down, so a word typed and mended is one word, and a
-// scene carried to another chapter is none. No words are kept here: those a day began with are read from the versions the
+// scene carried to another chapter is none. What came in whole is laid under that text, as if it had stood there; what
+// went and comes back in the same sitting is no news, be it yours or not. No words are kept here: those a day began with are read from the versions the
 // archive keeps of every sitting. So are the days from before this file; they cannot tell typing from pasting (`untold`).
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -18,8 +19,8 @@ import { atomicWriteFile, ensureDir, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
+import { PHRASE, makePool, sum, tally } from '../../ui/studio/tally.js';
 import { assertManuscriptId, listDirSafe, manuscriptDir, manuscriptVersionsDir, manuscriptVersionsTextDir } from './paths.mjs';
-import { tally } from './tally.mjs';
 
 export const PAGE_WORDS = 250;
 export const CAME = ['pasted', 'quoted', 'suggested', 'restored'];
@@ -63,18 +64,27 @@ async function keep(archiveDir, msId, line) {
 const computer = async (archiveDir) => crypto.createHash('sha256').update((await getMachineHistoryTag(archiveDir)) + '\n' + os.hostname()).digest('hex').slice(0, 8);
 
 // ---- while you write ----
-const MUCH = 20_000, sittings = new Map(), OPEN = 24;     // manuscript folder -> { line, base: Map(n -> text when you sat down), now: Map(n -> text), done }
+const MUCH = 20_000, sittings = new Map(), OPEN = 24;     // manuscript folder -> { line, base: Map(n -> text when you sat down), now: Map(n -> text), done, went, counted }: went, the words that went in this sitting; counted, those of them that `done.out` has already
 const keyOf = (archiveDir, msId) => { const dir = manuscriptDir(archiveDir, msId); return process.platform === 'win32' ? dir.toLowerCase() : dir; };
 /** For tests: as after the app was closed. */
 export function forgetSitting(archiveDir, msId) { sittings.delete(keyOf(archiveDir, msId)); }
 
 const plus = (a, b) => { for (const [k, n] of Object.entries(b || {})) if (whole(n)) a[k] = (a[k] || 0) + whole(n); return a; };
 const measured = (s) => tally([...s.base.values()], [...s.now.values()]);
-function settle(s) { const t = measured(s); s.done.written += t.added; s.done.out += t.out; s.base = new Map(s.now); }
+function settle(s, t = measured(s)) { s.done.written += t.added; s.done.out += t.out; s.counted.add(t.gone); s.base = new Map(s.now); }
+// Laid under the text of this sitting, so that they are not counted. A few words within a line would not be known again there: they are taken off the count.
+const lay = (s, runs) => { const few = runs.filter((r) => !r.line && r.length < PHRASE), more = runs.filter((r) => !few.includes(r)); s.done.written -= sum(few); if (more.length) s.base.set(Symbol('came'), more.map((r) => r.line ?? r.join(' ')).join('\n')); };
+// So many of the words of these runs, which are changed: the run that is just as long if there is one, else the longest.
+function pick(runs, n) {
+  const out = []; while (n > 0 && runs.length) {
+    let at = 0; runs.forEach((r, i) => { const a = r.length, b = runs[at].length; if (b >= n ? a >= n && a < b : a > b) at = i; }); const [r] = runs.splice(at, 1);
+    if (r.length <= n) out.push(r); else { out.push(r.slice(0, n)); runs.push(r.slice(n)); } n -= r.length;
+  } return out;
+}
 
 /** What a caller says about words that came in whole: [{ how, words, kept? }], kept when they are from a version. Nonsense is passed over: it may never stop a save. */
 export function readCame(raw) {
-  return (Array.isArray(raw) ? raw.slice(0, 1000) : []).filter((c) => c && CAME.includes(c.how) && Number.isInteger(c.words) && c.words > (SMALL_IS_YOURS.has(c.how) && c.kept !== true ? PAGE_WORDS : 0)).map(({ how, words }) => ({ how, words }));
+  return (Array.isArray(raw) ? raw.slice(0, 1000) : []).filter((c) => c && CAME.includes(c.how) && Number.isInteger(c.words) && c.words > (SMALL_IS_YOURS.has(c.how) && c.kept !== true ? PAGE_WORDS : 0)).map(({ how, words, kept }) => ({ how, words, ...(kept === true && { kept: true }) }));
 }
 
 const queues = new Map();
@@ -97,24 +107,24 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
   const day = dayOf(now); let s = sittings.get(key); if (s?.line.day !== day) s = null;       // over midnight: the new day begins with the text as it stands
   if (!s) {
     const all = await readAll(archiveDir, msId), id = day + '-' + await computer(archiveDir), line = all.filter((l) => l.id === id).sort((a, b) => (a.at < b.at ? 1 : -1))[0] || { id, day, ...(all.length ? {} : { before: whole(await stood?.()) }), from: new Date(now).toISOString() };
-    s = { line, base: new Map(), now: new Map(), done: { written: whole(line.written), out: whole(line.out), came: plus({}, line.came), elsewhere: whole(line.elsewhere) } };
+    s = { line, base: new Map(), now: new Map(), done: { written: whole(line.written), out: whole(line.out), came: plus({}, line.came), elsewhere: whole(line.elsewhere) }, went: makePool(), counted: makePool() };
   }
   sittings.delete(key); sittings.set(key, s); if (sittings.size > OPEN) sittings.delete(sittings.keys().next().value);
   // The text is not as this sitting left it: what happened between was not typed here.
   if (fresh || changes.some((c) => s.now.has(c.n) && s.now.get(c.n) !== c.before)) settle(s);
   for (const c of changes) { if (s.now.get(c.n) !== c.before) s.base.set(c.n, c.before); s.now.set(c.n, c.before); }
-  const was = came.length || restored ? measured(s) : null, step = () => tally(changes.map((c) => c.before), changes.map((c) => c.after));
-  if (restored) settle(s);
   for (const c of changes) s.now.set(c.n, c.after);
-  if (restored) { const t = step(); plus(s.done.came, { restored: t.added }); s.base = new Map(s.now); }
-  else if (came.length && measured(s).added > was.added) {       // words cut here and put back there are your own: only what is new in this sitting came from outside
-    const t = step(); let left = t.added; for (const c of came) { const n = Math.min(c.words, left); left -= n; plus(s.done.came, { [c.how]: n }); }
-    s.done.written += was.added + left; s.done.out += was.out + t.out; s.base = new Map(s.now);
+  const step = tally(changes.map((c) => c.before), changes.map((c) => c.after)), apart = (runs, others) => { const p = makePool(); p.add(others); return p.take(runs).rest; }, come = apart(step.come, step.gone), gone = apart(step.gone, step.come);
+  if (restored) came = [{ how: 'restored', words: sum(come), kept: true }];
+  const { back, rest } = s.went.take(come); s.went.add(gone);
+  if (came.length) {
+    const again = s.counted.take(back).back; s.done.out = Math.max(0, s.done.out - sum(again)); lay(s, again);
+    for (const c of came) { const n = Math.min(c.words, sum(rest)); if (n > (SMALL_IS_YOURS.has(c.how) && !c.kept ? PAGE_WORDS : 0)) { plus(s.done.came, { [c.how]: n }); lay(s, pick(rest, n)); } }
   }
   s.done.elsewhere += whole(elsewhere);
   const t = measured(s), { id, before, from } = s.line;
-  s.line = { id, day, written: s.done.written + t.added, out: s.done.out + t.out, ...(Object.keys(s.done.came).length ? { came: { ...s.done.came } } : {}), ...(s.done.elsewhere ? { elsewhere: s.done.elsewhere } : {}), ...(before !== undefined ? { before } : {}), from, at: new Date(Math.max(now, Date.parse(s.line.at) || 0)).toISOString() };
-  if (t.size > MUCH) { s.done.written += t.added; s.done.out += t.out; s.base = new Map(s.now); }      // or every later save of this sitting would look at all of it again
+  s.line = { id, day, written: Math.max(0, s.done.written + t.added), out: s.done.out + t.out, ...(Object.keys(s.done.came).length ? { came: { ...s.done.came } } : {}), ...(s.done.elsewhere ? { elsewhere: s.done.elsewhere } : {}), ...(before !== undefined ? { before } : {}), from, at: new Date(Math.max(now, Date.parse(s.line.at) || 0)).toISOString() };
+  if (t.size > MUCH) settle(s, t);      // or every later save of this sitting would look at all of it again
   await keep(archiveDir, msId, s.line);
 }
 
