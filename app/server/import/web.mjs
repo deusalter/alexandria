@@ -1193,11 +1193,38 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       return `<img src="${escapeHtmlAttr(absUrl)}"${alt ? ` alt="${escapeHtmlAttr(alt)}"` : ''} />`;
     }
 
-    // Unwrap single-column 1990s layout tables (no <th>, max 1 cell per row, containing long prose)
-    // so essays laid out in <table><tr><td>...<br><br>...</td></tr></table> extract as paragraphs rather than one giant table cell.
+    // Unwrap 1990s/2000s layout tables (no <th>, either single-column prose OR 1-2 row multi-column page-layout
+    // frames holding a nested table or a long prose cell with paragraphs/<br><br>) so classic essays extract as
+    // paragraphs instead of being skipped as link-grid tables, while keeping multi-row data tables intact.
     if (t === 'table') {
       let hasTh = false;
       let maxCols = 0;
+      let rowCount = 0;
+      let hasNestedTable = false;
+      let hasLongProseCell = false;
+      const cellHasProseBreaks = (cell) => {
+        if (findFirstTag(cell, 'p') || findFirstTag(cell, 'div') || findFirstTag(cell, 'h1') || findFirstTag(cell, 'h2')) {
+          return true;
+        }
+        let brCount = 0;
+        const scanBr = (n) => {
+          if (!n || brCount >= 2) return;
+          if (isElement(n) && tagName(n) === 'br') brCount += 1;
+          if (n.children) for (const c of n.children) scanBr(c);
+        };
+        scanBr(cell);
+        return brCount >= 2;
+      };
+      const countLinks = (n) => {
+        let count = 0;
+        const scan = (x) => {
+          if (!x) return;
+          if (isElement(x) && tagName(x) === 'a') count += 1;
+          if (x.children) for (const c of x.children) scan(c);
+        };
+        scan(n);
+        return count;
+      };
       const walkTable = (n) => {
         if (!n || !n.children) return;
         for (const ch of n.children) {
@@ -1206,15 +1233,23 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
           if (ct === 'th') hasTh = true;
           else if (ct === 'tr') {
             const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
+            if (cells.length > 0) rowCount += 1;
             if (cells.length > maxCols) maxCols = cells.length;
-            if (cells.some((c) => tagName(c) === 'th')) hasTh = true;
+            for (const c of cells) {
+              if (tagName(c) === 'th') hasTh = true;
+              const txtLen = collapseProseWhitespace(extractPlainTextSimple(c)).length;
+              if (txtLen > 500 && cellHasProseBreaks(c)) hasLongProseCell = true;
+              if (findFirstTag(c, 'table')) hasNestedTable = true;
+            }
           } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
             walkTable(ch);
           }
         }
       };
       walkTable(node);
-      if (!hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300) {
+      const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
+      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && rowCount <= 2 && (hasNestedTable || hasLongProseCell);
+      if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
           if (!n || !n.children) return;
@@ -1222,9 +1257,19 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
             if (!isElement(ch)) continue;
             const ct = tagName(ch);
             if (ct === 'td') {
+              if (isMultiColLayoutTable) {
+                const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
+                const nonLink = st.totalChars - st.linkChars;
+                if (st.totalChars === 0 && !findFirstTag(ch, 'img')) continue;
+                if (countLinks(ch) >= 3 && st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
+              }
               let cellHtml = '';
-              for (const c of ch.children || []) cellHtml += walk(c, false, true);
-              unwrapped += `<p>${cellHtml}</p>`;
+              for (const c of ch.children || []) cellHtml += walk(c, false, insideArticle, inCode);
+              const trimmedCell = cellHtml.trim();
+              if (trimmedCell) {
+                const hasBlock = /<(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)\b/i.test(trimmedCell);
+                unwrapped += hasBlock ? trimmedCell : `<p>${trimmedCell}</p>`;
+              }
             } else if (ct === 'tr' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
               collectCells(ch);
             }

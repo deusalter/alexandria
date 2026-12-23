@@ -957,6 +957,10 @@ export async function recordOutbound(
     purpose = 'conversation',
     threadId = null,
     place = '',
+    source = null,
+    tool = null,
+    query = null,
+    project = null,
     items = [],
     excluded = [],
     promptChars = 0,
@@ -1017,6 +1021,10 @@ export async function recordOutbound(
       purpose: String(purpose || 'conversation'),
       ...(threadId ? { threadId } : {}),
       place: String(place || ''),
+      ...(source ? { source: String(source) } : {}),
+      ...(tool ? { tool: String(tool) } : {}),
+      ...(typeof query === 'string' && query.trim() ? { query: query.trim().slice(0, 240) } : {}),
+      ...(typeof project === 'string' && project.trim() ? { project: project.trim().slice(0, 120) } : {}),
       items: cleanItems,
       excluded: cleanExcluded,
       promptChars: pChars,
@@ -1035,7 +1043,7 @@ export async function recordOutbound(
 /**
  * List outbound transmission records, newest first.
  */
-export async function listOutbound(archiveDir, { agent = null, threadId = null, limit = 100 } = {}) {
+export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, limit = 100 } = {}) {
   const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
   const lines = await readOutboundLines(filePath);
   const records = [];
@@ -1045,6 +1053,7 @@ export async function listOutbound(archiveDir, { agent = null, threadId = null, 
       if (!obj || typeof obj !== 'object') continue;
       if (agent && obj.agent !== agent) continue;
       if (threadId && obj.threadId !== threadId) continue;
+      if (source && obj.source !== source) continue;
       records.push(obj);
     } catch {
       // Skip malformed line without breaking ledger inspection.
