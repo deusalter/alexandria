@@ -158,9 +158,10 @@ try {
   });
 
   await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
-    equal(await marksOnWords(theme => open('#two/' + id, theme), page, '.du-point.on .du-say.mk-agent'), [], 'Marks that reach the words');
+    const marks = await marksOnWords(theme => open('#two/' + id, theme), page, '.du-point.on .du-say.mk-agent');
     await open('#two/' + id);
     await settled();
+    equal(marks, [], 'Marks that reach the words');
   });
 
   await check('both whole answers are one press away, as they were given', async () => {

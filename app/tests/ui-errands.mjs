@@ -158,9 +158,10 @@ try {
   });
 
   await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
-    equal(await marksOnWords(theme => open(`#errands/${id}?claim=c4`, theme), page, '.ec.on .ec-say.mk-agent'), [], 'Marks that reach the words');
+    const marks = await marksOnWords(theme => open(`#errands/${id}?claim=c4`, theme), page, '.ec.on .ec-say.mk-agent');
     await open(`#errands/${id}?claim=c4`);
     await page.locator('.ec.on', { hasText: 'smugglers' }).waitFor();
+    equal(marks, [], 'Marks that reach the words');
   });
 
   await check('a claim you take stands signed in the margin of the book, and one step takes it back', async () => {
