@@ -1,6 +1,7 @@
 // How a page of a book is set: nothing added to the words, every place in them found again, nothing cut or covered.
 // The modules run on an empty page, on chapters of real books.
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
+import { ALL_THEMES } from './ui-harness.mjs';
 
 const t = await openBare(['fonts/fonts.css', 'css/shell.css', 'css/scale.css', 'css/page.css']), HOST = '<div style="position:fixed;inset:0"><div class="page-run" style="position:absolute;inset:0;overflow:hidden auto;overflow-anchor:none"></div></div>';
 const whale = chapters('w-moby-dick', ...[40, 41, 42, 43, 44, 45].map((n) => 't-moby-dick-' + n)), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', 't-divine-comedy-longfellow-s-translation-complete-3');
@@ -64,10 +65,12 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'g', kind: 'p', text: 'שלום considerable 😀 extraordinary' },
     { id: 'i', kind: 'letter', text: 'Its own soft\u00ADhyphen here\nconsiderable extraordinary' },
     { id: 'j', kind: 'letter', dateline: 'Lon\u00ADdon, a Wednes\u00ADday', signature: 'Your friend,\nElea\u00ADnor', text: 'Lon\u00ADdon, a Wednes\u00ADday\nWords here.\nYour friend,\nElea\u00ADnor' },
-    { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.' },
+    { id: 'k', kind: 'p', first: true, text: 'A chapter opens with its own soft\u00ADhyphen\u00ADated words, considerable ones, and they are all count\u00ADed, as far as the line goes and be\u00ADyond it.', sc: [[0, 60]] },
+    { id: 'l', kind: 'p', text: 'A stretch of small cap\u00ADitals with hy\u00ADphens of its own, and more.', sc: [[13, 41]], em: [[20, 34]] },
+    { id: 'm', kind: 'letter', dateline: 'Edin\u00ADburgh', signature: 'J. Fen\u00ADwick', text: 'Words here, con\u00ADsiderable ones.' },
   ];
   for (const b of blocks) for (const keys of [null, () => '⌃⌘ C']) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
-    const el = setBlock(b, { soften, marks, keys, n: 7 }); if (el.querySelectorAll('[data-as]').length !== (keys && b.strong ? 1 : 0)) bad.push([b.id, 'a key is not drawn once']); if (b.first) opening(el, 'first'); document.body.append(el); if (['j', 'k'].includes(b.id) && !el.querySelector('span[hidden]')) bad.push([b.id, 'its hyphens can be seen in small capitals']); const s = el._text;
+    const el = setBlock(b, { soften, marks, keys, n: 7 }); if (el.querySelectorAll('[data-as]').length !== (keys && b.strong ? 1 : 0)) bad.push([b.id, 'a key is not drawn once']); if (b.first) opening(el, 'first'); document.body.append(el); if (['j', 'k', 'l'].includes(b.id) && !el.querySelector('span[hidden]') || el.querySelector('[hidden] [hidden]') || [...el.querySelectorAll('.sc, .sc *, .dateline, .signature')].some((x) => !x.hidden && [...x.childNodes].some((n) => n.nodeType === 3 && n.data.includes('\u00AD')))) bad.push([b.id, 'its hyphens can be seen in small capitals']); const s = el._text;
     for (let i = 0; i < s.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || (s[i] !== '\n' && r.toString().replaceAll(s.includes('\u00AD') ? '\u0000' : '\u00AD', '') !== s[i])) bad.push([b.id, i, r.toString()]); }
     el.remove();
   }
@@ -89,6 +92,21 @@ await check('the date and the signature of a letter stand at its end, each once;
   const at = (el) => { const r = document.createRange(); r.selectNodeContents(el); const a = r.getBoundingClientRect(), b = el.getBoundingClientRect(), left = a.left - b.left, right = b.right - a.right; return Math.abs(left - right) < 2 ? 'middle' : right < 2 ? 'end' : left < 2 ? 'start' : [left, right].join(' '); };
   const said = [letter, beside].map((x) => [...x.children].map((l) => l.textContent + ' ' + at(l))), others = [quote.querySelector('footer'), plate.querySelector('figcaption'), plate].map(at); book.remove(); return [...said, others];
 }, [['Leith end', 'Words. start', 'Your friend, end', 'Eleanor end'], ['Leith end', 'Words. start', 'Your friend, end', 'Eleanor end'], ['end', 'middle', 'middle']]);
+
+await check('words of a letter that are also its signature stay among the others, and a line after the signature moves nothing', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), lines = (b) => [...setBlock({ kind: 'letter', ...b }).children].map((x) => x.className.replace('line ', '') + ': ' + x.textContent);
+  return [lines({ dateline: 'Leith', signature: 'Your friend,\nEleanor', text: 'Leith\nWords.\nYour friend,\nI said, and Leith\nLeith\nYour friend,\nEleanor' }), lines({ signature: 'Eleanor', text: 'Words.\nEleanor\nDo come.' })];
+}, [['dateline: Leith', 'para begins: Words.', 'para: Your friend,', 'para: I said, and Leith', 'para: Leith', 'signature: Your friend,', 'signature: Eleanor'], ['para begins: Words.', 'signature: Eleanor', 'para: Do come.']]);
+
+await t.runner.check('in every theme only a paragraph within the text stands in, not the first one, a letter, a verse or a picture', async () => equal(await p.evaluate(async (themes) => {
+  const { setBlock } = await import('/ui/reader/set.js'), root = document.documentElement, was = root.dataset.theme, book = document.createElement('div'), out = []; book.className = 'book'; document.body.append(book);
+  const blocks = [{ kind: 'p', text: 'One.' }, { kind: 'p', text: 'Two.' }, { kind: 'letter', text: 'Three.\nFour.' }, { kind: 'verse', text: 'Five' }, { kind: 'quote', text: 'Six' }, { kind: 'image', caption: 'Seven' }, { kind: 'table', rows: [['8']] }].map((b) => setBlock(b)); blocks[0].classList.add('first'); book.append(...blocks);
+  for (const id of themes) {
+    const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/ui/themes/' + id + '/theme.css'; const there = new Promise((ok) => { link.onload = link.onerror = ok; }); document.head.append(link); await there; root.dataset.theme = id;
+    const got = blocks.map((b) => parseFloat(getComputedStyle(b).textIndent) > 0 ? 1 : 0).join(''); if (got !== '0100000') out.push(id + ' ' + got); link.remove();
+  }
+  if (was) root.dataset.theme = was; else delete root.dataset.theme; book.remove(); return out;
+}, ALL_THEMES), [], 'stand in'));
 
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {
   const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
