@@ -103,6 +103,14 @@ try {
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
+  await check('the command is copied whole, for an agent that is here', async () => {
+    const { claude } = await (await fetch(srv.baseUrl + '/api/mcp/commands', { headers: srv.headers })).json();
+    equal(await page.locator('.see-command').count(), 1, 'Commands');
+    await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
+    await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
+    equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
+  });
+
   await check('a long list says how many there are, comes with a press, and leaves the keyboard on the first that came', async () => {
     const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
     fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
@@ -119,14 +127,6 @@ try {
     await start(); await waitForCondition(async () => await page.locator('.see-open').count() === 50, 'not fifty at first');
     await page.getByRole('button', { name: 'Earlier' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await page.locator('.see-open').count() > 60, 'no more came');
     equal(await page.evaluate(() => [...document.querySelectorAll('.see-open')].indexOf(document.activeElement)), 50, 'The keyboard');
-  });
-
-  await check('the command is copied whole, for an agent that is here', async () => {
-    const { claude } = await (await fetch(srv.baseUrl + '/api/mcp/commands', { headers: srv.headers })).json();
-    equal(await page.locator('.see-command').count(), 1, 'Commands');
-    await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
-    await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
-    equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
   });
 
   await check('no script failed', () => equal(errors, [], 'Errors'));

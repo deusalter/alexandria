@@ -17,7 +17,7 @@
 .see-list > .word { border-top: 0; margin-top: var(--s-2); }
 .see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }
 .see-what { min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); }
-.see-name { font-size: var(--t-3); min-width: 0; overflow-wrap: anywhere; } /* a title is there whole */
+.see-name { font-size: var(--t-3); min-width: 0; overflow-wrap: anywhere; } /* a title is there whole */ .see-open > .see-name { padding: var(--s-1) 0; }
 .see-under { font-size: var(--t-2); color: var(--ground-soft); }
 /* What it is stands beside its title, or under it when the two do not fit on a line. */
 .see-what { flex: 1; flex-wrap: wrap; column-gap: var(--s-3); row-gap: 0; padding: var(--s-1) 0; } .see-what > * { max-width: 100%; overflow-wrap: anywhere; }
@@ -27,7 +27,7 @@
 .see-day { display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
 
-.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: var(--s-1) 0; }
+.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 .see-open:hover { background: var(--wash-1); } .see-open[aria-expanded=true] { background: var(--wash-1); }
 .see-open .see-agent { width: calc(132 * var(--u)); flex-shrink: 0; font-size: var(--t-3); }
 .see-open .see-name { flex: 1; } .see-when { flex-shrink: 0; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; white-space: pre; }
