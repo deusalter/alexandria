@@ -1610,7 +1610,11 @@ export function extractHtmlDocument(html, {
   function emitImageInfo(info, caption, ids, node, curDir, curLang) {
     if (!resolveImage || !info) return;
     const asset = resolveImage(info.src, sourcePath);
-    if (!asset) return;
+    if (!asset) {
+      // A picture that cannot be had still leaves its caption: those are the book's words.
+      if (caption) pushTextItem({ kind: 'p', text: caption, em: [], strong: [], sc: [], ids, fnHrefs: [] }, node, curDir, curLang);
+      return;
+    }
     const cap = caption || info.title || '';
     pushTextItem({
       kind: 'image',
