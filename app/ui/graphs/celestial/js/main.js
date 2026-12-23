@@ -1,9 +1,10 @@
 // main.js — Uranographia: a celestial atlas of one mind.
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
 import { gl, programs } from './early.js';
+import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
@@ -28,7 +29,7 @@ const st = {
   dome: Q.get('view') === 'dome',
   hud: Q.get('hud') === '1', legend: Q.get('legend') === '1',
   ambient: Q.get('ambient') === '1',
-  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
+  epoch: TODAY_EPOCH, epochShown: FIRST_YEAR - 1, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
   hover: -1, sel: -1, link: -1, lit: null, focusCluster: -1, focusOn: 0, focusClusterOn: 0, hostOff: [0, 0],
   lastInput: -1e9, time: 0, decoTime: 0,
 };
@@ -462,25 +463,28 @@ const PAL = [
 ];
 
 // ------------------------------------------------------------------------------------------ targets & sizing
-let W = 1, H = 1, dpr = 1, scene = null, dens = null, mips = [];
+let W = 1, H = 1, dpr = 1, fine = 1, grain = 1, scene = null, dens = null, mips = [];
 let prevLogFar = null, namePlan = null, uiBoxesDirty = true, uiBoxesCache = [], uiBoxesAt = -1e9, cachedErrataW = 0, pristineSavedView = null;
 const cleanPlanCache = new Map();
 const uiScale = () => Math.max(1, Math.min(1.44, Math.min(W, H) / 1000));
 const rimPad = () => Math.round(58 * uiScale());
 const scaleFar = () => Math.max(120, Math.min(W, H) * 0.5 - rimPad()) / THETA_CHART;
-function resize() {
-  if (window.innerWidth <= 0 || window.innerHeight <= 0) { prevLogFar ??= Math.log(scaleFar()); return; }   // it fits itself once there is a window to fit
-  const oldLogFar = prevLogFar;
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth; H = window.innerHeight;
-  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-  ink.width = canvas.width; ink.height = canvas.height;
-  if (dissolveEl) { dissolveEl.width = canvas.width; dissolveEl.height = canvas.height; dissolveA = 0; dissolveEl.style.opacity = '0'; }
+/** The canvas the sky is drawn on. grain: fewer pixels while it moves, where a computer needs that (../../pace.js). */
+function pixels() {
+  dpr = fine * grain; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   freeTarget(gl, scene); freeTarget(gl, dens); mips.forEach((m) => freeTarget(gl, m));
   scene = target(gl, canvas.width, canvas.height);
   dens = target(gl, Math.max(1, canvas.width >> 2), Math.max(1, canvas.height >> 2));
   mips = []; let w = canvas.width >> 1, h = canvas.height >> 1;
   for (let i = 0; i < 6 && w > 4 && h > 4; i++) { mips.push(target(gl, w, h)); w >>= 1; h >>= 1; }
+}
+function resize() {
+  if (window.innerWidth <= 0 || window.innerHeight <= 0) { prevLogFar ??= Math.log(scaleFar()); return; }   // it fits itself once there is a window to fit
+  const oldLogFar = prevLogFar;
+  fine = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight; pixels();
+  ink.width = Math.round(W * fine); ink.height = Math.round(H * fine);
+  if (dissolveEl) { dissolveEl.width = ink.width; dissolveEl.height = ink.height; dissolveA = 0; dissolveEl.style.opacity = '0'; }
   const newLogFar = Math.log(scaleFar());
   if (oldLogFar !== null) {
     const d = newLogFar - oldLogFar;
@@ -953,10 +957,10 @@ let leafOpen = false, leafShot = null;
 // copy the eyepiece's field (sky and lettering) into the leaf's round plate; done inside the frame, after drawing
 function snapField() {
   const cv = leaf.querySelector('.l-field'); if (!cv || !leafShot) return;
-  const c2 = cv.getContext('2d'), { x, y, r } = leafShot, s = dpr;
+  const c2 = cv.getContext('2d'), { x, y, r } = leafShot, s = dpr, f = fine;
   c2.clearRect(0, 0, 440, 440); c2.save(); c2.beginPath(); c2.arc(220, 220, 214, 0, 7); c2.clip();
   c2.drawImage(canvas, (x - r) * s, (y - r) * s, 2 * r * s, 2 * r * s, 6, 6, 428, 428);
-  c2.drawImage(ink, (x - r) * s, (y - r) * s, 2 * r * s, 2 * r * s, 6, 6, 428, 428);
+  c2.drawImage(ink, (x - r) * f, (y - r) * f, 2 * r * f, 2 * r * f, 6, 6, 428, 428);
   c2.restore(); c2.strokeStyle = st.theme ? '#3a2a1c' : '#c9b48a'; c2.lineWidth = 2; c2.beginPath(); c2.arc(220, 220, 214, 0, 7); c2.stroke();
   c2.lineWidth = 0.8; c2.beginPath(); c2.arc(220, 220, 207, 0, 7); c2.stroke();
   leafShot = null;
@@ -1198,6 +1202,10 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.dragging = false; cam.omega = null; down = null; keys.clear(); canvas.classList.remove('dragging'); };
+canvas.addEventListener('pointercancel', letGo);
+window.addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (!app || mine.opened(e.clientX, e.clientY)) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); noteInput(); clearHover();
@@ -1423,7 +1431,7 @@ function nextAct() {
     caption('Tabula I', `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`);
     amb.met = 0;
   } else if (act === 'years') {
-    amb.year = 2010.6;
+    amb.year = FIRST_YEAR - 0.4;
     caption('The precession of the years', 'The sky turns through the archive’s years.');
   } else if (act === 'legs') {
     amb.legs = 0; nextLeg();
@@ -1469,9 +1477,9 @@ function updateAmbient(dt) {
     if (amb.actT > 9.0) nextAct();
   } else if (act === 'years') {
     // rewind (2.4 s), then walk forward: 1.8 s a year
-    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - 2010.6) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = 2010.6 + 0.4 * amb.actT / 2.4; }
+    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - FIRST_YEAR + 0.4) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = FIRST_YEAR - 0.4 + 0.4 * amb.actT / 2.4; }
     else {
-      let y = Math.min(TODAY_EPOCH, 2011 + (amb.actT - 2.4) / 1.8);
+      let y = Math.min(TODAY_EPOCH, FIRST_YEAR + (amb.actT - 2.4) / 1.8);
       if (reduceMotion && y < TODAY_EPOCH) y = Math.floor(y) + 0.95;
       st.epoch = y; st.sunYear = y; st.sunA = 1;
       const yi = Math.floor(y);
@@ -1606,7 +1614,7 @@ function drawLabelSprite(txt, x, y, font, fs, fgFull, haloFull, alpha, haloW = 3
     const desc = Math.ceil(fs * 0.42) + pad;
     const cw = Math.max(4, Math.ceil(w + pad * 2));
     const chH = asc + desc;
-    const sc = Math.min(2, Math.max(1, dpr));
+    const sc = Math.min(2, Math.max(1, fine));
     const cv = document.createElement('canvas');
     cv.width = Math.ceil(cw * sc); cv.height = Math.ceil(chH * sc);
     const c2 = cv.getContext('2d');
@@ -1970,7 +1978,7 @@ function drawOverlay() {
   agentSealBoxes.length = 0;
   const cl = overlayColors();
   const us = uiScale();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(fine, 0, 0, fine, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.textBaseline = 'alphabetic';
   const tm = thetaMax();
@@ -3995,7 +4003,7 @@ function frame(now, dt, wind) {
   st.decoShown += (st.deco - st.decoShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.25));
   if (Math.abs(st.deco - st.decoShown) < 0.01) st.decoShown = st.deco;
   // epoch: the plate engraves itself year by year on load
-  const growEpoch = 2010.2 + (TODAY_EPOCH - 2010.2) * smoother(Math.min(1, st.growT / 2.4));
+  const growEpoch = FIRST_YEAR - 0.8 + (TODAY_EPOCH - FIRST_YEAR + 0.8) * smoother(Math.min(1, st.growT / 2.4));
   const epochT = Math.min(st.epoch, growEpoch);
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
@@ -4089,7 +4097,7 @@ function frame(now, dt, wind) {
   if (pendingTheme !== null && dctx && dissolveEl) {
     dctx.setTransform(1, 0, 0, 1, 0, 0);
     dctx.clearRect(0, 0, dissolveEl.width, dissolveEl.height);
-    dctx.drawImage(canvas, 0, 0);
+    dctx.drawImage(canvas, 0, 0, dissolveEl.width, dissolveEl.height);
     dctx.drawImage(ink, 0, 0);
     dissolveA = 1;
     dissolveEl.style.opacity = '1';
@@ -4129,6 +4137,8 @@ sched = createRest({
   keepWind: () => st.ambient,
   onResize: resize,
   onShow: () => { uiBoxesDirty = true; },
+  travels: () => !!(cam.fly || cam.dragging || (cam.omega && Math.hypot(...cam.omega) * scale() > FAST) || keys.size > 0 || Math.abs(cam.logST - cam.logS) > 0.004 || Math.abs((st.dome ? 1 : 0) - cam.k) > 0.004),
+  onGrain: (k) => { grain = k; pixels(); },
 });
 // ------------------------------------------------------------------------------------------ inside the app (../../hosted.js)
 let app = null, hostFree = null;

@@ -1,7 +1,7 @@
 // The manuscript as one text. Every part and chapter begins with a line of its own: a mark nobody sees, then its name.
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
-import { captioned, pictureIn } from './picture.js';
+import { pictureIn } from './picture.js';
 import { Annotation, EditorSelection, EditorState, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
@@ -67,15 +67,22 @@ export const structural = Annotation.define();
 // The mark and the line break before it stay; so does the break after a name. When a deletion runs over a whole
 // opening, the name stays too: the words go, the chapters remain.
 function kept(tr) {
-  if (tr.annotation(structural)) return true;
-  const st = tr.startState, l = st.field(places), out = []; let last = -1;
-  tr.changes.iterChangedRanges((from, to) => {
-    for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
+  if (tr.annotation(structural) || over(tr)) return true;
+  const out = []; let last = -1; tr.changes.iterChangedRanges((from, to) => { last = shield(tr.startState, from, to, out, last); }); return out.length ? out : true;
+}
+function shield(st, from, to, out, last = -1) {
+  const l = st.field(places);
+  for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
       if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), after = Math.min(st.doc.length, head + 1); last = i;
       if (from <= start && to >= head) out.push(start, after); else { out.push(start, e.pos + e.len); if (e.kind === 'chapter') out.push(head, after); }
     }
-  });
-  return out.length ? out : true;
+  return last;
+}
+// Words put in place of a selection that begins at the very end of a name: nothing of the name is chosen, so they stand
+// where the chosen words stood. And where it begins at the very end of a chapter, they stand there (edge). -> { from, to, ins, edge } or null.
+function over(tr) {
+  let n = 0, x = null; tr.changes.iterChanges((from, to, _a, _b, ins) => { n++; x = { from, to, ins }; }); if (n !== 1 || !x.ins.length || x.to <= x.from) return null;
+  const st = tr.startState, e = section(st, indexAt(st, x.from)); if (!e) return null; const edge = x.from !== e.head && x.from === e.end && x.to > e.end; return edge || (x.from === e.head && x.to > e.head) ? { ...x, edge } : null;
 }
 // The caret never stands before a name or inside its mark, a name stays on one line, and no mark comes in with pasted text.
 const clear = (doc, p) => { const l = doc.lineAt(p), m = l.text.charCodeAt(0) === 0xE000 && readMark(l.text); return m ? Math.max(p, l.from + m.len) : p; };
@@ -85,19 +92,26 @@ const cleared = (doc, sel) => sel.ranges.every((r) => clear(doc, r.anchor) === r
 const TITLE = 100;
 function parted(was, empty) {
   const l = unmarked(was).split(LINES); while (l.length && !l[0].trim()) l.shift(); while (l.length && !l.at(-1).trim()) l.pop(); if (l.length < 2) return null;
-  const first = l[0].trim(), short = first.length <= TITLE && !/[.,;:…"”'’»\-–—]$/.test(first), name = empty && short && (!l[1].trim() || l[1].length > TITLE);
+  const first = l[0].trim(), ends = /[.,;:…"”'’»\-–—。、，；：」』]$/, short = first.length <= TITLE && !ends.test(first) && !ends.test(first.replace(/(?:\[\^[^\]]*\]|[*_)\]])+$/, '')), name = empty && short && (!l[1].trim() || l[1].length > TITLE);
   if (short && l.length < 4 && l.every((x) => x.trim()) && l.join(' ').length <= TITLE) return null; if (name) { l.shift(); while (!l[0].trim()) l.shift(); }
   return [name ? first : '', l.join('\n')];
+}
+function instead(tr, { from, to, ins, edge }) {
+  const st = tr.startState, at = edge ? from : clear(st.doc, from + 1), e = section(st, indexAt(st, at)), was = ins.toString(), out = [], cuts = []; shield(st, from, to, out); let pos = at;
+  const two = at <= e.head && e.kind === 'chapter' && e.body > e.head && parted(was, false), text = st.toText(two ? two[1] : at <= e.head ? oneLine(was) : unmarked(was)), put = two ? e.body : at, gap = two && st.doc.sliceString(Math.min(e.end, Math.max(e.body, to)), e.end).trim() ? '\n\n' : '';
+  for (let i = 0; i < out.length; i += 2) { if (Math.min(to, out[i]) > pos) cuts.push({ from: pos, to: Math.min(to, out[i]) }); pos = Math.max(pos, out[i + 1]); } if (to > pos) cuts.push({ from: pos, to });
+  const changes = st.changes([...cuts, { from: put, insert: text.append(st.toText(gap)) }]); return { changes, selection: { anchor: changes.mapPos(put, -1) + text.length }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
 }
 const tidy = EditorState.transactionFilter.of((tr) => {
   if (tr.annotation(structural)) return tr;
   const st = tr.startState;
   if (tr.docChanged) {
-    const specs = []; let odd = false, into = null;
+    const x = over(tr); if (x) return instead(tr, x); const specs = []; let odd = false, into = null;
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
       const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString();
-      const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), two = home?.kind === 'chapter' && home.body > home.head && parted(was, !(st.doc.sliceString(e.name, at) + st.doc.sliceString(Math.min(to, e.head), e.head)).trim());
-      const now = two ? two[0] : named ? oneLine(was.replace(/\s*\n\s*$/, '')) : unmarked(was); if (two) { const gap = st.doc.sliceString(home.body, home.end).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
+      const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
+      const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), two = home?.kind === 'chapter' && home.body > home.head && parted(was, !before && !behind);
+      const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was); if (two) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
     });
     if (!odd) { const right = cleared(tr.newDoc, tr.newSelection); return right ? [tr, { selection: right, sequential: true }] : tr; }
@@ -110,7 +124,7 @@ export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
 // A caret that would stand in the hidden part of a picture's line stands in its caption.
 const inCaption = (doc, pos) => { const l = doc.lineAt(pos), p = pictureIn(l.text); return p ? Math.min(Math.max(pos, l.from + p.a), l.from + p.b) : pos; };
-function change(state, changes, more) {
+export function change(state, changes, more) {
   const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
   return at !== head ? { ...spec, selection: { anchor: at } } : right ? { ...spec, selection: right } : spec;
 }
@@ -181,13 +195,13 @@ export function replace(state, order, texts) {
 export const entries = (order) => order.map((e) => e.n == null ? { kind: 'part', n: e.part, title: e.title || '' } : { kind: 'chapter', n: e.n, title: e.title || '' });
 
 // Words as a person counts them: not the notes to self, not the marks.
-export const wordsIn = (text) => (captioned(text).replace(/<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g, ' ').match(/[\p{L}\p{N}]+(?:['’.,\-‑][\p{L}\p{N}]+)*/gu) || []).length;
+export { wordsIn } from './count.js';
 
 // ---- scenes: what stands between two breaks inside a chapter ----
-const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
+export const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
 export function scenes(state, s) {
-  if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
-  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (BREAK.test(l.text)) shut(); else if (l.text.trim() && !/^\[\^[^\]\s]+\]:/.test(l.text)) { if (from < 0) from = l.from; to = l.to; } if (l.to >= s.end || l.number === state.doc.lines) break; }
+  if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1, note = false; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
+  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
   shut(); return out;
 }
 // One scene to another place in its chapter. The breaks between them stay where they are.

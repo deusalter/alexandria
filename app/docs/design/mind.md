@@ -69,7 +69,7 @@ What each agent takes you to be. A reading of you, not a record, and it must nev
 - Three voices side by side, each in its own face and ink. No leaf: nothing here is a page.
 - **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller; *fairly sure* and *a guess* are then the same size, and the dotted line and the word tell them apart. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
 - Your correction stands directly under the claim, in your face and `--ground-ink`, and stays there. The claim is not deleted for being contested.
-- **None:** the agent's name and *Read me*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
+- **None:** the agent's name and *Let it get to know you*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
 - Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time. In a wide window a short claim is set as large as a title.
 - *That is right*, *Not so*, *Forget it*. *Not so* opens one line under the claim to say what is so instead. *Forget it* takes it from the agent's memory and says so once, with *Undo*.
 
@@ -83,6 +83,19 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - *Ask Codex too* puts the same question to a second agent, which does not see the first answer. If they differ, what divides them stands under both answers. Opened out, the two answers become the leaves of a join.
 - *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
+
+## Errands
+
+A question that needs whole books read goes off with an agent, and you go on.
+
+- **Sending.** *Errand* stands under the line you write on, for a first question. The slip says what is read (this book, one of your shelves, or *Some books…*, chosen from the pile), then in one line how many calls, whose, and how many at most. Nothing goes before *Send off*. You stay where you are.
+- **While it reads**, its page has a stroke for every chapter of every book: faint, then in the agent's colour once read, and the one it is at is tall. Beside it where it is, in words you can check: *Walden, 7 of 20 chapters*. Never a share of a hundred. What it finds comes in at the top, with its passage open. *Stop* is one press.
+- **When it is back**, the claims stand under your question, one after the other, in the agent's hand. The chosen one is set as a thought is in a discovery, and a thread runs from it to its words, lifted out of the page of the book. The strokes of the chapters it rests on stand up. `[` and `]` go from claim to claim, the arrows from passage to passage.
+- *Take* (`K`) puts the claim into the margin of the book, signed, with the way back to the errand. *Leave* (`X`) strikes it through. *Undo* takes back either.
+- **A claim without a passage** has a dotted line under it and the words *No passage*. It is not hidden, and it cannot be taken.
+- Below the claims: what else it noted, which chapters it did not read, and what reading them would cost.
+- **All of them** are on one page: running, waiting, back. One you have not looked at yet has a mark, and Discoveries says how many there are. No window opens and nothing sounds.
+- **None:** the name of the page, and *Send an agent off*.
 
 ## The hand
 

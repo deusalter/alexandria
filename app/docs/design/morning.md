@@ -75,4 +75,4 @@ Which mark, and when, is chosen by `server/scholar/returns.mjs`: one that speaks
 
 ## Room
 
-At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a sentence of yours is set as large as its length allows, in any script; of a very long one, the end. With one thing only, that thing has the whole page.
+At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a sentence of yours is set as large as its length allows, in any script; of a very long one, the end; one that is only a little longer stays whole, and no more of your own words is left out than wins room. A long passage that leads ends sooner before it comes down on the rule. With one thing only, that thing has the whole page.

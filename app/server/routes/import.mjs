@@ -18,7 +18,13 @@ import {
   startWorkOcr,
   stopWorkOcr,
 } from '../import/ocr.mjs';
-import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
+import {
+  dryRunCalibreLibrary,
+  runCalibreImport,
+  readCalibreBookCover,
+  readCalibreColours,
+  findCalibreLibraryPath,
+} from '../import/calibre.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -75,6 +81,12 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
   if (contentType === 'application/json') {
     const body = await readJsonBody(req);
     const collections = Array.isArray(body.collections) ? body.collections : undefined;
+
+    if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
 
     if (typeof body.folder === 'string' && body.folder.trim()) {
       const result = await queue.enqueueFolder(body.folder.trim(), {
@@ -161,6 +173,7 @@ export const routes = [
       const onChange = (evt) => {
         if (evt.type === 'item') writeEvent('item', { item: evt.item });
         else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
+        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items });
       };
       queue.on('change', onChange);
 
@@ -235,6 +248,14 @@ export const routes = [
   },
   {
     method: 'GET',
+    path: '/api/import/calibre/where',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await findCalibreLibraryPath(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
     path: '/api/import/calibre/cover',
     async handler(_req, res, { archiveDir, query }) {
       const folder = query.get('folder') || '';
@@ -261,10 +282,21 @@ export const routes = [
   },
   {
     method: 'POST',
-    path: '/api/import/calibre/run',
+    path: '/api/import/calibre/colours',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { folder, ids } = await readJsonBody(req);
+      sendJson(res, 200, await readCalibreColours(archiveDir, { folder, ids }));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/run',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const folder = typeof body.folder === 'string' ? body.folder : body.path;
+      if (body.bookIds !== undefined && body.bookIds !== null && !Array.isArray(body.bookIds)) {
+        throw httpError(400, 'bookIds must be an array of book ids.');
+      }
       const result = await runCalibreImport(archiveDir, {
         folder,
         bookIds: Array.isArray(body.bookIds) ? body.bookIds : null,
@@ -276,16 +308,33 @@ export const routes = [
   },
   {
     method: 'POST',
+    path: '/api/import/url',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body.url !== 'string' || !body.url.trim()) {
+        throw httpError(400, 'Enter a web address to save.');
+      }
+      const collections = Array.isArray(body.collections) ? body.collections : [];
+      const queue = getImportQueue(archiveDir);
+      // Never accept test network overrides from HTTP requests
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+    },
+  },
+  {
+    method: 'POST',
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       let includeReading = false;
+      let dismiss = false;
       const contentType = String(req.headers['content-type'] || '').toLowerCase();
       if (contentType.includes('application/json')) {
         const body = await readJsonBody(req).catch(() => ({}));
         includeReading = Boolean(body && body.includeReading);
+        dismiss = Boolean(body && body.dismiss);
       }
       const queue = getImportQueue(archiveDir);
-      const result = await queue.cancelAllWaiting({ includeReading });
+      const result = await queue.cancelAllWaiting({ includeReading, dismiss });
       sendJson(res, 200, result);
     },
   },
@@ -314,7 +363,13 @@ export const routes = [
         if (body && (body.queue === true || typeof body.folder === 'string' || Array.isArray(body.paths))) {
           const queue = getImportQueue(archiveDir);
           const collections = Array.isArray(body.collections) ? body.collections : undefined;
-          if (typeof body.folder === 'string' && body.folder.trim()) {
+          if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
+
+    if (typeof body.folder === 'string' && body.folder.trim()) {
             const result = await queue.enqueueFolder(body.folder.trim(), {
               collections,
               recursive: body.recursive !== false,

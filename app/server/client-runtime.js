@@ -1,4 +1,5 @@
   // ---------------------------------------------------------------------------------------------
+  /* global A */ // what server/corpus.mjs puts before this
   // Helpers. All are non-enumerable, so JSON.stringify(ALEXANDRIA) is still pure data.
   // Every id in the corpus is globally unique; the helpers below resolve any of them.
   // ---------------------------------------------------------------------------------------------
@@ -432,6 +433,7 @@
     var req = fetch('/api/works/' + encodeURIComponent(workId) + '/texts', { cache: 'no-store' })
       .then(function (res) {
         if (res.status === 404) throw new Error('Book not found.');
+        if (res.status === 403) return refused(res, 'Could not load chapter list.');
         if (!res.ok) throw new Error('Could not load chapter list.');
         return res.json();
       }, function () {
@@ -439,6 +441,7 @@
       })
       .then(function (data) {
         delete WORK_TEXTS_INFLIGHT[workId];
+        if (A.loadWorkTexts !== loadWorkTexts) return A.loadWorkTexts(workId); // the archive was read again meanwhile
         var list = (data && Array.isArray(data.texts)) ? data.texts : [];
         var ix = index();
         var merged = [];
@@ -478,6 +481,13 @@
       });
     WORK_TEXTS_INFLIGHT[workId] = req;
     return req;
+  }
+
+  // After a restart an open page's token no longer counts, and the server says what to do; that is what is shown.
+  function refused(res, otherwise) {
+    return res.json().then(function (data) { return data; }, function () { return null; }).then(function (data) {
+      throw new Error((data && data.code === 'invalid_token' && data.error) || otherwise);
+    });
   }
 
   function pinText(id) {
@@ -554,6 +564,7 @@
     var req = fetch('/api/texts/' + encodeURIComponent(tid), { cache: 'no-store' })
       .then(function (res) {
         if (res.status === 404) throw new Error('Chapter not found.');
+        if (res.status === 403) return refused(res, 'Could not load chapter.');
         if (!res.ok) throw new Error('Could not load chapter.');
         return res.json();
       }, function () {
@@ -561,6 +572,7 @@
       })
       .then(function (payload) {
         delete LOAD_INFLIGHT[tid];
+        if (A.loadText !== loadText) return A.loadText(id, opts); // the archive was read again meanwhile
         if (!payload || typeof payload !== 'object') {
           throw new Error('Could not load chapter.');
         }

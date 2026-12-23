@@ -93,6 +93,7 @@ try {
   });
   let items = [make(1), make(2), make(3, { agent: 'codex' })];
   const told = [];
+  let slow = null; // what an answer to a verdict waits for
   let looksEnd = null; // what a look says instead of finding something
   await page.route(/\/api\/discoveries/, async route => {
     const req = route.request(),
@@ -103,13 +104,14 @@ try {
       const body = req.postDataJSON(),
         d = items.find(d => d.id === verdict[1]);
       told.push([d.id, body.verdict, body.reason || '']);
+      if (slow) await slow;
       Object.assign(d, { status: body.verdict, response: body.reason ? { text: body.reason } : null });
       return json({ discovery: d });
     }
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
       const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('looking', { left: words[0], right: null }) + say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
       return route.fulfill({
@@ -135,6 +137,20 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    // A name too long for one line still ends where the page's words end, on every line it takes.
+    const short = await page.evaluate(() => {
+      const r = document.querySelector('.leaf.r'),
+        name = r.querySelector('.lf-book'),
+        was = name.textContent;
+      name.textContent = 'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races';
+      const all = document.createRange();
+      all.selectNodeContents(name);
+      const lines = [...all.getClientRects()],
+        edge = r.querySelector('.lf-view').getBoundingClientRect().right;
+      name.textContent = was;
+      return { lines: lines.length, gaps: lines.map(l => Math.round(edge - l.right)) };
+    });
+    must(short.lines > 1 && short.gaps.every(g => Math.abs(g) <= 3), `a long name stands off the edge: ${JSON.stringify(short)}`);
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
     await page.waitForFunction(() => {
       const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -260,6 +276,8 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
     must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    must((await page.textContent('.looking .leaf.l .lf-words')).trim() === words[0].quote, 'the page it began with does not lie open');
+    must((await page.textContent('.looking .leaf.r')) === '', 'there is something on the other page');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
     await pause();
@@ -298,11 +316,28 @@ try {
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
     must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(/^New discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
     await page.keyboard.press('Escape');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
+  });
+
+  await runner.check('in a narrow window everything at the foot is still in it', async () => {
+    const was = items;
+    items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
+    await at('discovery');
+    await page.waitForSelector('.fd-step');
+    for (const width of [1040, 960, 683, 600]) {
+      await page.setViewportSize({ width, height: 800 }); // beside another window, half of two common screens, and the narrowest window
+      const all = await page.locator('.fd-foot :is(a, button)').evaluateAll(all => all.map(e => e.getBoundingClientRect().toJSON()));
+      must(all.length > 7 && all.every(r => r.left >= 0 && r.right <= width && r.bottom <= 800), `the foot does not fit in ${width}: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    items = was;
+    await at('discovery');
+    await page.waitForSelector('.fd-foot');
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
@@ -352,6 +387,48 @@ try {
     await page.keyboard.press('1');
     await page.waitForSelector('.finds', { state: 'detached' });
     must((await page.locator('.mind-menu').count()) === 0, 'it is still there');
+  });
+
+  await runner.check('an answer that comes late leaves what you typed into Find, the caret, the row and the place as they are', async () => {
+    items = [make(1), ...Array.from({ length: 60 }, (_, i) => make(i + 2, { status: 'kept', date: '2026-12-01' }))];
+    const late = async doing => {
+      let answered;
+      slow = new Promise(r => (answered = r));
+      items[0].status = 'new';
+      await at('discovery/d-1');
+      await page.waitForSelector('.join .th-title');
+      await pause();
+      const said = page.waitForResponse(/d-1\/verdict/);
+      await page.click('.th-acts >> text=Keep');
+      await page.evaluate(() => (location.hash = '#discovery/kept'));
+      await page.waitForSelector('.ix-row');
+      await doing();
+      await page.evaluate(() => document.querySelector('.ix-find').setAttribute('data-old', ''));
+      answered();
+      slow = null;
+      await said;
+      await page.waitForSelector('.ix-find:not([data-old])');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    };
+    const find = () => page.evaluate(() => { const f = document.querySelector('.ix-find'); return [f.value, f.selectionStart, f.selectionEnd, document.activeElement === f, document.querySelectorAll('.ix-row').length]; });
+    await late(async () => {
+      await page.fill('.ix-find', 'thought 33');
+      await page.evaluate(() => document.querySelector('.ix-find').setSelectionRange(3, 5));
+    });
+    must(JSON.stringify(await find()) === JSON.stringify(['thought 33', 3, 5, true, 1]), `Find: ${JSON.stringify(await find())}`);
+    const place = () => page.evaluate(() => [document.querySelector('.ix-view').scrollTop, document.activeElement.dataset.id]);
+    let before;
+    await late(async () => {
+      await page.focus('.ix-row');
+      for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+      before = await place();
+    });
+    must(before[0] > 0 && JSON.stringify(await place()) === JSON.stringify(before), `was at ${before}, is at ${await place()}`);
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await at('discovery/kept');
+    await page.waitForSelector('.ix-row');
+    must((await find())[0] === '', 'coming back later, an old word stands in Find');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

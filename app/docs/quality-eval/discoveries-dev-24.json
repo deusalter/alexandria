@@ -1,0 +1,97 @@
+{
+  "about": "Development: starting passages for a look. 12 thoughts and 4 plain records from the invented notes of while-writing-dev-notes.json, 8 passages from the ten starter books.",
+  "items": [
+    {
+      "id": "own-005",
+      "start": "note:n-005.md"
+    },
+    {
+      "id": "own-011",
+      "start": "note:n-011.md"
+    },
+    {
+      "id": "own-019",
+      "start": "note:n-019.md"
+    },
+    {
+      "id": "own-041",
+      "start": "note:n-041.md"
+    },
+    {
+      "id": "own-050",
+      "start": "note:n-050.md"
+    },
+    {
+      "id": "own-060",
+      "start": "note:n-060.md"
+    },
+    {
+      "id": "own-087",
+      "start": "note:n-087.md"
+    },
+    {
+      "id": "own-103",
+      "start": "note:n-103.md"
+    },
+    {
+      "id": "own-110",
+      "start": "note:n-110.md"
+    },
+    {
+      "id": "own-116",
+      "start": "note:n-116.md"
+    },
+    {
+      "id": "own-121",
+      "start": "note:n-121.md"
+    },
+    {
+      "id": "own-154",
+      "start": "note:n-154.md"
+    },
+    {
+      "id": "dull-002",
+      "start": "note:n-002.md"
+    },
+    {
+      "id": "dull-009",
+      "start": "note:n-009.md"
+    },
+    {
+      "id": "dull-042",
+      "start": "note:n-042.md"
+    },
+    {
+      "id": "dull-078",
+      "start": "note:n-078.md"
+    },
+    {
+      "id": "mark-1",
+      "start": "t-essays-by-ralph-waldo-emerson-5:10"
+    },
+    {
+      "id": "mark-2",
+      "start": "t-essays-by-ralph-waldo-emerson-5:18"
+    },
+    {
+      "id": "mark-3",
+      "start": "t-frankenstein-28:6"
+    },
+    {
+      "id": "mark-4",
+      "start": "t-on-the-origin-of-species-by-means-of-natural-selection-11:15"
+    },
+    {
+      "id": "mark-5",
+      "start": "t-phaedrus-2:358"
+    },
+    {
+      "id": "mark-6",
+      "start": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:10"
+    },
+    {
+      "id": "mark-7",
+      "start": "t-walden-and-on-the-duty-of-civil-disobedience-2:13"
+    }
+  ]
+}

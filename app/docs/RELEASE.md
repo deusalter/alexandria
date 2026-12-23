@@ -23,12 +23,14 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
+A tag whose release exists already builds nothing, here or in `macos-desktop.yml`. So files built and checked by hand can be put in a draft release and published: publishing creates the tag, and no second build starts.
+
 ## Unsigned builds (what you will see right now)
 
-Builds are not code-signed yet.
+No build carries a developer certificate yet.
 
 - **Windows:** Windows SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway**.
-- **macOS 15 and later:** the app is signed ad hoc (`desktop/after-pack.cjs`), which needs no certificate and tells macOS nothing about who made it. Apple has not notarised it, so the first opening is refused:
+- **macOS:** the app is signed ad hoc (`desktop/after-pack.cjs`), which needs no certificate and tells macOS nothing about who made it. Apple has not notarised it, so the first opening is refused (on macOS 14 and earlier, Control-click → **Open** is enough):
   1. Open the `.dmg` for your Mac (`arm64` for Apple silicon, `x64` for Intel), drag **Alexandria** into **Applications** and double-click it.
   2. macOS says **“Alexandria” Not Opened**: *Apple could not verify “Alexandria” is free of malware that may harm your Mac or compromise your privacy.* Click **Done**. **Move to Trash** is the highlighted button, so do not press Return.
   3. Open **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** beside Alexandria, and confirm with your Mac password or Touch ID. Once per downloaded version.
@@ -51,7 +53,7 @@ The release workflow already reads these optional GitHub Actions secrets when pr
 Alexandria never checks the network by itself. It only looks for a new version when you press **Check for a new version** in **Settings → About** (or **Help → Check for Updates…** / macOS **Alexandria → Check for Updates…**).
 
 1. Clicking the check asks the project's GitHub Releases feed configured in `app/desktop/update-config.json` (`https://api.github.com/repos/deusalter/alexandria/releases/latest`, overridable via `updates.feedUrl` in `desktop-config.json` or `ALEXANDRIA_UPDATE_URL` for testing).
-2. If a newer version is published with a matching installer and `SHA256SUMS.txt`, pressing **Take `<version>`** downloads the file into your local updates folder, streams a SHA-256 digest, and compares it against the release's `SHA256SUMS.txt` before opening the installer. If the checksum file is missing, does not list the installer, or does not match, Alexandria deletes the partial download and refuses to open it.
+2. If a newer version is published with a matching installer and `SHA256SUMS.txt`, pressing **Update to `<version>`** downloads the file into your local updates folder, streams a SHA-256 digest, and compares it against the release's `SHA256SUMS.txt`. Nothing opens until you press **Open installer**, and the file is compared once more then. If the checksum file is missing, does not list the installer, or does not match, Alexandria deletes the partial download and refuses to open it.
 3. **What the checksum does and does not protect from while builds are unsigned:**
    - **Protects from:** corrupted or truncated downloads, transit errors, and accidentally opening the wrong file.
    - **Does not protect from:** a compromise of the GitHub repository, release, or CI workflow itself, where an attacker could replace both the installer and `SHA256SUMS.txt` together. End-to-end publisher authenticity requires code signing and notarisation (see above).

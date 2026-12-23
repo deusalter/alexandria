@@ -8,6 +8,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
+import { answersIn } from './answers.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
 import { createMemoryEntry, getState } from '../writes.mjs';
@@ -30,6 +31,7 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LIMIT = 3;
 const MAX_LIMIT = 5;
+const MOST_IN_A_CHAPTER = 2;
 const DEFAULT_UNSEEN_DAYS = 14;
 const PASSIVE_COOLDOWN_DAYS = 7;
 const KEEP_REST_SCHEDULE_DAYS = [45, 60, 90, 120];
@@ -259,7 +261,22 @@ function makeEventMatcher(marks) {
   };
 }
 
-function findMark(marks, annotationId, workId) {
+/**
+ * The note somebody was shown. Its id may have gone to another note since, or it may have been given a new one in a sync:
+ * with the `uids` it came with it is that very note or none. Of two versions kept side by side since then neither is taken
+ * for it: each has a `v-` of its own since they parted, which the page did not send.
+ */
+function findMark(marks, annotationId, workId, uids) {
+  if (uids !== undefined) {
+    if (!Array.isArray(uids) || !uids.length || uids.length > 1000 || !uids.every((u) => typeof u === 'string' && u)) {
+      throw httpError(400, 'uids must be the list the note came with.');
+    }
+    const same = marks.filter((m) => uids.every((u) => m.uids.includes(u)));
+    const whole = same.filter((m) => m.uids.every((u) => uids.includes(u) || !u.startsWith('v-')));
+    const it = whole.length > 1 ? whole.find((m) => m.id === annotationId && (!workId || m.workId === workId)) : whole[0];
+    if (it) return it;
+    throw same.length ? httpError(409, 'This note was kept in two versions since. Load the list again.') : httpError(404, 'This note is not there any more.');
+  }
   const found = marks.filter((m) => m.id === annotationId && (!workId || m.workId === workId));
   if (found.length === 0) throw httpError(404, `Mark "${annotationId}" not found.`);
   if (found.length > 1) throw httpError(409, `Two books have a mark "${annotationId}". Say which with workId.`);
@@ -852,6 +869,17 @@ function markLinksToTarget(mark, workId, textId) {
   return false;
 }
 
+/** The paragraph of a chapter that a mark of yours is linked to, or null. A link to the book alone names no place. */
+function linkedPlace(mark, chapter) {
+  const blocks = Array.isArray(chapter.blocks) ? chapter.blocks : [];
+  for (const link of Array.isArray(mark.links) ? mark.links : []) {
+    const block = typeof link === 'string' && link.startsWith(`${chapter.id}:`) ? blocks.find((b) => b?.id === link) : null;
+    const text = block ? blockTextOf(block) : '';
+    if (text.trim()) return { blockId: block.id, start: 0, end: text.length, words: [] };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Public API: getReturningMarks (for=today and for=chapter)
 // ---------------------------------------------------------------------------
@@ -865,7 +893,6 @@ export async function getReturningMarks(archiveDir, options = {}) {
   if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > MAX_LIMIT) {
     throw httpError(400, `limit must be an integer between 1 and ${MAX_LIMIT}.`);
   }
-  const limit = rawLimit;
 
   const rawUnseenDays = options.unseenDays != null ? Number(options.unseenDays) : DEFAULT_UNSEEN_DAYS;
   const unseenDays = Number.isFinite(rawUnseenDays) && rawUnseenDays >= 1 ? rawUnseenDays : DEFAULT_UNSEEN_DAYS;
@@ -876,6 +903,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
   if (!ALLOWED_SURFACES.has(surface)) {
     throw httpError(400, 'for must be "today" or "chapter".');
   }
+  const limit = surface === 'chapter' ? Math.min(rawLimit, MOST_IN_A_CHAPTER) : rawLimit;
 
   if (options.textId != null && String(options.textId).trim() !== '' && !isSafeId(String(options.textId).trim())) {
     throw httpError(400, 'Invalid textId.');
@@ -941,7 +969,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
         textId: readingCtxLoaded.chapter.id,
         chapterTitle: readingCtxLoaded.chapter.title || '',
         route: makeReaderRoute(readingCtxLoaded.chapter.id, null),
-        text: summarizeChapterText(readingCtxLoaded.chapter),
+        text: surface === 'chapter' ? '' : summarizeChapterText(readingCtxLoaded.chapter),
       }
     : null;
 
@@ -954,20 +982,26 @@ export async function getReturningMarks(archiveDir, options = {}) {
     };
   }
 
-  // For `for=chapter`, find open questions that directly resonate with the open chapter
-  // (using only open questions and active non-let-go text).
-  const chapterQuestions = surface === 'chapter' && readingCtx && readingCtx.text
-    ? openQuestions.filter((q) => comparePassages(readingCtx.text, q.text, corpusStats).matched)
-    : openQuestions;
+  // Beside a chapter only what one of its paragraphs answers, or what you linked to one yourself. What stands
+  // in a margin stays there until you let it go: a mark shown this morning, or kept, rests for the morning page alone.
+  const isResting = (st) => {
+    const until = st?.restUntil ? parseIsoMs(st.restUntil) : NaN;
+    return Number.isFinite(until) && nowMs < until;
+  };
+  const answers = surface === 'chapter'
+    ? await answersIn(
+        archiveDir,
+        { ...readingCtxLoaded.chapter, author: readingCtxLoaded.meta?.author || '' },
+        activeMarks.filter((m) => m.textId !== readingCtx.textId),
+        { model: options.model }
+      ).catch(() => new Map())
+    : null;
 
-  // Filter marks eligible right now (never resting, never let-go, never accumulating overdue debt)
+  // Filter marks eligible right now (never let-go, in the morning never resting, never accumulating overdue debt)
   const eligible = [];
   for (const mark of activeMarks) {
     const st = logState.byMark.get(mark.key) || null;
-    if (st && st.restUntil) {
-      const restMs = parseIsoMs(st.restUntil);
-      if (Number.isFinite(restMs) && nowMs < restMs) continue;
-    }
+    if (surface === 'today' && isResting(st)) continue;
     // Never echo a mark from the exact chapter currently open in front of you
     if (readingCtx && mark.textId && mark.textId === readingCtx.textId) {
       if (surface === 'chapter') continue;
@@ -976,54 +1010,25 @@ export async function getReturningMarks(archiveDir, options = {}) {
     let bestCandidate = null;
 
     if (surface === 'chapter') {
-      // 1. Echoes or links to this chapter
-      const linked = markLinksToTarget(mark, readingCtx.workId, readingCtx.textId);
-      const cmp = readingCtx.text ? comparePassages(readingCtx.text, mark.combinedText, corpusStats) : { matched: false, weight: 0, sharedWords: [] };
-      if (cmp.matched || linked) {
+      const answer = answers.get(mark.key) || null;
+      const linked = linkedPlace(mark, readingCtxLoaded.chapter);
+      if (answer || linked) {
         const sameBook = mark.workId === readingCtx.workId;
         bestCandidate = {
           mark,
           state: st,
-          tier: sameBook ? 2 : 1,
-          weight: (cmp.weight || 0) + (linked ? 3 : 0),
+          tier: linked ? 0 : sameBook ? 2 : 1, // what you put beside it yourself comes first
+          weight: (answer?.score || 0) + (linked ? 3 : 0),
+          at: linked || answer.at,
           reason: {
             kind: 'reading',
-            label: sameBook ? 'Earlier in this book' : 'Echoes this chapter',
+            label: sameBook ? 'Elsewhere in this book' : 'Echoes this chapter',
             ref: readingCtx.textId,
             title: readingCtx.chapterTitle || readingCtx.workTitle,
             route: readingCtx.route,
-            ...(cmp.sharedWords.length > 0 ? { sharedWords: cmp.sharedWords } : {}),
+            ...(answer && !linked ? { sharedWords: answer.sharedWords } : {}),
           },
         };
-      }
-
-      // 2. Shares an open question tied to this chapter
-      if (!bestCandidate && chapterQuestions.length > 0) {
-        let bestQ = null;
-        for (const q of chapterQuestions) {
-          const qCmp = comparePassages(q.text, mark.combinedText, corpusStats);
-          if (qCmp.matched && (!bestQ || qCmp.weight > bestQ.weight)) {
-            bestQ = { q, cmp: qCmp };
-          }
-        }
-        if (bestQ) {
-          bestCandidate = {
-            mark,
-            state: st,
-            tier: 3,
-            weight: bestQ.cmp.weight,
-            reason: {
-              kind: 'question',
-              label: `Shares your open question “${bestQ.q.title}”`,
-              ref: `${bestQ.q.projectId}/${bestQ.q.questionId}`,
-              projectId: bestQ.q.projectId,
-              questionId: bestQ.q.questionId,
-              title: bestQ.q.title,
-              route: bestQ.q.route,
-              ...(bestQ.cmp.sharedWords.length > 0 ? { sharedWords: bestQ.cmp.sharedWords } : {}),
-            },
-          };
-        }
       }
     } else {
       // surface === 'today' (morning page)
@@ -1158,10 +1163,10 @@ export async function getReturningMarks(archiveDir, options = {}) {
     return naturalSort(a.mark.id, b.mark.id) || naturalSort(a.mark.workId, b.mark.workId);
   });
 
-  // Rule: the same book or passage does not lead twice in a row while another one qualifies.
+  // Rule: in the morning the same book or passage does not lead twice in a row while another one qualifies.
   const prevLead = logState.lastLead[surface] || logState.lastLead.any;
   const pickLead = () => {
-    if (!prevLead) return eligible[0];
+    if (!prevLead || surface === 'chapter') return eligible[0];
     const diffBook = eligible.find(
       (c) => c.mark.workId !== prevLead.workId
     );
@@ -1176,10 +1181,10 @@ export async function getReturningMarks(archiveDir, options = {}) {
   const usedIds = new Set([leadChoice.mark.key]);
   const usedWorks = new Set([leadChoice.mark.workId]);
 
-  // First pass: prefer distinct books so one book never dominates
+  // First pass: prefer distinct books so one book never dominates, except over what you linked yourself
   for (const cand of eligible) {
     if (selected.length >= limit) break;
-    if (usedIds.has(cand.mark.key) || usedWorks.has(cand.mark.workId)) continue;
+    if (usedIds.has(cand.mark.key) || (cand.tier !== 0 && usedWorks.has(cand.mark.workId))) continue;
     selected.push(cand);
     usedIds.add(cand.mark.key);
     usedWorks.add(cand.mark.workId);
@@ -1199,6 +1204,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
       const resolved = await resolveMarkInBook(archiveDir, cand.mark, chapterCache);
       return {
         annotationId: cand.mark.id,
+        uids: cand.mark.uids,
         kind: cand.mark.kind,
         date: cand.mark.date,
         quote: cand.mark.quote,
@@ -1207,6 +1213,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
         work: resolved.work,
         chapter: resolved.chapter,
         place: resolved.place,
+        ...(cand.at ? { at: cand.at } : {}),
         reason: cand.reason,
         history: {
           lastShownAt: cand.state?.lastShownAt || null,
@@ -1228,6 +1235,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
       contextRef,
       items: items.map((item, idx) => ({
         annotationId: item.annotationId,
+        uids: item.uids,
         workId: item.work.id,
         lead: idx === 0,
         reasonKind: item.reason.kind,
@@ -1285,7 +1293,7 @@ export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
       throw httpError(400, 'Each shown item must be an object.');
     }
     const annotationId = assertSafeId(String(raw.annotationId || '').trim(), 'annotationId');
-    const mark = findMark(allMarks, annotationId, raw.workId);
+    const mark = findMark(allMarks, annotationId, raw.workId, raw.uids);
     if (seenIds.has(mark.key)) continue;
     seenIds.add(mark.key);
     // Never record shown for a mark that has been let go.
@@ -1295,7 +1303,7 @@ export async function recordShownReturns(archiveDir, body = {}, { now } = {}) {
       id: makeReturnEventId(nowMs),
       at,
       type: 'shown',
-      annotationId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       surface,
@@ -1328,7 +1336,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
 
   const allMarks = await loadAllMarks(archiveDir);
   const logState = await readReturnsLogState(archiveDir, allMarks);
-  const mark = findMark(allMarks, cleanId, body.workId);
+  const mark = findMark(allMarks, cleanId, body.workId, body.uids);
   const prevState = logState.byMark.get(mark.key) || null;
 
   let event;
@@ -1342,7 +1350,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'keep',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       restDays,
@@ -1353,7 +1361,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'let-go',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       letGo: true,
@@ -1363,7 +1371,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       id: makeReturnEventId(nowMs),
       at,
       type: 'restore',
-      annotationId: cleanId,
+      annotationId: mark.id,
       workId: mark.workId,
       uids: mark.uids,
       letGo: false,
@@ -1434,7 +1442,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         id: makeReturnEventId(nowMs),
         at,
         type: 'answer',
-        annotationId: cleanId,
+        annotationId: mark.id,
         workId: mark.workId,
         uids: mark.uids,
         answerKind: 'question',
@@ -1457,7 +1465,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
         id: makeReturnEventId(nowMs),
         at,
         type: 'answer',
-        annotationId: cleanId,
+        annotationId: mark.id,
         workId: mark.workId,
         uids: mark.uids,
         answerKind: 'memory',
@@ -1474,7 +1482,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
   return {
     ok: true,
     action,
-    annotationId: cleanId,
+    annotationId: mark.id,
     workId: mark.workId,
     ...(createdAnswer ? { answer: createdAnswer } : {}),
     event,
@@ -1503,6 +1511,7 @@ export async function listLetGoMarks(archiveDir) {
       const meta = await loadWorkMeta(archiveDir, mark.workId);
       return {
         annotationId: mark.id,
+        uids: mark.uids,
         kind: mark.kind,
         date: mark.date,
         quote: mark.quote,

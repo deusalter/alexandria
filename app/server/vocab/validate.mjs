@@ -624,6 +624,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: res.reason });
           continue;
         }
+        if (res.quote) p.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(p);
@@ -674,6 +675,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: res.reason });
           continue;
         }
+        if (res.quote) s.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(s);

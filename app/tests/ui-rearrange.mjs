@@ -116,7 +116,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
@@ -232,6 +233,18 @@ try {
       await page.evaluate(hash => (location.hash = hash), '#reader/' + book('The Salt Road').texts[1].id);
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
+      await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
       await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
@@ -366,12 +379,20 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
-      // From elsewhere, too.
+      // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
-      await direct('desk.set', { chapter: two, beside: [road.id] });
+      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
+      must(own.status === 'applied', own.why);
       await is('#studio/' + two);
-      await page.waitForSelector('.dk-pile .leaf');
+      await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
+      const [other, same] = await page.evaluate(() =>
+        [...document.querySelectorAll('.dk-pile .leaf')].map(l => {
+          const { top, bottom } = l.getBoundingClientRect();
+          return { top, bottom, near: l.classList.contains('near'), seen: l.checkVisibility({ opacityProperty: true }) };
+        }),
+      );
+      must(same.near && same.seen && other.seen && same.top >= other.bottom, JSON.stringify([other, same]));
       must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
       await page.evaluate(() => window.alexandria.stepBack());
       await is(start);
@@ -597,6 +618,48 @@ try {
     await page.locator('.margin.left .gloss button').click();
     await page.locator('.dl-lay button').click();
     await is('#gathered');
+  });
+
+  await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await is('#gathered');
+    // The page is allowed to move, and never gets round to it: as when the window is closed first.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => { const never = new Promise(() => {}); document.startViewTransition = () => ({ ready: never, finished: never, updateCallbackDone: never, skipTransition() {} }); });
+    const saved = page.waitForResponse(r => r.url().includes('/api/state') && /stepped-back/.test(r.request().postData() || ''));
+    await page.click('#stamp .st-back');
+    await saved;
+    must(await page.isVisible('#stamp'), 'the page turned after all, so this shows nothing');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // Opened again with no address: you are where you were before the passages took you away.
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant`);
+    await page.waitForFunction(() => window.alexandria?.log.length);
+    await is(start);
+    must(await page.evaluate(() => window.alexandria.log.at(-1).status === 'stepped-back'), 'the change is there again');
+    must(await page.isHidden('#stamp'), 'the stamp is there again');
+  });
+
+  await runner.check('two Step backs pressed before the page has turned still end where you began', async () => {
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
+    await is('#gathered');
+    await direct('library.group', { title: 'By weather', groups: [{ name: 'Snow', ids: [book('A Winter Ledger').id] }, { name: 'Sea', ids: [book('Letters to a Tide').id] }] });
+    await is('#library');
+    // A slow page: each turn waits its while, one after the other.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => {
+      let turns = Promise.resolve();
+      document.startViewTransition = draw => { const done = turns = turns.then(() => new Promise(r => setTimeout(r, 300))).then(draw); return { ready: done, finished: done, updateCallbackDone: done, skipTransition() {} }; };
+    });
+    await page.click('#stamp .st-back');
+    await page.click('#stamp .st-back');
+    await page.waitForFunction(() => document.querySelector('#stamp').hidden);
+    await is(start);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

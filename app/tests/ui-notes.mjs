@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
+import { brokenWords } from './narrow.mjs';
 import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -32,6 +33,11 @@ try {
   put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
+  put('Cut/said.md', 'The tide '.repeat(12) + 'is out. He said “Come down.” Then nobody spoke.\n');
+  put('Cut/comma.md', 'The tide '.repeat(14) + 'is so low, uncovering the bar.\n');
+  put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
+  put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
+  put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -61,7 +67,7 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
@@ -70,6 +76,11 @@ try {
     must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
+    must((await says('said')) === 'The tide '.repeat(12) + 'is out. He said “Come down.”', await says('said'));
+    must((await says('comma')) === 'The tide '.repeat(14) + 'is so low…', await says('comma'));
+    must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));
+    must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
+    must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
@@ -118,6 +129,16 @@ try {
     await page.waitForSelector('.ns');
   });
 
+  await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+      await at(where); await page.waitForSelector(sel);
+      const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
+      must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('a new note has no file until it is written on, then takes its name and links', async () => {
     const files = fs.readdirSync(path.join(root, 'Garden')).length;
     await pressShortcut(page, 'n');
@@ -153,7 +174,7 @@ try {
   await runner.check('a new name is followed by every link, and nothing else in those notes changes', async () => {
     await row('.nc-note', 'South wall').click();
     await open('Garden/South wall.md');
-    await page.click('.ns-title');
+    await page.click('textarea.ns-title'); // a note that is slow has its name there first, only to read
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Sunny wall');
     await page.keyboard.press('Enter');

@@ -3,6 +3,7 @@
 // Words that are no longer the book's are underlined; with the caret in them, the book's own stand below.
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
+import { keyLabel } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 
@@ -57,7 +58,7 @@ export function makeQuoting(room) {
   const title = (m) => room.A.get(m.work)?.title || '';
   class Hung extends WidgetType {
     constructor(m) { super(); this.m = m; } eq(o) { return o.m.raw === this.m.raw && o.m.state === this.m.state && o.m.from === this.m.from; } ignoreEvent() { return false; }
-    toDOM() { const name = title(this.m); return h('span', { class: 'ed-from' + (this.m.state === 'changed' ? ' changed' : '') + (this.m.state === 'gone' ? ' gone' : ''), 'data-at': this.m.from, role: 'button', 'aria-label': name ? 'Read it in ' + name : 'The book is not here', title: name && name + ' (Alt Enter)' }, '“'); }
+    toDOM() { const name = title(this.m); return h('span', { class: 'ed-from' + (this.m.state === 'changed' ? ' changed' : '') + (this.m.state === 'gone' ? ' gone' : ''), 'data-at': this.m.from, role: 'button', 'aria-label': name ? 'Read it in ' + name : 'The book is not here', title: name && `${name} (${keyLabel('Alt Enter')})` }, '“'); }
   }
   const off = Decoration.mark({ class: 'ed-unlike' });
   const drawn = (state) => { const list = state.field(marks), deco = [], whole = []; for (const m of list) { const d = Decoration.replace({ widget: m.state === 'alone' ? undefined : new Hung(m) }).range(m.from, m.to); deco.push(d); whole.push(d); if (m.state === 'changed') { const w = wordsBefore(state, m); if (w && w.to > w.from) deco.push(off.range(w.from, w.to)); } } return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) }; };

@@ -493,6 +493,19 @@ function parseMetadataByExt(ext, content) {
   throw httpError(400, `Unsupported Zotero export metadata file: ${ext}`);
 }
 
+// Two names are one file where the disk ignores case, so "P.pdf" and "p.pdf" need two names everywhere.
+const nameKey = (name) => String(name).normalize('NFC').toLowerCase();
+
+function takeAttachmentName(rel, takenNames) {
+  const wanted = sanitizeAttachmentFilename(rel);
+  const ext = path.extname(wanted);
+  const stem = path.basename(wanted, ext);
+  let filename = wanted;
+  for (let n = 2; takenNames.has(nameKey(filename)); n += 1) filename = `${stem}-${n}${ext}`;
+  takenNames.add(nameKey(filename));
+  return filename;
+}
+
 async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { onDuplicate = 'rename', sourceFormat = 'zotero' } = {}) {
   const imported = [];
   const skipped = [];
@@ -533,8 +546,9 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     }
 
     // Read and validate replacement attachment files BEFORE touching any existing attachments on disk.
+    // A file that cannot be read still takes its name, so its neighbours keep theirs from one import to the next.
     const loadedAttachments = [];
-    const usedNames = new Set();
+    const takenNames = new Set();
     const missingNames = new Set();
 
     for (const att of rawAttachments) {
@@ -544,21 +558,23 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
         continue;
       }
 
+      const filename = takeAttachmentName(rel, takenNames);
       let buf;
       try {
         buf = await readAttachmentFn(rel);
       } catch (err) {
         warnings.push(`Could not read attachment "${rel}" for "${saved.id}": ${err?.message || err}`);
-        missingNames.add(sanitizeAttachmentFilename(rel).toLowerCase());
+        missingNames.add(nameKey(filename));
         continue;
       }
       if (!buf) {
         warnings.push(`Attachment "${rel}" referenced by "${saved.id}" was not found in the export.`);
-        missingNames.add(sanitizeAttachmentFilename(rel).toLowerCase());
+        missingNames.add(nameKey(filename));
         continue;
       }
       if (buf.length > MAX_SINGLE_FILE_BYTES) {
         warnings.push(`Attachment "${rel}" exceeds the 50 MB single-file limit and was skipped.`);
+        missingNames.add(nameKey(filename));
         continue;
       }
       totalCopiedBytes += buf.length;
@@ -566,15 +582,6 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
         throw httpError(413, 'Zotero import attachments exceed the 250 MB total size limit.');
       }
 
-      let filename = sanitizeAttachmentFilename(rel);
-      if (usedNames.has(filename)) {
-        const ext = path.extname(filename);
-        const stem = path.basename(filename, ext);
-        let n = 2;
-        while (usedNames.has(`${stem}-${n}${ext}`)) n += 1;
-        filename = `${stem}-${n}${ext}`;
-      }
-      usedNames.add(filename);
       loadedAttachments.push({ filename, buf, att });
     }
 
@@ -583,11 +590,11 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
       if (replacedId && missingNames.size > 0 && Array.isArray(saved['x-alexandria']?.attachments)) {
         for (const prevAtt of saved['x-alexandria'].attachments) {
           const prevName = prevAtt?.filename;
-          if (!prevName || usedNames.has(prevName) || !missingNames.has(prevName.toLowerCase())) continue;
+          if (!prevName || !missingNames.has(nameKey(prevName))) continue;
           const prevPath = safeResolve(archiveDir, 'scholar', 'files', saved.id, prevName);
           try {
             const prevBuf = await fs.readFile(prevPath);
-            usedNames.add(prevName);
+            missingNames.delete(nameKey(prevName));
             loadedAttachments.push({
               filename: prevName,
               buf: prevBuf,

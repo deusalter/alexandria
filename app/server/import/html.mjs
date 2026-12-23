@@ -218,6 +218,7 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
       shiftRangesOnDelete(block.em, delStart, delLen);
       shiftRangesOnDelete(block.strong, delStart, delLen);
       shiftRangesOnDelete(block.sc, delStart, delLen);
+      shiftRangesOnDelete(block.ruby, delStart, delLen);
       for (const other of resolvedRefs) {
         if (other === rem) {
           other.markerEnd = delStart;
@@ -242,6 +243,8 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
     if (block.em && !block.em.length) delete block.em;
     if (block.strong && !block.strong.length) delete block.strong;
     if (block.sc && !block.sc.length) delete block.sc;
+    if (block.ruby) block.ruby = block.ruby.filter(([s, e]) => e > s);
+    if (block.ruby && !block.ruby.length) delete block.ruby;
 
     block.refs = resolvedRefs.map((r) => ({
       at: Math.max(0, Math.min(block.text.length, r.markerStart)),
