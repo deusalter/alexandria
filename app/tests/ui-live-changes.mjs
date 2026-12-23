@@ -407,8 +407,9 @@ try {
 
   await check('what another editor writes right after your save is followed, though the server takes it for yours', async () => {
     await page.route('**/api/events*', r => r.abort()); try {
-      await start('#studio'); const id = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); return (await api('POST', '/api/manuscripts', { title: 'Holm', kind: 'novel' })).manuscript.id; });
-      await start('#studio/' + id); await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); }); await page.keyboard.type('One stone.');
+      const open = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); };   // nothing is heard, so it is not waited for
+      await open('#studio'); const id = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); return (await api('POST', '/api/manuscripts', { title: 'Holm', kind: 'novel' })).manuscript.id; });
+      await open('#studio/' + id); await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); }); await page.keyboard.type('One stone.');
       const dir = path.join(srv.archiveDir, 'manuscripts', id), file = () => fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f)).find(f => f.endsWith('.md') && fs.readFileSync(f, 'utf8').includes('One stone.')); await waitForCondition(file, 'Saved');
       const told = () => page.evaluate(async id => (await import('/ui/js/bus.js')).emit('elsewhere', { own: true, changes: [{ kind: 'manuscript', id }] }), id);
       fs.writeFileSync(file(), 'One stone. Theirs.'); await told(); await page.waitForFunction(() => window.AX.state.page.view.state.doc.toString().includes('One stone. Theirs.'));
