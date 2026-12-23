@@ -1,0 +1,70 @@
+// A table in a note is written one cell at a time: the cell you press, and from there with Tab, Enter and the arrows. Only
+// that cell changes in the file. Real keys and a real mouse; then forty thousand cells at random. The words are invented.
+import { openBare, equal, ok } from './helpers/bare.mjs';
+import { addRow, begun, cellAt, placeIn, readCell, rowsOf, writeCell } from '../ui/js/mind/cells.js';
+
+// → what went wrong, or ''
+function trial(seed, many) {
+  const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; }, pick = (l) => l[rnd(l.length)], some = (n, f) => Array.from({ length: n }, f);
+  const WORDS = ['lime', 'two sacks', '**bold**', '`a`', '`a|b`', 'x\\|y', '', '', 'é ü', '- no', '\\', 'a\\', '[[L\\|m]]', '`', '5'], NEW = ['new', 'a | b', '', ' x ', 'end\\', 'two\nlines', '`c|d`', '- item', 'x\\|y', 'a longer passage of words'];
+  for (let k = 0; k < many; k++) {
+    const cols = 1 + rnd(4), outer = rnd(4) || cols === 1, pad = rnd(3) ? 0 : 14, code = !rnd(3);
+    const word = () => { const x = pick(WORDS); return !code && /`.*\|/.test(x) ? 'q' : x; }, end = (x) => (/\\$/.test(x) ? ' ' : pick(['', ' '])), line = (c) => { const l = c.map((x) => (pad ? ` ${x} `.padEnd(pad) : (rnd(6) ? ' ' : '') + x + end(x))).join('|'); return outer ? `|${l}|` : l; };
+    const body = some(rnd(4), () => line(some(rnd(5) ? cols : 1 + rnd(cols), word))).filter((l) => l.includes('|') && (outer || /^\s*[^\s|]/.test(l)));
+    const src = [line(some(cols, () => pick(['Bed', 'Spring', 'x']))), outer ? '|' + ' --- |'.repeat(cols) : some(cols, () => '---').join(' | '), ...body].join('\n');
+    const rows = rowsOf(src), r = pick(rows.map((_, i) => i).filter((i) => i !== 1)), c = rnd(rows.cols), said = pick([...NEW, word()]), next = writeCell(src, r, c, said), now = rowsOf(next), want = said.replace(/\s*\n\s*/g, ' ').trim().replaceAll('\\|', '|'), tell = (why) => why + ': ' + JSON.stringify({ src, r, c, said, next }, null, 1);
+    if (now.length !== rows.length) return tell('other lines');
+    for (const [i, row] of rows.entries()) { if (i !== r && row.line !== now[i].line) return tell('another line changed'); if (i !== 1) for (let j = 0; j < rows.cols; j++) if (readCell(now[i], j) !== (i === r && j === c ? want : readCell(row, j))) return tell(`the cell ${i},${j} reads ${JSON.stringify(readCell(now[i], j))}`); }
+    if (writeCell(src, r, c, readCell(rows[r], c)) !== src) return tell('the same words change it');
+    if (rows[r].cells[c]) { const n = rnd(readCell(rows[r], c).length + 1), at = cellAt(src, placeIn(src, r, c, n)); if (at.r !== r || at.c !== c || at.n !== n) return tell('another place than letter ' + n + ', ' + JSON.stringify(at)); }
+    if (rowsOf(addRow(src)).at(-1).cells.length !== rows.cols) return tell('an added line');
+  }
+  return '';
+}
+if (process.argv[2] === 'trial') { console.log(trial(+process.argv[3] || 5, 40000) || 'fine'); process.exit(0); }
+
+const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
+const lay = async (text) => {
+  const p = await t.page({ body: '<div class="mind"><div id="d" class="scroller" style="width:620px;height:640px;overflow:auto;padding:20px"></div></div>' });
+  await p.evaluate(async (text) => {
+    const { sheet } = await import('/ui/js/mind/sheet.js'), { h } = await import('/ui/js/dom.js'); window.now = text;
+    window.s = sheet({ text, ctx: { link: (t, s) => h('span', { class: 'wl' }, s), tag: (t) => '#' + t, address: (u, kids) => h('a', { href: u }, kids), embed: (t) => h('span', null, t) }, onChange: (x) => { window.now = x; } }); document.getElementById('d').append(s.el);
+  }, text); return p;
+};
+const now = (p) => p.evaluate(() => now), keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); };
+/** The cell you are in: its words with the caret, and whether it is one. */
+const at = (p) => p.evaluate(() => { const b = document.activeElement; return b.matches?.('.md-edit') ? (b.matches('.is-cell') ? '' : 'not a cell: ') + b.value.slice(0, b.selectionStart) + '|' + b.value.slice(b.selectionEnd) : 'nowhere'; });
+const cell = (p, s) => p.locator('.sheet :is(th, td)', { hasText: s }).first();
+const BEDS = 'Four beds.\n\n| Bed    | Spring      | Summer |\n| ------ | ----------- | -----: |\n| Lower  | broad beans | **squash** |\n| Middle | onions      | 12 |\n\nThat is all.\n';
+
+await Promise.all([
+  t.runner.check('forty thousand cells at random: what you wrote is in that cell, and every other line and cell is as it was', async () => {
+    const wrong = trial(5, 40000); ok(!wrong, wrong);
+    equal([begun('| a | b |'), begun('| a | b |\n|---|:-:|'), begun('| a |'), begun('a | b'), begun('||'), begun('| a | b |\nand on')], ['| a | b |\n| --- | --- |\n|  |  |', '| a | b |\n|---|:-:|\n|  |  |', null, null, null, null], 'what begins a table');
+  }),
+  t.runner.check('the cell you press is written where it stands, and the columns stay in line in the file', async () => {
+    const p = await lay(BEDS), box = (s) => cell(p, s).boundingBox(), was = await box('onions'), wide = await box('Middle'); await cell(p, 'onions').click({ position: { x: 1, y: 8 } }); equal(await at(p), '|onions', 'the caret where you pressed');
+    const is = await p.locator('.md-edit').evaluate((b) => { const r = b.closest('td').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }); for (const k of ['x', 'y', 'width', 'height']) ok(Math.abs(is[k] - was[k]) < 1, `its ${k} is ${is[k]}, and was ${was[k]}`); equal(await p.locator('table').count(), 1, 'the rest is still a table');
+    await p.keyboard.type('red '); equal(await now(p), BEDS.replace('onions      |', 'red onions  |'), 'only that cell, and in line'); await keys(p, 'End'); await p.keyboard.type(' | leeks'); equal(await now(p), BEDS.replace('onions      |', 'red onions \\| leeks |'), 'a stroke is a letter there');
+    await keys(p, 'Escape'); ok((await p.textContent('.sheet table')).includes('red onions | leeks'), 'drawn'); await keys(p, 'Control+z'); equal(await now(p), BEDS, 'and undone'); const back = await box('Middle'); ok(Math.abs(back.width - wide.width) < 1, 'as wide as before');
+    await cell(p, 'squash').click(); await keys(p, 'End'); equal(await at(p), '**squash**|', 'its own signs show'); await cell(p, 'Lower').click(); await keys(p, 'Home'); equal(await at(p), '|Lower', 'and on to another'); equal(await p.locator('.md-edit').count(), 1, 'one at a time');
+  }),
+  t.runner.check('Tab and Enter lead on, a new line comes at the end, and an empty one ends the table', async () => {
+    const p = await lay(BEDS); await cell(p, 'Bed').click(); await keys(p, 'Tab', 'Tab', 'Tab'); equal(await at(p), 'Lower|', 'over the edge into the next line'); await keys(p, 'Shift+Tab'); equal(await at(p), 'Summer|', 'and back'); await keys(p, 'Enter'); equal(await at(p), '**squash**|', 'below');
+    await keys(p, 'Enter', 'Tab'); equal(await at(p), '|', 'a new line'); const more = BEDS.replace('| 12 |\n', '| 12 |\n|  |  |  |\n'); equal(await now(p), more, 'in the file'); await p.keyboard.type('Upper'); await keys(p, 'Tab'); await p.keyboard.type('garlic'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |'), 'written'); await keys(p, 'Enter'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |\n|  |  |  |'), 'the next one'); await p.keyboard.type('x'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |\n| x |  |  |'), 'it begins where this one began');
+    await keys(p, 'Backspace', 'Enter'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |'), 'an empty one goes'); equal(await at(p), 'not a cell: |', 'and you are below the table'); await p.keyboard.type('So.'); equal(await now(p), more.replace('|  |  |  |\n', '| Upper | garlic |  |\n\nSo.\n'), 'writing on');
+    await keys(p, 'Escape', ...Array(12).fill('Control+z')); equal(await now(p), BEDS, 'all of it undone');
+  }),
+  t.runner.check('arrows go from cell to cell, into the table and out; an empty line goes with Backspace, and nothing is joined to a table', async () => {
+    const p = await lay(BEDS); await p.click('.sheet > p'); await keys(p, 'Home', 'ArrowDown'); equal(await at(p), '|Bed', 'in from above'); await keys(p, 'ArrowDown', 'ArrowDown'); equal(await at(p), '|Middle', 'down'); await keys(p, 'End', 'ArrowRight'); equal(await at(p), '|onions', 'on'); await keys(p, 'ArrowLeft'); equal(await at(p), 'Middle|', 'and back');
+    await keys(p, 'ArrowDown'); equal(await at(p), 'not a cell: |That is all.', 'out below'); await keys(p, 'Backspace'); ok(!(await at(p)).startsWith('not'), 'Backspace there goes into the table'); equal(await now(p), BEDS, 'and joins nothing'); await keys(p, 'Backspace', 'Control+z', 'Control+z'); equal(await now(p), BEDS, 'undone');
+    await cell(p, '12').click(); await keys(p, 'Tab'); await keys(p, 'Backspace'); equal(await now(p), BEDS, 'the empty line is gone again'); equal(await at(p), '12|', 'and you are at the end of the one above'); await keys(p, 'Home', 'Backspace'); equal(await now(p), BEDS, 'one with words stays');
+  }),
+  t.runner.check('| a | b | and Enter begins a table; F2 shows its signs and goes back; a table can be chosen whole and taken out', async () => {
+    const p = await lay('Beds.\n'); await p.click('.sheet-end'); await p.keyboard.type('| Bed | Spring |'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n|  |  |', 'begun'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | beans |', 'and written');
+    await keys(p, 'ArrowLeft', 'F2'); equal(await at(p), 'not a cell: | Bed | Spring |\n| --- | --- |\n| Lower | bean|s |', 'its signs, the caret where it was'); await keys(p, 'F2'); equal(await at(p), 'bean|s', 'and back');
+    await keys(p, 'Shift+ArrowUp', 'Delete'); equal(await now(p), 'Beds.\n', 'taken out whole'); await keys(p, 'Control+z'); ok((await now(p)).endsWith('| Lower | beans |'), 'and undone');
+    await cell(p, 'beans').click(); await keys(p, 'Control+a'); equal(await p.evaluate(() => { const b = document.activeElement; return b.value.slice(b.selectionStart, b.selectionEnd); }), 'beans', 'Ctrl A is the cell'); await keys(p, 'Control+a'); ok(await p.evaluate(() => /Beds[^]*beans/.test(getSelection().toString())), 'and then the note');
+  }),
+]);
+await t.finish();

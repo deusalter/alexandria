@@ -102,7 +102,10 @@ export function chooser(page) {
     const { a, z, across, whole } = ends(r),
       start = p => page.moved(page.blocks[p.i].start),
       end = p => start(p) + page.blocks[p.i].end - page.blocks[p.i].start;
-    if (!across && !a.L) return null; // part of a table, a formula: the browser's own
+    if (!across && !a.L) {
+      if (r.startContainer !== el || r.endContainer !== el) return null; // part of a table, a formula: the browser's own
+      return { from: start(a), to: end(a), words: start(a), bare: end(a), a: a.i, z: a.i, all: true, cut: [], into: [], next: [] };
+    }
     let from = whole(a) ? start(a) : a.from,
       to = whole(z) || z.last ? end(z) : z.to;
     if (!across && a.L.shut) {
@@ -280,9 +283,10 @@ export function chooser(page) {
   }
   /** A key in the paragraph you write in that goes on beyond it. → whether it did. */
   function beyond(e) {
-    const { box, start } = page.open,
-      ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && page.blocks.filter(b => b.kind !== 'front').length > 1) {
+    const { box, start, end, cell } = page.open,
+      ctrl = e.ctrlKey || e.metaKey,
+      some = cell && box.selectionEnd - box.selectionStart < box.value.length; // in a table first the cell
+    if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && !some && page.blocks.filter(b => b.kind !== 'front').length > (cell ? 0 : 1)) {
       e.preventDefault();
       e.stopPropagation(); // the page would hear it too, and do it again
       page.close();
@@ -296,6 +300,16 @@ export function chooser(page) {
       down = /^Arrow(Left|Right)$/.test(e.key) ? (e.key === 'ArrowRight') !== (box.dir === 'rtl') : STEPS[e.key] === 'forward',
       v = box.value,
       edge = /^Arrow(Up|Down)$|^Page/.test(e.key) ? (down ? !v.slice(to).includes('\n') : !v.slice(0, to).includes('\n')) && (/^Page/.test(e.key) || page.onEdgeLine(box, to, down ? 1 : -1)) : /^(Home|End)$/.test(e.key) ? ctrl : to === (down ? v.length : 0);
+    if (cell) {
+      // out of a cell: the table, whole
+      if (!edge || (/^(Arrow(Left|Right)|Home|End)$/.test(e.key) && !(ctrl && /^(Home|End)$/.test(e.key)))) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      page.close();
+      choose(down ? start : end, down ? end : start);
+      if (!/^Arrow/.test(e.key)) further(e);
+      return true;
+    }
     if (!edge || !(down ? page.blocks.some(b => page.moved(b.start) > page.open.end) : page.blocks.some(b => b.end < start))) return false;
     e.preventDefault();
     e.stopPropagation();
@@ -368,7 +382,8 @@ export function chooser(page) {
     const p = document.caretPositionFromPoint?.(e.clientX, e.clientY);
     return p && el.contains(p.offsetNode) && !p.offsetNode.closest?.('.sheet-end') ? [p.offsetNode, p.offset] : null;
   };
-  const start = () => (page.open.box.selectionDirection === 'backward' ? page.open.box.selectionEnd : page.open.box.selectionStart) + page.open.start;
+  /** Where the other end of the choice stays; from a cell the whole table goes along. */
+  const start = down => (page.open.cell ? page.open[down ? 'start' : 'end'] : (page.open.box.selectionDirection === 'backward' ? page.open.box.selectionEnd : page.open.box.selectionStart) + page.open.start);
   function down(e) {
     if (e.button) return;
     writing = false;
@@ -377,7 +392,8 @@ export function chooser(page) {
     const to = under(e);
     if (!to) return;
     const p = placeOf(...to),
-      from = start();
+      from = start(p.from > page.open.start);
+    if (page.open.cell && p.from === page.open.start) return; // another cell of the same table
     e.preventDefault(); // from the caret to where you press
     page.close();
     choose(from, p.to);
@@ -391,7 +407,7 @@ export function chooser(page) {
     if (dragged.box) {
       const r = dragged.box.getBoundingClientRect();
       if (page.open?.box !== dragged.box || (e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2)) return;
-      const from = start();
+      const from = start(e.clientY > r.bottom);
       page.close();
       choose(from, from);
       dragged = {};

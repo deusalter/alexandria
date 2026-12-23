@@ -2,6 +2,7 @@
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
+import { begun, grid } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
@@ -78,9 +79,12 @@ export function sheet({ text, ctx, onChange, complete }) {
     });
     direct(want);
     want.push(end);
+    const wide = [...el.children].find(d => d.reads === null), // a table you were in
+      left = wide?.scrollLeft;
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
     want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
+    if (left) el.children[wide.dataset.i].scrollLeft = left;
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
@@ -122,28 +126,30 @@ export function sheet({ text, ctx, onChange, complete }) {
     return x ? x.dir : 'auto';
   };
 
-  /* Opens a stretch of the source for editing in place of `at`. */
-  function edit(b, caret, at) {
+  /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
+  function edit(b, caret, at, cell) {
     const box = h('textarea', {
-      class: 'md-edit is-' + b.kind + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
+      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
       'data-kept': 'yes',
     });
-    box.value = src.slice(b.start, b.end);
-    open = { box, start: b.start, end: b.end, first: box.value, kind: b.kind };
+    box.value = cell ? cell.words : src.slice(b.start, b.end);
+    open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell };
     editedAt = b.start;
     remember();
-    if (at.classList.contains('sheet-end')) at.before(box);
+    if (cell) cell.put(box);
+    else if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
     const runs = () => {
       const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
-      box.dir = ways[0] || over(box);
+      box.dir = ways[0] || (cell ? 'auto' : over(box));
       speak(box, !CODE.has(b.kind) && languageOf(box.value));
       box.classList.toggle('both', new Set(ways).size > 1);
     };
     const fit = () => {
+      if (cell) return cell.fit(box);
       box.style.height = '0';
       box.style.height = box.scrollHeight + 'px';
     };
@@ -154,8 +160,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     seeCaret(box);
     box.addEventListener('input', () => {
       if (!open || open.box !== box) return;
-      src = src.slice(0, open.start) + box.value + src.slice(open.end);
-      open.end = open.start + box.value.length;
+      const now = cell ? cell.write(box.value) : box.value;
+      src = src.slice(0, open.start) + now + src.slice(open.end);
+      open.end = open.start + now.length;
       runs();
       fit();
       change();
@@ -176,9 +183,10 @@ export function sheet({ text, ctx, onChange, complete }) {
     paint();
   }
   const near = (pos, dir) => (dir < 0 ? blocks.findLastIndex(b => b.end <= pos) : blocks.findIndex(b => b.start >= pos));
+  /** Out of this block into the one above or below it. */
   function step(dir) {
-    // out of this block into the one above or below it
-    const { start, end } = open;
+    const { start, end, box } = open,
+      x = caretSpot(box, box.selectionStart).x;
     close();
     const i = near(dir < 0 ? start : end, dir);
     if (i < 0) {
@@ -187,7 +195,12 @@ export function sheet({ text, ctx, onChange, complete }) {
       return;
     }
     const b = blocks[i];
-    edit(b, dir < 0 ? b.end - b.start : 0, el.children[i]);
+    enter(i, dir < 0 ? b.end - b.start : 0, x);
+  }
+  /** Opens a block with the caret at a place in it; in a table, under x on the page. */
+  function enter(i, at, x) {
+    if (blocks[i].kind === 'table') cells.enter(i, at, x);
+    else edit(blocks[i], at, el.children[i]);
   }
   function keys(e) {
     const box = open && open.box,
@@ -195,7 +208,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
     if (choosing && pick(e)) return;
-    if (chosen.beyond(e)) return;
+    if (chosen.beyond(e) || (open.cell && cells.key(e))) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -212,6 +225,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       const i = blocks.findLastIndex(b => b.end <= open.start);
       if (i < 0) return;
       e.preventDefault();
+      if (blocks[i].kind === 'table') return step(-1); // it would be words of its last line
       const from = blocks[i].end,
         to = open.start;
       close();
@@ -221,6 +235,20 @@ export function sheet({ text, ctx, onChange, complete }) {
       paint();
       const k = blocks.findIndex(b => b.start <= from && b.end >= from);
       if (k >= 0) edit(blocks[k], from - blocks[k].start, el.children[k]);
+    } else if (e.key === 'F2' && open.kind === 'table') {
+      e.preventDefault();
+      cells.leaveSigns();
+    } else if (e.key === 'Enter' && flat && !e.shiftKey && at === box.value.length && begun(box.value)) {
+      // | a | b | is the head of a table
+      e.preventDefault();
+      const { start, end } = open,
+        table = begun(box.value);
+      close();
+      swap(start, end, table);
+      enter(
+        blocks.findIndex(b => b.start === start),
+        table.lastIndexOf('\n') + 2,
+      );
     } else if (e.key === 'Enter' && flat && !e.shiftKey) {
       // a list goes on; an empty item ends it
       const line = box.value.slice(box.value.lastIndexOf('\n', at - 1) + 1, at),
@@ -269,7 +297,7 @@ export function sheet({ text, ctx, onChange, complete }) {
   el.addEventListener('click', e => {
     if (e.target.closest('a, button, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
-    if (!d) return;
+    if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
     let drawn = '';
     if (pos && d.contains(pos.offsetNode) && !d.classList.contains('md-mermaid') && !d.classList.contains('md-math')) {
@@ -278,11 +306,18 @@ export function sheet({ text, ctx, onChange, complete }) {
       r.setEnd(pos.offsetNode, pos.offset);
       drawn = r.toString();
     }
-    const start = moved(blocks[+d.dataset.i].start);
+    const b0 = blocks[+d.dataset.i],
+      start = moved(b0.start),
+      cell = b0.kind === 'table' && cells.press(e, d, pos);
     close();
     const i = blocks.findLastIndex(x => x.start <= start),
       b = blocks[i];
-    if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
+    if (cell && b?.kind === 'table') cell(i);
+    else if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
+  });
+  el.addEventListener('mousedown', e => {
+    // beside the words in the cell you write in
+    if (open?.cell && e.target !== open.box && open.cell.td.contains(e.target)) e.preventDefault();
   });
   el.addEventListener('pointerdown', pressed);
   addEventListener('pointerup', released);
@@ -298,6 +333,32 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (left != null && open) open.was = left;
     change();
   }
+  /** Other words in place of a stretch, as one step to undo. */
+  function swap(from, to, words) {
+    remember();
+    src = src.slice(0, from) + words + src.slice(to);
+    paint();
+    change();
+  }
+  const cells = grid({
+    el,
+    edit,
+    close,
+    swap,
+    step,
+    replace,
+    onEdgeLine,
+    write: at => write(at),
+    get src() {
+      return src;
+    },
+    get blocks() {
+      return blocks;
+    },
+    get open() {
+      return open;
+    },
+  });
   const chosen = chooser({
     el,
     close,
@@ -439,7 +500,7 @@ export function sheet({ text, ctx, onChange, complete }) {
   function write(at) {
     const i = blocks.findLastIndex(b => b.start <= at),
       b = blocks[i];
-    if (b && at <= b.end) return edit(b, at - b.start, el.children[i]);
+    if (b && at <= b.end) return enter(i, at - b.start);
     if (b && !src.slice(b.end, at).includes('\n')) return edit({ ...b, end: at }, at - b.start, el.children[i]);
     const room = h('div'); // a place of its own, between two blocks
     el.insertBefore(room, el.children[i + 1] || null);
@@ -474,7 +535,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (begin != null) return write(begin);
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
-      else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);
+      else enter(i, blocks[i].end - blocks[i].start);
     },
     set(t) {
       src = plain(t);
