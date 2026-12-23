@@ -29,7 +29,7 @@ try {
       await authenticateContext(shown, srv);
       const page = await shown.newPage();
       page.setDefaultTimeout(60000);
-      // Three of them write on a canvas. Planet names a chapter of so small a book only from near.
+      // Three of them write on a canvas.
       await page.addInitScript(() => {
         window.written = new Set();
         for (const kind of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) {
@@ -40,7 +40,9 @@ try {
           };
         }
       });
-      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=${name === 'planet' ? 'near' : 'mid'}`, { waitUntil: 'commit' });
+      // From half way Planet names the summits only, and so small a book has one.
+      const from = name === 'planet' ? `near&focus=${encodeURIComponent(chapters[1])}` : 'mid';
+      await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&zoom=${from}`, { waitUntil: 'commit' });
       const said = () => page.evaluate(() => [...window.written, ...document.body.innerText.split('\n')].map(s => s.trim()));
       await page.waitForFunction(() => window.graph?.resting?.());
       let all = [];
