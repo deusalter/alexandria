@@ -6,8 +6,8 @@ import { direct, directionOf, languageOf, runs, speak } from '../script.js';
 const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
   RULE = /^ {0,3}([-*_])( *\1){2,} *$/,
-  ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/,
   QUOTE = /^ {0,3}>/;
+export const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
   NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
 
@@ -57,7 +57,7 @@ const CALLOUT_TONES = {
   quote: 'quote',
 };
 
-const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
+export const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
 const TASK_LABELS = {
   ' ': 'Not done',
   x: 'Done',
@@ -175,7 +175,7 @@ export function blocksOf(src) {
   return out;
 }
 
-const INLINE = new RegExp(
+export const INLINE = new RegExp(
   [
     /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%>])/,
     /(?<tick>`+)(?<code>[^`]|[^`][\s\S]*?[^`])\k<tick>(?!`)/,

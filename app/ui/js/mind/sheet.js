@@ -2,6 +2,8 @@
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
+import { chooser } from './choose.js';
+import { deeper } from './indent.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
@@ -130,7 +132,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       'data-kept': 'yes',
     });
     box.value = src.slice(b.start, b.end);
-    open = { box, start: b.start, end: b.end, first: box.value };
+    open = { box, start: b.start, end: b.end, first: box.value, kind: b.kind };
     editedAt = b.start;
     remember();
     if (at.classList.contains('sheet-end')) at.before(box);
@@ -193,6 +195,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
     if (choosing && pick(e)) return;
+    if (chosen.beyond(e)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -227,6 +230,14 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
       else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
+    } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !CODE.has(open.kind)) {
+      // in a list it sets the item in or out; Escape and then Tab leaves the page
+      const to = deeper(box.value, at, box.selectionEnd, e.shiftKey);
+      if (!to) return;
+      e.preventDefault();
+      if (to.words === box.value.slice(to.from, to.to)) return;
+      put(box, to.words, to.from, to.to);
+      box.setSelectionRange(to.a, to.b);
     } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
       const m = /b/i.test(e.key) ? '**' : '*',
@@ -277,8 +288,37 @@ export function sheet({ text, ctx, onChange, complete }) {
   addEventListener('pointerup', released);
   addEventListener('pointercancel', released);
   el.tabIndex = -1;
+  /** Puts words in place of a stretch, and the caret after them. `left`: what the page is when nothing more is written there. */
+  function replace(from, to, words, caret, left) {
+    close();
+    remember();
+    src = src.slice(0, from) + words + src.slice(to);
+    paint();
+    write(caret);
+    if (left != null && open) open.was = left;
+    change();
+  }
+  const chosen = chooser({
+    el,
+    close,
+    replace,
+    write: at => write(at),
+    paint: () => stale && paint(),
+    get src() {
+      return src;
+    },
+    get blocks() {
+      return blocks;
+    },
+    get open() {
+      return open;
+    },
+    moved,
+    onEdgeLine,
+    draws: () => el.querySelectorAll(':scope > .md-block'),
+  });
   el.addEventListener('keydown', e => {
-    if (open || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (open || chosen.key(e) || !(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) {
       e.preventDefault();
@@ -447,6 +487,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     },
     destroy() {
       hide();
+      chosen.destroy();
       removeEventListener('pointerup', released);
       removeEventListener('pointercancel', released);
     },
