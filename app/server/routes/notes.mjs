@@ -23,6 +23,7 @@ import {
   setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
+import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
   validateFolderChoices,
@@ -84,8 +85,9 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const result = await listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
-      sendJson(res, 200, result);
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
+      const result = await (q ? inTurn(res, list) : list());
+      if (result) sendJson(res, 200, result);
     },
   },
 
