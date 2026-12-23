@@ -9,6 +9,7 @@ import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -167,6 +168,7 @@ function toRoman(num) {
 function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {}, notesBefore = 0 }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = notesBefore + footnotes.length + 1;
@@ -184,6 +186,7 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
     book,
     footnotes,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
@@ -230,9 +233,10 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
         ctx.usedFootnoteLabels?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
+        const again = ctx.numberOf.get(node.label), { id, num } = again ? { num: again } : ctx.addFootnote(fnBlocks, renderBlocksFn);
+        ctx.numberOf.set(node.label, num);
         out = out.replace(/ +$/, '');
-        out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
+        out += `&#8288;<sup class="fn-ref"${again ? '' : ` data-fn-id="${id}"`}>${num}</sup>`; // the note stands at the foot of the first page that has its number
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -2554,7 +2558,6 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, sig
   }
 }
 
-const ESSAY_WORDS = 20000;
 /**
  * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
  * from it, and the preview shows it, so that what is seen before saving is what is saved.
@@ -2568,7 +2571,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
   // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
-  const runsOn = ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0 && options.rectoChapters !== true;
+  const runsOn = isShortEssay(ms) && options.rectoChapters !== true;
   const includeHalfTitle = runsOn ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
