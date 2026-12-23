@@ -5,8 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import { addMemoryEntry, selectRelevantMemory, setAllowance, setExclusion } from '../server/memory/index.mjs';
-import { previewConversationOutbound, runConversationTurn } from '../server/agents/threads.mjs';
+import { getExclusions, isMemoryEntryExcluded, loadArchiveExclusionMap } from '../server/memory/index.mjs';
+import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
+import { computeCrux, previewConversationOutbound, runConversationTurn } from '../server/agents/threads.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { idsOfEntries } from '../server/sync/pages.mjs';
 import { createMemoryEntry } from '../server/writes.mjs';
@@ -164,6 +168,93 @@ await check('an earlier answer that has words of a private entry without an id i
   await setExclusion(dir, DAY);
   const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
   assert.ok(seen.excluded.some((x) => x.ref === `${thread.id}:${turn.id}`), JSON.stringify(seen.excluded));
+});
+
+/** Claude searches your days while it answers. */
+async function searches(dir, query) {
+  const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+  try {
+    const res = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query, kind: 'memory' } } });
+    assert.match(JSON.stringify(res), new RegExp(DAY), 'it is found');
+  } finally {
+    mcp.close();
+  }
+}
+const LONG = `${'The kitchen was warm and the radio played an old song about ships. '.repeat(8)}${BREAD} ${'By noon the rain had stopped and the street smelled of wet stone. '.repeat(12)}`;
+
+for (const [how, close] of Object.entries({
+  'all your days are private': async (dir) => { await setExclusion(dir, 'all:memory'); await setAllowance(dir, DAY); },
+  'another of that day is': async (dir) => { await put(dir, '2026-12-01-ferry', FERRY); await setExclusion(dir, await idOf(dir, '2026-12-01-ferry')); },
+})) {
+  await check(`an open entry that an agent found by a search is still talked about, when ${how}`, async (dir) => {
+    await put(dir, '2026-12-01-bread', LONG, how.startsWith('all') ? DAY : '');
+    await close(dir);
+    const { thread, turn } = await say(dir, null, {
+      prompt: 'What do I do wrong?',
+      anchor: how.startsWith('all') ? { ref: DAY } : { ref: DAY, quote: BREAD },
+      runner: async ({ onDelta }) => { await searches(dir, 'rye loaf salt'); onDelta(`You wrote: "${BREAD}"`); },
+    });
+    const more = { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' };
+    const seen = await previewConversationOutbound(dir, more);
+    assert.deepEqual([seen.allowed, seen.excluded], [true, []]);
+    assert.equal((await previewConversationOutbound(dir, { ...more, replyToTurnId: turn.id })).allowed, true);
+    await say(dir, 'Use less.', { threadId: thread.id, prompt: '', agent: 'codex', blind: true });
+    await computeCrux(dir, thread.id, { agent: 'claude', runner: async ({ onDelta }) => onDelta('{"crux":"How much salt."}') });
+    // Another conversation that repeats the same words.
+    const second = await say(dir, `You wrote: "${BREAD}"`, { prompt: 'And here?', anchor: { ref: DAY, quote: BREAD } });
+    assert.deepEqual((await previewConversationOutbound(dir, { ...more, threadId: second.thread.id })).excluded, []);
+    // You write on in it, above and below.
+    await put(dir, '2026-12-01-bread', `It is Tuesday.\n\n${LONG.replace('an old song', 'a song')}\n\nMore tomorrow.`, how.startsWith('all') ? DAY : '');
+    assert.deepEqual((await previewConversationOutbound(dir, more)).excluded, []);
+  });
+}
+
+await check('an open entry that was found by its title, or read with the rest of your days, is still talked about', async (dir) => {
+  await fs.writeFile(at(dir, '2026-12-01-bread'), `---\nid: ${DAY}\ndate: 2026-12-01\ntitle: Sourdough\n---\n\n${LONG}\n`);
+  await setExclusion(dir, 'all:memory');
+  await setAllowance(dir, DAY);
+  assert.match(LONG.slice(1199, 1201), /^\w\w$/, 'cut inside a word');
+  const res = Object.assign(new EventEmitter(), { writeHead() {}, flushHeaders() {}, write() {}, end() { this.writableEnded = true; } });
+  await handleAgentMemoryRead(null, res, dir, { agent: 'claude' }, { runner: async ({ onDelta }) => onDelta('{"claims":[]}') });
+  await searches(dir, 'sourdough');
+  const { thread } = await say(dir, `You wrote: "${BREAD}"`, { prompt: 'What do I do wrong?', anchor: { ref: DAY, quote: BREAD } });
+  const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
+  assert.deepEqual([seen.allowed, seen.excluded], [true, []]);
+});
+
+await check('what was sent of a private entry that is gone is known by its words, however short they are or were cut', async (dir) => {
+  await put(dir, '2026-12-01-ferry', 'Ferry secret.');
+  await remember(dir, 'You keep a secret about the ferry', DAY, 'Ferry secret.');
+  const { thread } = await say(dir, 'It sounds as if you were ashamed.', { prompt: 'What do you make of this?', anchor: { ref: DAY, quote: 'Ferry secret.' } });
+  await setExclusion(dir, 'all:memory');
+  await fs.rename(at(dir, '2026-12-01-ferry'), path.join(dir, 'ferry.md'));
+  await put(dir, '2026-12-01-bread', LONG, DAY);
+  await setAllowance(dir, DAY);
+  assert.deepEqual(await told(dir), []);
+  const seen = await previewConversationOutbound(dir, { agent: 'claude', threadId: thread.id, prompt: 'Go on.', place: 'daybook' });
+  assert.equal(seen.allowed, false);
+  assert.ok(seen.excluded.some((x) => x.ref === `${thread.id}:turn-2`), JSON.stringify(seen.excluded));
+});
+
+for (const [how, before, after] of [['with a mark at its start', '\uFEFF', `\n\n${BREAD}\n`], ['that has nothing else', '', '']]) {
+  await check(`the head of an entry is no part of its words, also in a file ${how}`, async (dir) => {
+    await twoOfOneDay(dir);
+    await fs.writeFile(at(dir, '2026-12-01-bread'), `${before}---\ndate: 2026-12-01\ntitle: ${FERRY}\n---${after}`);
+    await setExclusion(dir, await idOf(dir, '2026-12-01-ferry'));
+    assert.deepEqual(await told(dir), []);
+  });
+}
+
+await check('of several quotations from the subject the longest tells', async (dir) => {
+  await put(dir, '2026-12-01-bread', BREAD);
+  await put(dir, '2026-12-01-ferry', FERRY);
+  await setExclusion(dir, await idOf(dir, '2026-12-01-ferry'));
+  const [rules, map] = [await getExclusions(dir), await loadArchiveExclusionMap(dir)];
+  const about = (quotes) => isMemoryEntryExcluded(rules, { id: 'm-1', target: DAY, evidence: [], sources: quotes.map((quote) => ({ ref: DAY, quote })) }, map);
+  assert.ok(about(['The ferry was late']), 'of the private one');
+  assert.equal(about([BREAD]), null);
+  // Both are asked for: each quotation has to be of the open one.
+  assert.ok(isMemoryEntryExcluded(rules, { id: 'm-1', target: DAY, evidence: [{ ref: DAY, quote: BREAD }, { ref: DAY, quote: FERRY }] }, map));
 });
 
 await fs.rm(root, { recursive: true, force: true });

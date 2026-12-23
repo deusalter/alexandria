@@ -14,7 +14,8 @@ import { withArchiveLock } from './lock.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
-import { isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
+import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -902,10 +903,26 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   return null;
 }
 
+/** The title and the words of an entry, read once for each map. */
+const entriesRead = new WeakMap();
+function readEntry(dir, entry) {
+  if (!entriesRead.has(entry)) {
+    let read = null;
+    try {
+      const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
+      const named = path.basename(entry.file, '.md').replace(/^\d{4}-\d{2}-\d{2}-?/, '').replace(/-/g, ' ');
+      read = { title: String((typeof fm.title === 'string' && fm.title) || named), body, has: excerptsOf(body) };
+    } catch {}
+    entriesRead.set(entry, read);
+  }
+  return entriesRead.get(entry);
+}
+
 /**
  * The same for a `ref` that was written down before: what an agent remembers, or an earlier turn. An entry whose file
- * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. When another
- * of that day is private, only the words quoted from it (`meta.quote`) show that it is this one.
+ * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. Its words show
+ * whether it is: those quoted from it (`meta.quote`), or the excerpt that was sent (`meta.sent`, `{ text, title }`). When
+ * another of that day is private, nothing else does.
  */
 export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   const hit = matchExclusion(exclusionsData, ref, meta, archiveMap);
@@ -922,16 +939,16 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
     if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
     other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
   }
+  const { sent } = meta;
+  const words = String((sent ? sent.text : meta.quote) ?? '').trim();
+  if (!words) return other;
+  const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
+  // A search may have found it by its title, and then that is all that was sent.
+  const same = (a, b) => foldQuote(a).folded.trim().toLowerCase() === foldQuote(b).folded.trim().toLowerCase();
+  const its = entry && (!sent ? locateQuote(entry.body, words) : sent.title && same(words, sent.title) ? same(words, entry.title) : entry.has(words));
   // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
-  const quoted = isLongEnoughToQuote(meta.quote);
-  if (!other && quoted) other = matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
-  if (!other || !given.has(id) || !quoted) return other;
-  try {
-    const text = readFileSync(path.join(dir, given.get(id).file), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
-    return locateQuote(text, meta.quote) ? null : other;
-  } catch {
-    return other;
-  }
+  if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
+  return its && isLongEnoughToQuote(words) ? null : other;
 }
 
 /**
@@ -948,8 +965,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     if (direct) return direct;
   }
   if (typeof mem.target === 'string' && mem.target.trim()) {
-    const said = Array.isArray(mem.evidence) ? mem.evidence.find((ev) => ev?.quote && resolveAnchorRef(ev) === mem.target.trim()) : null;
-    const targetHit = matchKept(exclusionsData, mem.target, { quote: said?.quote }, archiveMap);
+    const said = [mem.evidence, mem.sources].flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((x) => typeof x?.quote === 'string' && resolveAnchorRef(x) === mem.target.trim())
+      .map((x) => x.quote).sort((a, b) => b.length - a.length);
+    const targetHit = matchKept(exclusionsData, mem.target, { quote: said[0] }, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {

@@ -536,7 +536,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, quote: it.text }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
         if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
       }
@@ -842,7 +842,7 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, quote: it.text }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }

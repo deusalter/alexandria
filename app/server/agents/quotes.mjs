@@ -48,6 +48,27 @@ function withKept(wanted) {
   }).join(''), 'g');
 }
 
+const WORDS_RE = new RegExp(`${UNSPACED_RE.source}|(?:(?!${UNSPACED_RE.source})[\\p{L}\\p{N}])+`, 'gu');
+const wordsOf = (text) => foldQuote(text).folded.toLowerCase().match(WORDS_RE) || [];
+const runsOf = (words, n) => words.slice(0, words.length - n + 1).map((_, i) => words.slice(i, i + n).join(' '));
+
+/**
+ * Tells of an excerpt whether most of it stands in `text`. It may have been cut anywhere, and the text written on since,
+ * so this looks for its runs of four words: single ones stand everywhere.
+ */
+export function excerptsOf(text) {
+  const words = wordsOf(text);
+  const sets = new Map();
+  return (excerpt) => {
+    const its = wordsOf(excerpt);
+    if (!its.length) return false;
+    const n = Math.min(4, its.length);
+    if (!sets.has(n)) sets.set(n, new Set(runsOf(words, n)));
+    const runs = runsOf(its, n);
+    return runs.filter((run) => sets.get(n).has(run)).length * 2 > runs.length;
+  };
+}
+
 /** `quote` in the words `text` has, or null when it is not there. */
 export function realQuote(text, quote) {
   if (String(text).includes(quote)) return quote;
