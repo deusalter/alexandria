@@ -112,24 +112,24 @@ export function makeNotes(o) {
     const useNewer = () => { if (m.draft) return discard(page, m); m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); safe.drop(m.id, m._keepKey); m._keepKey = null; if (m.note) { m._words.textContent = m.note; flow().settle(page); } else drop(page, m); };
     const keepBoth = async () => {
       if (m.choosing) return;
-      const box = m._words;   // `m._words` is gone once the note is removed while this is on its way; what was typed is still here
-      const written = () => { const el = m._words || box; return (el.isConnected ? el.innerText : el.textContent).replace(/\n$/, ''); }, mine = written();
+      const written = () => m._words.innerText.replace(/\n$/, ''), mine = written();
       if (!mine.trim()) return useNewer();
-      m.choosing = true;
+      let chosen; m.choosing = new Promise((r) => { chosen = r; });   // whether both are kept
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
-      try { await create(page, extra, mine); } catch (e) { m.choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
+      try { await create(page, extra, mine); } catch (e) { m.choosing = null; chosen(false); discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
       // What you typed while it was on its way is yours too: it goes on in your note, and never over the newer one.
-      const later = written(), typing = !!m._words && m._words === document.activeElement;
+      const later = m._words ? written() : mine, typing = !!m._words && m._words === document.activeElement;
       flow().add(page, 'right', item(page, extra));
       if (later !== mine) { extra._words.textContent = later; extra._keepKey = safe.put(extra.id, { ...text(extra), textId: page.id, note: later, ...(extra.rev ? { rev: extra.rev } : {}) }); }
       // The keyboard goes with your words first: a note that gives up its words, or goes, must not have it, or leaving
       // it would save them over the newer ones.
       if (typing) { flow().settle(page); extra._words.focus({ preventScroll: true }); getSelection().selectAllChildren(extra._words); getSelection().collapseToEnd(); }
       if (!m.gone) useNewer();
-      m.choosing = false;
+      m.choosing = null;
       if (later !== mine) save(page, extra, later, !typing);
       flow().settle(page);
+      chosen(true);
     };
     const replaceMine = () => { if (m.choosing) return; m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
     hostEl.append(h('div', { class: 'note-conflict', role: 'region', 'aria-label': 'Changed elsewhere' },
@@ -253,6 +253,8 @@ export function makeNotes(o) {
   }
 
   function remove(page, m) {
+    // “Keep both” is on its way: what is removed is what stands afterwards. When it fails, your words are only here.
+    if (m.choosing) return m.choosing.then((both) => both && !m.gone ? remove(page, m) : undefined);
     const live = !m.conflict && m._words ? m._words.innerText.replace(/\n$/, '') : null;
     const unsavedEdit = live !== null && live.trim() !== '' && live !== (m.note || '');
     const note = unsavedEdit ? live : (m.note || '');
