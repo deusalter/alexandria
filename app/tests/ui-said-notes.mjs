@@ -47,10 +47,10 @@ try {
   });
 
   await runner.check('While your notes or the agents’ memory are read, that is said, in a region a screen reader knows already', async () => {
-    const slow = async (r) => { await new Promise((go) => setTimeout(go, 1100)); await r.continue().catch(() => {}); };
+    let answer; const slow = async (r) => { await held; await r.continue().catch(() => {}); }; let held;   // until the line has been read, however long the machine takes
     for (const [hash, path, line] of [['#human-memory', '**/api/notes/tree*', '¶ Reading your notes'], ['#agent-memory', '**/api/agent-memory*', '¶ Reading the agents’ memory']]) {
-      await page.route(path, slow); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForFunction(() => [...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent)));
-      const heard = (await ear.said({ quiet: 300 })).filter((l) => l.includes('Reading')); ok(JSON.stringify(heard) === JSON.stringify([line]), hash + ' says ' + JSON.stringify(heard)); await page.unroute(path); await page.waitForTimeout(700);
+      held = new Promise((go) => { answer = go; }); await page.route(path, slow); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForFunction(() => [...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent)));
+      const heard = (await ear.said({ quiet: 300 })).filter((l) => l.includes('Reading')); ok(JSON.stringify(heard) === JSON.stringify([line]), hash + ' says ' + JSON.stringify(heard)); answer(); await page.unroute(path); await page.waitForTimeout(700);
     }
   });
 
