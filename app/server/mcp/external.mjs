@@ -756,13 +756,13 @@ const saidByCli = (res) => String(res?.stderr || res?.stdout || res?.message || 
  * The person changed the limits: they hold at once for whoever is written down, and for an agent that is just
  * being connected or taken off as soon as that has ended, well or badly. Then the CLIs are told where their entries belong now.
  */
-export async function changeExternalLimits(archiveDir, patch) {
+export async function changeExternalLimits(archiveDir, patch, { validateProjects = true } = {}) {
   const limits = Object.fromEntries(['scope', 'projects'].filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
   const changed = Object.keys(limits).length > 0;
   if (patch.enabled !== undefined) onForConnecting.delete(archiveKey(archiveDir));
   const atWork = () => VALID_AGENTS.filter((id) => agentQueues.has(`${archiveKey(archiveDir)}::${id}`));
   const before = atWork();
-  await setExternalMcpConfig(archiveDir, patch, { validateProjects: limits.projects !== undefined, limitsFor: changed ? VALID_AGENTS : [] });
+  await setExternalMcpConfig(archiveDir, patch, { validateProjects: validateProjects && limits.projects !== undefined, limitsFor: changed ? VALID_AGENTS : [] });
   // What was at work meanwhile writes down the limits it began with: these come after it, whatever came of it.
   if (changed) await Promise.all([...new Set([...before, ...atWork()])].map((id) => changeAgent(archiveDir, id, null, async () => {
     const reg = (await getExternalMcpConfig(archiveDir)).agents[id];
@@ -795,13 +795,8 @@ export async function connectExternalAgent(archiveDir, rawAgent, opts = {}) {
   return changeAgent(archiveDir, agent, opts.launcherDir || null, () => connectNow(archiveDir, agent, opts));
 }
 
-async function connectNow(archiveDir, agent, { scope = undefined, projects = undefined, launcherDir = null, onlyIfOn = false } = {}) {
+async function connectNow(archiveDir, agent, { scope = undefined, projects = undefined, launcherDir = null } = {}) {
   const current = await getExternalMcpConfig(archiveDir);
-  if (onlyIfOn) {
-    // Told again, not asked anew: the limits are those that hold now, not those of the moment it was queued.
-    const reg = current.agents[agent];
-    if (!current.enabled || !reg?.connected) return { config: current, launcher: null, warnings: [] };
-  }
   const own = current.agents[agent];
   if (own && projects === undefined && (scope === undefined || scope === own.scope)) {
     // Connected once more without a word about limits, it keeps its own, also when the last try failed.
@@ -956,30 +951,32 @@ export async function disableExternalMcp(archiveDir, { launcherDir = null } = {}
 
 /**
  * After the person changes the projects or the scope, a CLI whose entries stand somewhere else now is
- * told again, so a project that was taken off the list has nothing left in it.
+ * told again, so a project that was taken off the list has nothing left in it. Telling it and writing down
+ * that it failed are one change: what the person does meanwhile comes after both and holds.
  */
 export async function reconnectExternalAgents(archiveDir) {
-  const config = await getExternalMcpConfig(archiveDir);
   const warnings = [];
-  if (!config.enabled) return { warnings };
-  await Promise.all(VALID_AGENTS.map(async (id) => {
+  /** What the CLI of this agent has to be told now: null when its entries stand where they belong. */
+  const due = (config, id) => {
     const reg = config.agents[id];
-    if (!reg?.connected) return;
-    const wanted = placesFor(id, reg.scope, reg.projects);
-    const nobody = reg.scope === 'projects' && reg.projects.length === 0;
-    if (!nobody && JSON.stringify(reg.places) === JSON.stringify(wanted)) return;
+    if (!config.enabled || !reg?.connected) return null;
+    if (reg.scope === 'projects' && reg.projects.length === 0) return 'remove';
+    return JSON.stringify(reg.places) === JSON.stringify(placesFor(id, reg.scope, reg.projects)) ? null : 'add';
+  };
+  const config = await getExternalMcpConfig(archiveDir);
+  await Promise.all(VALID_AGENTS.filter((id) => due(config, id)).map((id) => changeAgent(archiveDir, id, null, async () => {
+    const now = await getExternalMcpConfig(archiveDir);
+    const what = due(now, id);
+    if (!what) return;
     try {
-      if (nobody) warnings.push(...(await disconnectExternalAgent(archiveDir, id)).warnings);
-      else warnings.push(...(await connectExternalAgent(archiveDir, id, { onlyIfOn: true })).warnings);
+      warnings.push(...(await (what === 'remove' ? disconnectNow(archiveDir, id) : connectNow(archiveDir, id))).warnings);
     } catch (err) {
       const text = err?.message || String(err);
       warnings.push({ agent: id, text });
-      await changeAgent(archiveDir, id, null, async () => {
-        const now = (await getExternalMcpConfig(archiveDir)).agents[id];
-        await setExternalMcpConfig(archiveDir, { agents: { [id]: { ...(now || { ...reg, places: [] }), connected: false, problem: text } } });
-      });
+      const left = (await getExternalMcpConfig(archiveDir)).agents[id] || { ...now.agents[id], places: [] };
+      await setExternalMcpConfig(archiveDir, { agents: { [id]: { ...left, connected: false, problem: text } } });
     }
-  }));
+  })));
   return { warnings };
 }
 

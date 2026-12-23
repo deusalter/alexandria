@@ -28,6 +28,7 @@ import {
   changeExternalLimits,
   connectExternalAgent,
   disableExternalMcp,
+  disconnectExternalAgent,
   ensureStableMcpLauncher,
   evaluateExternalAccess,
   getExternalMcpConfig,
@@ -845,6 +846,86 @@ async function run() {
           await disableExternalMcp(archiveDir);
           resetExternalMcpExecHook();
         }
+      }
+    });
+
+    await check('what you do while an agent is told again, and that fails, holds', async () => {
+      const second = path.join(rootTmp, 'told-again-project');
+      await fs.mkdir(second);
+      for (const [name, after] of [
+        ['connect', () => connectExternalAgent(archiveDir, 'claude')],
+        ['disconnect', () => disconnectExternalAgent(archiveDir, 'claude')],
+        ['off', () => disableExternalMcp(archiveDir)],
+      ]) {
+        let begun, finish, refuses = false;
+        const trying = new Promise((r) => { begun = r; }), answer = new Promise((r) => { finish = r; });
+        setExternalMcpExecHook(async ({ action }) => {
+          if (!refuses || action !== 'add') return { code: 0, stdout: '', stderr: '' };
+          refuses = false;
+          begun();
+          await answer;
+          return { code: 1, stdout: '', stderr: 'No.' };
+        });
+        try {
+          await connectExternalAgent(archiveDir, 'claude', { projects: [allowedProject] });
+          refuses = true;
+          const wider = changeExternalLimits(archiveDir, { projects: [allowedProject, second] });
+          await trying;
+          let narrower = null;
+          if (name !== 'connect') {
+            const { updatedAt } = await getExternalMcpConfig(archiveDir);
+            narrower = changeExternalLimits(archiveDir, { projects: [allowedProject] });
+            while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
+          }
+          const done = after();
+          finish();
+          const [{ warnings }] = await Promise.all([wider, narrower, done]);
+          assert.deepEqual(warnings.map((w) => w.text), ['No.'], name);
+          const now = await getExternalMcpConfig(archiveDir);
+          if (name === 'connect') {
+            const { connected, places, problem } = now.agents.claude;
+            assert.deepEqual([connected, places.length, problem], [true, 2, undefined], name);
+          } else {
+            assert.equal(now.agents.claude, undefined, name);
+            const { config } = await connectExternalAgent(archiveDir, 'claude');
+            assert.equal(evaluateExternalAccess(config, allowedProject, 'claude').allowed, true, name);
+            assert.equal(evaluateExternalAccess(config, second, 'claude').allowed, false, name);
+          }
+        } finally {
+          finish();
+          refuses = false;
+          await disableExternalMcp(archiveDir);
+          resetExternalMcpExecHook();
+        }
+      }
+    });
+
+    await check('off and narrower limits in one request hold also for an agent that does not let go', async () => {
+      const outside = path.join(rootTmp, 'outside-project');
+      await fs.mkdir(outside);
+      const srv = await startServer({ archiveDir, port: 0 });
+      let refuses = false;
+      setExternalMcpExecHook(async ({ action }) => (refuses && action === 'remove' ? { code: 1, stdout: '', stderr: 'No.' } : { code: 0, stdout: '', stderr: '' }));
+      try {
+        await connectExternalAgent(archiveDir, 'claude', { scope: 'all' });
+        refuses = true;
+        const res = await authedFetch(srv, `http://${srv.host}:${srv.port}/api/mcp/external`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: false, scope: 'projects', projects: [allowedProject] }),
+        });
+        assert.equal(res.status, 200);
+        assert.deepEqual((await res.json()).warnings.map((w) => w.text), ['No.']);
+        assert.equal((await getExternalMcpConfig(archiveDir)).enabled, false);
+        refuses = false;
+        const { config } = await connectExternalAgent(archiveDir, 'claude');
+        assert.equal(evaluateExternalAccess(config, allowedProject, 'claude').allowed, true);
+        assert.equal(evaluateExternalAccess(config, outside, 'claude').allowed, false);
+      } finally {
+        refuses = false;
+        await disableExternalMcp(archiveDir);
+        resetExternalMcpExecHook();
+        await srv.close();
       }
     });
 
