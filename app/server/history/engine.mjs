@@ -1134,7 +1134,7 @@ export async function captureArchiveSnapshotUnlocked(
     };
   });
   const files = found.filter(Boolean);
-  await noteFirstDays(base, files, prevManifests, dayStr);
+  await noteFirstDays(base, files, prevManifests, dayStr, id);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 
@@ -1167,12 +1167,12 @@ export async function captureArchiveSnapshotUnlocked(
 }
 
 /** Every file of a new copy says since when it is there, so that thinning out the older copies loses no day. */
-async function noteFirstDays(archiveDir, files, manifests, day) {
+async function noteFirstDays(archiveDir, files, manifests, day, name) {
   const days = daysOfCopies(await draftsFromObsidian(archiveDir));
   const copies = new Map([...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])]);
   for await (const [name, rec] of copiesInOrder([...copies.keys()], (name) => copies.get(name))) days.copy(name, rec);
   const former = await namesWithoutNumber(archiveDir, new Set(files.map((f) => normalizePosix(f.path))));
-  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, former });
+  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, name, former });
   for (const f of files) f.since = since.get(normalizePosix(f.path));
 }
 
