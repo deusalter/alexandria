@@ -18,7 +18,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
-import { hyphenateText } from './hyphenate.mjs';
+import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
@@ -198,7 +198,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
   let out = '';
   for (const node of inlines || []) {
     if (node.type === 'text') {
-      const txt = ctx.hyphenate && allowHyphen ? hyphenateText(node.text) : node.text;
+      const txt = ctx.hyphenate && allowHyphen ? ctx.hyphenate(node.text) : node.text;
       out += escapeXml(txt);
     } else if (node.type === 'em') {
       out += `<em>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</em>`;
@@ -2346,6 +2346,8 @@ em:lang(zh) { text-emphasis-position: under right; }
 :lang(ko) { word-break: keep-all; }
 p.body-para:not(.first-para, .cont-para):lang(ja) { text-indent: 1em; }
 p.body-para:not(.first-para, .cont-para):lang(zh) { text-indent: 2em; }
+/* EB Garamond has a German f and a Latin u and v of its own, without small capitals: there they keep the common form */
+:is(.rh-center, .tp-author, .es-author, .part-num, .ch-num, h2.flow-heading:not(.section-title), span.lead-in, span.sc):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 `;
 
   const script = buildPaginatorScript({
@@ -2895,7 +2897,6 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const trimId = TRIM_SIZES[options.trimSize] ? options.trimSize : '6x9';
   const trim = TRIM_SIZES[trimId];
   const smartTypography = options.smartTypography !== false;
-  const hyphenate = options.hyphenate !== false;
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
   // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
@@ -2914,6 +2915,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
   const warnings = [...(citePlan.warnings || [])];
   const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
+  const hyphenate = options.hyphenate !== false && (await hyphenateIn(book.lang));
   const line = (text) => wayAttrs(lineWay(text, book), book); // what a title or a name is written with
 
   const sections = [];
