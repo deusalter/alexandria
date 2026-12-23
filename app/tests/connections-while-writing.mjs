@@ -672,6 +672,7 @@ async function run() {
       const touched = `So: ${IDEA.replace('for years', 'for many years')}`;
       const same = (await again(a, { paragraph: touched })).items[0];
       assert.equal(same.ref, first.ref);
+      assert.deepEqual([same.relation, same.judged, same.agent], [null, false, null], 'The agent has not read this sentence');
       assert.equal(touched.slice(same.sentence.start, same.sentence.end).trim(), 'What I have put on paper stays with me for many years afterwards.');
       assert.equal(a.prompts.length, 2);
 
@@ -694,6 +695,22 @@ async function run() {
       assert.equal(a.prompts.length, 6, 'Other words in their place can turn it round');
       await again(a, { paragraph: `${IDEA} My father kept none, and by sixty he had lost whole summers, the names of two dogs and the house where he was born.` });
       assert.equal(a.prompts.length, 8, 'More was said');
+
+      // A few words can turn a sentence round in ways no list of negations knows.
+      const { length } = a.prompts;
+      const elsewhere = (await again(a, { paragraph: IDEA.replace('has made', 'has perhaps made') })).items[0];
+      assert.deepEqual([elsewhere.relation, elsewhere.judged], ['contradicts', true], 'The sentence it bears on is as it was');
+      for (const [from, to] of [['stays with me', 'hardly ever stays with me'], ['stays with me', 'stays less with me'], ['What I have put', 'Little of what I have put']]) {
+        const turned = (await again(a, { paragraph: IDEA.replace(from, to) })).items[0];
+        assert.deepEqual([turned.ref, turned.relation, turned.judged, turned.agent], [first.ref, null, false, null], to);
+      }
+      assert.deepEqual((await again(a)).items[0], first, 'As it was, it is signed again');
+      assert.equal(a.prompts.length, length, 'And nothing was asked');
+      const whole = agentThat({ sentence: 'words that stand nowhere' });
+      const all = (await ask(whole)).items[0];
+      assert.deepEqual([all.sentence, all.relation], [null, 'contradicts']);
+      assert.deepEqual((await again(whole)).items[0], all);
+      assert.equal((await again(whole, { paragraph: IDEA.replace('has made', 'has hardly made') })).items[0].relation, null);
       const none = agentThat({ search: '{"idea": false}' });
       await ask(none);
       assert.equal((await again(none)).silent, true);
