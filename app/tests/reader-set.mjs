@@ -66,6 +66,11 @@ await check('who speaks stands in small capitals, no word is changed, and it add
   const said = P('SOCRATES: My dear Phaedrus, whence come you, and whither are you going?'), others = ['NASA said so: no', 'Socrates: My dear', 'I: he', 'II: the second', 'ON THE ORIGIN OF SPECIES'].map(P), n = said.querySelector('.says'), c = getComputedStyle(n), out = [n.textContent, c.fontVariantCaps, c.lineHeight, said.textContent === said._text, others.map((x) => !!x.querySelector('.says'))]; book.remove(); return out;
 }, ['SOCRATES', 'all-small-caps', '0px', true, [false, false, false, false, false]]);
 
+await check('words in small capitals carry no places to break them, and every place in the text is found again', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), text = 'Considerable president considerable.', el = setBlock({ id: 's', kind: 'p', text, sc: [[13, 22]] }, { soften: (await hyphenatorFor('en')).soften }); document.body.append(el);
+  let lost = 0; for (let i = 0; i < text.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || r.toString().replaceAll(SHY, '') !== text[i]) lost++; } const all = el.textContent, sc = el.querySelector('.sc').textContent; el.remove(); return [sc, all.split(SHY).length > 2, lost];
+}, ['president', true, 0]);
+
 await check('in Glossa the name over verse stands in the middle of the page', async () => {
   const { setOpening } = await import('/ui/reader/set.js'), css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/themes/glossa/theme.css' }), page = document.createElement('section'), col = document.createElement('article'); await new Promise((r) => { css.onload = r; document.head.append(css); });
   document.documentElement.dataset.theme = 'glossa'; page.className = 'page reading reader book verse'; page.style.setProperty('--verse', '90px'); col.className = 'column'; col.style.width = '600px'; col.append(setOpening({ title: 'INFERNO' })); page.append(col); document.body.append(page);
