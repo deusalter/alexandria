@@ -72,10 +72,10 @@ export function mount(host, route, ctx) {
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
   let sayTimer = 0;
   function say(text, act) {
-    clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); wake();
+    clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.remove('tall'); foot.classList.add('saying'); foot.classList.toggle('tall', status.offsetWidth > status.parentNode.clientWidth + 1); wake();   // too long for its place: above the foot, as in the Studio
     sayTimer = setTimeout(hush, act ? 9000 : 2200);
   }
-  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying'); status.replaceChildren(); }
+  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); }
 
   // ---- going somewhere, and back again ----
   const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at }; };
