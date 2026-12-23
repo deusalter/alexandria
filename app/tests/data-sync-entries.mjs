@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { addMemoryEntry, contestMemoryEntry, reviseMemoryEntry } from '../server/memory/index.mjs';
+import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, restoreMemoryEntry, reviseMemoryEntry } from '../server/memory/index.mjs';
 import { mergeJsonlContent } from '../server/sync/merge.mjs';
 
 let failed = 0;
@@ -57,6 +57,7 @@ try {
     const later = [
       ['the agent changed it', await entry(), revise({ sure: 0.9, summary: 'All of them do.', note: 'Seen again.' })],
       ['you answered once more', await entry(answer('No.')), answer('No, only sperm whales.')],
+      ['twice', await entry(answer('No.')), async (dir, id) => { await answer('No, only sperm whales.')(dir, id); await answer('And the young ones.')(dir, id); }],
       ['you took your answer back', await entry(answer('A thing I should not have said.')), (dir, id) => contestMemoryEntry(dir, id, { text: '', stance: 'not-so' })],
     ];
     for (const [what, e, act] of later) {
@@ -86,6 +87,65 @@ try {
     for (const res of both(hand, b)) assert.equal(res.recordConflicts.length, 1);
   });
 
+  await check('what was done on one computer and looks like the first of two things done on the other is not lost: you decide', async () => {
+    const twice = (...acts) => async (dir, id) => { for (const act of acts) await act(dir, id); };
+    const back = (clearReply) => (dir, id) => restoreMemoryEntry(dir, id, { clearReply });
+    const contested = () => entry((dir, id) => contestMemoryEntry(dir, id, { text: 'Private words I regret.', stance: 'not-so' }));
+    for (const [what, e, one, two] of [
+      ['your answer', await entry(), answer('Only sperm whales do, see chapter 42.'), twice(answer('No.'), answer('No, pilot whales do.'))],
+      ['your answer, and one you took back', await entry(), answer('Only sperm whales do, see chapter 42.'), twice(answer('No.'), (dir, id) => contestMemoryEntry(dir, id, { text: '', stance: 'not-so' }))],
+      ['that you took your answer back', await contested(), back(true), twice(back(false), revise({ note: 'Checked again.' }))],
+      ['what the agent found', await entry(), revise({ summary: 'None of them do.', evidence: [{ ref: 'w-moby', quote: 'They sleep.' }] }), twice(revise({ summary: 'All of them do.' }), revise({ sure: 0.9, note: 'Very sure.' }))],
+    ]) {
+      const [a, b] = await e.on(one, two);
+      for (const res of both(a, b)) assert.equal(res.recordConflicts.length, 1, what);
+    }
+  });
+
+  await check('what you changed by hand in the file is not lost to a later step of the other computer', async () => {
+    const e = await entry(revise({ sure: 0.6 }));
+    const [later] = await e.on(revise({ note: 'Seen again.' }));
+    const hand = `${JSON.stringify({ ...JSON.parse(e.as), summary: 'I wrote this myself.' })}\n`;
+    for (const res of both(hand, later)) assert.equal(res.recordConflicts.length, 1);
+  });
+
+  await check('steps written before the app said what they were made from: the same where nothing else differs, else you decide', async () => {
+    const old = { id: 'cl-r-09', agent: 'claude', kind: 'research', claim: 'X', status: 'held' };
+    const text = (x) => `${JSON.stringify({ ...old, ...x })}\n`;
+    for (const res of both(text({ history: [{ note: 'one' }] }), text({ history: [{ note: 'one' }, { note: 'two' }] }))) {
+      assert.deepEqual([res.recordConflicts.length, line(res).history], [0, [{ note: 'one' }, { note: 'two' }]]);
+    }
+    for (const res of both(text({ history: [{ note: 'one' }], summary: 'A' }), text({ history: [{ note: 'one' }, { note: 'two' }], summary: 'B' }))) assert.equal(res.recordConflicts.length, 1);
+  });
+
+  await check('an answer in the form of an older version that you took back does not return, and of two in different forms neither goes unseen', async () => {
+    const at = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(at);
+    const step = [{ date: '2026-12-01', sure: 0.7, confidence: 0.7, note: 'First.' }];
+    const e = { id: 'cl-u-01', agent: 'claude', kind: 'understanding', claim: 'You read late at night.', about: 'you', sure: 0.7, confidence: 0.7, evidence: [], history: step, revisions: step, status: 'held', created: '2026-12-01', updated: '2026-12-01' };
+    const file = (dir) => path.join(dir, 'memory', 'agents', 'claude', 'understanding.jsonl');
+    await fs.mkdir(path.dirname(file(at)), { recursive: true });
+    await fs.writeFile(file(at), `${JSON.stringify({ ...e, human: { date: '2026-12-01', stance: 'restored', text: 'An answer I want back.' } })}\n`);
+    const other = path.join(root, String((made += 1)));
+    await fs.cp(at, other, { recursive: true });
+    await restoreMemoryEntry(at, e.id, { clearReply: true });
+    await reviseMemoryEntry(other, 'claude', e.id, { note: 'Checked again.' });
+    for (const res of both(await fs.readFile(file(at), 'utf8'), await fs.readFile(file(other), 'utf8'))) assert.equal(res.recordConflicts.length, 1);
+    const answers = [{ history: [{ note: 'a' }], reply: { text: 'Answer A', date: '2026-12-01' } }, { history: [{ note: 'b' }], human: { text: 'Answer B', date: '2026-12-01', stance: 'contested' } }];
+    for (const res of both(...answers.map((x) => `${JSON.stringify({ id: 'cl-u-02', agent: 'claude', kind: 'understanding', claim: 'X', status: 'contested', ...x })}\n`))) assert.equal(res.recordConflicts.length, 1);
+  });
+
+  await check('what a step was made from is said in the file alone', async () => {
+    const at = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(at);
+    const { id } = await addMemoryEntry(at, 'claude', { kind: 'research', claim: 'Whales sleep upright.', question: 'Do they?', summary: 'Some do.', sure: 0.5, evidence: [] });
+    const shown = await reviseMemoryEntry(at, 'claude', id, { sure: 0.9, note: 'Seen again.' });
+    const file = JSON.parse(await fs.readFile(path.join(at, 'memory', 'agents', 'claude', 'research.jsonl'), 'utf8'));
+    assert.match(file.history[1].madeFrom, /^[0-9a-f]{64}$/);
+    for (const e of [shown, await getMemoryEntry(at, id)]) assert.ok(!JSON.stringify(e).includes('madeFrom'), 'not shown');
+    assert.equal(shown.history[1].note, 'Seen again.');
+  });
+
   await check('steps of both computers that leave the entry as it is are all kept, under both names', async () => {
     const e = await entry();
     const [a, b] = await e.on(revise({ note: 'Read of it in the first book.' }), revise({ note: 'Read of it in the second book.' }));
@@ -99,6 +159,14 @@ try {
     for (const res of both(hand({ history: 'From one.', revisions: ['First.'] }), hand({ history: 'From the other.', revisions: ['Second.'] }))) {
       const { history, revisions } = line(res);
       assert.deepEqual([[...history].sort(), [...revisions].sort()], [['From one.', 'From the other.'], ['First.', 'Second.']]);
+    }
+    // Only one of them has the second name, or neither has the first; and evidence by hand is a single text.
+    const [s0, sA, sB] = ['s0', 'sA', 'sB'].map((note) => ({ note }));
+    for (const [x, y] of [[{ history: [s0, sA], revisions: [s0, sA] }, { history: [s0, sB] }], [{ revisions: [s0, sA] }, { history: [s0, sB] }]]) {
+      for (const res of both(hand({ ...x, evidence: 'w-moby:1' }), hand({ ...y, evidence: [] }))) {
+        const { history, revisions, evidence } = line(res);
+        assert.deepEqual([history.map((h) => h.note).sort(), revisions, evidence], [['s0', 'sA', 'sB'], history, ['w-moby:1']]);
+      }
     }
   });
 

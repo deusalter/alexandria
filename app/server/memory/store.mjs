@@ -335,6 +335,9 @@ const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
 /** The steps of an entry as its line has them. They stand under one name or the other. */
 const stepsOf = (rawEntry) => (listOf(rawEntry.history).length ? listOf(rawEntry.history) : listOf(rawEntry.revisions));
 
+/** What a step was made from is for a sync alone. */
+const asShown = ({ madeFrom, ...step }) => step;
+
 function hydrateHistory(rawEntry, fallbackSure) {
   return stepsOf(rawEntry)
     .filter(isRecord)
@@ -343,7 +346,7 @@ function hydrateHistory(rawEntry, fallbackSure) {
         ? h.sure
         : (typeof h.confidence === 'number' && Number.isFinite(h.confidence) ? h.confidence : fallbackSure);
       return {
-        ...h,
+        ...asShown(h),
         date: typeof h.date === 'string' && h.date ? h.date : (rawEntry.updated || rawEntry.date || rawEntry.created || todayIso()),
         sure,
         confidence: sure,
@@ -354,9 +357,11 @@ function hydrateHistory(rawEntry, fallbackSure) {
 
 /**
  * `history` and `revisions` of an entry with one more step. The ones before stay as they were written, by the app, an agent
- * or a person, and so do two lists that say different things. A sync tells by them which of two copies is the later one.
+ * or a person, and so do two lists that say different things. The new one says what it was made from (`madeFrom`, a print of the
+ * whole line): by that a sync knows which of two copies came after the other. Only the file has it.
  */
-function withStep(rawEntry, kind, step) {
+function withStep(rawEntry, kind, said) {
+  const step = { ...said, madeFrom: linePrint(rawEntry) };
   const steps = stepsOf(rawEntry);
   const others = listOf(rawEntry.revisions);
   const history = [...steps, step];
@@ -429,7 +434,7 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
     confidence: sure,
     evidence,
     history,
-    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions) : history,
+    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions).map((h) => (isRecord(h) ? asShown(h) : h)) : history,
     ...(rawEntry.sources !== undefined && { sources: sourcesOf(rawEntry.sources) }),
     ...(rawEntry.findings !== undefined && { findings: given(rawEntry.findings) }),
     status: normalizedStatus,

@@ -102,8 +102,15 @@ function mergeAnnotationPair(a, b) {
 
 /** The steps of an agent's entry. Every change adds one at the end; by hand they may be a single text, or under the other name. */
 const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
-const stepsOf = (e) => (listOf(e.history).length ? listOf(e.history) : listOf(e.revisions)).map(stableCanonicalJson);
-const goesOnFrom = (steps, before) => before.length > 0 && steps.length > before.length && before.every((x, i) => x === steps[i]);
+function stepsOf(e) {
+  const [history, revisions] = [listOf(e.history), listOf(e.revisions)];
+  return { history: history.length ? history : revisions, revisions: revisions.length ? revisions : history };
+}
+/** Whether an entry was made from `before`: its next step says so. That two steps look the same says nothing. */
+function goesOnFrom(entry, before) {
+  const [steps, had] = [stepsOf(entry).history, stepsOf(before).history];
+  return steps.length > had.length && steps[had.length]?.madeFrom === linePrint(before);
+}
 
 /** Your answers on both computers. One that you took back on either stays taken back. */
 function mergeReplies(a, b) {
@@ -116,25 +123,24 @@ function mergeReplies(a, b) {
 
 const GROWS = new Set(['history', 'revisions', 'replies', 'evidence', 'updated']);
 function mergeAgentMemoryPair(a, b) {
-  const differs = (key) => stableCanonicalJson(a[key] ?? null) !== stableCanonicalJson(b[key] ?? null);
+  const said = (x) => (x == null || x === '' || (Array.isArray(x) && !x.length) ? null : x);
+  const differs = (key) => stableCanonicalJson(said(a[key])) !== stableCanonicalJson(said(b[key]));
   if (String(a.claim ?? '') !== String(b.claim ?? '') || String(a.status ?? '') !== String(b.status ?? '')) {
     return { conflict: true, merged: null };
   }
   // One was changed after the other: it has everything of it, except what was taken away on purpose.
+  if (goesOnFrom(a, b)) return { conflict: false, merged: a };
+  if (goesOnFrom(b, a)) return { conflict: false, merged: b };
+  // Changed on both, or by hand, or nobody can say: never guess which is meant.
+  if (Object.keys({ ...a, ...b }).some((key) => !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
   const [stepsA, stepsB] = [stepsOf(a), stepsOf(b)];
-  if (goesOnFrom(stepsA, stepsB)) return { conflict: false, merged: a };
-  if (goesOnFrom(stepsB, stepsA)) return { conflict: false, merged: b };
-  // Changed on both, or by hand: never guess which is meant.
-  if (Object.keys(a).some((key) => key in b && !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
-  const history = mergeArrayUnion(listOf(a.history), listOf(b.history));
-  const oneList = [a, b].every((e) => stableCanonicalJson(e.history) === stableCanonicalJson(e.revisions));
   const merged = {
     ...a,
     ...b,
-    history,
-    ...(a.revisions != null || b.revisions != null ? { revisions: oneList ? history : mergeArrayUnion(listOf(a.revisions), listOf(b.revisions)) } : {}),
+    history: mergeArrayUnion(stepsA.history, stepsB.history),
+    ...(a.revisions != null || b.revisions != null ? { revisions: mergeArrayUnion(stepsA.revisions, stepsB.revisions) } : {}),
     replies: mergeReplies(a.replies, b.replies),
-    evidence: mergeArrayUnion(a.evidence, b.evidence),
+    evidence: mergeArrayUnion(listOf(a.evidence), listOf(b.evidence)),
     ...(a.updated || b.updated ? { updated: [a.updated, b.updated].filter(Boolean).sort().at(-1) } : {}),
   };
   return { conflict: false, merged };
