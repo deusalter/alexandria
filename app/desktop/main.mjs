@@ -28,6 +28,7 @@ import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocum
 import { resolveAppIconPath } from './icons.mjs';
 import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
 import {
+  applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
   formatAcceleratorForDisplay,
   normalizeAccelerator,
@@ -40,7 +41,7 @@ import {
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
-import { checkForUpdates, downloadAndVerifyUpdate } from './updates.mjs';
+import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
@@ -238,9 +239,7 @@ let quitRequested = false;
 let crashReloadCount = 0;
 let pendingRecoveryConflicts = [];
 let portableAccessResult = null;
-let lastUpdateCheck = null;
-let lastVerifiedUpdate = null;
-let downloadingUpdate = false;
+let updater = null;
 let inFlightWrites = 0;
 const inFlightWriteWaiters = [];
 
@@ -420,6 +419,12 @@ function returnQuickNote() {
     quickNoteWindow.show();
     quickNoteWindow.focus();
   }
+}
+
+// Quitting or switching was called off in the main window: leave an already-flushed slip editable without popping it up.
+function unfreezeQuickNote() {
+  if (!quickNoteWindow || quickNoteWindow.isDestroyed() || quickNoteWindow.webContents.isDestroyed()) return;
+  quickNoteWindow.webContents.send('quick-note:stayed');
 }
 
 async function ensureQuickNoteWindow(serverInfo) {
@@ -704,6 +709,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
         });
         if (res !== 0) {
           mainWindow.webContents.send('desktop:unfreeze-editor');
+          unfreezeQuickNote();
           editorFrozen = false;
           focusMainWindow();
           return { canceled: true };
@@ -1171,6 +1177,7 @@ function rebuildMenu() {
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
       openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
+      openGuide: () => runPageCommand('guide', { action: 'open-guide' }),
       navigate: (hash) => {
         const map = {
           '#library': 'go.library',
@@ -1188,10 +1195,32 @@ function rebuildMenu() {
       checkForUpdates: async () => {
         const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : setupWindow;
         if (!parentWin || parentWin.isDestroyed()) return;
-        const res = await runUpdateCheck();
+        const res = await getUpdater().check();
         if (parentWin.isDestroyed()) return;
-        if (res.status === 'available') {
-          const canDownload = Boolean(res.hasInstaller && res.hasChecksum);
+        const offerInstaller = async ({ version, isPortable }) => {
+          const buttons = isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
+          const choice = await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Update Verified',
+            message: `Alexandria ${version} is downloaded and verified.`,
+            buttons,
+            defaultId: 0,
+            cancelId: buttons.length - 1,
+          });
+          if (choice.response === 0) {
+            const opened = await getUpdater().open();
+            if (!opened.ok && !parentWin.isDestroyed()) {
+              await dialog.showMessageBox(parentWin, { type: 'warning', title: 'Update', message: opened.error });
+            }
+          } else if (!isPortable && choice.response === 1) {
+            getUpdater().show();
+          }
+        };
+        const known = getUpdater().state();
+        if (known.phase === 'ready') {
+          await offerInstaller(known); // it is here already, also when the check could not be made now
+        } else if (res.status === 'available') {
+          const canDownload = known.canTake;
           const buttons = canDownload
             ? ['Download and Verify', 'Open Release Page', 'Later']
             : ['Open Release Page', 'Later'];
@@ -1200,15 +1229,15 @@ function rebuildMenu() {
             title: 'Update Available',
             message: `Alexandria ${res.latestVersion} is available (you have ${res.currentVersion}).`,
             detail: canDownload
-              ? `${res.notes ? `${res.notes.slice(0, 500)}\n\n` : ''}Alexandria will download ${res.assetName} and check its SHA-256 checksum before opening it.`
+              ? `${res.notes ? `${res.notes.slice(0, 500)}\n\n` : ''}Alexandria downloads ${res.asset.name} and compares it with the checksum of the release.`
               : (res.notes ? res.notes.slice(0, 600) : 'Download the new release from GitHub.'),
             buttons,
             defaultId: 0,
             cancelId: buttons.length - 1,
           });
           if (canDownload && choice.response === 0) {
-            const dl = await runUpdateDownload();
-            if (parentWin.isDestroyed()) return;
+            const dl = await getUpdater().take();
+            if (parentWin.isDestroyed() || dl.stopped) return;
             if (!dl.ok) {
               await dialog.showMessageBox(parentWin, {
                 type: 'warning',
@@ -1217,23 +1246,7 @@ function rebuildMenu() {
               });
               return;
             }
-            const nextButtons = dl.isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
-            const nextChoice = await dialog.showMessageBox(parentWin, {
-              type: 'info',
-              title: 'Update Verified',
-              message: `Alexandria ${res.latestVersion} downloaded and verified.`,
-              detail: `${dl.fileName}\nSHA-256: ${dl.sha256.slice(0, 16)}…`,
-              buttons: nextButtons,
-              defaultId: 0,
-              cancelId: nextButtons.length - 1,
-            });
-            if (dl.isPortable && nextChoice.response === 0) {
-              shell.showItemInFolder(lastVerifiedUpdate.filePath);
-            } else if (!dl.isPortable && nextChoice.response === 0) {
-              await openLastVerifiedUpdate();
-            } else if (!dl.isPortable && nextChoice.response === 1) {
-              shell.showItemInFolder(lastVerifiedUpdate.filePath);
-            }
+            await offerInstaller(dl);
           } else if ((canDownload && choice.response === 1) || (!canDownload && choice.response === 0)) {
             if (res.releaseUrl) void shell.openExternal(res.releaseUrl);
           }
@@ -1243,12 +1256,18 @@ function rebuildMenu() {
             title: 'Check for Updates',
             message: res.noReleaseYet ? res.message : `Alexandria ${res.currentVersion} is up to date.`,
           });
+        } else if (res.status === 'downloading') {
+          await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Check for Updates',
+            message: `Alexandria ${res.latestVersion} is being downloaded.`,
+          });
         } else if (res.status === 'disabled') {
           await dialog.showMessageBox(parentWin, {
             type: 'info',
             title: 'Check for Updates',
             message: `Alexandria ${res.currentVersion}`,
-            detail: `${res.message}\n\n${res.detail}`,
+            detail: res.message,
           });
         } else {
           await dialog.showMessageBox(parentWin, {
@@ -1314,88 +1333,22 @@ function isQuickNoteSender(event) {
   return Boolean(quickNoteWindow && !quickNoteWindow.isDestroyed() && event && event.sender === quickNoteWindow.webContents);
 }
 
-async function runUpdateCheck() {
-  const res = await checkForUpdates({
-    currentVersion: getAppVersion(),
-    appDir: APP_DIR,
-    desktopConfig,
+function getUpdatesDir() {
+  return path.join(getUserDataDir(), 'updates');
+}
+
+function getUpdater() {
+  updater ||= createUpdater({
+    version: getAppVersion(),
+    dir: getUpdatesDir(),
+    configure: () => ({ appDir: APP_DIR, desktopConfig }),
+    openPath: (file) => shell.openPath(file),
+    showItem: (file) => shell.showItemInFolder(file),
+    onState: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:update-state', state);
+    },
   });
-  lastUpdateCheck = res.status === 'available' ? res : null;
-  lastVerifiedUpdate = null;
-  return {
-    status: res.status,
-    currentVersion: res.currentVersion,
-    latestVersion: res.latestVersion || null,
-    noReleaseYet: Boolean(res.noReleaseYet),
-    hasInstaller: Boolean(res.asset && res.asset.url && res.asset.name),
-    hasChecksum: Boolean(res.checksumsUrl || res.expectedSha256),
-    assetName: res.asset ? res.asset.name : null,
-    assetSize: res.asset ? res.asset.size : null,
-    isPortable: Boolean(res.isPortable),
-    releaseUrl: res.releaseUrl || null,
-    notes: res.notes || '',
-    message: res.message || '',
-    detail: res.detail || '',
-  };
-}
-
-async function runUpdateDownload() {
-  if (downloadingUpdate) {
-    return { ok: false, error: 'An update download is already in progress.' };
-  }
-  if (!lastUpdateCheck || lastUpdateCheck.status !== 'available' || !lastUpdateCheck.asset) {
-    return { ok: false, error: 'Check for a new version first.' };
-  }
-  downloadingUpdate = true;
-  try {
-    const verified = await downloadAndVerifyUpdate({
-      assetUrl: lastUpdateCheck.asset.url,
-      assetName: lastUpdateCheck.asset.name,
-      checksumsUrl: lastUpdateCheck.checksumsUrl,
-      expectedSha256: lastUpdateCheck.expectedSha256,
-      feedUrl: lastUpdateCheck.feedUrl,
-      destDir: path.join(getUserDataDir(), 'updates'),
-      currentVersion: getAppVersion(),
-      onProgress: (progress) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('desktop:update-progress', progress);
-        }
-      },
-    });
-    lastVerifiedUpdate = {
-      ...verified,
-      version: lastUpdateCheck.latestVersion,
-      isPortable: Boolean(lastUpdateCheck.isPortable),
-    };
-    return {
-      ok: true,
-      version: lastVerifiedUpdate.version,
-      fileName: verified.fileName,
-      sha256: verified.sha256,
-      bytes: verified.bytes,
-      isPortable: lastVerifiedUpdate.isPortable,
-    };
-  } catch (err) {
-    lastVerifiedUpdate = null;
-    return { ok: false, error: (err && err.message) || 'Could not download or verify the update.' };
-  } finally {
-    downloadingUpdate = false;
-  }
-}
-
-async function openLastVerifiedUpdate() {
-  if (!lastVerifiedUpdate || !lastVerifiedUpdate.filePath || !fsSync.existsSync(lastVerifiedUpdate.filePath)) {
-    return { ok: false, error: 'No verified update file is ready.' };
-  }
-  if (lastVerifiedUpdate.isPortable) {
-    shell.showItemInFolder(lastVerifiedUpdate.filePath);
-    return { ok: true, revealed: true };
-  }
-  const openErr = await shell.openPath(lastVerifiedUpdate.filePath);
-  if (openErr) {
-    return { ok: false, error: openErr };
-  }
-  return { ok: true, opened: true };
+  return updater;
 }
 
 function registerIpcHandlers() {
@@ -1444,34 +1397,40 @@ function registerIpcHandlers() {
     return getQuickNoteShortcutPayload();
   });
 
+  ipcMain.handle('desktop:suspend-quick-note-shortcut', (event, suspend) => {
+    if (!isMainSender(event)) return null;
+    if (!quickNoteShortcuts || smokeTest) return { suspended: false };
+    if (suspend) {
+      quickNoteShortcuts.suspend();
+      return { suspended: true };
+    }
+    const resumed = quickNoteShortcuts.resume();
+    if (resumed) quickNoteShortcutStatus = resumed;
+    return { suspended: false, status: getQuickNoteShortcutPayload() };
+  });
+
   ipcMain.handle('desktop:set-quick-note-shortcut', async (event, opts) => {
     if (!isMainSender(event)) return null;
-    const prevCfg = normalizeQuickNoteConfig(desktopConfig ? desktopConfig.quickNote : null);
-    const prevStatus = { ...quickNoteShortcutStatus };
-    const wantEnabled = Boolean(opts && opts.enabled);
-    if (wantEnabled && !normalizeAccelerator(opts && opts.accelerator)) {
-      return {
-        ...getQuickNoteShortcutPayload(prevCfg),
-        taken: true,
-        error: 'Choose another key combination.',
-      };
+    if (!quickNoteShortcuts) {
+      quickNoteShortcuts = new QuickNoteShortcutManager(globalShortcut);
     }
-    const nextCfg = normalizeQuickNoteConfig(opts);
-    const status = applyQuickNoteShortcutConfig(nextCfg);
-    if (nextCfg.enabled && status.taken) {
-      // Previous working shortcut stayed registered; keep stored status honest on revisit.
-      quickNoteShortcutStatus = { ...prevStatus, taken: false, error: null };
-      return {
-        ...getQuickNoteShortcutPayload(prevCfg),
-        taken: true,
-        error: status.error || 'Taken by another program.',
-      };
-    }
-    if (desktopConfig) {
-      desktopConfig = { ...desktopConfig, quickNote: nextCfg };
+    const { nextCfgToSave, storedStatus, response } = applyQuickNoteShortcutChange({
+      prevCfg: desktopConfig ? desktopConfig.quickNote : null,
+      prevStatus: quickNoteShortcutStatus,
+      nextOpts: opts,
+      manager: quickNoteShortcuts,
+      onTrigger: () => {
+        void toggleQuickNoteWindow();
+      },
+      smokeTest,
+      platform: process.platform,
+    });
+    quickNoteShortcutStatus = storedStatus;
+    if (nextCfgToSave && desktopConfig) {
+      desktopConfig = { ...desktopConfig, quickNote: nextCfgToSave };
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
-    return status;
+    return response;
   });
 
   ipcMain.handle('desktop:open-quick-note', async (event) => {
@@ -1511,19 +1470,30 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('desktop:check-updates', async (event) => {
-    if (!isMainSender(event)) return { status: 'error', message: 'Unauthorized.' };
-    return runUpdateCheck();
+    if (!isMainSender(event)) return null;
+    await getUpdater().check();
+    return getUpdater().state();
   });
 
   ipcMain.handle('desktop:download-update', async (event) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Unauthorized.' };
-    return runUpdateDownload();
+    if (!isMainSender(event)) return null;
+    await getUpdater().take();
+    return getUpdater().state();
+  });
+
+  ipcMain.handle('desktop:stop-update', async (event) => {
+    if (!isMainSender(event)) return null;
+    await getUpdater().stop();
+    return getUpdater().state();
   });
 
   ipcMain.handle('desktop:open-downloaded-update', async (event) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Unauthorized.' };
-    return openLastVerifiedUpdate();
+    if (!isMainSender(event)) return null;
+    await getUpdater().open();
+    return getUpdater().state();
   });
+
+  ipcMain.handle('desktop:get-update-state', (event) => (isMainSender(event) ? getUpdater().state() : null));
 
   ipcMain.handle('setup:get-initial-state', (event) => {
     if (!isSetupSender(event)) return null;
@@ -1765,6 +1735,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       closeFlushed = false;
       lastCloseSaveFailed = false;
       quitRequested = false;
+      unfreezeQuickNote();
     }
   });
 
@@ -1776,6 +1747,14 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     });
     if (!items.length) return;
     Menu.buildFromTemplate(items).popup({ window: win });
+  });
+
+  // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.
+  win.on('blur', () => {
+    if (quickNoteShortcuts && quickNoteShortcuts.suspended && !smokeTest) {
+      const resumed = quickNoteShortcuts.resume();
+      if (resumed) quickNoteShortcutStatus = resumed;
+    }
   });
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
@@ -1872,6 +1851,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
           if (res !== 0) {
             flushingClose = false;
             quitRequested = false;
+            unfreezeQuickNote();
             return;
           }
           bypassUnloadPrompt = true; // asked and answered
@@ -2406,6 +2386,7 @@ function registerInProcessPdfPrinter() {
 
       // The person's own agents start Alexandria through a small file; after an update it points here.
       if (!smokeTest) void refreshStableMcpLauncher({ packaged: app.isPackaged }).catch(() => {});
+      if (!smokeTest && app.isPackaged) void tidyUpdates(getUpdatesDir(), { upTo: getAppVersion() });
 
       if (!smokeTest) {
         applyQuickNoteShortcutConfig(desktopConfig ? desktopConfig.quickNote : null);

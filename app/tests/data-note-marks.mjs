@@ -10,7 +10,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { getExclusions, isExcluded, listAlike, setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { listSyncConflicts, reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { previewConversationOutbound } from '../server/agents/threads.mjs';
-import { restoreAnnotation } from '../server/writes.mjs';
+import { deleteAnnotation, restoreAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 const made = [];
@@ -114,6 +114,41 @@ try {
       assert.equal(await isExcluded(dir, 'a-001'), true);
       await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
     }
+  });
+
+  await check('a removed private note is still private when it comes back after the one with the old id was opened', async ({ dir, rows, put, notes }) => {
+    for (const open of [setAllowance, (at, ref) => setExclusion(at, ref, false)]) {
+      await rows(FILE, row('a-001', 'zarf public'), row('a-001-0a1b2c', 'zarf secret', 'gulls', 35));
+      await put('.trash/two.jsonl', `${JSON.stringify(row('a-001', 'zarf older', 'river', 25))}\n`);
+      await put('.trash/before.jsonl', `${JSON.stringify({ ...row('a-001', 'zarf public'), motifs: ['sea'] })}\n`);
+      await setExclusion(dir, 'a-001');
+      const { trash } = await deleteAnnotation(dir, 'a-001-0a1b2c');
+      await open(dir, 'a-001');
+      assert.equal((await getExclusions(dir)).items.length, 2, 'What the open note was before is not another one');
+      await restoreAnnotation(dir, 'a-001-0a1b2c', { trash, workId: 'w-quay' });
+      const { annotation } = await restoreAnnotation(dir, 'a-001', { trash: 'two.jsonl', workId: 'w-quay' });
+      assert.equal((await notes()).length, 3);
+      for (const id of ['a-001-0a1b2c', annotation.id]) assert.equal(await isExcluded(dir, id), true, id);
+      assert.equal(await isExcluded(dir, 'a-001'), false);
+      assert.deepEqual(await told(dir, ['zarf public', 'zarf secret', 'zarf older']), ['zarf public']);
+      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
+    }
+  });
+
+  await check('a removed private note is private when it comes back after the one that was opened is gone as well', async ({ dir, rows, put, notes }) => {
+    await rows(FILE, row('a-001', 'zarf public'), row('a-002', 'zarf other', 'gulls', 35));
+    // On the same words, on the same day, and it says something else.
+    await put('.trash/two.jsonl', `${JSON.stringify(row('a-001', 'zarf secret'))}\n`);
+    await setExclusion(dir, 'a-001');
+    await setAllowance(dir, 'a-001');
+    const { trash } = await deleteAnnotation(dir, 'a-001');
+    const { annotation } = await restoreAnnotation(dir, 'a-001', { trash: 'two.jsonl', workId: 'w-quay' });
+    assert.equal(await isExcluded(dir, annotation.id), true);
+    const back = await restoreAnnotation(dir, 'a-001', { trash, workId: 'w-quay' });
+    assert.equal(back.annotation.id, 'a-001');
+    assert.equal(await isExcluded(dir, 'a-001'), false);
+    assert.equal((await notes()).length, 3);
+    assert.deepEqual(await told(dir, ['zarf public', 'zarf secret', 'zarf other']), ['zarf public', 'zarf other']);
   });
 
   await check('a turn that quotes a private note is not sent again after the note got another id', async ({ dir, rows, put, notes }) => {

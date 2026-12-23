@@ -117,6 +117,13 @@ export function stripSoftHyphens(text) {
   return String(text || '').replace(/\u00AD/g, '');
 }
 
+// Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
+// characters, the words go on with none. (Korean is not among them: it has spaces.)
+const EAST = '[\\u3000-\\u303F\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\uFF01-\\uFF60]';
+const EAST_WRAP_RE = new RegExp(`(?<=${EAST})[ \\t]*\\r?\\n[ \\t\\r\\n]*(?=${EAST})`, 'g');
+export const unwrapEast = (text) => text.replace(EAST_WRAP_RE, '');
+export const joinWrappedLines = (lines) => unwrapEast(lines.join('\n')).replace(/\n/g, ' ');
+
 export function collapseProseWhitespace(text) {
   return stripSoftHyphens(text)
     .replace(/\u00A0/g, ' ')
@@ -485,6 +492,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'timesRead',
   'lastOpened',
   'acquired',
+  'addedAt',
   'spineColor',
   'binding',
   'coverCustom',
@@ -524,6 +532,7 @@ export function mergePreservedUserMeta(existingMeta, freshMeta) {
     }
   }
 
+  if (!hasOwn(existingMeta, 'addedAt')) delete merged.addedAt; // it came before moments were kept, and has only its day
   merged.fingerprint = computeFingerprint(merged.title, merged.author);
   return merged;
 }
@@ -1365,9 +1374,9 @@ export async function writeImportedWork(archiveDir, {
   onBeforeWrite = null,
   onCommit = null,
   signal = null,
-  builtOnly = false, // read the source and hand back its chapters; nothing is written
+  builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  if (builtOnly) return { workMeta, builtTexts };
+  if (builtOnly) return { workMeta, builtTexts, cover, assets };
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1376,6 +1385,7 @@ export async function writeImportedWork(archiveDir, {
   if (typeof onBeforeWrite === 'function') {
     await onBeforeWrite(workMeta);
   }
+  workMeta.addedAt = new Date().toISOString(); // `acquired` is only a day: this keeps the order in which the books of one day came
   checkAbort();
 
   const workId = workMeta.id;
