@@ -39,7 +39,7 @@ const FORMAT_PRIORITY = [
 const FORMAT_RANK = new Map(FORMAT_PRIORITY.map((fmt, idx) => [fmt, idx]));
 
 // Map Calibre's ISO 639-2/3 language codes to ISO 639-1 codes understood by LANG_MAP
-const ISO3_TO_ISO1 = {
+export const ISO3_TO_ISO1 = {
   eng: 'en', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', ita: 'it',
   spa: 'es', por: 'pt', lat: 'la', ell: 'el', gre: 'el', grc: 'grc',
   rus: 'ru', nld: 'nl', dut: 'nl', ara: 'ar', heb: 'he', fas: 'fa',
@@ -187,6 +187,74 @@ export async function validateCalibreLibraryPath(archiveDir, rawFolder) {
   }
 
   return { folder: realFolder, dbPath };
+}
+
+const MAX_CALIBRE_CONFIG_BYTES = 512 * 1024;
+
+function defaultCalibreConfigPath() {
+  const override = process.env.CALIBRE_CONFIG_DIRECTORY;
+  if (typeof override === 'string' && override.trim()) {
+    return path.join(override.trim(), 'global.py.json');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'calibre', 'global.py.json');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Preferences', 'calibre', 'global.py.json');
+  }
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdg, 'calibre', 'global.py.json');
+}
+
+/**
+ * Locate Calibre's default library folder by reading ONLY `library_path` from
+ * Calibre's `global.py.json`. Never reads or modifies any other setting or file.
+ * Returns `{ folder }` if the path exists and contains `metadata.db`, else `{ folder: null }`.
+ */
+export async function findCalibreLibraryPath(archiveDir, { configPath } = {}) {
+  const cfgFile =
+    typeof configPath === 'string' && configPath.trim()
+      ? path.resolve(configPath.trim())
+      : defaultCalibreConfigPath();
+
+  let st;
+  try {
+    st = await fs.stat(cfgFile);
+  } catch {
+    return { folder: null };
+  }
+  if (!st.isFile() || st.size <= 0 || st.size > MAX_CALIBRE_CONFIG_BYTES) {
+    return { folder: null };
+  }
+
+  let rawLibraryPath = null;
+  try {
+    const raw = (await fs.readFile(cfgFile, 'utf8')).replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && typeof parsed.library_path === 'string') {
+      rawLibraryPath = parsed.library_path.trim();
+    }
+  } catch {
+    return { folder: null };
+  }
+
+  if (!rawLibraryPath || rawLibraryPath.includes('\0')) {
+    return { folder: null };
+  }
+  if (rawLibraryPath.startsWith('~/') || rawLibraryPath.startsWith('~\\')) {
+    rawLibraryPath = path.join(os.homedir(), rawLibraryPath.slice(2));
+  }
+  if (!path.isAbsolute(rawLibraryPath)) {
+    return { folder: null };
+  }
+
+  try {
+    const { folder } = await validateCalibreLibraryPath(archiveDir, rawLibraryPath);
+    return { folder };
+  } catch {
+    return { folder: null };
+  }
 }
 
 async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
@@ -508,15 +576,145 @@ async function locateCoverFile(calibreRealRoot, bookRelPath) {
   return null;
 }
 
+const UNKNOWN_AUTHOR_RE = /^(?:unknown|anonymous|anon|various|various authors|n\/a|none)$/i;
+const NAME_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|v|phd|md|esq)$/i;
+// Any volume, part, series, or number/ordinal indicator anywhere in a subtitle tail
+// prevents stripping so distinct volumes or sequels never collapse into a short title.
+const VOLUME_OR_SERIES_ANYWHERE_RE =
+  /\b(?:vol(?:ume)?s?|part|pt|book|bk|tome|series|trilogy|quartet|cycle|saga|sequel|prequel|episode|issue|no|number|num|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|\d+(?:st|nd|rd|th))\b|\d/i;
+// Any collection/anthology/adaptation indicator in a tail prevents collapsing a single work with a collection or adaptation.
+const COLLECTION_OR_ADAPTATION_RE =
+  /\b(?:other|stories|tales|writings|works|poems|poetry|plays|essays|letters|fables|novellas|sketches|fragments|selected|collected|complete|anthology|omnibus|companion|guide|graphic|manga|adaptation)\b/i;
+// Only strip trailing parentheses/brackets when they clearly name an edition or print imprint
+// (never a series title like "Mistborn (The Well of Ascension)" or "Dune [Messiah]").
+const EDITION_PAREN_RE =
+  /\b(?:edition|classics?|annotated|illustrated|unabridged|abridged|revised|expanded|reprint|translation|translated|penguin|oxford|modern\s+library|signet|dover|vintage|everyman|bantam|wordsworth|barnes\s*&\s*noble)\b/i;
+// Only strip a colon/semicolon tail when it clearly introduces an alternative title ("or, ...", "being ...").
+const ALT_TITLE_START_RE = /^(?:or\b|being\b)/i;
+
+function normMatchTitle(s) {
+  return String(s || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function stripSubtitleForMatch(rawTitle) {
+  let s = String(rawTitle || '').trim();
+  if (!s) return '';
+
+  // Strip trailing parenthetical/bracketed edition labels ONLY when explicitly recognized as an edition/imprint
+  const parenMatch = /^(.+?)\s*[(\[]([^)\]]+)[)\]]\s*$/.exec(s);
+  if (
+    parenMatch &&
+    EDITION_PAREN_RE.test(parenMatch[2]) &&
+    !VOLUME_OR_SERIES_ANYWHERE_RE.test(parenMatch[2]) &&
+    !COLLECTION_OR_ADAPTATION_RE.test(parenMatch[2])
+  ) {
+    const head = parenMatch[1].trim();
+    if (normMatchTitle(head).length >= 3) s = head;
+  }
+
+  // 1. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  //    (never collections like "The Metamorphosis, and Other Stories")
+  const commaConj = /,\s+(?:and|or)\s+/i.exec(s);
+  if (commaConj) {
+    const head = s.slice(0, commaConj.index).trim();
+    const tail = s.slice(commaConj.index + commaConj[0].length).trim();
+    if (
+      normMatchTitle(head).length >= 3 &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
+      return head;
+    }
+  }
+
+  // 2. Colon or semicolon tails ONLY when the tail introduces an alternative title ("or ...", "being ...")
+  const sepRe = /\s*[:;]\s*/;
+  const m = sepRe.exec(s);
+  if (m) {
+    const head = s.slice(0, m.index).trim();
+    const tail = s.slice(m.index + m[0].length).trim();
+    if (
+      normMatchTitle(head).length >= 3 &&
+      ALT_TITLE_START_RE.test(tail) &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
+      return head;
+    }
+  }
+  return s;
+}
+
+function parseAuthorTokens(rawAuthor) {
+  const clean = String(rawAuthor || '').trim();
+  if (!clean || UNKNOWN_AUTHOR_RE.test(clean)) return null;
+
+  let reordered = clean;
+  const commaParts = clean.split(',');
+  if (commaParts.length === 2) {
+    const left = commaParts[0].trim();
+    const right = commaParts[1].trim();
+    const rightNorm = right.replace(/\./g, '').trim();
+    if (left && right && !NAME_SUFFIX_RE.test(rightNorm) && left.split(/\s+/).length <= 2) {
+      reordered = `${right} ${left}`;
+    }
+  }
+
+  const tokens = reordered
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t && !NAME_SUFFIX_RE.test(t));
+
+  if (tokens.length === 0) return null;
+  if (tokens.length === 1 && UNKNOWN_AUTHOR_RE.test(tokens[0])) return null;
+  return tokens;
+}
+
+function middleTokenMatches(a, b) {
+  if (a === b) return true;
+  if (a.length === 1 && b.startsWith(a)) return true;
+  if (b.length === 1 && a.startsWith(b)) return true;
+  return false;
+}
+
+function authorsMatchForCalibre(aTokens, bTokens) {
+  if (!aTokens || !bTokens) return false;
+  if (aTokens.length === bTokens.length) {
+    if (aTokens.every((t, i) => t === bTokens[i])) return true;
+    const aSorted = [...aTokens].sort();
+    const bSorted = [...bTokens].sort();
+    if (aSorted.every((t, i) => t === bSorted[i])) return true;
+  }
+  if (aTokens.length < 2 || bTokens.length < 2) return false;
+  // Same first name and same surname, with any extra middle names compatible
+  if (aTokens[0] !== bTokens[0]) return false;
+  if (aTokens[aTokens.length - 1] !== bTokens[bTokens.length - 1]) return false;
+
+  const shortMid = (aTokens.length <= bTokens.length ? aTokens : bTokens).slice(1, -1);
+  const longMid = (aTokens.length <= bTokens.length ? bTokens : aTokens).slice(1, -1);
+  return shortMid.every((m) => longMid.some((lm) => middleTokenMatches(m, lm)));
+}
+
 async function indexExistingWorks(archiveDir) {
   const byCalibreKey = new Map();
   const byFingerprint = new Map();
+  const byFullTitle = new Map();
+  const byBaseTitle = new Map();
   const booksDir = safeResolve(archiveDir, 'books');
   let entries = [];
   try {
     entries = await fs.readdir(booksDir, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { byCalibreKey, byFingerprint };
+    if (err && err.code === 'ENOENT') {
+      return { byCalibreKey, byFingerprint, byFullTitle, byBaseTitle };
+    }
     throw err;
   }
 
@@ -528,12 +726,61 @@ async function indexExistingWorks(archiveDir) {
     if (typeof meta.calibreKey === 'string' && meta.calibreKey.trim()) {
       byCalibreKey.set(meta.calibreKey.trim(), wid);
     }
+    const authorTokens = parseAuthorTokens(meta.author);
     const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
     if (fp && fp !== '::' && !byFingerprint.has(fp)) {
       byFingerprint.set(fp, wid);
     }
+    const fullTitle = normMatchTitle(meta.title);
+    const baseTitle = normMatchTitle(stripSubtitleForMatch(meta.title));
+    if (authorTokens && fullTitle) {
+      const rec = { wid, fullTitle, baseTitle, authorTokens };
+      if (!byFullTitle.has(fullTitle)) byFullTitle.set(fullTitle, []);
+      byFullTitle.get(fullTitle).push(rec);
+      if (baseTitle && baseTitle.length >= 3) {
+        if (!byBaseTitle.has(baseTitle)) byBaseTitle.set(baseTitle, []);
+        byBaseTitle.get(baseTitle).push(rec);
+      }
+    }
   }
-  return { byCalibreKey, byFingerprint };
+  return { byCalibreKey, byFingerprint, byFullTitle, byBaseTitle };
+}
+
+function findExistingWorkForCalibreBook(existing, book) {
+  const byKey = existing.byCalibreKey.get(book.calibreKey);
+  if (byKey) return byKey;
+
+  const fp = computeWorkFingerprint(book.title, book.author);
+  if (fp && fp !== '::') {
+    const exactFp = existing.byFingerprint.get(fp);
+    if (exactFp) return exactFp;
+  }
+
+  const authorTokens = parseAuthorTokens(book.author);
+  if (!authorTokens) return null;
+
+  const fullTitle = normMatchTitle(book.title);
+  if (!fullTitle) return null;
+
+  // 1. Exact normalized title + compatible author (e.g. "Mary Shelley" vs "Mary Wollstonecraft Shelley")
+  for (const rec of existing.byFullTitle.get(fullTitle) || []) {
+    if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+  }
+
+  // 2. Subtitle-stripped match only when the short title is the ENTIRE title of one side
+  if (fullTitle.length >= 3) {
+    for (const rec of existing.byBaseTitle.get(fullTitle) || []) {
+      if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+    }
+  }
+  const baseTitle = normMatchTitle(stripSubtitleForMatch(book.title));
+  if (baseTitle && baseTitle.length >= 3 && baseTitle !== fullTitle) {
+    for (const rec of existing.byFullTitle.get(baseTitle) || []) {
+      if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+    }
+  }
+
+  return null;
 }
 
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
@@ -565,11 +812,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       .filter((f) => FORMAT_RANK.has(f.format))
       .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
 
-    const fp = computeWorkFingerprint(b.title, b.author);
-    const existingWorkId =
-      existing.byCalibreKey.get(b.calibreKey) ||
-      (fp && fp !== '::' ? existing.byFingerprint.get(fp) : null) ||
-      null;
+    const existingWorkId = findExistingWorkForCalibreBook(existing, b);
 
     const coverPath = await locateCoverFile(folder, b.relPath);
     let chosenFormat = null;

@@ -5,7 +5,7 @@ import * as kit from '../../js/theme-kit.js';
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
 const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
 const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
-const ink = () => tok('--p-you', '#2337F0');
+const ink = () => tok('--p-you', '#2B3BD9');
 
 // Register Pixelfield with a dynamic URL so night mode opens its dark plate (?theme=night).
 // js/graph.js skips any id already registered by a theme, preserving this dynamic registration.
@@ -119,17 +119,16 @@ addEventListener('resize', () => {
   }, 120);
 });
 
-function fore(c, p) {
-  const W = 23, H = Math.max(40, Math.round((innerHeight - 104) / 2));
-  c.width = W; c.height = H;
-  const g = c.getContext('2d'); g.clearRect(0, 0, W, H); g.fillStyle = ink();
-  const cell = Math.max(1, Math.round(6 - p * 5));
-  for (let y = 0; y < H; y += cell) for (let x = 0; x < W; x += cell) {
-    const v = y / H; // white-out at the horizon, sea below, a dark headland near the foot
-    let t = v < .35 ? .08 + v * .3 : v < .38 ? .9 : .25 + .35 * Math.sin(x * .7 + y * .21) * Math.sin(y * .05) + (v - .38) * .5;
-    if (v > .78 && x < W * (.3 + .4 * Math.sin(y * .03))) t = .92;
-    if (t > bayer(x / cell, y / cell)) g.fillRect(x, y, cell, cell);
+// The colour bar at a press sheet's edge: each ink, solid and in two tints. A patch is printed as you come to it.
+const INKS = ['--ink', '--p-you', '--s-claude', '--s-codex', '--s-antigravity'], TINTS = [100, 62, 30];
+function colourBar() {
+  const bar = document.createElement('div'); bar.className = 'p-bar'; bar.setAttribute('aria-hidden', 'true');
+  for (const ink of INKS) for (const tint of TINTS) {
+    const patch = document.createElement('i');
+    patch.style.setProperty('--patch', `color-mix(in srgb, var(${ink}) ${tint}%, var(--leaf))`);
+    bar.append(patch);
   }
+  return bar;
 }
 
 kit.registerTheme({
@@ -138,9 +137,9 @@ kit.registerTheme({
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
   epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', 'agent-memory': 'sig. 5', discovery: 'sig. 6', graph: 'sig. 7' },
   outlines: true,
-  swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2337F0', chips: ['#E9E9E3', '#2337F0', '#E03516'] },
+  swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2B3BD9', chips: ['#E9E9E3', '#2B3BD9', '#E03516'] },
   graph: 'pixelfield',
-  reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The strip at the right edge of the reader resolves as you read.',
+  reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {
@@ -161,19 +160,19 @@ kit.registerTheme({
       });
     },
     ornament(el) {
-      [[4, 56, 't'], ['r', 56, 't'], [4, 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
+      [[4, 't', 't'], ['r', 't', 't'], [4, 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
         if (x === 'r') m.style.right = '4px'; else m.style.left = x + 'px';
-        if (y === 'b') m.style.bottom = '4px'; else m.style.top = y + 'px';
+        if (y === 'b') m.style.bottom = '10px'; else m.style.top = 'calc(var(--bar-h) + 10px)';
         el.append(m);
       });
     },
     furniture(el, ctx) {
       const P = ctx.page; if (!P) return;
-      const c = document.createElement('canvas'); c.className = 'p-fore'; el.append(c);
-      const draw = p => { fore(c, p); };
-      draw(P.progress || 0);
-      P.onProgress = p => requestAnimationFrame(() => draw(p));
+      const bar = colourBar(); el.append(bar);
+      const print = p => { const n = Math.ceil((p || 0) * bar.children.length); [...bar.children].forEach((patch, i) => patch.classList.toggle('on', i < n)); };
+      print(P.progress);
+      P.onProgress = print;
     },
   },
   decorate(main) {
