@@ -55,7 +55,7 @@ try {
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id), version: '1' })) }));
   const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
-  const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); };
+  const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button, .dl-who span').first().waitFor(); };
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const names = () => page.locator('.dl-who button').allInnerTexts();
   const key = async k => { await page.waitForTimeout(720); await page.keyboard.press(k); };
