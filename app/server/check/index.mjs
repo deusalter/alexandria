@@ -560,8 +560,18 @@ export async function stopCheckScheduler(archiveDir) {
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
-  // What the app wrote since the last reading is known the next time it starts.
-  const own = ownWritten(a.dir);
-  const state = Object.keys(own).length || a.unwritten ? await stateOf(a) : null;
-  if (state?.checkedAt) await writeState(a.dir, { ...state, written: joinWritten(state.written, own) }).catch(() => {});
+  await keepWritten(a.dir, a.unwritten).catch(() => {});
+}
+
+/**
+ * What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. `last` is
+ * what the last reading saw, when that could not be written; without it a backup was just put back, and it says nothing.
+ */
+export async function keepWritten(archiveDir, last = null) {
+  const dir = path.resolve(archiveDir);
+  const own = ownWritten(dir);
+  if (!last && archives.has(dir)) archives.get(dir).unwritten = null;
+  if (!last && !Object.keys(own).length) return;
+  const state = last || await readState(dir);
+  await writeState(dir, { ...state, written: joinWritten(state.written, own) });
 }
