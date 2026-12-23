@@ -28,6 +28,11 @@ await Promise.all([t.runner.check('a mark comes back beside the paragraph that a
   ok(await p.evaluate((b) => { const e = document.querySelector('.cf').getBoundingClientRect(), r = document.querySelector(`[data-block="${b}"]`).getBoundingClientRect(); return Math.abs(e.top - r.top) < 40 && e.left > r.right; }, NEXT.block), 'at the head of the paragraph');
   await p.focus('.cf-from'); equal(await p.evaluate(() => CSS.highlights.get('page-cf').size), 0, 'no word of it is singled out'); await p.close();
 })]);
+await t.runner.check('it counts as seen when it has stood before you, and not in a window that has no room for it', async () => {
+  const at = async (w) => { const p = await t.page('#reader/' + HERE, { w }); let told = 0; p.on('request', (r) => { if (r.url().endsWith('/returns/shown')) told++; }); await show(p); return { p, told: () => told }; };
+  const [wide, narrow] = await Promise.all([at(1280), at(860)]); await wide.p.waitForRequest((r) => r.url().endsWith('/returns/shown')); await narrow.p.waitForTimeout(1500);
+  equal([narrow.told(), await narrow.p.locator('.cf').isVisible()], [0, false], 'no room'); await Promise.all([wide.p.close(), narrow.p.close()]);
+});
 await t.runner.check('let go, it stays away, and Undo brings it back', async () => {
   const p = await t.page('#reader/' + HERE); await show(p); await p.hover('.cf-quote'); await p.click('.cf-acts button'); await p.waitForFunction(() => !document.querySelector('.cf'));
   await p.click('.read-status button:has-text("Undo")'); await show(p); await p.focus('.cf-acts button'); await p.keyboard.press('Enter'); await p.waitForFunction(() => !document.querySelector('.cf')); await p.close();

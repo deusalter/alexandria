@@ -13,7 +13,8 @@ export function makeReturns(o) {
 
   // The words in this chapter that answer the mark, as the archive found them; a paragraph you linked yourself is meant as a whole.
   function placeIn(P, at) { const b = at && P.blocks.get(at.blockId); return b && { id: at.blockId, el: b.el, at: at.words?.length ? at.words : [], whole: [at.start, at.end] }; }
-  function shown(el) { el._seen = true; seen.unobserve(el); const x = el._item; ctx.api('POST', '/api/scholar/returns/shown', { surface: 'chapter', contextRef: el._in, items: [{ annotationId: x.annotationId, workId: x.work.id, lead: false, reasonKind: x.reason.kind }] }).catch(() => { el._seen = false; }); }
+  function shown(el) { if (!el.offsetWidth) return; el._seen = true;   // where there is no room for it, nobody has seen it
+    seen.unobserve(el); const x = el._item; ctx.api('POST', '/api/scholar/returns/shown', { surface: 'chapter', contextRef: el._in, items: [{ annotationId: x.annotationId, workId: x.work.id, lead: false, reasonKind: x.reason.kind }] }).catch(() => { el._seen = false; }); }
   const light = (place, yes) => { if (!lit) return; lit.clear(); if (yes) for (const [a, b] of place.at) { const r = rangeOf(place.el, a, b); if (r) lit.add(r); } };
 
   function item(P, x, place) {
