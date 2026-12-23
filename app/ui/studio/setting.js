@@ -104,11 +104,12 @@ export function setting(o = {}) {
   const draw = (view) => {
     const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to));
+    let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
       if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind');
-      const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (deep) cls.push('deep' + deep); const digits = li && /\d+/.exec(li)?.[0].length; if (digits > 2) attributes.style = `--sign: calc(${digits}ch + .62em)`; if (kind === 'line' && x.li) cls.push('in-li');
+      const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (li) { const n = /\d+/.exec(li)?.[0].length || 0; hang = [deep && 'deep' + deep, n > 2 ? `--sign: calc(${n}ch + .62em)` : n && '--sign: 1.8em']; } const goesOn = kind === 'line' && x.li; if (goesOn) cls.push('in-li'); if (li || goesOn) { if (hang[0]) cls.push(hang[0]); if (hang[1]) attributes.style = hang[1]; }
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
