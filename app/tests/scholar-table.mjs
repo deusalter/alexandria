@@ -733,6 +733,27 @@ await check('Regression: real streamAgentReply path (useMcp=false), chapter & bl
       const keptCsv = (await exportReadingTableCsv(archiveDir, proj.id, { includeProposed: false })).buffer.toString('utf8');
       assert.ok(keptCsv.includes('Proposed by Claude Code, kept'), 'CSV export preserves agent provenance after Keep');
       assert.ok(keptCsv.includes('Claude Code: Via streamAgentReply'), 'CSV export attributes agent short note');
+
+      // (e) The agent's note written anew is yours: the passage is still the agent's find, the words beside it are not
+      const noteUrl = `/api/scholar/projects/${proj.id}/notes`, noteFile = path.join(archiveDir, 'scholar', 'projects', proj.id, 'notes', `${keptNote.id}.md`);
+      const exported = async () => [(await exportReadingTableCsv(archiveDir, proj.id)).buffer.toString('utf8'), readZipEntries((await exportReadingTableDocx(archiveDir, proj.id)).buffer).get('word/document.xml').toString('utf8')];
+      const yours = async (words, how) => { for (const text of await exported()) { assert.ok(text.includes(words), `${how}: your words are there`); assert.ok(!text.includes(`Claude Code: ${words}`), `${how}: and not under the agent's name`); assert.ok(text.includes('Proposed by Claude Code, kept'), `${how}: whose find it was is still said`); } };
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: 'What I make of it' });
+      await yours('What I make of it', 'edited in the app');
+      const { note: was } = (await srv.reqJson('GET', `${noteUrl}/${keptNote.id}`)).json;
+      await srv.reqJson('DELETE', `${noteUrl}/${keptNote.id}`);
+      const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = was;
+      assert.equal((await srv.reqJson('POST', noteUrl, { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).status, 201);
+      await yours('What I make of it', 'taken away and brought back');
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: keptNote.title });
+      assert.ok((await exported())[0].includes(`Claude Code: ${keptNote.title}`), 'the agent\'s own words again are the agent\'s');
+      await fs.writeFile(noteFile, (await fs.readFile(noteFile, 'utf8')).replace(/^title: .*$/m, 'title: Written in the file'));
+      await yours('Written in the file', 'edited in the file');
+      // A note kept before proposedTitle was written down
+      await fs.writeFile(noteFile, (await fs.readFile(noteFile, 'utf8')).replace(/^title: .*$/m, 'title: As the agent put it').replace(/^proposedTitle: .*\r?\n/m, ''));
+      assert.ok((await exported())[0].includes('Claude Code: As the agent put it'), 'an older note is the agent\'s until you change it');
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: 'As I put it' });
+      await yours('As I put it', 'an older note, edited');
     } finally {
       await srv.close();
     }
