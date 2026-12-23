@@ -393,6 +393,12 @@ try {
     assert.equal(diskText, imported.chapters[0].text);
   });
 
+  await check('Markdown (.md) keeps a line under a part title that is the author’s name', async () => {
+    const md = '---\nauthor: Clara Fenwick\n---\n# The Salt Road\n\n# Part One\n\nClara Fenwick\n\n## Arrival\n\nThe lorries came.\n';
+    const parsed = await parseDraftBuffer(Buffer.from(md), 'road.md');
+    assert.deepEqual(parsed.chapters.map((c) => [c.title, c.text.trim()]), [['Opening', 'Clara Fenwick'], ['Arrival', 'The lorries came.']]);
+  });
+
   await check('Markdown (.md) does not drop prose between opening --- rules and redistributes footnotes across split chapters', async () => {
     const ruleDraft = '---\n\nIt was a dark night.\n\n---\n\nSecond scene.\n';
     const ruleParsed = await parseDraftBuffer(Buffer.from(ruleDraft, 'utf8'), 'rules.md');
