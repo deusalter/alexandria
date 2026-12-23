@@ -11,17 +11,20 @@ const runner = createRunner();
 let srv = null, browser = null, dir = null;
 const within = async (what, name, ms = 15000) => { for (const until = performance.now() + ms; performance.now() < until;) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
 
-/** The Studio with the caret at the end of the draft. answer(n) is what is found beside the nth paragraph asked about. */
-async function writing(answer) {
+const send = async (method, url, body) => { const r = await fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(r.ok, `${method} ${url}: ${r.status}`); return r.json(); };
+
+/** The Studio with a draft of its own, the caret at its end. answer(n) is what is found beside the nth paragraph asked about. */
+async function writing(title, answer) {
   const app = await openWatched(browser, srv), { page } = app, asked = [];
-  const ms = fs.readdirSync(path.join(dir, 'manuscripts')).filter((f) => f.startsWith('ms-')).sort()[0];
+  const { manuscript: { id: ms } } = await send('POST', '/api/manuscripts', { title, kind: 'essay' });
+  await send('PUT', `/api/manuscripts/${ms}/chapters/01`, { title, text: 'The tide was out.' });
   await page.route('**/api/connections/while-writing', async (r) => {
     asked.push(r.request().postDataJSON().paragraph);
     const said = await answer(asked.length);
     await r.fulfill({ json: { items: said.items || [], ...(said.asks ? { asks: true } : {}), silent: !said.items, judged: false, tookMs: 1 } }).catch(() => {});
   });
   await app.go(`#studio/${ms}`);
-  await page.waitForFunction(() => window.AX?.state.page?.view);
+  await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('The tide was out.'));
   await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }); v.focus(); });
   return { app, page, asked, paragraph: async (text) => { await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type(text); } };
 }
@@ -29,7 +32,7 @@ const slip = (n) => ({ ref: 'a-' + n, kind: 'note', provenance: 'human', quote: 
 
 const checks = [
   ['a question beside your paragraph, while another window is in front', async () => {
-    const { app, page, paragraph } = await writing(() => ({ asks: true }));
+    const { app, page, paragraph } = await writing('Salt', () => ({ asks: true }));
     const counted = () => page.evaluate(async () => (await import('/ui/js/store.js')).store.get('near.asked', {}));
     await page.evaluate(() => { // as if you had gone to another program the moment it came
       new MutationObserver((m, seen) => { if (document.querySelector('.near.asks')) { document.hasFocus = () => false; seen.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
@@ -45,7 +48,7 @@ const checks = [
   }],
   ['a passage you have opened, when the next is found meanwhile', async () => {
     let free; const held = new Promise((r) => { free = r; });
-    const { app, page, asked, paragraph } = await writing(async (n) => { if (n === 2) await held; return { items: [slip(n)] }; });
+    const { app, page, asked, paragraph } = await writing('Ink', async (n) => { if (n === 2) await held; return { items: [slip(n)] }; });
     await paragraph('Everyone who owns more books than they have read believes that the shelf remembers for them.');
     await page.waitForSelector('.near.there >> text=Read number 1');
     await paragraph('A second paragraph has quite enough different words to be asked about on its own.');
@@ -80,7 +83,7 @@ const checks = [
   ['an open menu, when a book you are adding has come', async () => {
     const app = await openWatched(browser, srv), { page } = app, order = page.getByRole('button', { name: /^Order/ });
     let go; const held = new Promise((r) => { go = r; });
-    await page.route('**/api/import*', async (r) => { if (r.request().method() === 'POST') await held; await r.continue().catch(() => {}); });
+    await page.route('**/api/import/queue*', async (r) => { await held; await r.continue().catch(() => {}); }); // it comes once the menu is open
     await page.locator('input[type=file]').first().setInputFiles({ name: 'Slack Water.md', mimeType: 'text/markdown', buffer: Buffer.from('# Slack Water\n\n' + 'The tide stood still for an hour, and so did we. '.repeat(30)) });
     await order.click();
     go();
