@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Small things a theme can get wrong by what it says of everything, looked at in every theme: a passage you arrive at glows
-// and nothing stays around it; the names over a leaf on your desk keep whole, with no rule upon the first line; the
-// question under an agent's note is not stretched across the margin.
+// and nothing stays around it; the mark whose note you are at stands out without a box around each of its lines; verses and
+// quotations keep their space; the names over a leaf on your desk keep whole, with no rule upon the first line; the question
+// under an agent's note is not stretched across the margin.
 import fs from 'node:fs';
 import { openBare, equal, ok } from './helpers/bare.mjs';
 
 const THEMES = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 // In the order of index.html: the themes stand before the page, and win over it only by what they name.
+const KINDS = ['mark', 'note', 'crossref', 'objection', 'question'], KEPT = ['<div class="blk stanza"><span class="line">A verse</span></div>', '<blockquote class="blk blk-quote">A quotation</blockquote>', '<div class="blk letter">A letter</div>', '<figure class="blk plate">A picture</figure>'];
 const t = await openBare(['css/shell.css', 'css/scale.css', ...THEMES.map((name) => `themes/${name}/theme.css`), 'css/page.css', 'css/mind.css']);
-const p = await t.page({ reduced: false, body: `<div class="book"><p class="flash">A paragraph you came to.</p><p><mark class="hl flash">Marked words you came to</mark></p><aside class="margin left"><div class="gloss mk-agent" data-agent="claude"><div class="gx">A note</div><div class="gf label">Does he mean slowly, or on purpose?</div></div></aside><aside class="margin right"><div class="note flash">A note you came to</div></aside></div>
+const p = await t.page({ reduced: false, body: `<div class="book"><p class="flash">A paragraph you came to.</p><p><mark class="hl flash">Marked words you came to</mark></p><aside class="margin left"><div class="gloss mk-agent" data-agent="claude"><div class="gx">A note</div><div class="gf label">Does he mean slowly, or on purpose?</div></div></aside><aside class="margin right"><div class="note flash">A note you came to</div></aside>${KINDS.map((k) => `<p><mark class="hl k-${k}" data-kind="${k}">Marked words</mark></p>`).join('')}${KEPT.join('')}</div>
 <div class="dk mind mk-agent" data-agent="claude"><div class="dk-pile" style="width: 200px"><article class="leaf r on"><a class="lf-head" href="#x" style="font: 12px/16px monospace"><span class="lf-book">Emerson, Essays</span><span class="lf-chapter">SELF-RELIANCE</span></a></article></div></div>` });
 
 for (const theme of THEMES) await t.runner.check(theme, async () => {
@@ -25,5 +27,16 @@ for (const theme of THEMES) await t.runner.check(theme, async () => {
   equal(broken, [], 'Names in two pieces');
   equal(rule, 'none', 'Under the names');
   ok(set !== 'justify', 'The question is stretched');
+  for (const light of ['day', 'night']) {
+    const [boxed, alike, tight] = await p.evaluate((light) => {
+      document.documentElement.dataset.light = light;
+      const css = (el) => getComputedStyle(el), SHOWS = ['backgroundColor', 'boxShadow', 'textDecorationLine', 'textDecorationColor', 'textDecorationThickness', 'borderBottomColor'], look = (el) => SHOWS.map((k) => css(el)[k]).join();
+      const marks = [...document.querySelectorAll('mark[data-kind]')], was = marks.map(look); marks.forEach((m) => m.classList.add('lit'));
+      const got = [marks.filter((m) => css(m).outlineStyle !== 'none').map((m) => m.dataset.kind), marks.filter((m, i) => look(m) === was[i]).map((m) => m.dataset.kind),
+        [...document.querySelectorAll('.stanza, .blk-quote, .letter, .plate')].filter((el) => css(el).marginBottom !== (el.matches('.stanza') ? css(el.parentElement).getPropertyValue('--line').trim() : css(el).marginTop)).map((el) => `${el.className} ${css(el).marginBottom}`)];
+      marks.forEach((m) => m.classList.remove('lit')); return got;
+    }, light);
+    equal(boxed, [], `A box around each line of a mark, by ${light}`); equal(alike, [], `Marks that look the same when you are at them, by ${light}`); equal(tight, [], 'Too little space below');
+  }
 });
 await t.finish();
