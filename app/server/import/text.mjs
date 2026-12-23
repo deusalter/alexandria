@@ -4,6 +4,7 @@ import {
   httpError,
   stripSoftHyphens,
   collapseProseWhitespace,
+  joinWrappedLines,
   computeSourceHash,
   decodeTextBuffer,
   parseExplicitChapterInfo,
@@ -108,7 +109,7 @@ function isUnderlinedHeadingChunk(rawLines) {
 }
 
 function unwrapProseLines(lines) {
-  return collapseProseWhitespace(lines.map((l) => l.trim()).join(' '));
+  return collapseProseWhitespace(joinWrappedLines(lines.map((l) => l.trim())));
 }
 
 function looksLikeVerseChunk(rawLines) {

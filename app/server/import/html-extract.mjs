@@ -3,6 +3,7 @@ import { parseDocument } from 'htmlparser2';
 import {
   httpError,
   collapseProseWhitespace,
+  unwrapEast,
   detectDirection,
   normalizeRanges,
   normalizeReadings,
@@ -643,7 +644,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
         }
         continue;
       }
-      const str = stripSoftHyphens(seg.text || '').replace(/\u00A0/g, ' ');
+      const str = unwrapEast(stripSoftHyphens(seg.text || '')).replace(/\u00A0/g, ' ');
       for (let i = 0; i < str.length; i++) {
         const ch = str[i];
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {

@@ -901,6 +901,19 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const listText = listCh.blocks.map((b) => b.text).join('\n');
       assert.ok(listText.includes('The Road') && listText.includes('Cormac McCarthy') && listText.includes('Beloved'), 'Leading Title:/Author: lines must never be dropped from plain text body');
 
+      // Chinese and Japanese wrapped in a source file go on with no space; Korean and mixed lines keep theirs.
+      const jp = '吾輩は猫である。どこで生れたかとんと見当がつ\nかぬ。', korean = '나는 고양이로소이다. 이름은\n아직 없다.', mixed = 'The word 猫\nmeans cat.';
+      for (const [name, wrap] of [['cat.txt', (t) => `${t}\n`], ['cat.md', (t) => `${t}\n`], ['cat-list.md', (t) => `- ${t.replace('\n', '\n  ')}\n`], ['cat-quote.md', (t) => `> ${t.replace('\n', '\n> ')}\n`], ['cat.html', (t) => `<html><body><p>${t}</p></body></html>`]]) {
+        const said = [];
+        for (const t of [jp, korean, mixed]) {
+          const bring = name.endsWith('.md') ? importMarkdownBuffer : name.endsWith('.html') ? importHtmlBuffer : importTextBuffer;
+          const r = await bring(tmpArchive, Buffer.from(wrap(t), 'utf8'), name, { keepBoth: true });
+          const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+          said.push(ch.blocks.map((b) => b.text).join(' ').replace(/^[-•]\s*/, ''));
+        }
+        assert.deepEqual(said, [jp.replace('\n', ''), korean.replace('\n', ' '), mixed.replace('\n', ' ')], name);
+      }
+
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
       assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');
