@@ -13,7 +13,7 @@ import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
-import { findRenamed, readPrints, rememberPrints, withRenamed } from './entry-prints.mjs';
+import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -402,13 +402,14 @@ export async function learnEntryRules(archiveDir) {
     const ids = await idsOfEntries(dirAbs);
     const prints = await readPrints(archiveDir);
     const renamed = await findRenamed(dirAbs, current, ids.names, prints);
-    const named = withRenamed(current, renamed);
-    const learnt = learnFiles(named, ids) || (renamed.size ? named : null);
+    const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
+    const named = doubted || withRenamed(current, renamed);
+    const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
     }
-    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints).catch(() => {});
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
   });
 }
 
