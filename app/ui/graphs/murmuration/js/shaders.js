@@ -11,14 +11,19 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------------------------------------
+import { CAME } from '../../came.js';
+
 // Shared flight model. Cluster table uClu: 8 texels per cluster row.
 //   k0: home centre xy, flock radius, seed        k1: turn period (restlessness), turn fraction, wander, flight scale (tightness)
 //   k2: lean vector xy, lean amount, lean freq    k3: circulation, wave number, wave amp, bend
 //   k4: unit vector to the most-related flock, stretch toward it, 0
-//   k7: settle ramp (0 flying … 1 landed), arrival 0..1, featured 0..1, 0
+//   k7: settle ramp (0 flying … 1 landed), arrival 0..1, featured 0..1, whether any of it is there (looking back) 0..1
 const COMMON = `
 uniform sampler2D uClu;
 uniform float uWind;
+uniform sampler2D uCame;   // when what a bird stands for came (../../came.js)
+uniform float uBack;       // the moment that is shown
+${CAME}
 vec4 clu(int c, int k){ return texelFetch(uClu, ivec2(k, c), 0); }
 float hh(float x){ return fract(sin(x) * 43758.5453123); }
 float h3(float k, float sd, float j){ return hh(k * 12.9898 + sd * 78.233 + j * 37.719); }
@@ -182,6 +187,12 @@ void main(){
   }
   vec2 origin = uOrigin + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * vec2(1400.0, 700.0);
   target = mix(origin, target, C7.y);
+  if (uBack < 1e8 && kind != 2) {
+    // looking back: what comes on a day flies in from the edge of the sky, all that comes at one time from one side
+    float came = texelFetch(uCame, me, 0).r, side = 6.2832 * hh(floor(came * 5.0) * 3.7 + float(c) * 1.9), k = clu(c, 0).z;
+    vec2 away = flockCenter(c, uTime) + vec2(cos(side), 0.55 * sin(side)) * (k * 2.2 + 260.0) + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * k * 1.1;
+    target = mix(away, target, hasCome(came, uBack));
+  }
   vec2 p = S.xy, v = S.zw;
   if (kind != 2) p += clu(c, 6).xy * uCarry * (1.0 - s) * C7.y;       // an arranged flock travels as one body
   vec2 d = target - p;
@@ -237,7 +248,11 @@ void main(){
   int i = gl_InstanceID; ivec2 tc = ivec2(i % uTexW, i / uTexW);
   vec4 S = texelFetch(uState, tc, 0), H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
   int c = int(M.x + 0.5), kind = int(M.y + 0.5), ref = int(M.z + 0.5);
-  float seed = M.w;
+  float seed = M.w, there = 1.0, fresh = 0.0;
+  if (uBack < 1e8) {
+    float came = texelFetch(uCame, tc, 0).r; there = hasCome(came, uBack); fresh = isNew(came, uBack);
+    if (there <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  }
   int leader = kind == 0 ? i : kind == 1 ? ref : int(H.x + 0.5);
   vec4 F = texelFetch(uFocus, ivec2(leader % uNTexW, leader / uNTexW), 0);
   float s = max(settleOf(clu(c, 7).x, M2.x), F.g);
@@ -315,6 +330,8 @@ void main(){
     shape = sentAu > 0.5 ? 4 : 3;
   }
   ink *= mix(aerial * inkMul, vec3(1.0), land);
+  // what came on this day catches the light
+  a *= there; if (kind != 2) { gild += fresh * (kind == 0 ? 2.6 : 0.9) * (1.0 - s); bird *= 1.0 + 0.45 * fresh; node *= 1.0 + 0.35 * fresh; }
 #ifdef MADE
   // an agent's composition (../../composed.js): the bird is painted, or gives light, instead of standing in the way of it
   int who = leader;
@@ -422,6 +439,7 @@ layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aStyle;     // kind, provenance, confidence, level
 layout(location=3) in float aSpoke;    // 1 for ordinary edges, finer for the spokes of a big hub
 layout(location=4) in float aSel;      // 1: one of the (at most ~40) relations drawn for the focused bird
+layout(location=5) in float aCame;     // when it came
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW;
 uniform vec2 uCenter, uViewport;
@@ -459,14 +477,14 @@ void main(){
     if (inc) w *= aSel > 1.5 ? 2.0 : 1.4;
     if (aSel > 1.5) w = max(w, 1.8 * uDpr);
   }
-  float a = la * lb * g;
-  if (a < 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float a = la * lb * g, has = uBack > 1e8 ? 1.0 : hasCome(aCame, uBack);
+  if (a < 0.003 || has <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 lo = min(A, B), hi = max(A, B), hv = hv0 + 60.0;
   if (hi.x < -hv.x || lo.x > hv.x || hi.y < -hv.y || lo.y > hv.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 AB = B - A; float len = length(AB);
   vec2 perp = len > 1e-4 ? vec2(-AB.y, AB.x) / len : vec2(0.0, 1.0);
   vec2 C = 0.5 * (A + B) + perp * len * (kind == 8 ? 0.2 : level == 2 ? 0.08 : 0.0);
-  float t = aTS.x, it = 1.0 - t;
+  float t = aTS.x * has, it = 1.0 - t;
   vec2 p = it * it * A + 2.0 * it * t * C + t * t * B;
   vec2 tg = 2.0 * it * (C - A) + 2.0 * t * (B - C); float tl = length(tg);
   vec2 n = tl > 1e-5 ? vec2(-tg.y, tg.x) / tl : perp;
@@ -552,7 +570,7 @@ void main(){
   int ca = int(aClu.x + 0.5), cb = int(aClu.y + 0.5);
   float la = step(0.999, clu(ca, 7).x), lb = step(0.999, clu(cb, 7).x);
   float g = aInfo.w < 0.5 ? uG0 : uG1;
-  float a = la * lb * g * (uFocusOn > 0.5 ? 0.3 : 1.0);
+  float a = min(aInfo.x, 1.0) * la * lb * g * (uFocusOn > 0.5 ? 0.3 : 1.0);
   vec2 PA = aAB.xy, PB = aAB.zw, D = PB - PA; float Lw = length(D);
   if (a < 0.003 || Lw < 1e-3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 dw = D / Lw;
@@ -853,7 +871,7 @@ void main(){
   vec2 madeNear = vec2(0.0);
 #if defined(USES_NEAR) || defined(USES_GROUP)
   { vec2 w = uCam.xy + vec2(here.x, water ? here.y : here.y) * uCam.z; float best = 1e9;
-    for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
+    for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); if (texelFetch(uClu, ivec2(7, c), 0).w < 0.5) continue; madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
 #ifdef USES_GROUP
     madeNear.y = groupNumber(int(madeNear.y));
 #endif

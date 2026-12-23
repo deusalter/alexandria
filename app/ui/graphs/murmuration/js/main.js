@@ -12,6 +12,7 @@ import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
+import { createCame, EVER, ALWAYS } from '../../came.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
 
@@ -319,9 +320,9 @@ for (let c = 0; c < C; c++) {
   for (const [d] of ds.slice(0, 3)) pairKeys.add(Math.min(c, d) * 4096 + Math.max(c, d));
 }
 const bundles = [];
-for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('r' + key) || 0) > n) }); }
+for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ key: 'r' + key, ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('r' + key) || 0) > n) }); }
 const flockBundles = [];
-for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('f' + key) || 0) > n) }; bundles.push(B); flockBundles.push(B); }
+for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { key: 'f' + key, ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('f' + key) || 0) > n) }; bundles.push(B); flockBundles.push(B); }
 flockBundles.sort((a, b) => b.n - a.n);
 const NBUN = bundles.length;
 
@@ -401,7 +402,7 @@ for (let i = 0; i < N; i++) {
     putOrigin(j);
   }
 }
-const pairD = new Float32Array(Math.max(1, NP) * 3 * 4);
+const pairD = new Float32Array(Math.max(1, NP) * 3 * 4), crossing = [];   // crossing: the relation each of the last birds is
 pairs.forEach((p, k) => {
   const L = Math.hypot(cl[p.a].cx - cl[p.b].cx, cl[p.a].cy - cl[p.b].cy);
   pairD.set([p.a, p.b, 1 / (4.5 + L / 240), rng()], k * 4);
@@ -412,7 +413,7 @@ pairs.forEach((p, k) => {
     const s = T.edges[e * 2], t = T.edges[e * 2 + 1];
     for (let q = 0; q < SKEIN; q++) {
       homeD.set([s, t, clamp(gauss() * 0.5, -1, 1), T.edgeKind[e]], j * 4);
-      metaD.set([T.nodeCluster[s], 2, k, rng() * 100], j * 4);
+      metaD.set([T.nodeCluster[s], 2, k, rng() * 100], j * 4); crossing.push(e);
       meta2D.set([stag[s], 0, 0.3, rng()], j * 4);
       putOrigin(j); j++;
     }
@@ -429,6 +430,7 @@ const tPair = texture(gl, Math.max(1, NP), 3, gl.RGBA32F, RGBA, F, pairD);
 const CLU_H = Math.max(1, C);
 const cluD = new Float32Array(8 * CLU_H * 4);
 const tClu = texture(gl, 8, CLU_H, gl.RGBA32F, RGBA, F, cluD);
+const tCame = texture(gl, TEXW, TEXW, gl.R32F, gl.RED, F, new Float32Array(TEXW * TEXW).fill(ALWAYS));
 const focusD = new Uint8Array(NTEXW * NTEXW * 4);
 const tFocus = texture(gl, NTEXW, NTEXW, gl.RGBA8, RGBA, gl.UNSIGNED_BYTE, focusD);
 let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F)];
@@ -494,14 +496,18 @@ const eselD = new Float32Array(Math.max(1, E));
 const eselBuf = gl.createBuffer();
 gl.bindBuffer(gl.ARRAY_BUFFER, eselBuf); gl.bufferData(gl.ARRAY_BUFFER, eselD, gl.DYNAMIC_DRAW);
 gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, F, false, 0, 0); gl.vertexAttribDivisor(4, 1);
+const ecameBuf = gl.createBuffer();   // when each relation came (../../came.js)
+gl.bindBuffer(gl.ARRAY_BUFFER, ecameBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Math.max(1, E)).fill(ALWAYS), gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, F, false, 0, 0); gl.vertexAttribDivisor(5, 1);
 const bunVAO = gl.createVertexArray();
 gl.bindVertexArray(bunVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
 const bAB = new Float32Array(Math.max(1, NBUN) * 4), bInfo = new Float32Array(Math.max(1, NBUN) * 4), bClu = new Float32Array(Math.max(1, NBUN) * 4);
 const mostTies = [0, 1].map((level) => bundles.reduce((n, b) => (b.level === level ? Math.max(n, b.n) : n), 1));
 bundles.forEach((b, k) => { bAB.set([b.ax, b.ay, b.bx, b.by], k * 4); bInfo.set([b.n, b.ra, b.rb, b.level], k * 4); bClu.set([b.ca, b.cb, strength(b.n, mostTies[b.level]), b.agent], k * 4); });
+const bInfoBuf = gl.createBuffer();
 for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 4]]) {
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, loc === 2 ? bInfoBuf : gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, F, false, 0, 0); gl.vertexAttribDivisor(loc, 1);
 }
 gl.bindVertexArray(null);
@@ -646,6 +652,38 @@ function updateFocus(dt) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Looking back (../../came.js): what came on a day flies in on it, and a flock is as large as what was there of it.
+const came = createCame(G, { wake: () => { sched?.wake(); } });
+const isThere = (i) => !came.on || came.there(i) >= 0.5;
+const past = { version: 0, at: EVER, first: new Float32Array(C).fill(ALWAYS), things: null, bands: null, stir: 0 };   // stir: how long the birds are still finding their places
+const begun = (c) => (came.on ? clamp((came.at - past.first[c]) / 0.35, 0, 1) : 1);
+const relations = (b) => (came.on && past.bands ? came.upTo(past.bands[b.key]) : b.n);
+for (const k of cl) k.body = k.bodyGoal = k.shown = k.gathered = 1;
+function lookBack(dt) {
+  past.stir = Math.max(0, past.stir - dt);
+  if (past.version === came.version && past.at === came.at) return;
+  if (past.version !== came.version) {
+    past.version = came.version;
+    const birds = new Float32Array(TEXW * TEXW).fill(ALWAYS);
+    for (let i = 0; i < N + totalFollowers; i++) birds[i] = came.things[metaD[i * 4 + 2]];
+    crossing.forEach((e, k) => { birds[N + totalFollowers + k] = came.ties[e]; });
+    gl.bindTexture(gl.TEXTURE_2D, tCame); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, gl.RED, F, birds);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ecameBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, came.ties);
+    past.things = members.map((m) => came.list(m)); past.things.forEach((l, c) => { past.first[c] = l.length ? l[0] : EVER; });
+    past.bands = Object.fromEntries(bundles.map((b) => [b.key, []]));
+    for (let e = 0; e < E; e++) {
+      const a = T.edges[e * 2], b = T.edges[e * 2 + 1], ca = T.nodeCluster[a], cb = T.nodeCluster[b], ra = roostOf[a], rbb = roostOf[b];
+      if (eLevel[e]) past.bands[eLevel[e] === 2 ? 'f' + (Math.min(ca, cb) * 4096 + Math.max(ca, cb)) : 'r' + (Math.min(ra, rbb) * 65536 + Math.max(ra, rbb))]?.push(e);
+    }
+    for (const key in past.bands) past.bands[key] = came.tieList(past.bands[key]);
+  }
+  past.at = came.at; past.stir = 1.4;
+  for (const k of cl) k.bodyGoal = came.on ? clamp(Math.sqrt(came.upTo(past.things[k.c]) / Math.max(1, k.size)), 0.34, 1) : 1;
+  bundles.forEach((b, k) => { bInfo[k * 4] = relations(b); }); gl.bindBuffer(gl.ARRAY_BUFFER, bInfoBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, bInfo);
+  rbDirty = true; labelClock = 1;
+}
+
+// ------------------------------------------------------------------------------------------------
 // Settle controller: per flock, linear ramp (so it reaches exactly 1), eased in the shader.
 const LAND_T = 2.4, LIFT_T = 1.6;
 let ambSettleC = -1, searchFocusC = -1, searchFocusT = 0;
@@ -677,6 +715,7 @@ function updateSettle(dt) {
     else if (k.S < k.Starget) { k.S = Math.min(k.Starget, k.S + sDt / landT); busy = true; }
     else if (k.S > k.Starget) { k.S = Math.max(k.Starget, k.S - sDt / liftT); busy = true; }
     k.Se = k.S;
+    if (k.body !== k.bodyGoal) { k.body = REDUCED || Math.abs(k.bodyGoal - k.body) < 0.004 ? k.bodyGoal : k.body + (k.bodyGoal - k.body) * (1 - Math.exp(-dt / 0.35)); busy = true; }
     const ft = (k.c === ui.hoverC || k.c === ambSettleC || k.c === searchFocusC || (ui.sel >= 0 && T.nodeCluster[ui.sel] === k.c)) ? 1 : 0;
     if (REDUCED || Math.abs(ft - k.feat) < 0.005) k.feat = ft;
     else { k.feat += (ft - k.feat) * (1 - Math.exp(-dt / 0.6)); busy = true; }
@@ -688,9 +727,10 @@ function updateSettle(dt) {
 function uploadClusters() {
   if (!C) return;
   for (const k of cl) {
+    k.shown = begun(k.c); k.gathered = !came.on || REDUCED ? 1 : k.shown < 0.5 ? 0 : k.gathered + (lastDt || 0);   // seconds since the first of it came
     const zDepth = clamp(k.zBase + (k.scale - 1) * 1.15 - (1 - k.dim) * 0.95, -1, 1);
-    cluD.set([k.cx, k.cy, k.r * k.scale, k.seed, k.period, k.turnFrac, k.wander, k.fscale, k.lx, k.ly, k.leanAmt, k.leanFreq, k.circ, k.waveK, k.waveAmp, k.bend,
-      k.dirx, k.diry, k.stretch, zDepth, k.mass, k.dim, k.gild, k.scale, k.dcx, k.dcy, 0, 0, k.Se, k.arr, k.feat, 0], k.c * 32);
+    cluD.set([k.cx, k.cy, k.r * k.scale, k.seed, k.period, k.turnFrac, k.wander, k.fscale * k.body, k.lx, k.ly, k.leanAmt, k.leanFreq, k.circ, k.waveK, k.waveAmp, k.bend,
+      k.dirx, k.diry, k.stretch, zDepth, k.mass, k.dim, k.gild, k.scale, k.dcx, k.dcy, 0, 0, k.Se, k.arr, k.feat, k.shown], k.c * 32);
     k.dcx = k.dcy = 0;
   }
   gl.bindTexture(gl.TEXTURE_2D, tClu);
@@ -735,6 +775,8 @@ function bindCommon(pg, stateTex) {
   if (pg.u.uClu) bindTex(gl, 4, tClu, pg.u.uClu);
   if (pg.u.uFocus) bindTex(gl, 5, tFocus, pg.u.uFocus);
   if (pg.u.uPair) bindTex(gl, 6, tPair, pg.u.uPair);
+  if (pg.u.uCame) bindTex(gl, 10, tCame, pg.u.uCame);
+  if (pg.u.uBack) gl.uniform1f(pg.u.uBack, came.at);
   if (pg.u.uTexW) gl.uniform1i(pg.u.uTexW, TEXW);
   if (pg.u.uNTexW) gl.uniform1i(pg.u.uNTexW, NTEXW);
 }
@@ -800,6 +842,7 @@ function render() {
   gl.uniform1f(pBun.u.uG0, 0.42 * smooth(1.6, 2.6, rz) * (1 - 0.75 * smooth(6, 10, rz)));
   gl.uniform1f(pBun.u.uG1, 0.36 * (1 - 0.7 * smooth(2.6, 5, rz)));
   gl.uniform1f(pBun.u.uWScale, 0.11);
+  if (pBun.u.uBack) gl.uniform1f(pBun.u.uBack, came.at);
   gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
   if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
@@ -1059,7 +1102,7 @@ for (let i = 0; i < N; i++) {
   const cx = clamp(Math.floor((homeX[i] - gx0) / GRID), 0, gw - 1), cy = clamp(Math.floor((homeY[i] - gy0) / GRID), 0, gh - 1);
   gNext[i] = gHead[cy * gw + cx]; gHead[cy * gw + cx] = i;
 }
-const nodeLanded = (i) => Math.max(cl[T.nodeCluster[i]].S, fShownG[i] / 255) > 0.98;
+const nodeLanded = (i) => isThere(i) && Math.max(cl[T.nodeCluster[i]].S, fShownG[i] / 255) > 0.98;
 const nodeR = (i, rz = relZ()) => (0.75 + 3.4 * Math.sqrt(T.nodeWeight[i])) * Math.sqrt(rz) * (isReal(i) ? 1 : 0.72);
 function gridScan(px, py, radiusPx, test) {
   const [wx, wy] = toWorld(px, py);
@@ -1119,16 +1162,18 @@ function rbPoll() {
   rbReady = true; rbGen++;
   acc6.fill(0);
   for (let i = 0; i < N; i++) {
+    if (!isThere(i)) continue;
     const o = T.nodeCluster[i] * 5, x = rbData[i * 4], y = rbData[i * 4 + 1];
     acc6[o] += 1; acc6[o + 1] += x; acc6[o + 2] += y; acc6[o + 3] += x * x; acc6[o + 4] += y * y;
   }
   ext6.fill(0); for (let c = 0; c < C; c++) { ext6[c * 4] = ext6[c * 4 + 1] = Infinity; ext6[c * 4 + 2] = ext6[c * 4 + 3] = -Infinity; }
   for (let i = 0; i < N; i++) {
+    if (!isThere(i)) continue;
     const o = T.nodeCluster[i] * 4, x = rbData[i * 4], y = rbData[i * 4 + 1];
     if (x < ext6[o]) ext6[o] = x; if (y < ext6[o + 1]) ext6[o + 1] = y; if (x > ext6[o + 2]) ext6[o + 2] = x; if (y > ext6[o + 3]) ext6[o + 3] = y;
   }
   for (let c = 0; c < C; c++) {
-    const o = c * 5, n = Math.max(1, acc6[o]), f = fst[c];
+    const o = c * 5, n = Math.max(1, acc6[o]), f = fst[c]; if (!acc6[o]) continue;
     f.mx = acc6[o + 1] / n; f.my = acc6[o + 2] / n;
     f.sx = Math.sqrt(Math.max(1, acc6[o + 3] / n - f.mx * f.mx)); f.sy = Math.sqrt(Math.max(1, acc6[o + 4] / n - f.my * f.my));
     const e = c * 4;
@@ -1143,7 +1188,7 @@ function pickFlock(px, py) {
   let best = -1, bd = R * R;
   for (let i = 0; i < N; i++) {
     const d = (rbData[i * 4] - wx) ** 2 + (rbData[i * 4 + 1] - wy) ** 2;
-    if (d < bd) { bd = d; best = i; }
+    if (d < bd && isThere(i)) { bd = d; best = i; }
   }
   return best >= 0 ? T.nodeCluster[best] : -1;
 }
@@ -1282,6 +1327,7 @@ function labelPass() {
   if (rz > 1.5 && rz < 4) {
     for (const b of flockBundles) {
       if (bl.length >= 7 || b.n < 10) break;
+      if (relations(b) < 10) continue;
       if (cl[b.ca].S < 0.999 || cl[b.cb].S < 0.999) continue;
       const wx = (b.ax + b.bx) / 2 + (b.by - b.ay) * 0.05, wy = (b.ay + b.by) / 2 - (b.bx - b.ax) * 0.05;
       if (cl.some((k) => Math.hypot(wx - k.hx, wy - k.hy) < k.R + 12)) continue;    // the number sits in open sky, on its band
@@ -1342,7 +1388,7 @@ function labelPass() {
   for (let k = 0; k < Math.max(bl.length, bunLabs.length); k++) {
     let el = bunLabs[k];
     if (!el) { el = labelHost.appendChild(document.createElement('span')); el.className = 'bnum'; bunLabs.push(el); }
-    if (k < bl.length) { const [b, x, y] = bl[k]; el.textContent = `${fmt(b.n)} relations`; el.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0) translate(-50%,-50%)`; el.classList.add('on'); el.dataset.k = flockBundles.indexOf(b); }
+    if (k < bl.length) { const [b, x, y] = bl[k]; el.textContent = `${fmt(relations(b))} relations`; el.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0) translate(-50%,-50%)`; el.classList.add('on'); el.dataset.k = flockBundles.indexOf(b); }
     else el.classList.remove('on');
   }
 }
@@ -1419,6 +1465,7 @@ function placeCaptions(dt) {
   if (!occ || occ.length < gwo * gho) occ = new Uint16Array(gwo * gho);
   occ.fill(0);
   if (rbReady && vis > 0.02) for (let i = 0; i < N; i++) {
+    if (!isThere(i)) continue;
     const sx = W / 2 + (rbData[i * 4] - cam.x) * cam.zoom, sy = H / 2 - (rbData[i * 4 + 1] - cam.y) * cam.zoom;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
     occ[((sy / OCC) | 0) * gwo + ((sx / OCC) | 0)]++;
@@ -1457,7 +1504,7 @@ function placeCaptions(dt) {
       f.hf = hasLine ? el.offsetHeight + 2 : f.hn;
       f.cw = 1;
     }
-    if (f.aN === undefined) { f.aN = 0; f.aL = 0; f.cand = -1; f.pend = -1; f.hold = 0; }
+    if (f.aN === undefined || k.gathered < 0.9) { f.aN = 0; f.aL = 0; f.cand = -1; f.pend = -1; f.hold = 0; f.sc = f.so = null; }   // a flock is named once it has gathered
     const wf = hasLine ? Math.max(f.wi, f.wb) : f.wi;
     const hf = hasLine ? f.hf : f.hn;
     // obstacles: chrome, captions placed this frame (bigger flocks), and smaller flocks' captions still visible
@@ -1473,7 +1520,7 @@ function placeCaptions(dt) {
         // for each bearing, the least distance at which the caption's box (plus a gap) clears all but
         // the outermost 4% of this flock's real birds: the caption sits just off the flock's real edge
         f.gen = rbGen;
-        const g = 7, ax = wf / 2 + g, ay = hf / 2 + g, own = ownOf[c];
+        const g = 7, ax = wf / 2 + g, ay = hf / 2 + g, own = came.on ? ownOf[c].filter(isThere) : ownOf[c];
         const [ccx, ccy] = toScreen(f.mx, f.my);
         const skip = Math.min(5, Math.floor(own.length * 0.02));
         f.offs = [];
@@ -1490,7 +1537,7 @@ function placeCaptions(dt) {
           ends.sort((p, q) => q - p);
           let t = ends.length > skip ? ends[skip] + 1 : 0;
           if (own.length < 25) {
-            const rFlock = Math.min(k.r * k.fscale * 0.56 * cam.zoom, 62 * uiScale);
+            const rFlock = Math.min(k.r * k.fscale * k.body * 0.56 * cam.zoom, 62 * uiScale);
             const minT = rFlock + Math.abs(dx) * wf * 0.5 + Math.abs(dy) * hf * 0.5 + 8;
             if (t < minT) t = minT;
           }
@@ -1581,7 +1628,7 @@ function placeCaptions(dt) {
         const ux = dx / d, uy = dy / d;
         const lwStr = Math.min(L - 2, 130).toFixed(1) + 'px';
         const ltrStr = `translate3d(${(qx + ux * 3).toFixed(1)}px,${(qy + uy * 3).toFixed(1)}px,0) rotate(${Math.atan2(dy, dx).toFixed(4)}rad)`;
-        const lopStr = (vis * f.aN * 0.7).toFixed(3);
+        const lopStr = (vis * f.aN * 0.7 * k.shown).toFixed(3);
         if (lead._w !== lwStr) { lead.style.width = lwStr; lead._w = lwStr; }
         if (lead._tr !== ltrStr) { lead.style.transform = ltrStr; lead._tr = ltrStr; }
         if (lead._op !== lopStr) { lead.style.opacity = lopStr; lead._op = lopStr; }
@@ -1597,7 +1644,7 @@ function placeCaptions(dt) {
     }
     const hv = dupLit ? 0 : !hasAlone() && k.c === ui.hoverC ? 1 : (focusActive() ? 0.3 : choreo.isFolded(c) ? 0.72 : 0.96);
     if (el._op !== '1') { el.style.opacity = '1'; el._op = '1'; }
-    const op1 = (vis * f.aN * hv).toFixed(3), op2 = (vis * f.aL * hv).toFixed(3);
+    const op1 = (vis * f.aN * hv * k.shown).toFixed(3), op2 = (vis * f.aL * hv * k.shown).toFixed(3);
     if (el._op1 !== op1) { el.firstChild.style.opacity = op1; el._op1 = op1; }
     if (el._op2 !== op2) { el.lastChild.style.opacity = op2; el._op2 = op2; }
   });
@@ -1655,6 +1702,9 @@ if (C > 0) {
     : uniq;
   for (const y of list) { const el = document.createElement('span'); el.textContent = fmtYear(y); yearsHost.appendChild(el); yearTicks.push([y, el]); }
 }
+// a year on the shore is there once something of it is
+const yearsOf = cst.map((s) => Math.round(s.year)), scaled = yearTicks.length > new Set(yearsOf).size;
+const standsAt = (y) => !came.on || (scaled ? cl.some((k) => k.shown > 0.5) : yearsOf.some((v, c) => v === y && cl[c].shown > 0.5));
 let rulerKey = '';
 const rulerNote = document.createElement('div'); rulerNote.id = 'rulernote';
 let yearsFading = false;
@@ -1686,7 +1736,7 @@ function placeYears(dt) {
     else if (k === yearTicks.length - 1 && lastIdx > 0) { keep[lastIdx] = false; keep[k] = true; lastIdx = k; }
   }
   yearTicks.forEach(([, el], k) => {
-    const disp = keep[k] ? '' : 'none', tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
+    const disp = keep[k] && standsAt(yearTicks[k][0]) ? '' : 'none', tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
     if (el._disp !== disp) { el.style.display = disp; el._disp = disp; }
     if (keep[k] && el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   });
@@ -2552,6 +2602,7 @@ function frame(now, dt, wind) {
   if (!focusGoal && focusOn < 0.02) focusOn = 0;
   if (pinSettleT > 0) pinSettleT = Math.max(0, pinSettleT - dt);
   updateFocus(dt);
+  lookBack(dt);
   updateSettle(dt);
   const flatGoal = ui.deco ? 0 : 1;
   ui.flat = REDUCED || Math.abs(flatGoal - ui.flat) < 0.005 ? flatGoal : ui.flat + (flatGoal - ui.flat) * (1 - Math.exp(-dt / 0.45));
@@ -2568,13 +2619,14 @@ function frame(now, dt, wind) {
     let sig = (ui.deco ? 1 : 0) + (focusDirty ? 0.5 : 0) + focusNode * 1e-3 + linkEdge * 1e-4 + (litSet ? litSet.size * 0.017 : 0) + WX.wind * 13;
     for (const k of cl) sig += k.S * 1.3 + k.cx * 1e-3 + k.cy * 7e-3 + k.scale * 3 + k.mass * 5 + k.dim * 7 + k.gild * 11 + k.c * k.S;
     for (const p of pairs) sig += p.onT * 0.37;
+    if (came.on) sig += 1e4 + came.at + came.version * 1e5;
     if (sig !== rmSig || focusDirty) {
       rmSig = sig; const t0 = simTime;
       for (let s = 0; s < 300; s++) simStep(s === 0 ? 1 : 0);
       simTime = t0;
     }
   } else {
-    const simScale = (settleBusy || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
+    const simScale = (settleBusy || past.stir > 0 || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
     if (simScale >= 0.999) {
       simAcc += dt;
       let steps = 0;
@@ -2630,7 +2682,7 @@ function isBusy() {
   if (Math.abs(cam.targetLogZ - cam.logZ) > 1e-4) return true;
   if (Math.abs(cam.vx) + Math.abs(cam.vy) > 0.8 / cam.zoom) return true;
   if (focusDirty || focusOn !== (focusActive() ? 1 : 0) || pinSettleT > 0) return true;
-  if (settleBusy || ui.flat !== (ui.deco ? 0 : 1)) return true;
+  if (settleBusy || past.stir > 0 || past.at !== came.at || ui.flat !== (ui.deco ? 0 : 1)) return true;
   if (choreo.busy() || captionsFading || yearsFading || scoreDirty || chromeDirty || toastT > 0 || grabReq) return true;
   if (N > 0 && (!rbReady || rbSync !== null || rbDirty)) return true;
   if (pointer.in && ui.hoverCcand >= 0 && ui.hoverCcand !== ui.hoverC) return true;
@@ -2671,6 +2723,7 @@ window.graph = {
   dismiss: () => { sched.wake(); return choreo.dismissProposal(); },
   get log() { return choreo.log; },
 };
+Object.assign(window.graph, mine.through(came.door));
 let app = null;
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
