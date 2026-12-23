@@ -97,6 +97,15 @@ function comeBack() {
   if (!away) return;
   away = false;
   readAgain();
+  // What is on may have been changed in Settings.
+  if (known.settings) {
+    const was = known.settings;
+    api('GET', '/api/discoveries/settings').then(now => {
+      if (known.settings !== was) return; // chosen here meanwhile
+      known.settings = now;
+      if (here() && !writingHere() && ['mode', 'agent', 'asks'].some(k => now[k] !== was[k])) redraw();
+    }, () => {});
+  }
   if (known.items) readFolders().then(other => other && here() && choosing() && redraw());
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
@@ -216,6 +225,9 @@ function ask(mode, then = null) {
 function unask() {
   asking = null;
   redraw();
+  holdOn();
+}
+function holdOn() {
   if (document.activeElement === document.body) document.querySelector('.choosing .th-acts .main, .fd-look button')?.focus({ preventScroll: true });
 }
 const lookWhenAsked = () => (known.settings?.mode === 'off' ? setMode({ mode: 'ask' }) : null);
@@ -311,8 +323,9 @@ function foot(kind, middle, offered = false) {
   const s = known.settings || {};
   const turn = m => {
     if (m !== 'off' && mustAsk()) return ask(m);
-    if (asking) unask();
-    return setMode({ mode: m });
+    const asked = asking;
+    asking = null;
+    return setMode({ mode: m }).then(() => asked && here() && holdOn());
   };
   const mode =
     s.mode &&
@@ -747,7 +760,7 @@ async function startLook(agent) {
     toast(isFolder(between[0]) ? 'Choose two different folders.' : 'Choose two different books.');
     return;
   }
-  if (mustAsk()) return ask(known.settings.mode === 'daily' ? 'daily' : 'ask', () => startLook(agent));
+  if (mustAsk()) return ask('ask', () => startLook(agent)); // a look you press turns on no others
   await lookWhenAsked();
   looking = { ctrl: new AbortController(), agent, left: null, right: null, say: '' };
   const S = looking,
