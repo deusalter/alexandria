@@ -185,7 +185,7 @@ try {
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
     ['human-memory/notes', '#human-memory/notes', '.page.nts'],
-    ['agent-memory', '#agent-memory', '.page.minds'],
+    ['agent-memory', '#agent-memory', '.page.minds h1'],
     ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
     ['graph', '#graph', '.page.graph'],
     ['settings', '#settings', '.page.settings'],
