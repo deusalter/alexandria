@@ -89,9 +89,9 @@ try {
     }
     await p.route('**/notes/**', (r) => r.request().method() === 'PATCH' ? full(r) : r.continue()); for (const x of ['Fifth', 'Sixth']) { await claim.fill(x); await claim.press('Enter'); } await p.waitForFunction(() => document.querySelector('.ask-side .ask-c span').textContent === 'The monks, fourth'); equal(await claim.inputValue(), 'Sixth', 'still written'); await claim.press('Escape'); equal(await claim.inputValue(), 'The monks, fourth', 'as it is kept'); await p.unrouteAll({ behavior: 'wait' });
   });
-  await check('a note beside a passage that could not be kept stands there every time you come back to its claim', async () => {
+  await check('a note beside a passage that could not be kept is there when you come back, and stays while you write on', async () => {
     await p.route('**/notes/**', (r) => r.request().method() === 'PATCH' ? full(r) : r.continue()); await p.click('.ask-supports li:nth-child(2) >> text=Note'); await p.keyboard.type('Mine'); await p.keyboard.press('Enter'); await p.waitForFunction(() => /disk is full/.test(document.querySelector('.ask-say').textContent));
-    for (let i = 0; i < 4; i++) { await p.click('.ask-side .ask-c:has-text("The town")'); await p.click('.ask-side .ask-c:has-text("The monks")'); equal(await p.locator('.ask-supports li:nth-child(2) textarea').evaluateAll((all) => all.map((t) => t.value)), ['Mine'], 'time ' + (i + 1)); }
+    await away(); await p.waitForSelector('.new-supports'); for (let i = 0; i < 4; i++) { equal(await values('.ask-supports li:nth-child(2) textarea'), ['Mine'], 'after ' + i + ' more'); await p.fill('.new-supports', 'More ' + i); await p.press('.new-supports', 'Enter'); await p.waitForFunction((n) => document.querySelectorAll('.ask-supports li').length === n, 3 + i); }
     await p.unrouteAll({ behavior: 'wait' }); await p.locator('.ask-supports li:nth-child(2) textarea').press('Enter'); await until(() => notes().some((f) => f.includes('Mine')), 'it was not kept');
   });
   await check('it is found from the page you write on', async () => {
