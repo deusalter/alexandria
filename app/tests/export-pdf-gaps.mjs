@@ -312,20 +312,21 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
 
   await check('Facing verso/recto spreads balance when verso ends one line short, without adding a sparse extra last page', async () => {
     // 1. Real spread balancing check using actual sheet padding bounds (not a nonexistent class).
-    // Two-line paragraphs ensure a verso page leaves a 1-line widow/orphan gap at the foot, while
-    // the long paragraphs following it run across the facing recto page so balancing is actively exercised.
-    const p1 = 'Short opening line.';
-    const p2 = 'Along the northern headland the lantern burned steadily through the mist while the watchmen checked the moorings.';
+    // Mixing 1-line and 3-line paragraphs across multiple pages triggers widow/orphan avoidance on a
+    // verso page (leaving it 1 line short), while long paragraphs run across the facing recto page.
+    const p1 = 'Short watch entry.';
+    const p3 = 'Along the northern headland the lantern burned steadily through the mist while the watchmen checked the moorings and entered every sounding into the ledger.';
     const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(5).trim();
     let totalCheckedSpreads = 0;
     let worstSpreadDiff = 0;
-    for (const leadOnes of [0, 1]) {
+    const debugVersos = [];
+    for (const shift of [0, 1, 2]) {
       const spreadMd = [
-        ...Array.from({ length: leadOnes }, () => p1),
-        ...Array.from({ length: 28 }, (_, i) => `${p2} Entry ${i + 1}.`),
+        ...Array.from({ length: shift }, () => p1),
+        ...Array.from({ length: 24 }, (_, i) => (i % 5 === 0 ? p1 : `${p3} Entry ${i + 1}.`)),
         ...Array.from({ length: 6 }, () => pLong),
       ].join('\n\n');
-      const spreadMs = await makeMs(`ms-spread-balance-${leadOnes}`, 'Spread Balance', spreadMd);
+      const spreadMs = await makeMs(`ms-spread-balance-${shift}`, 'Spread Balance', spreadMd);
       const spreadBuilt = await buildBook(archiveDir, spreadMs, {
         trimSize: '5x8',
         includeHalfTitle: false,
@@ -347,10 +348,11 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
           const fullLines = Math.floor((height + 0.5) / lineH);
           const fullGap = Math.max(0, height - fullLines * lineH);
           const gap = bottom - last.getBoundingClientRect().bottom;
-          return { gap, extraShort: gap - fullGap, lineH };
+          return { gap: Number(gap.toFixed(1)), extraShort: Number((gap - fullGap).toFixed(1)), lineH: Number(lineH.toFixed(1)) };
         };
         let checkedSpreads = 0;
         let maxDiff = 0;
+        const versos = [];
         for (let i = 0; i < sheets.length - 2; i++) {
           const v = sheets[i];
           const r = sheets[i + 1];
@@ -359,19 +361,21 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
           const gv = gapOf(v);
           const gr = gapOf(r);
           if (!gv || !gr) continue;
+          versos.push({ page: i + 1, gv, gr });
           if (gv.extraShort >= gv.lineH * 0.6 && gv.extraShort <= gv.lineH * 1.45) {
             checkedSpreads++;
             const diff = Math.abs(gv.gap - gr.gap);
             if (diff > maxDiff) maxDiff = diff;
           }
         }
-        return { stats, checkedSpreads, maxDiff };
+        return { stats, checkedSpreads, maxDiff, versos };
       });
       assert.equal(spreadCheck.stats.overflowSheets, 0);
       totalCheckedSpreads += spreadCheck.checkedSpreads;
       if (spreadCheck.maxDiff > worstSpreadDiff) worstSpreadDiff = spreadCheck.maxDiff;
+      debugVersos.push({ shift, versos: spreadCheck.versos });
     }
-    assert.ok(totalCheckedSpreads >= 1, 'Test fixture must exercise at least one one-line-short verso spread');
+    assert.ok(totalCheckedSpreads >= 1, `Test fixture must exercise at least one one-line-short verso spread: ${JSON.stringify(debugVersos)}`);
     assert.ok(worstSpreadDiff <= 8, `Facing verso/recto spread differed by ${worstSpreadDiff.toFixed(1)}px`);
 
     // 2. Generated book that fits cleanly in 5 full pages must NOT gain a sparse 6th page from facing-page balance
