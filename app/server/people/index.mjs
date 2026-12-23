@@ -14,23 +14,27 @@ const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 
 // ---- what the person says ----
 const isText = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= LONGEST && !/[\n\r\0]/.test(s), isPair = (p) => Array.isArray(p) && p.length === 2 && p.every(isText) && keyOf(p[0]) !== keyOf(p[1]);
 const some = (x) => (Array.isArray(x) ? x : typeof x === 'string' ? [x] : []), lineOf = (l) => { const name = l.name.trim(), seen = new Set([keyOf(name)]); return { name, also: some(l.also).filter(isText).map((s) => s.trim()).filter((s) => !seen.has(keyOf(s)) && seen.add(keyOf(s))) }; };
-// A hand may write a single name where a list belongs, or each name with what else it is called: { "Reyes": ["the captain"] }.
-const listOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x).map(([name, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? { name, ...v } : { name, also: v })) : some(x)).map((l) => (typeof l === 'string' ? { name: l } : l)), makesSense = (l) => !!l && isText(l.name);
+// A hand may write a single name or a single entry where a list belongs, or each name with what else it is called: { "Reyes": ["the captain"] }.
+// What could be either is taken for an entry, so that no word in it is ever made into somebody's name.
+const listOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? 'name' in x || 'also' in x || !Object.values(x).every((v) => v && typeof v === 'object') ? [x] : Object.entries(x).map(([name, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? { name, ...v } : { name, also: v })) : some(x)).map((l) => (typeof l === 'string' ? { name: l } : l)), makesSense = (l) => !!l && isText(l.name), pairsOf = (x) => (isPair(x) ? [x] : some(x));
 // Only what makes sense is read; what does not is left out here and stays in the file.
 function understood(raw) {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, out = {};
   for (const kind of KINDS) out[kind] = listOf(o[kind]).filter(makesSense).map(lineOf);
-  out.not = some(o.not).filter(isText); out.apart = (Array.isArray(o.apart) ? o.apart : []).filter(isPair); return out;
+  out.not = some(o.not).filter(isText); out.apart = pairsOf(o.apart).filter(isPair); return out;
 }
 // What is said now, in the file as a hand has left it: a note on one of the names stays with it, and so does what says nothing to us.
 function written(raw, said) {
-  const old = KINDS.flatMap((kind) => listOf(raw[kind])).filter(makesSense), out = { ...raw, ...said };
-  for (const kind of KINDS) out[kind] = [...said[kind].map((l) => { const i = old.findIndex((o) => keyOf(o.name) === keyOf(l.name)); if (i < 0) return l; const [was] = old.splice(i, 1); return { ...was, ...l, also: [...l.also, ...some(was.also).filter((s) => !isText(s))] }; }), ...listOf(raw[kind]).filter((l) => !makesSense(l))];
-  out.not = [...said.not, ...some(raw.not).filter((s) => !isText(s))]; out.apart = [...said.apart, ...some(raw.apart).filter((p) => !isPair(p))]; return out;
+  const old = KINDS.flatMap((kind) => listOf(raw[kind]).filter(makesSense).map((l) => ({ kind, l }))), out = { ...raw, ...said };
+  // A name that is in two lists keeps to its own; one that is said to be something else brings its notes along.
+  const before = (kind, name) => { const is = (o) => keyOf(o.l.name) === keyOf(name), own = old.findIndex((o) => is(o) && o.kind === kind), i = own < 0 ? old.findIndex((o) => is(o) && !said[o.kind].some((l) => keyOf(l.name) === keyOf(name))) : own; return i < 0 ? null : old.splice(i, 1)[0].l; };
+  for (const kind of KINDS) out[kind] = [...said[kind].map((l) => { const was = before(kind, l.name); return !was ? l : { ...was, ...l, also: [...l.also, ...some(was.also).filter((s) => !isText(s))] }; }), ...listOf(raw[kind]).filter((l) => !makesSense(l))];
+  out.not = [...said.not, ...some(raw.not).filter((s) => !isText(s))]; out.apart = [...said.apart, ...pairsOf(raw.apart).filter((p) => !isPair(p))]; return out;
 }
 const words = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [...(Array.isArray(x) ? [] : [k]), ...words(v)]) : x === null || x === undefined ? [] : [String(x).trim()]);
-// Whether something would be gone that is not just a name the person has now said something else of.
-const loses = (raw, out) => { const kept = new Set([...words(out), ...words(understood(raw))]); return words(raw).some((w) => !kept.has(w)); };
+// What a hand has written beyond the names themselves, each word as often as it stands there: two may have the same note.
+const byHand = (raw) => { const n = new Map(); for (const w of words(raw)) n.set(w, (n.get(w) || 0) + 1); for (const w of words(understood(raw))) if (n.get(w) > 0) n.set(w, n.get(w) - 1); return n; };
+const loses = (raw, out) => { const kept = byHand(out); return [...byHand(raw)].some(([w, n]) => n > (kept.get(w) || 0)); };
 async function readSaid(archiveDir, id) {
   let bytes; try { bytes = await fs.readFile(filePath(archiveDir, id)); } catch (e) { if (e.code === 'ENOENT') return { rev: '', said: understood(null), raw: {} }; throw e; }
   let raw = null; try { raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')); } catch { /* somebody's hand was in it: see saySo */ }
