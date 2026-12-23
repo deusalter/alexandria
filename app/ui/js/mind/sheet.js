@@ -1,7 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
-import { direct, directionOf, languageOf } from '../script.js';
+import { direct, directionOf, languageOf, speak } from '../script.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
@@ -138,7 +138,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const runs = () => {
       const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
       box.dir = ways[0] || over(box);
-      box.lang = (!CODE.has(b.kind) && languageOf(box.value)) || '';
+      speak(box, !CODE.has(b.kind) && languageOf(box.value));
       box.classList.toggle('both', new Set(ways).size > 1);
     };
     const fit = () => {

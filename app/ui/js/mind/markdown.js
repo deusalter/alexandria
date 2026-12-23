@@ -1,7 +1,7 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
-import { direct, directionOf, languageOf, runs } from '../script.js';
+import { direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
@@ -577,7 +577,9 @@ export function draw(b, src, ctx) {
     way = NOT_WORDS.has(b.kind) ? 'ltr' : directionOf(src.slice(b.start, b.end));
   el.runs = b.kind === 'rule' || b.kind === 'front' ? null : way;
   if (el.runs) el.dir = el.runs;
-  if (!NOT_WORDS.has(b.kind)) el.lang = languageOf(src.slice(b.start, b.end)) || '';
+  if (!NOT_WORDS.has(b.kind)) speak(el, languageOf(src.slice(b.start, b.end)));
+  // Latin letters inside a list or a quotation of another language are not of that language.
+  if (el.lang) for (const x of el.querySelectorAll('*')) if (x.runs && !x.lang) x.lang = '';
   return el;
 }
 const NOT_WORDS = new Set(['code', 'math']);
