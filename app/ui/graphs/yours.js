@@ -73,6 +73,25 @@ export function split(whole) {
   return { whole, books: { ...whole, nodes, edges, clusters }, folders, bookOf, noteOf, wholeOfBook, wholeOfNote, edgeOf, wholeOfEdge };
 }
 
+/** How far a point is from a thread, bent from a by way of by to b. It is measured to the stretches between points of the
+ *  curve, not to the points alone: on a long thread those stand too far apart for a pointer between them to be found. */
+export function awayFrom([a, by, b], x, y) {
+  let least = Infinity,
+    from = null;
+  for (let s = 0.06; a && s < 0.95; s += 0.02) {
+    const q = 1 - s,
+      to = [q * q * a[0] + 2 * q * s * by[0] + s * s * b[0], q * q * a[1] + 2 * q * s * by[1] + s * s * b[1]];
+    if (from) {
+      const dx = to[0] - from[0],
+        dy = to[1] - from[1],
+        along = Math.max(0, Math.min(1, ((x - from[0]) * dx + (y - from[1]) * dy) / (dx * dx + dy * dy || 1)));
+      least = Math.min(least, Math.hypot(from[0] + along * dx - x, from[1] + along * dy - y));
+    }
+    from = to;
+  }
+  return least;
+}
+
 export function yours(archive) {
   let part = null,
     painter = null,
@@ -262,14 +281,10 @@ export function yours(archive) {
     let best = -1,
       near = 7;
     for (const t of threads) {
-      const [a, by, b] = course(t);
-      for (let s = 0.06; a && s < 0.95; s += 0.02) {
-        const q = 1 - s,
-          d = Math.hypot(q * q * a[0] + 2 * q * s * by[0] + s * s * b[0] - x, q * q * a[1] + 2 * q * s * by[1] + s * s * b[1] - y);
-        if (d < near) {
-          near = d;
-          best = t.e;
-        }
+      const d = awayFrom(course(t), x, y);
+      if (d < near) {
+        near = d;
+        best = t.e;
       }
     }
     return best;
