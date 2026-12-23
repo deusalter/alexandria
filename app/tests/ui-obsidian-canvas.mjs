@@ -301,6 +301,27 @@ try {
     must((await chosen()) === '' && (await place()) !== still, 'and for the card again after Esc');
   });
 
+  await runner.check('in a small window its name is whole, and every tool beside or below it is in the window', async () => {
+    fs.writeFileSync(path.join(root, 'Correspondences of the harbour.canvas'), boardRaw, 'utf8');
+    for (const width of [600, 760, 900, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Correspondences%20of%20the%20harbour.canvas`);
+      await page.waitForFunction(() => /^Correspondences/.test(document.querySelector('.is-canvas .ns-title')?.textContent) && document.querySelector('.cv-node'));
+      const cut = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const { setTheme, themeOrder } = await import('/ui/js/themes.js'), cut = [], word = document.createRange(), title = document.querySelector('.is-canvas .ns-title');
+        for (const theme of themeOrder) {
+          setTheme(theme); await new Promise(r => setTimeout(r, 60)); await document.fonts.ready; word.setStart(title.firstChild, 0); word.setEnd(title.firstChild, 'Correspondences'.length);
+          if (title.scrollWidth > title.clientWidth || word.getClientRects().length > 1) cut.push(theme + ', its name');
+          for (const b of document.querySelectorAll('.is-canvas .ns-head button')) { const r = b.getBoundingClientRect(); if (!r.width || r.left < 0 || r.right > innerWidth) cut.push(theme + ', ' + (b.textContent || 'its menu')); }
+        }
+        return cut;
+      });
+      must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {
     const before = fs.readFileSync(brokenFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Broken.canvas`);
