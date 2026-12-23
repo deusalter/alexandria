@@ -100,19 +100,34 @@ export function mount(host, route, ctx) {
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
   // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
-  // something else now says it in the same place, open if you had it open. The rest is not touched. True if anything changed.
+  // something else now says it in the same place. The rest is not touched. True if anything changed.
   function voices(P) {
     const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false;
     for (const it of P.items.left.filter((x) => x.said || x.summons)) {
-      const i = come.findIndex((g) => g.id === (it.summons || it.said)), g = i < 0 ? null : come.splice(i, 1)[0], old = it.el;
-      if (old.says == null || it.answering?.() || (g ? g.el.says === old.says && (it.summons || g.target === it.block) : it.summons && ctx.A.get(it.summons))) continue;   // open, or not yet all said, or as it was
-      const at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor; moved = true;
-      if (!g) { flow.drop(P, old); if (asked) { const p = asked.parentNode; asked.replaceWith(...asked.childNodes); p?.normalize(); } }
-      else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
-      if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
+      const i = come.findIndex((g) => g.id === (it.summons || it.said)), g = i < 0 ? null : come.splice(i, 1)[0], old = it.el, there = !!g || !!(it.summons && ctx.A.get(it.summons));
+      if (old.says == null || it.answering?.()) continue;   // open, or not yet all said
+      if (it.whole) { const told = g ? g.el.says : there; if (told !== old.says && told !== old.told) inFull(P, it); old.told = told; continue; }
+      if (g ? g.el.says === old.says && (it.summons || g.target === it.block) : there) continue;
+      change(P, it, g); moved = true;
     }
     for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
     return moved;
+  }
+  /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
+  function change(P, it, g) {
+    const old = it.el, at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor;
+    if (!g) { flow.drop(P, old); if (asked) { const p = asked.parentNode; asked.replaceWith(...asked.childNodes); p?.normalize(); } }
+    else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
+    if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
+  }
+  // A conversation you had open says all you saw. The list the archive gives may be behind it, and has no answer that was
+  // stopped: before anything is changed, the whole conversation is asked for.
+  async function inFull(P, it) {
+    const old = it.el; let g;
+    try { g = await it.whole(); } catch (e) { console.error(e); }
+    if (g === undefined) { old.told = null; return; }   // with the next news, then
+    if (dead || it.el !== old || it.answering?.() || !P.col.isConnected || !P.items.left.includes(it) || g?.el.says === old.says) return;
+    flow.stay(() => { change(P, it, g); flow.settle(P); });
   }
 
   // ---- where you are ----

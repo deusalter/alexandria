@@ -210,7 +210,8 @@ try {
 
   await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
     const talks = path.join(srv.archiveDir, 'summons'), file = path.join(talks, 's-9200.json'), third = `.page.reader [data-block="${one}:3"]`;
-    const talk = (...followups) => ({ id: 's-9200', agent: 'claude', date: '2026-01-02T03:04:05.000Z', surface: 'reader', prompt: 'How deep is it?', response: ['Twelve fathoms, at low water.'], followups, anchor: { textId: one, block: `${one}:3`, quote: 'clean shingle' } });
+    const talk = (...followups) => ({ id: 's-9200', agent: 'claude', date: '2026-01-02T03:04:05.000Z', surface: 'reader', prompt: 'How deep is it?', response: ['Twelve fathoms, at low water.'], followups,
+      turns: [{ who: 'you', text: 'How deep is it?' }, { who: 'claude', text: 'Twelve fathoms, at low water.' }, ...followups].map(({ who, text }, i) => ({ id: 'turn-' + (i + 1), by: who, text, status: 'done' })), anchor: { textId: one, block: `${one}:3`, quote: 'clean shingle' } });
     const keep = (...followups) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file, JSON.stringify(talk(...followups))); };
     const glosses = page.locator('.page.reader .margin.left .gloss'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));

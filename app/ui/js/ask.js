@@ -160,6 +160,7 @@ function leave(o) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
+    item.whole = () => wholeGloss(o.id);
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
@@ -394,6 +395,13 @@ export function glossOf(s) {
   el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text]));
   return el;
+}
+/** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
+async function wholeGloss(id) {
+  try {
+    const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(id));
+    return c.turns.some(t => t.status === 'streaming') ? undefined : { el: glossOf(c), agent: c.agent };
+  } catch (e) { if (e.status === 404) return null; throw e; }
 }
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el) {
