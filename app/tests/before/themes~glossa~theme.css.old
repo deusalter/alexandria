@@ -1,0 +1,1209 @@
+/* Glossa (from 07-gloss): pure Swiss-Talmudic typography — central text surrounded by commentary rings.
+   Only type, nested hairline rules, Wuxing ink and architectural space. A person is a serif; a machine never is. */
+
+html[data-theme=glossa] {
+  --ground: #F5F1E6;
+  --ground-2: #E8E3D5;
+  --leaf: #F5F1E6;
+  --ink: #1B1A17;
+  --ink-soft: #55514A;
+  --rule: #BFB8A6;
+  --accent: #9E2813;
+  --ground-ink: #1B1A17;
+  --ground-soft: #55514A;
+
+  /* Wuxing provenance inks — attribution only, never state */
+  --ink-you: #8F2310;
+  --p-you: #B8321A;
+  --p-book: #1B1A17;
+  --p-correspondent: #5E5344;
+  --p-claude: #18428A;
+  --p-codex: #115238;
+  --p-antigravity: #684904;
+  --g-claude: transparent;
+  --g-codex: transparent;
+  --g-antigravity: transparent;
+  --on-agent: #1B1A17;
+
+  /* Zero highlight box: your marks use Wuxing vermilion emphasis dots */
+  --hl: transparent;
+  --head-bg: #F5F1E6;
+  --head-ink: #1B1A17;
+
+  /* Type roles: a person is a serif; a machine never is */
+  --f-text: "Newsreader", Georgia, serif;
+  --f-you: "Alegreya", Georgia, serif;
+  --f-display: "Newsreader", Georgia, serif;
+  --f-label: "Newsreader", Georgia, serif;
+  --f-mono: "IBM Plex Mono", monospace;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex: "IBM Plex Mono", monospace;
+  --f-antigravity: "Bricolage Grotesque", sans-serif;
+  --f-correspondent: "Literata", Georgia, serif;
+  --f-sym: "Noto Sans Symbols 2", "Newsreader", serif;
+  --label-size: 12.5px;
+  --label-case: none;
+  --label-track: .08em;
+
+  /* Measure and rhythm */
+  --text-size: 20px;
+  --leading: 1.56;
+  --measure: 64ch;
+  --margin-w: 286px;
+  --gutter: 48px;
+  --title-size: 52px;
+  --title-weight: 300;
+  --title-style: italic;
+
+  /* Hairlines & motion */
+  --rule-w: 1px;
+  --rule-style: solid;
+  --dur: 220ms;
+  --ease: cubic-bezier(.25, .6, .2, 1);
+
+  /* Theme-internal ruling & deep inks (all >= 5.5:1 on leaf/ground) */
+  --gl-faint: #DAD4C5;
+  --gl-pale: #5D584D;
+  --gl-h-deep: #261812;
+  --gl-you-ground: #F6F2E7;
+  --gl-you-index: #EFE9DA;
+  font-synthesis: none;
+}
+
+html[data-theme=glossa][data-light=night] {
+  --ground: #171614;
+  --ground-2: #211F1C;
+  --leaf: #171614;
+  --ink: #CFC8B8;
+  --ink-soft: #A19A8B;
+  --rule: #4A463D;
+  --accent: #E8735A;
+  --ground-ink: #CFC8B8;
+  --ground-soft: #A19A8B;
+
+  --ink-you: #F08B73;
+  --p-you: #E8735A;
+  --p-book: #CFC8B8;
+  --p-correspondent: #A89E8D;
+  --p-claude: #8FB4F5;
+  --p-codex: #6FD0A6;
+  --p-antigravity: #E3BA58;
+  --on-agent: #CFC8B8;
+
+  --head-bg: #171614;
+  --head-ink: #CFC8B8;
+
+  --gl-faint: #2B2924;
+  --gl-pale: #9B9486;
+  --gl-h-deep: #DFD5C5;
+  --gl-you-ground: #1F1914;
+  --gl-you-index: #261F18;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=glossa] { --dur: 0ms; }
+}
+
+@media (max-width: 1500px) {
+  html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: 19px; --measure: 62ch; }
+}
+@media (max-width: 1320px) {
+  html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
+}
+@media (min-width: 1500px) {
+  html[data-theme=glossa] body.hand-open.hand-slim { --margin-w: 244px; --gutter: 34px; }
+}
+
+/* Flat ungrained sheet: zero paper grain, zero shadows */
+html[data-theme=glossa] body {
+  background-color: var(--ground);
+  background-image: none;
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+}
+html[data-theme=glossa] ::selection {
+  background: color-mix(in srgb, var(--p-you) 20%, transparent);
+}
+html[data-theme=glossa] .label {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .12em;
+}
+html[data-theme=glossa] .k {
+  font-family: var(--f-mono);
+  font-size: .82em;
+  color: var(--p-you);
+}
+
+/* ---------- the head: Swiss-Talmudic running head ---------- */
+
+/* ---------- place headers & dropdowns (pure hairline, zero shadows) ---------- */
+html[data-theme=glossa] .where {
+  padding: 20px 44px 0;
+  gap: 24px;
+}
+html[data-theme=glossa] .place-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: italic;
+  font-variation-settings: "opsz" 72;
+  letter-spacing: -.018em;
+}
+html[data-theme=glossa] .place-title .ep {
+  font-family: var(--f-text);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  font-size: 13px;
+  letter-spacing: .16em;
+  color: var(--gl-pale);
+  margin-left: 14px;
+}
+html[data-theme=glossa] .menu,
+html[data-theme=glossa] #hand {
+  background: var(--leaf);
+  border: 1px solid var(--ink-soft);
+  box-shadow: none;
+}
+
+/* ---------- library tools & bottom colophon strip ---------- */
+html[data-theme=glossa] .page.library .shelf {
+  margin-top: 12px;
+}
+html[data-theme=glossa] .selbar .k {
+  color: inherit;
+  opacity: .85;
+}
+
+@media (max-width: 1360px) {
+  html[data-theme=glossa] .where { padding: 16px 32px 0; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .where { padding: 14px 24px 0; gap: 16px; }
+  html[data-theme=glossa] .place-title { font-size: 40px; }
+}
+
+/* ---------- SLOT: shelf — the catalogue ---------- */
+html[data-theme=glossa] .st-book { border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); transition: color var(--m-1); }
+.gl-ti { display: block; font-family: "Newsreader", Georgia, serif; font-style: italic; line-height: 1.08; }
+.gl-au { display: flex; justify-content: space-between; gap: 1em; margin-top: calc(2 * var(--u)); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); } .gl-au i { font-style: normal; }
+.gl-far { position: absolute; left: 0; top: -1px; height: calc(2 * var(--u)); background: var(--ink); }
+html[data-theme=glossa] .st-book:hover { color: var(--accent); }
+html[data-theme=glossa] .st-book[aria-selected=true] { color: var(--accent); border-top-color: var(--accent); } html[data-theme=glossa] .st-book[aria-selected=true] .gl-far { background: var(--accent); }
+html[data-theme=glossa] .st-book[aria-selected=true]::before { content: ""; position: absolute; left: calc(-18 * var(--u)); top: -1px; bottom: calc(8 * var(--u)); width: calc(3 * var(--u)); background: var(--accent); }
+html[data-theme=glossa] .st-book.yours .gl-ti { font-family: var(--f-you); color: var(--p-you); }
+html[data-theme=glossa] .st-book.offered { border-top-style: dashed; } html[data-theme=glossa] .st-book.offered:not([aria-selected=true], :hover) { color: var(--ground-soft); }
+
+/* ---------- SLOT: ornament — printer's double-hairline corner chase marks ---------- */
+html[data-theme=glossa] .gl-chase {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-chase::before,
+html[data-theme=glossa] .gl-chase::after {
+  content: "";
+  position: absolute;
+}
+html[data-theme=glossa] .gl-chase.tl { left: 10px; top: calc(var(--bar-h) + 10px); border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tl::after { left: 3px; top: 3px; right: 2px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.tr { right: 10px; top: calc(var(--bar-h) + 10px); border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tr::after { left: 2px; top: 3px; right: 3px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.bl { left: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.bl::after { left: 3px; top: 2px; right: 2px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.br { right: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.br::after { left: 2px; top: 2px; right: 3px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
+
+/* ---------- SLOT: furniture — Talmudic ring hairlines and the chapter numeral ---------- */
+html[data-theme=glossa] .gl-furn-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-chap-num {
+  position: absolute;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 300;
+  font-variation-settings: "opsz" 72;
+  font-variant-numeric: lining-nums;
+  line-height: .82;
+  letter-spacing: -.05em;
+  color: var(--ink);
+  opacity: .14;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ---------- READING PAGE (Reader & Studio) — Ring 0 Island + Ring I Right + Ring II Left ---------- */
+html[data-theme=glossa] .reading-body {
+  padding-top: 44px;
+}
+html[data-theme=glossa] .column {
+  background: var(--leaf);
+  font-family: var(--f-text);
+  font-variation-settings: "opsz" 16;
+  font-variant-numeric: oldstyle-nums;
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+}
+html[data-theme=glossa][data-light=night] .column {
+  font-weight: 420;
+  letter-spacing: .003em;
+}
+html[data-theme=glossa] .text-head {
+  text-align: center;
+  margin-bottom: 36px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .running {
+  margin-bottom: 14px;
+  color: var(--gl-pale);
+  letter-spacing: .16em;
+}
+html[data-theme=glossa] .chap {
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+  letter-spacing: .2em;
+}
+html[data-theme=glossa] .text-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: normal;
+  font-variation-settings: "opsz" 60;
+  font-size: calc(var(--title-size) * .84);
+  line-height: 1.08;
+  letter-spacing: -.005em;
+  margin: 0 0 14px;
+}
+html[data-theme=glossa] .desk {
+  justify-content: center;
+  margin-top: 8px;
+}
+html[data-theme=glossa] .desk a {
+  border-bottom: 1px solid var(--gl-faint);
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .desk a:hover,
+html[data-theme=glossa] .desk a.on {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+}
+html[data-theme=glossa] .blk { text-indent: 1.5em; }
+html[data-theme=glossa] .pn {
+  font-family: var(--f-text);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  font-size: 12px;
+  color: var(--gl-pale);
+  opacity: 1;
+  left: -2.05em;
+  width: 1.65em;
+  top: .22em;
+}
+html[data-theme=glossa] .fn-head { border-top: 1px solid var(--ink-soft); }
+html[data-theme=glossa] .fnref,
+html[data-theme=glossa] .fnmark { color: var(--ink); font-weight: 600; }
+
+/* Studio: your manuscript at the centre — ragged Alegreya, rubricated in vermilion */
+html[data-theme=glossa] .studio .text-head {
+  text-align: left;
+  border-bottom-color: color-mix(in srgb, var(--p-you) 35%, transparent);
+}
+html[data-theme=glossa] .studio .running,
+html[data-theme=glossa] .studio .chap {
+  font-family: var(--f-you);
+  color: var(--ink-you);
+}
+html[data-theme=glossa] .studio .text-title {
+  font-family: var(--f-you);
+  font-weight: 400;
+  font-style: normal;
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .studio .desk { justify-content: flex-start; }
+html[data-theme=glossa] .studio .column {
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+html[data-theme=glossa] .studio .manuscript,
+html[data-theme=glossa] .studio .manuscript.mk-you {
+  font-family: var(--f-you);
+  color: var(--gl-h-deep);
+  text-align: left;
+}
+html[data-theme=glossa] .chapters .chl {
+  font-family: var(--f-you);
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--gl-faint);
+  padding: 4px 0;
+}
+html[data-theme=glossa] .chapters .chl.on {
+  color: var(--ink-you);
+  text-decoration: none;
+  border-bottom: 1.5px solid var(--p-you);
+}
+html[data-theme=glossa] .chapters .chl.st-unwritten,
+html[data-theme=glossa] .chapters .chl.st-stalled {
+  opacity: 1;
+  color: var(--gl-pale);
+  font-style: italic;
+}
+
+/* Your highlights in the book: Wuxing vermilion emphasis dots (zero highlight boxes) */
+html[data-theme=glossa] mark.hl {
+  background: none;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--p-you) 86%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=glossa] mark.hl.k-crossref {
+  text-decoration-style: double;
+  text-decoration-thickness: 1px;
+}
+html[data-theme=glossa] mark.hl.k-objection {
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1.2px;
+}
+html[data-theme=glossa] mark.hl.k-question {
+  text-decoration-style: dashed;
+  text-decoration-thickness: 1.3px;
+}
+html[data-theme=glossa] mark.hl.lit,
+html[data-theme=glossa] .flash {
+  outline: 1px solid var(--p-you);
+  outline-offset: 2px;
+}
+
+/* Tethers: solid vermilion for you, dotted Wuxing ink for agents */
+html[data-theme=glossa] .tether.you {
+  stroke: var(--p-you);
+  stroke-width: 1;
+  opacity: .52;
+}
+html[data-theme=glossa] .tether.agent {
+  stroke-dasharray: 1.5 4;
+  stroke-linecap: round;
+  stroke-width: 1.35;
+  opacity: .72;
+}
+
+/* ---------- Ring I: Your notes (right margin) & .mk-you ---------- */
+html[data-theme=glossa] .mk-you {
+  font-family: var(--f-you);
+  color: var(--ink-you);
+}
+html[data-theme=glossa] .mk-correspondent {
+  font-family: var(--f-correspondent);
+  font-style: italic;
+  color: var(--p-correspondent);
+}
+html[data-theme=glossa] .note {
+  padding: 0 0 0 11px;
+  border-left: 1px solid color-mix(in srgb, var(--p-you) 45%, transparent);
+  background: none;
+  text-align: left;
+}
+html[data-theme=glossa] .note .nd {
+  font-family: var(--f-you);
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ink-you);
+  letter-spacing: .09em;
+  margin-bottom: 3px;
+}
+html[data-theme=glossa] .note .nt {
+  font-family: var(--f-you);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ink-you);
+}
+html[data-theme=glossa] .note.inline {
+  border-left: 1.5px solid var(--p-you);
+  padding: 4px 0 4px 14px;
+}
+html[data-theme=glossa] .note-input {
+  border: 0;
+  border-bottom: 1px solid var(--p-you);
+  padding: 4px 0;
+}
+
+/* ---------- Ring II: Agents (left margin & all surfaces) — unmistakable non-colour structure per agent ---------- */
+html[data-theme=glossa] .mk-agent {
+  background: transparent;
+  color: var(--a);
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--a) 68%, transparent);
+  border-left: 2px solid var(--a);
+  padding: 8px 0 8px 12px;
+}
+html[data-theme=glossa] .mk-agent[data-agent=claude] {
+  font-family: var(--f-claude);
+  font-size: 13.5px;
+  line-height: 1.46;
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+html[data-theme=glossa] .mk-agent[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 12.5px;
+  line-height: 1.48;
+  letter-spacing: -.01em;
+  text-align: left;
+  border-top: 3px double color-mix(in srgb, var(--a) 75%, transparent);
+  border-left: 4px double var(--a);
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-stretch: 92%;
+  font-variation-settings: "opsz" 14;
+  font-size: 13.5px;
+  line-height: 1.46;
+  text-align: left;
+  border-left: 2px solid var(--a);
+  box-shadow: inset 3px 0 0 var(--leaf), inset 5px 0 0 var(--a);
+  padding-left: 15px;
+}
+html[data-theme=glossa] .mk-agent .label,
+html[data-theme=glossa] .mk-agent .who {
+  font-family: inherit;
+  font-variant-caps: normal;
+  letter-spacing: .04em;
+  color: var(--a);
+  opacity: 1;
+}
+html[data-theme=glossa] .mk-agent .mk-name {
+  color: var(--a);
+  font-weight: 600;
+}
+
+/* Alexandrian critical signs per agent — legible in greyscale */
+html[data-theme=glossa] .mk-agent[data-agent=claude] > .who::before {
+  content: "÷ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+html[data-theme=glossa] .mk-agent[data-agent=codex] > .who::before {
+  content: "§ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity] > .who::before {
+  content: "‖ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+
+/* Epistemic grammar: solid hairline = record; dotted top + left + bottom hairlines = inference */
+html[data-theme=glossa] .mk-agent.mk-inferred {
+  border-top: 1.5px dotted var(--a);
+  border-left: 1.5px dotted var(--a);
+  border-bottom: 1px dotted color-mix(in srgb, var(--a) 62%, transparent);
+  box-shadow: none;
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
+  padding-left: 12px;
+}
+/* What an agent says is read, so it is in ink; its sign, its name and its links keep its colour */
+html[data-theme=glossa] .gloss :is(.gt, .gx) { color: color-mix(in srgb, var(--ink) 90%, var(--a)); }
+html[data-theme=glossa] .gloss .gt {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+html[data-theme=glossa] .glosses-folded .gloss {
+  padding: 4px 0 4px 10px;
+}
+
+/* Summon composer & contest (unboxed hairlines, wraps cleanly at 1024px) */
+html[data-theme=glossa] .summon.composer {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 0;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  border-left: 1.5px solid var(--p-you);
+  padding: 10px 0 10px 12px;
+}
+html[data-theme=glossa] .ask-agents {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+html[data-theme=glossa] .ask-a {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .06em;
+}
+html[data-theme=glossa] .ask-input {
+  font-family: var(--f-you);
+  font-style: italic;
+  color: var(--ink-you);
+  border-bottom: 1px solid var(--p-you);
+}
+html[data-theme=glossa] .contest,
+html[data-theme=glossa] .your-reply {
+  background: transparent;
+  color: var(--ink-you);
+  font-family: var(--f-you);
+  font-style: italic;
+  border-left: 1.5px solid var(--p-you);
+  padding: 6px 0 6px 12px;
+}
+html[data-theme=glossa] .vb {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+  border: 1px solid var(--rule);
+  padding: 4px 10px;
+}
+html[data-theme=glossa] .vb:hover {
+  border-color: var(--ink);
+}
+html[data-theme=glossa] .selbar {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-text);
+}
+
+/* Confidence ruled measure (.conf) + confidence-as-weight */
+html[data-theme=glossa] .conf {
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+html[data-theme=glossa] .conf .bar {
+  width: 130px;
+  height: 1px;
+  background: var(--rule);
+  overflow: visible;
+}
+html[data-theme=glossa] .conf .bar i {
+  top: -1px;
+  bottom: auto;
+  height: 3px;
+  background: currentColor;
+  opacity: 1;
+}
+html[data-theme=glossa] .conf .cn {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+html[data-theme=glossa] [data-conf-band="1"] { font-weight: 300; }
+html[data-theme=glossa] [data-conf-band="2"] { font-weight: 400; }
+html[data-theme=glossa] [data-conf-band="3"] { font-weight: 500; }
+html[data-theme=glossa] [data-conf-band="4"] { font-weight: 600; }
+html[data-theme=glossa] [data-conf-band="5"] { font-weight: 700; }
+
+/* ---------- SHARED MEMORY & DISCOVERY BASE ---------- */
+html[data-theme=glossa] .page.memory > .where,
+html[data-theme=glossa] .page.discovery > .where {
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=glossa] .modes {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+}
+html[data-theme=glossa] .modes a {
+  opacity: 1;
+}
+html[data-theme=glossa] .modes a.on {
+  font-weight: 600;
+  border-bottom: 1.5px solid currentColor;
+}
+html[data-theme=glossa] .mi,
+html[data-theme=glossa] .dl {
+  border-bottom: 1px solid var(--gl-faint);
+  padding: calc(7px * var(--ax-scale, 1)) 18px calc(7px * var(--ax-scale, 1)) 44px;
+  font-size: calc(14px * var(--ax-scale, 1));
+  position: relative;
+}
+html[data-theme=glossa] .mi {
+  grid-template-columns: calc(54px * var(--ax-scale, 1)) 1fr;
+}
+html[data-theme=glossa] .mi .md,
+html[data-theme=glossa] .mi .mk,
+html[data-theme=glossa] .dl .label {
+  font-size: calc(11.5px * var(--ax-scale, 1));
+}
+html[data-theme=glossa] .dl .dt {
+  font-size: calc(14.5px * var(--ax-scale, 1));
+}
+html[data-theme=glossa] .mi:hover,
+html[data-theme=glossa] .dl:hover {
+  background: none;
+  color: var(--ink);
+}
+html[data-theme=glossa] .mi.on,
+html[data-theme=glossa] .dl.on {
+  background: none;
+  box-shadow: inset 3px 0 0 var(--p-you);
+  color: var(--ink);
+}
+html[data-theme=glossa] .mi.on .mt,
+html[data-theme=glossa] .dl.on .dt {
+  font-weight: 600;
+}
+
+/* ---------- YOUR MEMORY — Ring I Unwound: Warm Ivory Vellum / Warm Sepia Night Glossed Folio ---------- */
+html[data-theme=glossa] .page.memory.you {
+  background-color: var(--gl-you-ground);
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.memory.you .place-title {
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.memory.you .modes a {
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .page.memory.you .modes a.on {
+  color: var(--ink-you);
+  border-bottom-color: var(--p-you);
+}
+html[data-theme=glossa] .page.you .yr {
+  margin-top: 0;
+  font-family: var(--f-you);
+  font-style: italic;
+  font-weight: 500;
+  font-size: calc(22px * var(--ax-scale, 1));
+  color: var(--ink-you);
+  letter-spacing: 0;
+  padding: calc(12px * var(--ax-scale, 1)) 20px 4px calc(46px * var(--ax-scale, 1));
+  border-bottom: 1.5px solid color-mix(in srgb, var(--p-you) 46%, transparent);
+}
+html[data-theme=glossa] .page.you .mi {
+  font-family: var(--f-you);
+  color: var(--gl-h-deep);
+  padding-left: calc(46px * var(--ax-scale, 1));
+  border-bottom-color: color-mix(in srgb, var(--p-you) 18%, var(--gl-faint));
+}
+html[data-theme=glossa] .page.you .mi .md,
+html[data-theme=glossa] .page.you .mi .mk {
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .page.you .mi.on {
+  color: var(--ink-you);
+  box-shadow: inset 3px 0 0 var(--p-you);
+}
+html[data-theme=glossa] .page.you .mi.on::before {
+  content: "☞";
+  position: absolute;
+  left: calc(16px * var(--ax-scale, 1));
+  top: calc(7px * var(--ax-scale, 1));
+  font-family: var(--f-sym);
+  font-size: calc(12px * var(--ax-scale, 1));
+  color: var(--p-you);
+}
+
+/* Central Glossed Vellum Spread for Your Memory */
+html[data-theme=glossa] .page.you .entry {
+  zoom: var(--ax-scale, 1);
+  position: relative;
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 20px 28px 26px;
+  border-left: 1px solid color-mix(in srgb, var(--p-you) 36%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--p-you) 36%, transparent);
+  background: var(--gl-you-ground);
+}
+/* When backlinks (.appears) exist, lift them into the Right Gloss Ring flanking your text */
+@media (min-width: 1180px) {
+  html[data-theme=glossa] .page.you .entry:has(.appears) {
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: minmax(0, 60ch) minmax(200px, 250px);
+    column-gap: 32px;
+    align-items: start;
+    border-right: 0;
+    padding-right: 8px;
+  }
+  html[data-theme=glossa] .page.you .entry:has(.appears) > :not(.appears) {
+    grid-column: 1;
+  }
+  html[data-theme=glossa] .page.you .entry:has(.appears) > .appears {
+    grid-column: 2;
+    grid-row: 1 / span 12;
+    margin-top: 6px;
+    padding: 4px 0 12px 18px;
+    border-top: 0;
+    border-left: 1.5px solid color-mix(in srgb, var(--p-you) 44%, transparent);
+    gap: 10px;
+  }
+}
+html[data-theme=glossa] .page.you .entry > .label:first-child {
+  color: var(--ink-you);
+  letter-spacing: .14em;
+}
+html[data-theme=glossa] .page.you .entry-title {
+  font-family: var(--f-you);
+  font-weight: 400;
+  font-style: normal;
+  font-size: 38px;
+  color: var(--gl-h-deep);
+  margin: 6px 0 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--p-you) 34%, transparent);
+}
+html[data-theme=glossa] .page.you .prov-line {
+  color: var(--ink-soft);
+  margin-bottom: 22px;
+}
+html[data-theme=glossa] .page.you .entry-text.mk-you {
+  color: var(--gl-h-deep);
+  text-align: left;
+}
+html[data-theme=glossa] .page.you .appears .label {
+  color: var(--ink-you);
+  letter-spacing: .14em;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--p-you) 35%, transparent);
+}
+html[data-theme=glossa] .page.you .appears .xref {
+  font-family: var(--f-you);
+  font-size: 13.5px;
+  line-height: 1.38;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--gl-faint);
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.you .appears .xref.prov-human { color: var(--ink-you); font-style: italic; }
+html[data-theme=glossa] .page.you .appears .xref.prov-claude { font-family: var(--f-claude); font-size: 12.5px; color: var(--p-claude); }
+html[data-theme=glossa] .page.you .appears .xref.prov-codex { font-family: var(--f-codex); font-size: 12px; color: var(--p-codex); }
+html[data-theme=glossa] .page.you .appears .xref.prov-antigravity { font-family: var(--f-antigravity); font-size: 12.5px; color: var(--p-antigravity); }
+html[data-theme=glossa] .page.you .turn.mk-you {
+  color: var(--gl-h-deep);
+  border-left: 1.5px solid var(--p-you);
+  padding-left: 14px;
+}
+html[data-theme=glossa] .page.you .turn.mk-correspondent {
+  border-left: 1px solid var(--p-correspondent);
+  padding-left: 14px;
+}
+html[data-theme=glossa] .page.you .turn.mk-agent {
+  padding: 8px 0 8px 14px;
+}
+
+/* Your notes in books: true Glossa Ordinaria (book passage left, your vermilion gloss right) */
+html[data-theme=glossa] .page.you .entry:has(.hn) {
+  max-width: 920px;
+}
+html[data-theme=glossa] .hn {
+  padding: 14px 0 18px;
+  border-bottom: 1px solid var(--gl-faint);
+  margin-bottom: 0;
+}
+@media (min-width: 1160px) {
+  html[data-theme=glossa] .hn {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+    column-gap: 28px;
+    align-items: start;
+  }
+  html[data-theme=glossa] .hn > .label { grid-column: 1 / -1; margin-bottom: 4px; }
+  html[data-theme=glossa] .hn > blockquote { grid-column: 1; margin: 4px 0 6px; }
+  html[data-theme=glossa] .hn > p.mk-you {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    margin: 4px 0 0;
+    padding-left: 16px;
+    border-left: 1.5px solid color-mix(in srgb, var(--p-you) 48%, transparent);
+  }
+  html[data-theme=glossa] .hn > .go { grid-column: 1; }
+}
+html[data-theme=glossa] .hn blockquote {
+  border-left: 1px solid var(--rule);
+  padding-left: 14px;
+  color: var(--ink);
+}
+html[data-theme=glossa] .hn p.mk-you {
+  color: var(--ink-you);
+}
+
+/* Your Memory Foot Chronicle Rule (first entry to this year) */
+
+/* ---------- AGENTS' MEMORY — UNMISTAKABLY DIFFERENT ROOM (DAY & NIGHT) ----------
+   Cool Archival Slate-Blue/Verdigris/Pewter (Day) & Cold Prussian-Obsidian (Night),
+   Index flipped to the RIGHT, Central Bayle Waterline Critical Plate with Left Critical-Sign Rail. */
+html[data-theme=glossa] .page.agents {
+  --am-room: #D8E0EA;
+  --am-idx: #CDD7E4;
+  --am-plate: #E8EEF5;
+  --am-ink: #151B26;
+  --am-soft: #3B4554;
+  --am-rule: #9AA8BC;
+  --am-faint: #BCC6D4;
+  --am-accent: #18428A;
+  --am-font: var(--f-claude);
+  --am-you-bg: #F6F2E7;
+  background-color: var(--am-room);
+  color: var(--am-ink);
+  --ink: var(--am-ink);
+  --ink-soft: var(--am-soft);
+  --ground-ink: var(--am-ink);
+  --ground-soft: var(--am-soft);
+  --rule: var(--am-rule);
+  --gl-faint: var(--am-faint);
+  --gl-pale: var(--am-soft);
+  --leaf: var(--am-plate);
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] {
+  --am-room: #D6E3DC;
+  --am-idx: #CADBD2;
+  --am-plate: #E6F0EB;
+  --am-ink: #131F1A;
+  --am-soft: #364A41;
+  --am-rule: #92ADA0;
+  --am-faint: #B7CBC0;
+  --am-accent: #115238;
+  --am-font: var(--f-codex);
+}
+html[data-theme=glossa] .page.agents[data-agent=antigravity] {
+  --am-room: #DADBE5;
+  --am-idx: #CFD1DE;
+  --am-plate: #EAEBF2;
+  --am-ink: #191B24;
+  --am-soft: #404352;
+  --am-rule: #A1A4B8;
+  --am-faint: #C1C4D4;
+  --am-accent: #684904;
+  --am-font: var(--f-antigravity);
+}
+
+/* Night mode Agents' memory: Cold Prussian-Navy / Deep Verdigris / Iron-Indigo (vs Your Memory's Warm Umber-Sepia) */
+html[data-theme=glossa][data-light=night] .page.agents {
+  --am-room: #0D1622;
+  --am-idx: #09111B;
+  --am-plate: #121D2B;
+  --am-ink: #D8E1EE;
+  --am-soft: #96A6BC;
+  --am-rule: #344861;
+  --am-faint: #1F2E42;
+  --am-accent: #8FB4F5;
+  --am-you-bg: #241D17;
+}
+html[data-theme=glossa][data-light=night] .page.agents[data-agent=codex] {
+  --am-room: #0B1915;
+  --am-idx: #081310;
+  --am-plate: #10211C;
+  --am-ink: #D4E6DD;
+  --am-soft: #8FAEA1;
+  --am-rule: #2D4E42;
+  --am-faint: #1A312A;
+  --am-accent: #6FD0A6;
+}
+html[data-theme=glossa][data-light=night] .page.agents[data-agent=antigravity] {
+  --am-room: #121420;
+  --am-idx: #0E101A;
+  --am-plate: #181B29;
+  --am-ink: #DFDFEC;
+  --am-soft: #9DA1B6;
+  --am-rule: #3B3F56;
+  --am-faint: #25283A;
+  --am-accent: #E3BA58;
+}
+
+/* Agents' memory header: machine sans/mono room identity */
+html[data-theme=glossa] .page.agents .place-title {
+  font-family: var(--am-font);
+  font-style: normal;
+  font-weight: 400;
+  font-size: 40px;
+  letter-spacing: -.015em;
+  color: var(--am-ink);
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] .place-title {
+  font-size: 34px;
+  letter-spacing: -.02em;
+}
+
+/* Spatial Room Flip: Central Bayle Plate on LEFT, Machine Apparatus Index on RIGHT */
+html[data-theme=glossa] .page.agents .yr.am-g {
+  margin-top: 0;
+  font-family: var(--am-font);
+  font-style: normal;
+  font-weight: 600;
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  text-transform: uppercase;
+  letter-spacing: .16em;
+  color: var(--am-accent);
+  padding: calc(13px * var(--ax-scale, 1)) 20px 6px 22px;
+  border-bottom: 1.5px solid var(--am-rule);
+}
+
+/* Central Bayle Critical Apparatus Plate (Left Critical-Sign Gloss Rail + Central Machine Text + 2-Col Foot Apparatus) */
+
+
+
+/* Bayle Waterline Apparatus beneath the primary agent reading */
+
+/* Your reply inside Agents' memory: a warm ivory vellum slip interrupting the cool machine room */
+
+/* ---------- DISCOVERIES — The Eusebian Glossed Synopsis Page ---------- */
+html[data-theme=glossa] .disc-list {
+  background-color: var(--ground-2);
+  border-right: 1px solid var(--ink-soft);
+  box-shadow: inset -4px 0 0 0 var(--ground-2), inset -5px 0 0 0 var(--rule);
+}
+html[data-theme=glossa] .disc-list .dl-h {
+  margin-top: 0;
+  font-size: calc(12px * var(--ax-scale, 1));
+  letter-spacing: .16em;
+  color: var(--ink);
+  padding: calc(13px * var(--ax-scale, 1)) 20px 5px 44px;
+  border-bottom: 1.5px solid var(--rule);
+}
+html[data-theme=glossa] .disc-list .dl {
+  display: grid;
+  grid-template-columns: calc(46px * var(--ax-scale, 1)) minmax(0, 1fr);
+  column-gap: 6px;
+  padding: calc(7px * var(--ax-scale, 1)) 16px calc(7px * var(--ax-scale, 1)) 18px;
+}
+html[data-theme=glossa] .gl-can-num {
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-top: 1px;
+}
+html[data-theme=glossa] .gl-can-rn {
+  font: 400 calc(11.5px * var(--ax-scale, 1))/1.2 var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .gl-can-mk {
+  font-family: var(--f-you);
+  font-size: calc(11px * var(--ax-scale, 1));
+  font-weight: 600;
+  color: var(--ink-you);
+  min-width: 14px;
+  text-align: center;
+}
+html[data-theme=glossa] .dl.st-new .gl-can-mk { font-family: var(--f-sym); color: var(--p-you); }
+html[data-theme=glossa] .dl.st-contested .gl-can-mk { color: var(--p-you); }
+html[data-theme=glossa] .dl.st-dismissed .gl-can-mk { color: var(--gl-pale); }
+html[data-theme=glossa] .dl .dt { grid-column: 2; }
+html[data-theme=glossa] .dl > .label { grid-column: 2; }
+html[data-theme=glossa] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .dl.on {
+  background-color: var(--leaf);
+  box-shadow: inset 3px 0 0 var(--p-you);
+}
+
+/* Synopsis Sheet: Central Thesis Island + Eusebian Parallel Witness Arcade + Bayle Commentary */
+html[data-theme=glossa] .disc-pane {
+  padding: 26px 44px 76px;
+  background-color: var(--leaf);
+}
+html[data-theme=glossa] .disc {
+  zoom: var(--ax-scale, 1);
+  max-width: 960px;
+  margin: 0 auto;
+}
+html[data-theme=glossa] .disc-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: italic;
+  font-variation-settings: "opsz" 60;
+  font-size: 42px;
+  margin: 4px 0 14px;
+}
+html[data-theme=glossa] .thesis {
+  position: relative;
+  padding: 14px 20px 14px 20px;
+  font-size: 17px;
+  line-height: 1.5;
+  margin-bottom: 22px;
+  border-right: 1.5px dotted var(--a);
+  background: color-mix(in srgb, var(--a) 4%, var(--leaf));
+}
+
+/* Eusebian Arcade over Parallel Witnesses + Central Equivalence Gutter */
+html[data-theme=glossa] .nodes {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 20px 0 22px;
+  margin-bottom: 22px;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink-soft);
+  box-shadow: inset 0 4px 0 0 var(--leaf), inset 0 5px 0 0 var(--ink);
+}
+html[data-theme=glossa] .nodes:not(:has(.gl-syn-gutter)) {
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 28px;
+}
+html[data-theme=glossa] .nodes-col.left { grid-column: 1; gap: 18px; }
+html[data-theme=glossa] .gl-syn-gutter {
+  grid-column: 2;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+}
+html[data-theme=glossa] .gl-syn-gutter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--gl-faint);
+}
+html[data-theme=glossa] .gl-syn-eq {
+  position: relative;
+  z-index: 1;
+  background: var(--leaf);
+  padding: 6px 4px;
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-size: 32px;
+  line-height: 1;
+  color: var(--ink);
+}
+html[data-theme=glossa] .gl-syn-gutter.is-ne .gl-syn-eq {
+  color: var(--p-you);
+}
+html[data-theme=glossa] .nodes:has(.gl-syn-gutter) .nodes-col.right {
+  grid-column: 3;
+  gap: 18px;
+}
+html[data-theme=glossa] .node {
+  padding: 8px 0 10px 14px;
+  border-left: 1px solid var(--rule);
+  border-top: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .node.prov-human {
+  border-left: 1.5px solid color-mix(in srgb, var(--p-you) 60%, transparent);
+}
+html[data-theme=glossa] .node.prov-correspondent {
+  border-left-color: var(--p-correspondent);
+}
+html[data-theme=glossa] .node blockquote {
+  margin: 7px 0 8px;
+  font-size: 15.5px;
+  line-height: 1.48;
+}
+html[data-theme=glossa] .node blockquote.mk-book {
+  text-align: justify;
+}
+html[data-theme=glossa] .node blockquote.mk-you {
+  font-style: italic;
+}
+html[data-theme=glossa] .node blockquote.mk-agent {
+  padding: 6px 0 6px 10px;
+}
+
+/* Foot Commentary beneath the Witness Arcade: 2-Column Bayle Agent Explanation + Rubricated Verdict */
+html[data-theme=glossa] .explain {
+  padding: 12px 0 12px 16px;
+  margin-bottom: 20px;
+}
+@media (min-width: 1240px) {
+  html[data-theme=glossa] .explain p {
+    column-count: 2;
+    column-gap: 28px;
+    column-rule: 1px solid var(--gl-faint);
+  }
+}
+html[data-theme=glossa] .your-verdict {
+  padding: 12px 16px;
+  border-top: 1.5px solid var(--p-you);
+  border-left: 2px solid var(--p-you);
+  background: color-mix(in srgb, var(--p-you) 4%, var(--leaf));
+  font-style: italic;
+}
+html[data-theme=glossa] .your-verdict .label {
+  font-style: normal;
+  color: var(--ink-you);
+}
+html[data-theme=glossa] .verdicts .vb {
+  color: var(--ink);
+  padding: 7px 14px;
+}
+
+/* ---------- GRAPH ---------- */
+
+/* ---------- STAMP, ARRANGED-BY, HAND, TOAST ---------- */
+html[data-theme=glossa] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .14em;
+  text-transform: none;
+  border: 0;
+  border-bottom: 1.5px dotted var(--p-you);
+  padding: 2px 0;
+  color: var(--ink-you);
+}
+html[data-theme=glossa] #hand {
+  border-left: 1px solid var(--ink-soft);
+  font-family: var(--f-text);
+}
+html[data-theme=glossa] .hand-head h2 {
+  font-style: italic;
+  font-weight: 300;
+}
+html[data-theme=glossa] .hand-ctl button,
+html[data-theme=glossa] .view {
+  border: 1px solid var(--rule);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .08em;
+}
+html[data-theme=glossa] .hand-ctl button:hover,
+html[data-theme=glossa] .view:hover {
+  border-color: var(--ink);
+}
+html[data-theme=glossa] .he.st-stepped-back,
+html[data-theme=glossa] .he.st-superseded,
+html[data-theme=glossa] .he.st-silent,
+html[data-theme=glossa] .he.st-left {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+}
+
+/* ---------- RESPONSIVE REFINEMENTS (1360px & 1024px) ---------- */
+@media (max-width: 1360px) {
+  html[data-theme=glossa] .page.you .yr,
+  html[data-theme=glossa] .disc-list .dl-h { padding-left: 36px; }
+  html[data-theme=glossa] .page.you .mi { padding-left: 36px; }
+  html[data-theme=glossa] .page.you .mi.on::before { left: 11px; }
+  html[data-theme=glossa] .disc-pane { padding: 20px 28px 64px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .page.you .yr,
+  html[data-theme=glossa] .disc-list .dl-h { padding-left: 32px; }
+  html[data-theme=glossa] .page.you .mi { padding-left: 32px; }
+  html[data-theme=glossa] .page.you .mi.on::before { left: 9px; }
+  html[data-theme=glossa] .disc-pane { padding: 18px 22px 56px; }
+  html[data-theme=glossa] .disc-title { font-size: 34px; }
+  html[data-theme=glossa] .nodes { grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); gap: 0 8px; }
+  html[data-theme=glossa] .gl-syn-eq { font-size: 24px; }
+}
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
