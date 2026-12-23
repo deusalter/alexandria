@@ -24,18 +24,19 @@ export function makeBeside(o) {
   function leave() { asked++; CSS.highlights?.delete('quoted'); reader?.destroy(); reader = null; place.replaceChildren(); }
 
   // ---- choosing it ----
-  function choose() {
+  function choose(to = true) {
     leave(); name.textContent = 'Books'; const books = (o.ctx.A.works || []).filter((w) => (w.chapterCount ?? (w.anchorTexts || []).length) > 0);
     const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Title or author', placeholder: 'Title or author', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'beside-list' }), list = h('div', { class: 'begin-list', id: 'beside-list', role: 'listbox' });
     const draw = () => { const re = pattern(field.value); rows = books.filter((w) => !re || (re.lastIndex = 0, re.test(`${w.title} ${w.author || ''}`))); list.replaceChildren(...rows.map((w, i) => h('div', { role: 'option', id: 'bs-' + i, class: 'beside-book', 'aria-selected': String(i === on), onclick: () => take(w) }, h('span', { class: 'begin-name' }, w.title), h('span', { class: 'begin-n' }, w.author || '')))); if (!books.length) { field.hidden = true; list.replaceChildren(h('p', { class: 'pp-none' }, 'No books yet')); } field.setAttribute('aria-activedescendant', rows.length ? 'bs-' + on : ''); list.children[on]?.scrollIntoView({ block: 'nearest' }); };
     field.addEventListener('input', () => { on = 0; draw(); }); field.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); on = Math.max(0, Math.min(rows.length - 1, on + d)); draw(); } else if (e.key === 'Enter' && rows[on]) { e.preventDefault(); take(rows[on]); } });
-    on = 0; place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); draw(); field.focus({ preventScroll: true });
+    on = 0; place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); draw(); if (to) field.focus({ preventScroll: true });
   }
   function take(w) { o.set({ work: w.id }); read(w.id).then(focus); }
 
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; }
-  function show(by) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(focus); else choose(); }
+  // It takes the keyboard when you open it, not when it opens with the manuscript.
+  function show(by, to = true) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(() => { if (to) focus(); }); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to) {
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id }); await read(id, to); focus(); if (!to?.end) return;
