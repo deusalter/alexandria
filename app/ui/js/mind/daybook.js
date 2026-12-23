@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { direct, directionOf } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
@@ -305,8 +306,9 @@ function yours(P, m) {
       el.classList.add('md-block');
       return el;
     }),
-    h('div', { class: 'sheet-end' }),
   );
+  direct(still.children);
+  still.append(h('div', { class: 'sheet-end' }));
   const open = async (at, box = -1) => {
     let k;
     try {
@@ -390,7 +392,7 @@ function inBook(a, alone) {
     .join(' · ');
   const row = h(
     'div',
-    { class: 'db-note' },
+    { class: 'db-note', dir: directionOf(a.note || quote || '') },
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
