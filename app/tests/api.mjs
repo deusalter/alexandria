@@ -636,6 +636,30 @@ async function run() {
         await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
       }
 
+      // All of it had arrived before the sender went: it is read, however late.
+      for (const [reader, saved] of [[readJsonBody, (b) => b.words], [readRawBody, (b) => JSON.parse(b).words]]) {
+        for (const leave of ['end', 'destroy']) {
+          let read;
+          const got = new Promise((resolve) => { read = resolve; });
+          const late = http.createServer(async (req, res) => {
+            while (!req.destroyed) await new Promise((r) => setTimeout(r, 5));
+            read(await reader(req).then(saved, (e) => e.message));
+            res.end();
+          });
+          await new Promise((r) => late.listen(0, '127.0.0.1', r));
+          const body = JSON.stringify({ words: 'the last line' });
+          const sock = net.connect(late.address().port, '127.0.0.1', () => sock.write(`PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => setTimeout(() => sock[leave](), 30)));
+          sock.on('error', () => {});
+          try {
+            assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
+          } finally {
+            sock.destroy();
+            late.closeAllConnections();
+            late.close();
+          }
+        }
+      }
+
       const statePath = path.join(tmpArchive, 'state.json');
       const beforeDisk = await fs.readFile(statePath, 'utf8');
 
