@@ -373,6 +373,11 @@ export async function probeAllAgents(force = false) {
   return probeInFlight;
 }
 
+/** What the CLI of an agent warned of at its last call, although it answered: it may be that a flag of ours does nothing any more. */
+const warned = new Map();
+const warningsIn = (stderr) => String(stderr || '').split(/\r?\n/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
+  .filter((line) => /^\W*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
+
 export async function listAgents(archiveDir = null) {
   const [results, sensitivity] = await Promise.all([
     probeAllAgents(false),
@@ -388,6 +393,7 @@ export async function listAgents(archiveDir = null) {
       id,
       installed,
       version,
+      warning: warned.get(id) || null,
       isolated: iso.isolated,
       canReadLocalFiles: iso.canReadLocalFiles,
       isolationNote: iso.isolationNote,
@@ -596,7 +602,8 @@ export function buildAgentInvocation(
   if (agentId === 'antigravity') {
     const args = [
       ...bin.prefixArgs,
-      '--mode', 'plan',
+      // Not `--mode plan`: it does nothing beside --disable-slash-commands, and the CLI says so. What keeps the agent
+      // from reading and writing are the settings and the guard of prepareIsolatedMcpInvocation, each without the other.
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
@@ -1026,6 +1033,9 @@ export async function streamAgentReply({
           return;
         }
 
+        const warning = warningsIn(stderrBuf);
+        if (warning && warning !== warned.get(agent)) console.warn(`${AGENT_DISPLAY_NAME[agent]}: ${warning}`);
+        warned.set(agent, warning);
         finishResolve(fullText);
       });
     });

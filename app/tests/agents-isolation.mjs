@@ -231,6 +231,35 @@ if (agent === 'claude') {
       }
     });
 
+    await check('no two arguments cancel each other, and what a CLI warns of although it answers is not lost', async () => {
+      const cancel = [['--mode', '--disable-slash-commands']]; // Antigravity: plan mode is off while slash commands are
+      const bin = { executable: process.execPath, prefixArgs: [] };
+      for (const agent of ['claude', 'codex', 'antigravity']) {
+        const { args } = buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
+        for (const pair of cancel) assert.ok(!pair.every((flag) => args.includes(flag)), `${agent}: ${pair.join(' beside ')}`);
+      }
+      const { args } = buildAgentInvocation('antigravity', bin, '/tmp/empty-dir', '/help', { useMcp: false, mcpArgs: [] });
+      assert.ok(args.includes('--sandbox') && args.includes('--disable-slash-commands'), 'a "/" at the start is only a letter');
+
+      const script = path.join(fakeCliDir, 'warns.mjs');
+      const say = async (stderr) => {
+        await fs.writeFile(script, `process.stderr.write(${JSON.stringify(stderr)});\nconsole.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin: { executable: process.execPath, prefixArgs: [script] } }), 'Yes.');
+        return Object.fromEntries((await listAgents()).map((a) => [a.id, a.warning]));
+      };
+      const { warn } = console, logged = [];
+      console.warn = (line) => logged.push(line);
+      try {
+        const told = await say('loading\nwarning: --mode plan has no effect here.\n');
+        assert.deepEqual(told, { claude: null, codex: null, antigravity: 'warning: --mode plan has no effect here.' });
+        await say('warning: --mode plan has no effect here.\n');
+        assert.deepEqual(logged, ['Antigravity: warning: --mode plan has no effect here.'], 'once, not at every call');
+        assert.equal((await say('loading\n')).antigravity, null, 'gone when it no longer warns');
+      } finally {
+        console.warn = warn;
+      }
+    });
+
     await check('MCP token handoff: server.mjs consumes single-use --token, hides archiveDir from args, and refuses token reuse', async () => {
       const session = await prepareIsolatedMcpInvocation('claude', archiveDir);
       try {

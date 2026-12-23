@@ -84,7 +84,7 @@ function agents(host) {
   Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
     const a = found.find(x => x.id === id);
     if (a && a.installed && commands[id]) what.append(command(commands[id].command));
-    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
+    said.textContent = a && a.installed ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], a.warning].filter(Boolean).join('  ') : 'Not installed';
   })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
 
