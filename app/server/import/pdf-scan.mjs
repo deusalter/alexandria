@@ -98,8 +98,11 @@ function printedNumbers(tops, feet) {
   sure.forEach((o, i) => {
     if (!o) return;
     if (last >= 0 && sure[last] === o) for (let j = last + 1; j < i; j++) write(j, o);
-    // The first page of a chapter carries no number, and neither does the first of the book.
-    else for (let j = i - 1; j > last && i - j <= 2; j--) write(j, o);
+    else {
+      // The first page of a chapter carries no number, and neither does the first of the book.
+      for (let j = i - 1; j > last && i - j <= 2; j--) write(j, o);
+      if (last >= 0 && sure[last][0] === 'r' && o[0] === '1' && i - last <= 10) for (let j = last + 1; !labels[j]; j++) write(j, sure[last]);
+    }
     write(i, o);
     last = i;
   });
@@ -276,7 +279,9 @@ export function readScan(pages, pdfLabels) {
   const noWord = (w) => { const bare = w.replace(/[^\p{L}\p{N}]+/gu, ''); return !/\p{L}{2}/u.test(bare) || /^[[(]/.test(w) || Boolean(numberIn(bare) || isRoman(bare)); };
   openings.forEach((o, k) => {
     // The title was read once, over the chapter, and once more on every other page of it: what most of them say is right.
+    // Unless the contents say it as it stands: a head can be misread the same way every time.
     const said = new Map(), own = lettersOf(o.title);
+    const borneOut = rows.some((r) => r.some((row) => row.letters === own && !o.rows.has(row)));
     for (let i = o.page; i < (openings[k + 1]?.page ?? pages.length + 1) - 1; i++) {
       const words = (rows[i].head?.text || '').split(' ');
       while (words.length && noWord(words[0])) words.shift();
@@ -285,7 +290,7 @@ export function readScan(pages, pdfLabels) {
       if (letters && likeness(letters, own) >= 0.7 && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
     }
     const best = [...said].sort((a, b) => b[1].n - a[1].n)[0];
-    if (best && best[0] !== own && best[1].n >= 3 && best[1].n > (said.get(own)?.n || 0)) o.title = upperShare(o.title) >= 0.85 ? best[1].text.toUpperCase() : best[1].text;
+    if (best && !borneOut && best[0] !== own && best[1].n >= 3 && best[1].n > (said.get(own)?.n || 0)) o.title = upperShare(o.title) >= 0.85 ? best[1].text.toUpperCase() : best[1].text;
     for (const row of o.rows) for (const l of row.lines) l.opens = o;
     delete o.rows;
   });
