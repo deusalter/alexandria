@@ -23,7 +23,7 @@ function chaptersOf(archive) {
   return (archive?.texts || []).filter((t) => !guide.has(t.workId));
 }
 
-function isEditorialFootnote(text, author) {
+export function isEditorialFootnote(text, author) {
   const s = String(text || '').trim();
   if (!s) return true;
   if (/^(?:see\s+note|cf\.|compare\s+p\.|ed\.|trans\.|editor[’']s\s+note)/i.test(s)) return true;

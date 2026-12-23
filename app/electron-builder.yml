@@ -6,6 +6,9 @@ directories:
   buildResources: desktop/icons
 
 asar: true
+asarUnpack:
+  - server/import/ocr-win.ps1
+  - server/import/ocr-macos.js
 compression: maximum
 npmRebuild: false
 buildDependenciesFromSource: false
@@ -52,6 +55,17 @@ files:
   - "!node_modules/pdfjs-dist/legacy/build/*.min.mjs"
   - "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox.*"
   - "!node_modules/pdfjs-dist/legacy/build/pdf.renderer.*"
+  - "!node_modules/@mermaid-js/**"
+  - "!node_modules/mermaid/**"
+  - node_modules/mermaid/package.json
+  - node_modules/mermaid/LICENSE
+  - node_modules/mermaid/dist/mermaid.min.js
+  - "!node_modules/temml/**"
+  - node_modules/temml/package.json
+  - node_modules/temml/LICENSE
+  - node_modules/temml/dist/temml.min.js
+  - node_modules/temml/dist/Temml-Local.css
+  - node_modules/temml/dist/Temml.woff2
   - "!node_modules/@napi-rs/**"
   - "!**/*.map"
   - "!**/*.ts"
@@ -75,6 +89,7 @@ extraResources:
     to: models
     filter:
       - "*.alxvec"
+      - "LICENSE"
 
 win:
   icon: desktop/icons/app.ico
