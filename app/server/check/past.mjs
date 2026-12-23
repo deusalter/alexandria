@@ -21,12 +21,17 @@ export const isDay = (value) => Boolean(value) && typeof value === 'object' && t
 
 /**
  * The days that cannot be read, by path with their stamp; and in `days` the stamps of those that could, so that they
- * are not opened again. `each(day, before)` is called with every day read this time, and whether it was here before.
+ * are not opened again. `vanished` names all the days there were when not one of them is left, which the app never does
+ * itself. `each(day, before)` is called with every day read this time, and whether it was here before.
  */
 export async function lookAtDays(base, { known = {}, all = false, inCloud, each = () => {} }) {
   const days = {};
   const bad = [];
-  for (const entry of await fs.readdir(at(base, DAYS), { withFileTypes: true }).catch(() => [])) {
+  const were = Object.keys(known);
+  const entries = await fs.readdir(at(base, DAYS), { withFileTypes: true }).catch((err) => (err?.code === 'ENOENT' ? [] : null));
+  if (!entries) return { days: known, bad, vanished: null };
+  const vanished = were.length && !entries.some((e) => were.some((name) => e.name.includes(name))) && !(await wasPutAway(base)) ? were.sort() : null;
+  for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) continue;
     const rel = `${DAYS}/${entry.name}`;
     const stat = await statOrNull(at(base, rel));
@@ -42,7 +47,13 @@ export async function lookAtDays(base, { known = {}, all = false, inCloud, each 
     days[entry.name] = stamp;
     each(value, Boolean(known[entry.name]));
   }
-  return { days, bad };
+  return { days, bad, vanished };
+}
+
+/** Going back to a backup puts the archive as it was, its history too, in the trash. */
+async function wasPutAway(base) {
+  for (const name of await fs.readdir(at(base, '.trash')).catch(() => [])) if (name.startsWith('pre-') && await statOrNull(at(base, `.trash/${name}/${DAYS}`)).catch(() => null)) return true;
+  return false;
 }
 
 /** Adds the copies a day names to `copies`, by their place: whose each is, and when that was last so. */
