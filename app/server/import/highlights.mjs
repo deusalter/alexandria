@@ -11,7 +11,9 @@ import {
   atomicWriteJson,
   readJsonIfExists,
   slugify,
+  stillHolds,
   todayIso,
+  untilKept,
 } from '../fs-atomic.mjs';
 import {
   httpError,
@@ -248,14 +250,18 @@ export function parseReaderDate(raw) {
 
 // ---------- Format Detection ----------
 
-/** It begins with the name of a book and, under it, "- Your Highlight on page 3 | Added on …"; a line of = ends each. */
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/).map((l) => stripBom(l).trim());
-  const own = lines.slice(lines.findIndex((l) => l && !/^={8,}$/.test(l)));
-  const [title, meta] = own.filter((l) => l); // the two stand together, with no line drawn between them
-  const isMeta = (l) => /^[-–—]\s*.*\|/.test(l || '') && /\d/.test(l);
-  return Boolean(title) && !isMeta(title) && isMeta(meta);
+  const lines = text.split(/\r?\n/).map((line) => stripBom(line).trim());
+  // Every clipping is the book's name, then "- … | …" with the year and the time it was made, an empty line, the words,
+  // and a line of "=". A file of clippings begins with one, and after that line comes the next one or nothing. In every
+  // language the Kindle writes the year and the time in figures; a page of your own with dashes and bars seldom has both.
+  const next = (from) => { while (from < lines.length && !lines[from]) from++; return from; };
+  const clippingAt = (i) => !!lines[i] && !/^={8,}$/.test(lines[i]) && /^[-–—](?=.*\|)(?=.*(?:19|20)\d\d)(?=.*\d[:.h]\d\d)/.test(lines[i + 1] || '') && lines[i + 2] === '';
+  const first = next(0);
+  if (!clippingAt(first)) return false;
+  const end = lines.findIndex((line, i) => i > first + 2 && /^={8,}$/.test(line));
+  return end > 0 && (next(end + 1) === lines.length || clippingAt(next(end + 1)));
 }
 
 function looksLikeKindleHtmlText(text) {
@@ -1664,6 +1670,19 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
+/** Adds these marks to the files of their books, after every line that is there. */
+async function addMarks(archiveDir, byWork) {
+  await ensureDir(safeResolve(archiveDir, 'notes'));
+  for (const [workId, marks] of byWork) {
+    const file = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
+    await untilKept(async () => {
+      const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
+      await atomicWriteFile(file, [...lines, ...marks.map((mark) => JSON.stringify(mark))].join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+    });
+  }
+}
+
 async function readJsonlFile(filePath) {
   let raw = '';
   try {
@@ -2077,14 +2096,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
 
     // Write newly placed highlights atomically per workId
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [workId, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     // Write newly waiting highlights atomically
@@ -2352,14 +2364,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     }
 
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [wid, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${wid}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     if (changed) {
