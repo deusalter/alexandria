@@ -5,12 +5,13 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -1532,12 +1533,12 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts.updateSearchDoc.run(
         kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     } else {
       const info = this._stmts.insertSearchDoc.run(
         refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle, ftsAuthor, fullContent);
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
     }
   }
 
@@ -3327,6 +3328,9 @@ export class ArchiveIndex extends EventEmitter {
     const metaPath = path.join(bookDir, 'meta.json');
     const metaStat = await safeStat(metaPath);
     let scanned = 1;
+    if (this.closed || !this._stmts) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
 
     if (!metaStat || !metaStat.isFile()) {
       const hadWork = existingFiles.has(metaRel) || Boolean(this._stmts.getWorkByDir.get(dirName));
@@ -3340,6 +3344,9 @@ export class ArchiveIndex extends EventEmitter {
     let metaContentChanged = metaChanged;
     if (metaChanged) {
       rawMeta = await safeReadJson(metaPath);
+      if (this.closed || !this._stmts) {
+        return { dirName, deleted: false, hasChanges: false, scanned };
+      }
       if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
         // Half-written meta.json during sync: keep the existing indexed book instead of wiping it.
         if (metaStat.size > 0 && this._stmts.getWorkByDir.get(dirName)) {
@@ -3358,6 +3365,9 @@ export class ArchiveIndex extends EventEmitter {
       const wRow = this._stmts.getWorkByDir.get(dirName);
       if (!wRow) {
         rawMeta = await safeReadJson(metaPath);
+        if (this.closed || !this._stmts) {
+          return { dirName, deleted: false, hasChanges: false, scanned };
+        }
         if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }
@@ -5446,7 +5456,7 @@ export class ArchiveIndex extends EventEmitter {
   searchTextsByName(rawQuery, { limit = 40 } = {}) {
     this._ensureOpen();
     const norm = (s) =>
-      String(s || '')
+      bare(s)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();

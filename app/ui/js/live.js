@@ -28,7 +28,8 @@ function busy() {
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement || !t.matches('.days .db-write, .days .md-edit'))); // those two keep your words when the page is drawn again (mind/daybook.js)
+    // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
+    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
 }
 /** Words chosen, or a note open, in the book beside a manuscript. */
 function inHand(where) {
@@ -99,6 +100,7 @@ export async function listen() {
     const own = c.clientId === WINDOW;
     emit('elsewhere', { changes: c.changes, own });
     if (own) return;
+    if (c.changes.some(x => x.kind === 'check')) emit('check');
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
