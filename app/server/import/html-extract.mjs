@@ -540,6 +540,27 @@ function getImageSrcFromNode(node, cssHints = null) {
   return null;
 }
 
+// A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
+// and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
+function joinLoneInitial(block, next, cssHints) {
+  if (!['div', 'p'].includes(tagName(block)) || !next || tagName(next) !== 'p') return false;
+  const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+  const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
+  if (!letter) return false;
+  const image = tagName(letter) === 'img';
+  if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
+  const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
+  if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\s*[\p{L}'’]/u.test(extractPlainTextSimple(next))) return false;
+  // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
+  for (let first = next; first?.children?.length; first = first.children[0]) {
+    const c = first.children[0];
+    if (c.type === 'text') { c.data = c.data.replace(/^\s+/, ''); if (c.data) break; first.children.shift(); first = { children: [first] }; }
+  }
+  if (!image && !isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  next.children.unshift(letter); letter.parent = next;
+  return true;
+}
+
 function resolveHrefTarget(basePath, href) {
   const raw = String(href || '').trim();
   if (!raw || /^(?:https?:|mailto:|tel:|javascript:)/i.test(raw)) return null;
@@ -608,9 +629,11 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
     let curSc = -1;
     let dropcapLen = 0;
     let dropcapImage = null;
+    let dropcapDrawn = false;   // the letter is a picture, whether or not its file was found
     let seenNonSpace = false;
     let pendingSpace = false;
     let pendingSpaceFlags = null;
+    let spaceOutsideDropcap = false;
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -625,6 +648,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
       }
       if (flags.dropcap && pos === dropcapLen) {
         dropcapLen++;
+        if (flags.drawn) dropcapDrawn = true;
         if (flags.dropcapImage && !dropcapImage) dropcapImage = flags.dropcapImage;
       }
     };
@@ -649,6 +673,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
+            if (!seg.dropcap) spaceOutsideDropcap = true;
             pendingSpaceFlags = pendingSpaceFlags
               ? {
                 em: pendingSpaceFlags.em && seg.em,
@@ -662,7 +687,9 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
           if (pendingSpace) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
-            const suppressAfterDropcap = dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
+            // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
+            const itsOwnWord = spaceOutsideDropcap && !dropcapDrawn && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
                 em: pendingSpaceFlags.em && seg.em,
@@ -673,6 +700,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             }
             pendingSpace = false;
             pendingSpaceFlags = null;
+            spaceOutsideDropcap = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -905,6 +933,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           strong: state.strong,
           sc: state.sc,
           dropcap: true,
+          drawn: true,
           dropcapImage: imgRef,
           indent: state.indent,
         });
@@ -2195,7 +2224,7 @@ export function extractHtmlDocument(html, {
       }
     };
 
-    for (const ch of container.children) {
+    for (const [at, ch] of container.children.entries()) {
       if (ch.type === 'text') {
         inlineBuf.push(ch);
         continue;
@@ -2203,6 +2232,12 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
+      const after = container.children.slice(at + 1, at + 4).find(isElement);
+      if (joinLoneInitial(ch, after, mergedCss)) {
+        flushInline();
+        for (const id of collectAnchorIds(ch)) pendingIds.add(id);
+        continue;
+      }
       if (isPgBoilerplateNode(ch)) {
         flushInline();
         const txt = extractInlineText(ch, { cssHints: mergedCss, sourcePath });

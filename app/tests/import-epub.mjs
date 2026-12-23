@@ -13,6 +13,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { importEpubBuffer } from '../server/epub.mjs';
+import { extractHtmlDocument } from '../server/import/html-extract.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..');
@@ -592,6 +593,23 @@ async function run() {
       assert.equal(ch4.title, 'SEA POEM');
       const stanzas = ch4.blocks.filter((b) => b.kind === 'verse');
       assert.equal(stanzas.length, 2, `Expected 2 stanzas, got ${stanzas.length}`);
+    });
+
+    await check('A first letter stays with its word: alone in a block over its paragraph, or a word of its own', async () => {
+      const paras = (body) => extractHtmlDocument(`<html><body>${body}</body></html>`).items.filter((i) => i.kind === 'p').map((i) => [i.text, i.dropcap?.text || '']);
+      assert.deepEqual(paras('<div class="initial"><img src="o.jpg" alt="O"/></div>\n<p>\n<span class="smcap">ld</span> Roger.</p>'), [['Old Roger.', 'O']]);
+      assert.deepEqual(paras('<div class="dropcap">\n  <span>T</span>\n</div>\n<p>  he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p class="dropcap"><span class="dropcap">T</span></p>\n<p> he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p><span class="dropcap">A</span> wonderful thing.</p>'), [['A wonderful thing.', 'A']]);
+      assert.deepEqual(paras('<p><span class="dropcap">“I</span>\nfully agree.”</p>'), [['“I fully agree.”', '“I']]);
+      // As before: the space inside the letter's own span, or after a picture or a letter that is no word, is none.
+      assert.deepEqual(paras('<p><span class="dropcap">A </span>fter that.</p>'), [['After that.', 'A']]);
+      assert.deepEqual(paras('<p><span class="dropcap">T</span> he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p><span class="letra"> <img src="m.jpg" alt="M"/></span>\nR. BENNET</p>'), [['MR. BENNET', 'M']]);
+      assert.deepEqual(paras('<p><img class="dropcap" src="a.jpg" alt="A"/>\nLAS!</p>'), [['ALAS!', 'A']]);
+      // A letter in a block of its own that is no first letter stays where it is.
+      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>ld Roger.</p>').at(-1), ['ld Roger.', '']);
+      assert.deepEqual(paras('<div class="initial">I</div><p>1. One.</p>').at(-1), ['1. One.', '']);
     });
 
     await check('Second book with same short title does not overwrite first; SVG allowlist blocks bypasses; UTF-16, Latin-1, and DRM handled', async () => {
