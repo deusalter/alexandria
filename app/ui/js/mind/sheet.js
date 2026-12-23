@@ -541,14 +541,15 @@ export function sheet({ text, ctx, onChange, complete }) {
     el,
     close,
     /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere.
-        `stay`: you are busy elsewhere, so it is where you begin when you come into the page. */
-    fill(t, at, stay) {
+        `stay`: you are busy elsewhere, so it is where you begin when you come into the page.
+        `again`: the same text with another name in it, which is no step of its own and nothing to save yet. */
+    fill(t, at, stay, again) {
       close();
-      remember();
+      if (!again) remember();
       src = plain(t);
       crlf = ends(t);
       paint();
-      change();
+      if (!again) change();
       if (at == null) return;
       const to = plain(t.slice(0, at)).length;
       if (stay) next = { to, src };

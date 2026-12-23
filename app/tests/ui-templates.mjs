@@ -157,6 +157,50 @@ try {
     await until(() => list(notes).includes('Gulls.md') && read(notes, 'Gulls.md').includes('## Seen\n\ngulls'), 'the words went elsewhere: ' + (list(notes).includes('Gulls.md') && JSON.stringify(read(notes, 'Gulls.md'))));
   });
 
+  await runner.check('the name you give a note stands where its template asks for it, until you have written on the page', async () => {
+    const says = () => page.evaluate(() => document.querySelector('.ns-body')?.innerText || ''), first = page.locator('.ns-body .md-block').first();
+    const note = n => (list(notes).includes(n + '.md') ? read(notes, n + '.md').replaceAll('\r', '') : null), title = page.locator('textarea.ns-title');
+    const begin = async () => {
+      await at('/new');
+      await page.waitForFunction(() => /Seen on/.test(document.querySelector('.ns-body')?.innerText || ''));
+      await title.focus();
+    };
+    fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n# {{title}}\r\n\r\nSeen on the walk\r\n\r\n{{cursor}}\r\n');
+    await begin();
+    await page.keyboard.type('Terns $& all');
+    must(/Terns \$& all/.test(await first.textContent()), 'the name is not on the page as you write it: ' + JSON.stringify(await says()));
+    must((await focused()) === 'Terns $& all', 'the keyboard left the name');
+    await page.keyboard.press('Enter');
+    await page.locator('.ns-body textarea.md-edit').waitFor();
+    await page.keyboard.type('six of them');
+    await until(() => list(notes).some(f => f.startsWith('Terns') && read(notes, f).includes('six of them')), 'the words are not in the file');
+    const file = list(notes).find(f => f.startsWith('Terns')).slice(0, -3);
+    must(note(file).startsWith('# Terns $& all\n\nSeen on the walk\n\nsix of them'), 'the file does not have the name: ' + JSON.stringify(note(file)));
+    // Your words are on it now: a new name is the file's, and the page stays as it is.
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+    await title.fill('Waders');
+    await title.press('Enter');
+    await until(() => note('Waders')?.includes('six of them'), 'not renamed');
+    must(note('Waders').startsWith('# Terns $& all\n'), 'a page you had written on was changed: ' + JSON.stringify(note('Waders')));
+    // A name that is taken goes from the page as it goes from its field.
+    await begin();
+    await page.keyboard.type('Waders');
+    must(/Waders/.test(await first.textContent()), 'the name is not on the page');
+    await page.keyboard.press('Enter');
+    await page.locator('#toast', { hasText: 'already a note called Waders' }).waitFor();
+    await page.waitForFunction(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')));
+    await until(() => note('Untitled') != null && !note('Untitled').includes('Waders'), 'the file has a name that is another note’s: ' + JSON.stringify(note('Untitled')));
+    // One step back takes the template and the name in it.
+    await begin();
+    await page.keyboard.type('Knots');
+    await page.keyboard.press('Enter');
+    await page.locator('.ns-body textarea.md-edit').waitFor();
+    await page.keyboard.press('Control+z');
+    await name('Field walk').waitFor();
+    must(!/Knots|Seen/.test(await says()), 'one Ctrl+Z did not take it back: ' + JSON.stringify(await says()));
+    fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n## Seen\n\n{{cursor}}\n');
+  });
+
   await runner.check('a template goes to the trash and comes back to its own kind', async () => {
     await at('/templates/day/Log.md');
     await page.locator('.ns-head .nc-more').press('Enter');
@@ -205,10 +249,38 @@ try {
     await page.keyboard.press('Enter'); // into the page, at the place the template left for you
     await page.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await page.keyboard.type('XX');
-    await until(() => chapter('03').replaceAll('\r', '').startsWith('Where: \nXX'), 'the words went elsewhere: ' + JSON.stringify(chapter('03')));
+    await until(() => chapter('03').replaceAll('\r', '').startsWith('Where: Bay\nXX'), 'the words went elsewhere, or the name is not where the template asks for it: ' + JSON.stringify(chapter('03')));
     await page.keyboard.press('Control+End');
     await page.keyboard.press('Control+Enter'); // a chapter begun where you write has it too
     await until(() => list(ms).some(f => f.startsWith('04') && chapter('04').startsWith('Where:')), 'Ctrl+Enter made an empty chapter: ' + list(ms));
+    // Its name, written on the page, stands in it too, and Enter goes on to where the template left a place for you.
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.type('Pier');
+    await until(() => chapter('04').replaceAll('\r', '') === 'Where: Pier\n\n', 'the name you wrote on the page is not in its chapter: ' + JSON.stringify(chapter('04')));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('YY');
+    await until(() => chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('End');
+    await page.keyboard.type('s');
+    await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');
+    must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'a chapter you had written in was changed: ' + JSON.stringify(chapter('04')));
+    // Two chapters made one after the other both have it, though the first answer comes when you are in the second.
+    let goOn = null;
+    const held = new Promise(r => (goOn = r));
+    let asked = 0;
+    await page.route('**/api/templates/render', async r => (++asked === 1 ? (await held, r.continue()) : r.continue()));
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.desk-panel .pp-row.here');
+    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
+    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
+    await until(() => list(ms).some(f => f.startsWith('06') && chapter('06').startsWith('Where:')), 'the second new chapter did not start with it: ' + list(ms));
+    goOn();
+    await until(() => chapter('05').startsWith('Where:'), 'the first of two new chapters is empty');
+    must((await page.evaluate(() => document.activeElement.className)).includes('pp-name'), 'the name is not ready to type');
+    await page.unroute('**/api/templates/render');
   });
 
   await runner.check('the empty chapter you stand in has them under the caret; the arrows pass, Tab goes to them, and they are never text', async () => {
