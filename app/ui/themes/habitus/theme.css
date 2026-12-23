@@ -1190,3 +1190,5 @@ html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16
 
 /* People: the leaf is as wide as the lines on it */
 html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
+/* the slip is narrow: its three words keep to one line */
+html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
