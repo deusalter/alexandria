@@ -83,8 +83,11 @@ export function mount(host, route, ctx) {
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
-  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); }
-  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); }
+  // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
+  const PANELS = '.desk-panel, .sug-line', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
+  const home = () => { const el = opened(), to = el && (stops(el).find((x) => x.matches('.pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
+  function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } }
+  function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
   let spans = [];
@@ -150,8 +153,7 @@ export function mount(host, route, ctx) {
   // In a panel Tab goes round, as it does in Search: past the end of the window the keyboard would be nowhere. What the foot offers just now, like Undo, belongs to it.
   function round(e) {
     if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return false;
-    const offered = status.querySelector('button'), at = e.target, el = at === offered ? root.querySelector(':is(.desk-panel, .sug-line):not([hidden])') : at.closest?.('.desk-panel, .sug-line'); if (!el) return false;
-    const all = [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
+    const offered = status.querySelector('button'), at = e.target, el = at === offered ? opened() : at.closest?.(PANELS); if (!el) return false; const all = stops(el);
     const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING, inside = at !== offered; if (inside && all.some((x) => at.compareDocumentPosition(x) & way)) return false;   // the window's own way
     const to = (inside && offered) || (e.shiftKey ? all.at(-1) : all[0]); if (!to) return false; to.focus(); return true;
   }
@@ -162,8 +164,8 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
+    if (e.key === 'Escape' && (e.target === document.body || status.contains(e.target))) { const p = [contents, find, versions, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, or is in the foot, and the panel is still open
     if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (root.classList.contains('away')) { wake(); return true; } return false; }
-    if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   const onKey = (e) => { if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
