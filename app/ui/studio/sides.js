@@ -22,7 +22,7 @@ export const numberOf = (id, pos, state, printed) => { const s = section(state, 
 const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 
 // printed(pos) -> { no, html, missing } for a citation that begins there and prints as a note, or in a note; press(pos) goes into it.
-// o: { view, page, narrow(), printed, press, dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title() }
+// o: { view, page, narrow(), printed, press, dock, remarks() -> [{ id, agent, n, quote, el }], furniture(P), title(), seen() before one of them takes the keyboard }
 // The text runs under what a theme draws around the page. What it draws at a note goes into page.layer, which runs with
 // the text: page.onNotes is called whenever page.notes() have moved.
 export function makeSides(o) {
@@ -122,7 +122,7 @@ export function makeSides(o) {
   // The line a conversation is about, to stand beside it.
   P.lineOf = ({ textId, quote } = {}) => { const from = where(Number(String(textId || '').split('/')[1]) || 1, quote); if (from == null) return null; P.asked = from; const n = view.domAtPos(from).node; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line') || col; };
 
-  const focus = (it) => { it.open = true; place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
+  const focus = (it) => { it.open = true; o.seen?.(); place(); it.words.focus({ preventScroll: true }); if (it.el.parentNode === o.dock) it.el.scrollIntoView({ block: 'nearest' }); };
   // A note to self where you are writing, or after the words chosen; a footnote the same way.
   function note() {
     const st = view.state, s = section(st, indexAt(st, st.selection.main.to)); let pos = st.selection.main.to; if (!s || s.kind !== 'chapter') return; if (pos < s.body) pos = s.body;
