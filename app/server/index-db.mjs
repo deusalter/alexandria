@@ -2803,6 +2803,7 @@ export class ArchiveIndex extends EventEmitter {
         changes.push(...stats.changes);
       }
     }
+    if (scanAllMemories || touchedMemPaths.size > 0) changes.push(...this._settleEntryIds());
 
     if (scanAllLinkedNotes) {
       const stats = await this._syncLinkedNotes(existingFiles, null);
@@ -3127,6 +3128,7 @@ export class ArchiveIndex extends EventEmitter {
       filesRemoved += st.removed;
       changes.push(...st.changes);
     }
+    changes.push(...this._settleEntryIds());
 
     // 4b. Linked notes (memory/notes/**)
     const lnSt = await this._syncLinkedNotes(existingFiles, null);
@@ -4251,6 +4253,30 @@ export class ArchiveIndex extends EventEmitter {
     });
 
     return { scanned, updated: mdStats.length + (metaStat ? 1 : 0), removed: 0, changes };
+  }
+
+  /**
+   * An entry that comes or goes can change the id of others of that day, whose own files are as they were. The rows
+   * get the ids that `memoryEntries` gives, so whoever reads them (the search, the discoveries) knows an entry by
+   * the id that the page and the privacy rules know it by.
+   */
+  _settleEntryIds() {
+    const rows = this.db.prepare('SELECT rel_path, id, raw_id, slug, date FROM memories').all();
+    const was = new Map(rows.map((r) => [r.rel_path, r.id]));
+    const ids = giveIds(rows.map((r) => ({ rel: r.rel_path, raw: r.raw_id || r.id, long: `h-${r.date}-${r.slug || 'entry'}` })));
+    const moved = [...ids].filter(([id, { rel }]) => was.get(rel) !== id);
+    if (!moved.length) return [];
+    this._runTx(() => {
+      const entry = this.db.prepare("UPDATE memories SET id = ?, data_json = json_set(data_json, '$.id', ?) WHERE rel_path = ?");
+      const doc = this.db.prepare('UPDATE search_docs SET entity_id = ? WHERE ref_key = ?');
+      const file = this.db.prepare('UPDATE files SET entity_id = ? WHERE rel_path = ?');
+      for (const [id, { rel }] of moved) {
+        entry.run(id, id, rel);
+        doc.run(id, `mem-file:${rel}`);
+        file.run(id, rel);
+      }
+    });
+    return moved.map(([id]) => ({ kind: 'memory', action: 'updated', id }));
   }
 
   async _syncSingleMemoryFile(relPath, existingFiles) {

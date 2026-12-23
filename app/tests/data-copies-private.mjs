@@ -183,6 +183,53 @@ try {
     }
   });
 
+  await check('an agent is told nothing of it either when another entry of that day came after it', async () => {
+    const day = (title, on) => `---\ndate: ${on}\ntitle: ${title}\n---\n\nThe zarf of ${title}.\n`;
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const told = async (name, args) => JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result);
+    const found = async () => {
+      const said = await told('search_archive', { query: 'zarf' });
+      return ['Fig', 'Grape', 'Hazel', 'Iris'].filter((n) => said.includes(`of ${n}`));
+    };
+    const sum = async () => (await ask('GET', '/api/mcp/external')).readable.memories;
+    try {
+      await put(yours('Grape'), day('Grape', '2025-04-23'));
+      assert.equal((await until(['Grape'])).Grape, 'h-2025-04-23');
+      await put(yours('Fig'), day('Fig', '2025-04-23'));
+      const ids = await until(['Fig']);
+      assert.deepEqual([ids.Fig, ids.Grape], ['h-2025-04-23', 'h-2025-04-23-grape']);
+      assert.deepEqual(await found(), ['Fig', 'Grape']);
+      const all = await sum();
+      await shut(ids.Grape);
+      assert.deepEqual(await found(), ['Fig']);
+      assert.equal(await sum(), all - 1);
+      assert.ok((await told('search_archive', { query: 'zarf' })).includes(ids.Fig));
+      assert.ok((await told('read_passage', { ref: ids.Fig })).includes('of Fig'));
+      assert.ok(!(await told('read_passage', { ref: ids.Grape })).includes('of Grape'));
+      await ask('DELETE', `/api/privacy/exclusions?ref=${ids.Grape}`);
+      await shut(ids.Fig);
+      assert.ok(!(await found()).includes('Fig'));
+      await ask('DELETE', `/api/privacy/exclusions?ref=${ids.Fig}`);
+      await shut('all:memory');
+      await allow(ids.Fig);
+      assert.deepEqual(await found(), ['Fig'], 'Only the open one is told');
+      await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
+      await ask('DELETE', `/api/privacy/exclusions?ref=${ids.Fig}&allow=1`);
+      // Asked in the same moment, before the index knows of the new file.
+      await put(yours('Iris'), day('Iris', '2025-04-24'));
+      await until(['Iris']);
+      await shut('h-2025-04-24');
+      await put(yours('Hazel'), day('Hazel', '2025-04-24'));
+      for (let i = 0; i < 10; i += 1) {
+        assert.ok(!(await found()).includes('Iris'), `It finds it (${i})`);
+        assert.ok(!(await told('read_passage', { ref: 'h-2025-04-24' })).includes('of Iris'), `It reads it (${i})`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally {
+      mcp.close?.();
+    }
+  });
+
   await check('what you opened to agents does not open the entry that comes by its id', async () => {
     const day = (title) => `---\ndate: 2025-04-11\ntitle: ${title}\n---\n\nWords.\n`;
     for (const n of ['Kiln', 'Loom']) await put(yours(n), day(n));
