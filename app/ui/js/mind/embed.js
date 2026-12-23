@@ -46,15 +46,10 @@ function normalizeHeading(s) {
 /** Obsidian leaves the # of a heading's own name out of a link to it: "C#" is linked as "C", "Issue #4" as "Issue 4". */
 const withoutHash = s => normalizeHeading(String(s || '').replace(/#/g, ' '));
 
-/** Which block is the heading of a path (`Section` or `Parent#Child`), and how deep it is. A # may also be part of its name. */
-function headingAt(src, blocks, query) {
-  const parts = String(query || '')
-    .split('#')
-    .filter(p => normalizeHeading(p));
-  if (!parts.length) return null;
-
+/** The headings of a text, each with the names it stands under. above: those over the callout or quotation the text is from. */
+function headsOf(src, blocks, above = []) {
   const heads = [];
-  const over = []; // the headings this one stands under
+  const over = above.map(name => ({ startLevel: 0, name }));
   blocks.forEach((b, i) => {
     const m = b.kind === 'head' && HEAD_RE.exec(src.slice(b.start, b.end).replace(/\r/g, ''));
     if (!m) return;
@@ -64,16 +59,24 @@ function headingAt(src, blocks, query) {
     over.push(head);
     heads.push(head);
   });
+  return heads;
+}
+
+/** The heading that a path means (`Section` or `Parent#Child`). Headings in between can be left out, and a # may be part of a name. */
+function headingAt(heads, query) {
+  const parts = String(query || '')
+    .split('#')
+    .filter(p => normalizeHeading(p));
+  if (!parts.length) return null;
 
   const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
   const alike = (a, b) => withoutHash(a) === withoutHash(b);
-  const under = eq => head => {
-    if (!eq(head.name, parts.at(-1))) return false;
-    let k = 0;
-    for (const name of head.path.slice(0, -1)) if (k < parts.length - 1 && eq(name, parts[k])) k++;
-    return k === parts.length - 1;
+  // The last name takes the last part, or several when it has a # itself; what is left is for the names above it.
+  const leads = eq => {
+    const to = (path, rest) => rest.some((_, k) => eq(path.at(-1), rest.slice(k).join('#')) && (!k || path.some((_, i) => i && to(path.slice(0, i), rest.slice(0, k)))));
+    return head => to(head.path, parts);
   };
-  return heads.find(head => same(head.name, query)) || heads.find(under(same)) || heads.find(under(alike)) || heads.find(head => head.path.some((_, k) => alike(head.path.slice(k).join('#'), query))) || null;
+  return heads.find(head => same(head.name, query)) || heads.find(leads(same)) || heads.find(leads(alike)) || null;
 }
 
 /** What stands in a quotation or a callout, without its marks and its title. */
@@ -84,13 +87,17 @@ const quoted = raw =>
     .join('\n')
     .replace(/^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/, '');
 
+/** The names over a block. */
+const over = (heads, i, above) => heads.filter(x => x.startIdx < i).at(-1)?.path || above;
+
 /** Extract the slice of Markdown belonging to a heading path. */
-export function extractHeadingSlice(src, headingQuery) {
-  const blocks = blocksOf(src);
-  const found = headingAt(src, blocks, headingQuery);
+export function extractHeadingSlice(src, headingQuery, above = []) {
+  const blocks = blocksOf(src),
+    heads = headsOf(src, blocks, above);
+  const found = headingAt(heads, headingQuery);
   if (!found) {
-    for (const b of blocks) {
-      const inner = b.kind === 'quote' ? extractHeadingSlice(quoted(src.slice(b.start, b.end)), headingQuery) : null;
+    for (const [i, b] of blocks.entries()) {
+      const inner = b.kind === 'quote' ? extractHeadingSlice(quoted(src.slice(b.start, b.end)), headingQuery, over(heads, i, above)) : null;
       if (inner !== null) return inner;
     }
     return null;
@@ -123,13 +130,29 @@ function idMarks(blockId) {
   return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
 }
 
+/** Where the words of a drawn quotation or callout stand. */
+const roomOf = el => el.querySelector(':scope > .md-call-body') || el;
+
+/** The drawn heading of a path, the text itself before its callouts and quotations: as extractHeadingSlice looks for it. */
+function headingIn(el, src, at, above = []) {
+  const blocks = blocksOf(src),
+    heads = headsOf(src, blocks, above),
+    found = headingAt(heads, at);
+  if (found) return el.children[found.startIdx];
+  for (const [i, b] of blocks.entries()) {
+    const inner = b.kind === 'quote' && el.children[i] ? headingIn(roomOf(el.children[i]), quoted(src.slice(b.start, b.end)), at, over(heads, i, above)) : null;
+    if (inner) return inner;
+  }
+  return null;
+}
+
 /** Where `Section`, `Parent#Child` or `^id` stands in a note that is drawn: its heading, its block, or the item of a list. */
 export function placeIn(el, src, at) {
   const blocks = blocksOf(src);
   if (!at.startsWith('^')) {
-    const found = headingAt(src, blocks, at);
-    if (found) return el.children[found.startIdx];
-    const drawn = [...el.querySelectorAll('[id^="h-"]')].filter(x => !x.closest('.md-embed')); // one in a callout, a quotation or a list
+    const found = headingIn(el, src, at);
+    if (found) return found;
+    const drawn = [...el.querySelectorAll('[id^="h-"]')].filter(x => !x.closest('.md-embed')); // one in a list
     return drawn.find(x => normalizeHeading(x.textContent) === normalizeHeading(at)) || drawn.find(x => withoutHash(x.textContent) === withoutHash(at.split('#').pop() || at)) || null;
   }
   const marks = idMarks(at);
@@ -139,10 +162,11 @@ export function placeIn(el, src, at) {
     if (k < 0) continue;
     if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
     if (blocks[i].kind === 'quote') {
-      // one callout in another: the inner one is meant
-      const inner = quoted(src.slice(blocks[i].start, blocks[i].end));
-      const room = el.children[i].querySelector(':scope > .md-call-body') || el.children[i];
-      if (blocksOf(inner).some(b => b.kind === 'quote' && inner.slice(b.start, b.end).split('\n').some(l => marks.tailRe.test(l)))) return placeIn(room, inner, at);
+      // one callout in another: the inner one is meant, also when the mark stands on a line of its own after it
+      const inner = quoted(src.slice(blocks[i].start, blocks[i].end)),
+        within = blocksOf(inner),
+        said = b => (b ? inner.slice(b.start, b.end) : '');
+      if (within.some((b, j) => b.kind === 'quote' && (said(b).split('\n').some(l => marks.tailRe.test(l)) || marks.standaloneRe.test(said(within[j + 1]))))) return placeIn(roomOf(el.children[i]), inner, at);
     }
     return el.children[lines.length === 1 && i && marks.standaloneRe.test(lines[0]) ? i - 1 : i];
   }
@@ -232,6 +256,29 @@ export function onlyShown(els) {
   return els;
 }
 
+const plain = s => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s; // a % that stands for itself
+  }
+};
+
+/** The links of a note. [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written, unless ./Beds.md and Beds lead to two. */
+export function linksOf(links) {
+  const found = new Map(),
+    written = t => plain(t).split('#')[0].replace(/\.md$/i, ''),
+    named = t => written(t).replace(/^\.\//, '');
+  const learn = all => {
+    for (const l of all || []) {
+      found.set(written(l.target), l);
+      if (!found.get(named(l.target))?.resolvedPath) found.set(named(l.target), l);
+    }
+  };
+  learn(links);
+  return { learn, find: t => found.get(written(t)) || found.get(named(t)) };
+}
+
 /** Render a block list read-only inside an embed container. */
 function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
@@ -245,22 +292,13 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   }
   if (!blocks.length) return [];
 
-  const found = new Map();
-  const plain = s => {
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      return s;
-    }
-  };
-  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
-  for (const l of noteData?.outgoingLinks || []) found.set(named(l.target), l);
+  const known = linksOf(noteData?.outgoingLinks);
 
   const innerCtx = {
     ...baseCtx,
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
-      const l = found.get(named(target));
+      const l = known.find(target);
       const resolvedPath = l?.resolvedPath;
       if (resolvedPath) {
         return h(
@@ -281,7 +319,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
         P,
         currentPath: basePath,
         embedsList: noteData?.embeds || [],
-        resolveLocal: t => found.get(named(t)),
+        resolveLocal: known.find,
         baseCtx,
         trail,
       }),

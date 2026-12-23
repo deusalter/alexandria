@@ -10,7 +10,7 @@ import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
-import { placeIn, renderEmbed } from './embed.js';
+import { linksOf, placeIn, renderEmbed } from './embed.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -65,12 +65,7 @@ export async function note(P, at) {
       return s; // a % that stands for itself
     }
   };
-  /* [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written. */
-  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
-  const found = new Map();
-  const learned = links => links.forEach(l => found.set(named(l.target), l));
-  learned(n.outgoingLinks || []);
-  const resolved = t => found.get(named(t));
+  const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
   const link = (target, shown) => {
     const l = resolved(target),
       path = l && l.resolvedPath;
@@ -96,15 +91,15 @@ export async function note(P, at) {
     for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
     return at.join('/');
   };
-  async function follow(target, l, from = P.path) {
-    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
-    await save();
+  async function follow(target, l, from) {
+    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
+    await save(); // a new note has its place only now
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || '' });
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        home = from === P.path ? P.folder : parent(from),
+        home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
@@ -249,7 +244,7 @@ export async function note(P, at) {
   function learn(now) {
     emit('notes:changed');
     n.embeds = now.embeds || n.embeds;
-    learned(now.outgoingLinks || []);
+    learned(now.outgoingLinks);
     for (const x of body.el.querySelectorAll('a[data-to]')) {
       const l = resolved(x.dataset.to);
       if (l && (l.resolvedPath || !x.classList.contains('new'))) x.replaceWith(link(x.dataset.to, [...x.childNodes]));

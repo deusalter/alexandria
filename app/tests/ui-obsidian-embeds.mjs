@@ -296,6 +296,65 @@ try {
     must(shown[0].trim() === 'The third.' && shown[1].trim() === 'The other four.' && shown[2].startsWith('Kept inside.') && shown[3] === 'This file could not be read.', JSON.stringify(shown));
   });
 
+  await runner.check('what is shown and where its name leads are one place, however callouts and headings stand in each other', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
+    fs.writeFileSync(path.join(root, 'Calls.md'), `# Calls\n\n## Naples\n\n### Food\n\nPizza.\n\n${long}\n\n> [!note]- Other box\n> ### Food\n> Bread.\n\n> [!note]- Rome box\n> ## Rome\n> ### Food\n> Pasta.\n>\n> ### C#\n> Sharp in Rome.\n\n${long}\n\n## Harbour\n\n### Middle\n\n#### Issue #4\n\nFour in between.\n\n> [!tip]- Store\n> ### Ropes\n> Hemp.\n\n> [!note]- Outer\n> > [!info]- Inner\n> > Under two lids.\n>\n> ^lids\n`, 'utf8');
+    const wanted = [['Rome#Food', 'Pasta.', 'Food'], ['Rome#C#', 'Sharp in Rome.', 'C#'], ['Harbour#Ropes', 'Hemp.', 'Ropes'], ['Harbour#Issue #4', 'Four in between.', 'Issue #4']];
+    fs.writeFileSync(path.join(root, 'To calls.md'), wanted.map(([to]) => `![[Calls#${to}]]`).join('\n\n') + '\n\n[[Calls#^lids|the lids]]\n', 'utf8');
+    const at = '#human-memory/n/To%20calls.md';
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=To%20calls.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 4 && note.embeds.every(x => x.resolvedPath);
+    }, 'the new files are not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
+    await page.waitForFunction(() => document.querySelectorAll('.md-embed-body').length === 4 && [...document.querySelectorAll('.md-embed-body')].every(x => x.textContent.trim()));
+    const shown = await page.locator('.md-embed-body').allInnerTexts();
+    wanted.forEach(([to, words], i) => must(shown[i].trim().startsWith(words), `${to} shows ${shown[i]}`));
+    const came = async (link, words, next) => {
+      await page.evaluate(h => { location.hash = h; }, at);
+      await page.locator(link).click();
+      await page.waitForFunction(() => location.hash.includes('/Calls.md') && document.querySelector('.sheet .md-call'));
+      const found = await page.evaluate(({ words, next }) => {
+        const room = document.querySelector('.ns.scroller').getBoundingClientRect(), x = [...document.querySelectorAll('.sheet :is(h2, h3, h4, h5, p)')].find(x => x.textContent.trim().startsWith(words) && (!next || x.nextElementSibling?.textContent.trim().startsWith(next)));
+        return x && x.checkVisibility() && x.getBoundingClientRect().top > room.top - 4 && x.getBoundingClientRect().top < room.bottom;
+      }, { words, next });
+      must(found, `${link} does not lead to ${words}`);
+    };
+    for (const [i, [, words, name]] of wanted.entries()) await came(`.md-embed >> nth=${i} >> .md-embed-from`, name, words);
+    await came('a.wl >> text="the lids"', 'Under two lids.');
+  });
+
+  await runner.check('two links in one note, ./Near and Near, each lead to their own', async () => {
+    fs.writeFileSync(path.join(root, 'Sub', 'Deep', 'Both.md'), '[[Tides]] and [here](./Tides.md)\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'Shows both.md'), '![[Sub/Deep/Both]]\n', 'utf8');
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=Shows%20both.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 1 && note.embeds[0].resolvedPath;
+    }, 'the new files are not known yet');
+    for (const [hash, links] of [['Shows%20both.md', '.md-embed-body a.wl'], ['Sub/Deep/Both.md', '.sheet a.wl']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${hash}`);
+      await page.waitForFunction(s => document.querySelectorAll(s).length === 2, links);
+      const found = await page.locator(links).evaluateAll(all => all.map(a => [a.textContent, a.getAttribute('href'), a.classList.contains('new')]));
+      must(JSON.stringify(found) === JSON.stringify([['Tides', '#human-memory/n/Tides.md', false], ['here', '#', true]]), hash + ': ' + JSON.stringify(found));
+    }
+  });
+
+  await runner.check('a link in a new note leads on at once, before the note was kept for the first time', async () => {
+    for (const [words, name, made] of [['[quick](./Quick new.md)', 'quick', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other/Far new.md']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Sub`);
+      await page.waitForSelector('.fp');
+      await page.keyboard.press('n');
+      await page.waitForSelector('.ns-title:focus');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.insertText(words);
+      await page.locator('.md-edit').evaluate(x => x.blur());
+      await page.locator('.sheet a.wl', { hasText: name }).click();
+      await page.waitForFunction(to => decodeURIComponent(location.hash).endsWith('/' + to), made);
+      must(fs.existsSync(path.join(root, made)), made + ' was not made');
+    }
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
