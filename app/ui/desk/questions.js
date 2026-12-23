@@ -63,7 +63,7 @@ export async function makeQuestions(o) {
 
   // Words that could not be kept wait for their line to be on the page again.
   // A line that has them again keeps them until they are kept, or the page goes: then they wait anew.
-  const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) if (t.value.trim() && t.value !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, t.value); };
+  const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v && v !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, v); } };
   const hold = (t, v) => { if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
 
   // ---- what is written stands where it is read ----
