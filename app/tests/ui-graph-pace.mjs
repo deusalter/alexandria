@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// UI test: on a computer that cannot draw all of a graph sixty times a second, the graph is drawn with fewer pixels while the
+// camera travels, its names are not, and once it rests every pixel is there again (ui/graphs/pace.js). The clock is the
+// test's own, so it does not matter how fast the computer that runs it is.
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
+
+const SIZE = { width: 420, height: 280 };
+const runner = createRunner();
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+async function paces(name, strong) {
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 2 });
+  await authenticateContext(context, srv);
+  const page = await context.newPage(),
+    errors = [];
+  page.setDefaultTimeout(60000);
+  page.on('pageerror', e => errors.push(e.message));
+  // Each picture takes as long as it has pixels: 40 ms for all of them on the weak computer.
+  await page.addInitScript(
+    ({ full }) => {
+      const raf = requestAnimationFrame.bind(window),
+        share = () => (window.whole ? window.picture.width / window.whole : 1);
+      let seen = 0,
+        clock = performance.now();
+      window.requestAnimationFrame = f =>
+        raf(t => {
+          if (t !== seen) [seen, clock] = [t, clock + Math.max(8, full * share() ** 2)];
+          f(clock);
+        });
+      addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true));
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind === 'webgl2') window.picture ||= this;
+        return get.call(this, kind, options);
+      };
+    },
+    { full: strong ? 8 : 40 },
+  );
+  try {
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'commit' });
+    await page.waitForFunction(() => window.isReady);
+    const wide = () => page.evaluate(() => window.picture.width);
+    // Every pixel: two for each point of the window, or one on a Planet drawn without a graphics card.
+    const all = await page.evaluate(() => (window.whole = window.picture.width));
+    must(all === 840 || (all === 420 && name === 'planet'), `at first it is ${all} wide`);
+    let least = all;
+    await page.mouse.move(210, 140);
+    await page.mouse.down();
+    for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
+      await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
+      least = Math.min(least, await wide());
+    }
+    const names = await page.evaluate(() =>
+      [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),
+    );
+    await page.mouse.up();
+    must(strong ? least === all : least <= all / 1.5, `while it travels it is ${least} wide`);
+    must(
+      names.every(w => w === 840),
+      `what lies over it is ${names} wide`,
+    );
+    await page.waitForFunction(() => window.picture.width === window.whole);
+    // A click is no journey: nothing is drawn more coarsely while the pointer is held where it is.
+    await page.mouse.down();
+    const held = await page.evaluate(
+      () =>
+        new Promise(done => {
+          let n = 0,
+            least = 1e9;
+          const look = () => ((least = Math.min(least, window.picture.width)), ++n < 12 ? requestAnimationFrame(look) : done(least));
+          look();
+        }),
+    );
+    await page.mouse.up();
+    must(held === all, `while the pointer is only held it is ${held} wide`);
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  srv = await startRealServer();
+  await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }),
+    'one.epub',
+  );
+  await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
+  browser = await launchBrowser();
+  for (const name of ['celestial', 'cloisonne', 'murmuration', 'planet'])
+    await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
+  await runner.check('a strong computer draws every pixel all the time', () => paces('cloisonne', true));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

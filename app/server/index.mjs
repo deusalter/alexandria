@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 import { serveStatic } from './static.mjs';
 import {
-  cancelDeferredTempCleanup,
   ensureArchiveLayout,
   retainArchiveIndex,
   releaseArchiveIndex,
@@ -44,6 +43,7 @@ import {
   recordArchiveActivity,
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
+import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -74,6 +74,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
+  if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
@@ -207,6 +208,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
             recordArchiveActivity(resolvedArchiveDir);
+            noteCheckActivity(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
@@ -307,7 +309,7 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
-  await ensureArchiveLayout(resolvedArchiveDir, { deferTempCleanup: true });
+  await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
@@ -335,6 +337,7 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
@@ -343,6 +346,7 @@ export async function startServer({
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
+    stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -378,7 +382,6 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
-      cancelDeferredTempCleanup(resolvedArchiveDir);
       closeEventStreams(resolvedArchiveDir);
       const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
@@ -389,6 +392,7 @@ export async function startServer({
           }
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
+          await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
           releaseIndexOnce();
