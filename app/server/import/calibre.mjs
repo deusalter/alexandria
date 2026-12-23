@@ -112,10 +112,15 @@ const NAMED_HTML_ENTITIES = {
   iacute: '\u00ED', igrave: '\u00EC', icirc: '\u00EE', iuml: '\u00EF',
   oacute: '\u00F3', ograve: '\u00F2', ocirc: '\u00F4', ouml: '\u00F6', otilde: '\u00F5', oslash: '\u00F8', oelig: '\u0153',
   uacute: '\u00FA', ugrave: '\u00F9', ucirc: '\u00FB', uuml: '\u00FC',
-  ntilde: '\u00F1', ccedil: '\u00E7', szlig: '\u00DF', yuml: '\u00FF',
-  Aacute: '\u00C1', Agrave: '\u00C0', Acirc: '\u00C2', Auml: '\u00C4', Eacute: '\u00C9', Egrave: '\u00C8',
-  Ouml: '\u00D6', Uuml: '\u00DC', Ntilde: '\u00D1', Ccedil: '\u00C7', OElig: '\u0152', AElig: '\u00C6',
+  ntilde: '\u00F1', ccedil: '\u00E7', szlig: '\u00DF', yacute: '\u00FD', yuml: '\u00FF', eth: '\u00F0', thorn: '\u00FE',
+  Aacute: '\u00C1', Agrave: '\u00C0', Acirc: '\u00C2', Auml: '\u00C4', Atilde: '\u00C3', Aring: '\u00C5', AElig: '\u00C6',
+  Eacute: '\u00C9', Egrave: '\u00C8', Ecirc: '\u00CA', Euml: '\u00CB',
+  Iacute: '\u00CD', Igrave: '\u00CC', Icirc: '\u00CE', Iuml: '\u00CF',
+  Oacute: '\u00D3', Ograve: '\u00D2', Ocirc: '\u00D4', Ouml: '\u00D6', Otilde: '\u00D5', Oslash: '\u00D8', OElig: '\u0152',
+  Uacute: '\u00DA', Ugrave: '\u00D9', Ucirc: '\u00DB', Uuml: '\u00DC',
+  Ntilde: '\u00D1', Ccedil: '\u00C7', Yacute: '\u00DD', Yuml: '\u0178', ETH: '\u00D0', THORN: '\u00DE',
 };
+const CASE_INSENSITIVE_ENTITIES = new Set(['nbsp', 'amp', 'lt', 'gt', 'quot', 'apos']);
 
 function stripHtmlToPlain(html) {
   const s = String(html || '');
@@ -132,13 +137,16 @@ function stripHtmlToPlain(html) {
       const code = parseInt(hex, 16);
       return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     })
-    .replace(/&([a-zA-Z][a-zA-Z0-9]+);/g, (m, name) =>
-      Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)
-        ? NAMED_HTML_ENTITIES[name]
-        : Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name.toLowerCase())
-          ? NAMED_HTML_ENTITIES[name.toLowerCase()]
-          : m
-    )
+    .replace(/&([a-zA-Z][a-zA-Z0-9]+);/g, (m, name) => {
+      if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)) {
+        return NAMED_HTML_ENTITIES[name];
+      }
+      const low = name.toLowerCase();
+      if (CASE_INSENSITIVE_ENTITIES.has(low)) {
+        return NAMED_HTML_ENTITIES[low];
+      }
+      return m;
+    })
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -638,13 +646,27 @@ function stripSubtitleForMatch(rawTitle, { allowCommaAnd = true } = {}) {
     if (normMatchTitle(head).length >= 3) s = head;
   }
 
-  // 1. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
-  //    (only stripped on the archive side so a two-work Calibre edition is not skipped when you only have one)
+  // 1a. Comma-alternative titles like "Frankenstein, or The Modern Prometheus" and "Twelfth Night, or What You Will"
+  const commaOr = /,\s+or\s+/i.exec(s);
+  if (commaOr) {
+    const head = s.slice(0, commaOr.index).trim();
+    const tail = s.slice(commaOr.index + commaOr[0].length).trim();
+    if (
+      normMatchTitle(head).length >= 3 &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
+      return head;
+    }
+  }
+
+  // 1b. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  //     (only stripped on the archive side so a two-work Calibre edition is not skipped when you only have one)
   if (allowCommaAnd) {
-    const commaConj = /,\s+(?:and|or)\s+/i.exec(s);
-    if (commaConj) {
-      const head = s.slice(0, commaConj.index).trim();
-      const tail = s.slice(commaConj.index + commaConj[0].length).trim();
+    const commaAnd = /,\s+and\s+/i.exec(s);
+    if (commaAnd) {
+      const head = s.slice(0, commaAnd.index).trim();
+      const tail = s.slice(commaAnd.index + commaAnd[0].length).trim();
       if (
         normMatchTitle(head).length >= 3 &&
         !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
@@ -1102,8 +1124,13 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
       next.seriesIndex = calibreMeta.seriesIndex;
     }
   }
-  if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0 && (!preserveExisting || !Array.isArray(next.tags))) {
-    const existingTags = Array.isArray(next.tags) ? next.tags : [];
+  const hadCalibreAlready = Boolean(next.calibreKey);
+  const existingTags = Array.isArray(next.tags) ? next.tags : [];
+  if (
+    Array.isArray(calibreMeta.tags) &&
+    calibreMeta.tags.length > 0 &&
+    (!preserveExisting || (!hadCalibreAlready && existingTags.length === 0))
+  ) {
     next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
   }
   if (calibreMeta.description && !next.description) {

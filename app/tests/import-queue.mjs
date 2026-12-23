@@ -825,17 +825,39 @@ async function run() {
       assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
       assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
 
-      // (d) Orphaned staging files left by a prior SIGKILL are swept on queue load, while referenced ones stay
+      // (d) Orphaned staging files and stale build-* folders are swept when import-queue.json is valid,
+      //     but an unreadable/corrupt import-queue.json NEVER sweeps staged uploads!
       await srv.close();
       closeImportQueue(tmpArchive);
       const stageDir = path.join(tmpArchive, '.alexandria', 'import-staging');
       await fs.mkdir(stageDir, { recursive: true });
       const orphanFile = path.join(stageDir, 'imp-orphan-sigkill.md');
       await fs.writeFile(orphanFile, 'orphan staging payload', 'utf8');
+      const staleBuildDir = path.join(stageDir, 'build-stale-crash');
+      await fs.mkdir(staleBuildDir, { recursive: true });
+      await fs.writeFile(path.join(staleBuildDir, 'partial.json'), '{}', 'utf8');
+      const oldTime = new Date(Date.now() - 120_000);
+      await fs.utimes(staleBuildDir, oldTime, oldTime);
       srv = await bootServer(tmpArchive);
       await apiJson(srv.baseUrl, 'GET', '/api/import');
-      const orphanStillThere = await fs.stat(orphanFile).then(() => true, () => false);
-      assert.equal(orphanStillThere, false, 'Orphaned staging file must be swept on restart');
+      assert.equal(await fs.stat(orphanFile).then(() => true, () => false), false, 'Orphaned staging file must be swept on restart');
+      assert.equal(await fs.stat(staleBuildDir).then(() => true, () => false), false, 'Stale build-* folder must be swept on restart');
+
+      // Corrupt queue file must NOT delete staged uploads
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const keptStaged = path.join(stageDir, 'imp-keep-on-corrupt.md');
+      await fs.writeFile(keptStaged, 'do not delete on corrupt queue json', 'utf8');
+      const prevQueueText = await fs.readFile(queuePath, 'utf8');
+      await fs.writeFile(queuePath, '{corrupt json', 'utf8');
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(await fs.stat(keptStaged).then(() => true, () => false), true, 'Unreadable queue file must never sweep staged uploads');
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      await fs.writeFile(queuePath, prevQueueText, 'utf8');
+      await fs.unlink(keptStaged).catch(() => {});
+      srv = await bootServer(tmpArchive);
 
       // (e) A concurrent one-off import outside the queue is still detected as 'same' by subsequent queued items
       const dupBuf = Buffer.from('---\ntitle: Concurrent One-Off\nauthor: River Stone\n---\n\n# One\n\nConcurrent body.\n', 'utf8');

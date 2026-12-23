@@ -222,7 +222,20 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _loadFromDisk() {
-    const raw = await readJsonIfExists(this.queueFile, null).catch(() => null);
+    let raw = null;
+    let queueFileTrusted = false;
+    try {
+      const txt = await fs.readFile(this.queueFile, 'utf8');
+      const parsed = JSON.parse(txt);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+        raw = parsed;
+        queueFileTrusted = true;
+      }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        queueFileTrusted = true;
+      }
+    }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
     const validStates = new Set(['waiting', 'reading', 'done', 'same', 'failed', 'cancelled']);
     let dirty = false;
@@ -264,8 +277,10 @@ export class ImportQueue extends EventEmitter {
     }
 
     this.loaded = true;
-    // Sweep orphaned files left behind in .alexandria/import-staging/ by a prior SIGKILL
-    await this._sweepOrphanedStaging().catch(() => {});
+    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly
+    if (queueFileTrusted) {
+      await this._sweepOrphanedStaging().catch(() => {});
+    }
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
@@ -283,11 +298,18 @@ export class ImportQueue extends EventEmitter {
     for (const r of this.records) {
       if (r.stagedPath) referenced.add(path.resolve(r.stagedPath).toLowerCase());
     }
+    const now = Date.now();
     for (const e of entries) {
-      if (!e.isFile()) continue;
       const full = path.resolve(this.stagingDir, e.name);
-      if (!referenced.has(full.toLowerCase())) {
-        await safeUnlink(full);
+      if (e.isFile()) {
+        if (!referenced.has(full.toLowerCase())) {
+          await safeUnlink(full);
+        }
+      } else if (e.isDirectory() && e.name.startsWith('build-')) {
+        const st = await fs.stat(full).catch(() => null);
+        if (st && now - st.mtimeMs > 60_000) {
+          await fs.rm(full, { recursive: true, force: true }).catch(() => {});
+        }
       }
     }
   }
