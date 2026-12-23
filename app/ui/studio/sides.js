@@ -7,6 +7,7 @@ import { undo, redo } from '../vendor/codemirror/commands.js';
 import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
 import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
+import { agentName } from '../js/archive.js';
 
 const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
@@ -106,12 +107,28 @@ export function makeSides(o) {
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
-    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { const f = document.activeElement === it.words; (docked ? o.dock : right).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) it.words.focus({ preventScroll: true }); } } for (const it of P.items.left) if (it.el?.isConnected && talk(it) && narrow !== (it.el.parentNode === o.dock)) { const f = it.el.contains(document.activeElement) && document.activeElement; (narrow ? o.dock : left).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) f.focus({ preventScroll: true }); } o.dock.hidden = !o.dock.childElementCount;
+    for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { const f = document.activeElement === it.words; (docked ? o.dock : right).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) it.words.focus({ preventScroll: true }); } } if (!said.some((it) => it.id === told)) told = null;
+    for (const it of new Set([...P.items.left, ...said])) if (it.el && (talk(it) ? it.el.isConnected : said.includes(it)) && (narrow && (talk(it) || it.id === told)) !== (it.el.parentNode === o.dock)) { const f = it.el.contains(document.activeElement) && document.activeElement; (it.el.parentNode === o.dock ? left : o.dock).append(it.el); it.el.style.top = ''; it.el.hidden = false; if (f) f.focus({ preventScroll: true }); } o.dock.hidden = !o.dock.childElementCount;
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
-    if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } P.onNotes?.();
+    spot(narrow); if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } P.onNotes?.();
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
   }
+  // In a window too narrow for margins a mark stands beside the words an agent spoke about. Pressed, what it said stands at the foot.
+  const spots = new Map(); let told = null;
+  function tell(id) { told = id; place(); }
+  function spot(narrow) {
+    const here = narrow ? said.filter((it) => it.on && !talk(it)) : [], rows = new Map(); for (const [id, b] of spots) if (!here.some((it) => it.id === id)) { b.remove(); spots.delete(id); } if (!here.length) return;
+    const from = body.getBoundingClientRect(), x = col.getBoundingClientRect().left - from.left;
+    for (const it of here) {
+      let b = spots.get(it.id); if (!b) { b = h('button', { type: 'button', class: 'said-spot', 'data-agent': it.agent, 'aria-label': `What ${agentName(it.agent)} said`, onclick: () => tell(told === it.id ? null : it.id) }); spots.set(it.id, b); body.append(b); }
+      const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); b.hidden = !r; if (!r) continue; const y = Math.round(r.top - from.top), n = rows.get(y) || 0; rows.set(y, n + 1);   // two about the same line stand one under the other
+      Object.assign(b.style, { left: x - 27 + 'px', top: y + n * 16 + 'px', height: r.bottom - r.top + 'px' }); b.setAttribute('aria-expanded', String(told === it.id));
+    }
+  }
+  // Esc, or a press anywhere on the page, puts it away again.
+  function hush(target) { if (!told) return false; const b = spots.get(told), back = o.dock.contains(target); tell(null); if (back) (b?.isConnected ? b : view).focus(); return true; }
+  o.page.addEventListener('pointerdown', (e) => { if (told && !e.target.closest('.said-spot')) tell(null); });
   const soon = () => { frame ||= requestAnimationFrame(place); };
   function update(u) {
     if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
@@ -150,5 +167,5 @@ export function makeSides(o) {
   // Pressing a mark in the text goes to its words.
   view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
   remarks();
-  return { P, place, soon, update, remarks, note, foot, get open() { return mine.some((x) => x.open); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
+  return { P, place, soon, update, remarks, note, foot, hush, get open() { return mine.some((x) => x.open); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }
