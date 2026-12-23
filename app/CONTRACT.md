@@ -138,7 +138,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
 | `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
 | `POST /api/trash/:id/restore` | | Moves book back into `books/` (reconnecting notes); `{ ok, work }` |
-| `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note?, key? }` | `{ annotation }` (includes `rev` hash). `key` is any name the sender gives this one: sent again with the same key, the annotation already made is returned as it is, and no second one is made. |
+| `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note?, key? }` | `{ annotation }` (includes `rev` hash). `key` is any name the sender gives this one: sent again with the same key, the annotation already made is returned as it is, and no second one is made, unless its words were changed since: then these are a new one beside it. |
 | `PATCH /api/annotations/:id` | `{ note?, kind?, rev? }` | `{ annotation }` (with new `rev`), or `409` `{ error, conflict: true, currentRev, annotation }` on stale `rev`; unconfirmed edits without `rev` back up the replaced line to `.trash/` first |
 | `DELETE /api/annotations/:id` | optional `?rev=<rev>` or `{ rev }` | `{ ok }`, or `409` `{ error, conflict: true, currentRev, annotation }` on stale `rev`; unconfirmed deletes without `rev` back up the removed line to `.trash/` first |
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |

@@ -349,7 +349,8 @@ async function findAnnotationFile(archiveDir, id) {
   return null;
 }
 
-// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice.
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice: key -> { id, note }.
+// One whose words were changed since is somebody's by now. What is sent again is then a note of its own beside it.
 const madeNotes = new Map();
 const MADE_NOTES_KEPT = 1000;
 
@@ -374,9 +375,10 @@ export async function createAnnotation(archiveDir, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
-    if (already) {
-      const existing = already.items[already.index].obj;
+    const made = madeKey && madeNotes.get(madeKey);
+    const already = made ? await findAnnotationFile(archiveDir, made.id) : null;
+    const existing = already?.items[already.index].obj;
+    if (existing && [made.note, String(body.note ?? '')].includes(String(existing.note ?? ''))) {
       const fallbackWork = path.basename(already.filePath, '.jsonl');
       return { annotation: { ...existing, rev: annotationRevision(existing, fallbackWork) } };
     }
@@ -435,7 +437,7 @@ export async function createAnnotation(archiveDir, body) {
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
     if (madeKey) {
-      madeNotes.set(madeKey, id);
+      madeNotes.set(madeKey, { id, note: annotation.note });
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
     }
 
