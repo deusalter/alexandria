@@ -17,14 +17,15 @@ export function bare(text) {
 }
 
 /** The same in small letters and without any accents, to compare one text with another. */
-export const plain = (text) => bare(text).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ς/g, 'σ');
+const SIGNS = /[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed\u08ca-\u08e1\u08e3-\u08ff]+/g;
+export const plain = (text) => String(text || '').normalize('NFKD').replace(SIGNS, '').toLowerCase().replace(/ς/g, 'σ');
 
 /** The same in small letters, and for each of its letters where it stands in the text: from at[i] to end[i]. */
 export function bareWithPlaces(text) {
   const s = String(text || ''), at = [], end = [];
   let out = '';
   for (const m of s.matchAll(/(?:[\ud800-\udbff][\udc00-\udfff]|[\s\S])\p{M}*/gu)) {
-    const piece = bare(m[0]).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const piece = plain(m[0]);
     for (let i = 0; i < piece.length; i++) { at.push(m.index); end.push(m.index + m[0].length); }
     out += piece;
   }

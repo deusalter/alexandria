@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { bare, bareWithPlaces, plain } from '../bare.mjs';
+import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -1762,10 +1763,11 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
+const WORDS = new RegExp(`[${WORD}]+`, 'gu');
 /** What a note says around the first of the words asked for, from the text as it was written. */
 function saidAround(said, rawQuery) {
-  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}\p{M}]+/gu)).filter(Boolean)
-    .map((words) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${words.join('[^\\p{L}\\p{N}\\p{M}]+')}`, 'u'));
+  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean)
+    .map((words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'u'));
   const firstIn = (text) => asked.map((rx) => rx.exec(text)).filter(Boolean).sort((a, b) => a.index - b.index)[0];
   // Knowing where every letter stands is slow, so only the piece that holds the words is gone through that way.
   const whole = said.slice(0, 200_000);
