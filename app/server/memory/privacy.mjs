@@ -12,6 +12,7 @@ import {
 import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
+import { filesFor, filesOfRule, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -334,17 +335,75 @@ function normalizeExclusionList(list) {
         kind: typeof x.kind === 'string' && x.kind ? x.kind : inferKindFromRef(ref),
         label: typeof x.label === 'string' ? x.label : '',
         added: typeof x.added === 'string' ? x.added : todayIso(),
-        ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
+        ...filesOfRule(x),
       };
     });
 }
 
-/** The file of an entry that has no `id` in it: a rule keeps it, because such an entry's id can change. */
-async function fileOfEntry(archiveDir, ref) {
-  if (!ref.startsWith('h-')) return {};
-  const { given } = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
-  const { file, long } = given.get(ref) || {};
-  return long ? { file } : {};
+/**
+ * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
+ * passed to another file since: what you said about that other one stays with it.
+ */
+async function rulesBeside(archiveDir, current, ref) {
+  if (!ref.startsWith('h-')) {
+    const others = (rules) => rules.filter((x) => x.ref !== ref);
+    return { items: others(current.items), allow: others(current.allow), its: () => ({}) };
+  }
+  const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  return {
+    items: rulesOfOthers(current.items, ref, ids, { wait: true }),
+    allow: rulesOfOthers(current.allow, ref, ids),
+    its: (rules) => filesFor(rules, ref, ids),
+  };
+}
+
+/** The ids of entries that no new one may get (`idsTaken`). */
+export async function takenEntryIds(archiveDir) {
+  return idsTaken(await getExclusions(archiveDir), await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
+}
+
+/**
+ * Lets the rules about entries learn the files they are about (`learnFiles`). `updated` stays as it is: two
+ * computers that learn the same write the same.
+ */
+export async function learnEntryRules(archiveDir) {
+  const about = (rules) => [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'));
+  if (!about(await getExclusions(archiveDir))) return;
+  await withArchiveLock(archiveDir, 'privacy', async () => {
+    const current = await getExclusions(archiveDir);
+    const learnt = learnFiles(current, await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
+    if (!learnt) return;
+    for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+  });
+}
+
+/** The same now, and again whenever an entry changes. `await stop()` ends it. */
+export async function followEntryRules(archiveDir, index) {
+  let running = null;
+  let again = false;
+  const learn = () => {
+    again = true;
+    running ||= (async () => {
+      while (again) {
+        again = false;
+        await learnEntryRules(archiveDir).catch(() => {});
+      }
+      running = null;
+    })();
+    return running;
+  };
+  const onChange = (event) => {
+    if ((event?.changes || []).some((c) => c.kind === 'memory')) learn();
+  };
+  index.on('change', onChange);
+  await learn();
+  return {
+    async stop() {
+      index.off('change', onChange);
+      await running;
+    },
+  };
 }
 
 const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -397,15 +456,16 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
 
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const items = current.items.filter((x) => x.ref !== ref);
-    const allow = excluded ? current.allow.filter((x) => x.ref !== ref) : current.allow;
+    const beside = await rulesBeside(archiveDir, current, ref);
+    const { items } = beside;
+    const allow = excluded ? beside.allow : current.allow;
     if (excluded) {
       items.push({
         ref,
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
-        ...(await fileOfEntry(archiveDir, ref)),
+        ...beside.its(current.items),
       });
     }
     items.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -437,15 +497,16 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
 
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const allow = current.allow.filter((x) => x.ref !== ref);
-    const items = allowed ? current.items.filter((x) => x.ref !== ref) : current.items;
+    const beside = await rulesBeside(archiveDir, current, ref);
+    const { allow } = beside;
+    const items = allowed ? beside.items : current.items;
     if (allowed) {
       allow.push({
         ref,
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
-        ...(await fileOfEntry(archiveDir, ref)),
+        ...beside.its(current.allow),
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -575,7 +636,7 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
   const { carried, besides, given: files } = archiveMap?.entries || {};
   const mine = files?.get(ref);
   if (mine) {
-    const its = items.find((x) => x.file === mine.file) || (!mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long));
+    const its = !mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long);
     if (its) return its;
   }
   const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && id.startsWith(`${x.ref}-`)) || null);
@@ -639,8 +700,16 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
   }
 
+  // A rule that names its files is about that entry, whatever id it has now.
+  const fileOf = (candidate) => archiveMap?.entries?.given.get(candidate)?.file;
+  const naming = (rules, candidate) => {
+    const file = candidate.startsWith('h-') && fileOf(candidate);
+    return (file && rules?.find((x) => x.files?.includes(file))) || null;
+  };
+
   const findExcluded = (candidate) => {
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
+    if (candidate.startsWith('h-')) return naming(items, candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
       return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
     }
@@ -650,9 +719,10 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     if (byAllowed.has(candidate)) {
       const rule = byAllowed.get(candidate);
       // An entry without an `id` may have come by the id of the one that was opened.
-      const now = rule.file && archiveMap?.entries?.given.get(candidate)?.file;
-      return now && now !== rule.file ? null : rule;
+      const now = rule.files && fileOf(candidate);
+      if (!now || rule.files.includes(now)) return rule;
     }
+    if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
       return byAllowedNoteLower.get(candidate.toLowerCase()) || null;
     }

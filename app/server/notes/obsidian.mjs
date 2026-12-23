@@ -22,6 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
+import { takenEntryIds } from '../memory/privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -606,7 +607,6 @@ function docxBufferToBlocks(buf) {
 
 async function scanExistingMemories(archiveDir) {
   const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-  const existingIds = new Set();
   const existingFiles = new Set();
   let entries = [];
   try {
@@ -615,26 +615,9 @@ async function scanExistingMemories(archiveDir) {
     if (!err || err.code !== 'ENOENT') throw err;
   }
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-    existingFiles.add(entry.name.toLowerCase());
-    try {
-      const raw = await fsp.readFile(safeResolve(yourDir, entry.name), 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-      if (fmMatch) {
-        const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
-        if (idMatch) {
-          let val = idMatch[1].trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          if (val) existingIds.add(val);
-        }
-      }
-    } catch {
-      // ignore unreadable files
-    }
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) existingFiles.add(entry.name.toLowerCase());
   }
-  return { existingIds, existingFiles };
+  return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
 function allocateDaybookId(dateStr, slug, existingIds) {

@@ -4275,7 +4275,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const raw = (await safeReadText(absPath)) || '';
     const fileName = path.posix.basename(relPath);
-    const { fm, body } = parseFrontMatter(raw);
+    const { fm, body } = parseFrontMatter(raw.replace(/^\uFEFF/, ''));
     const baseName = path.basename(fileName, '.md');
     const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName);
     const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso());

@@ -102,7 +102,8 @@ export function giveIds(entries) {
 /**
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
- * `given`, by the id an entry has now, its file and, when that has no id in it, its long id: `{ file, long }`.
+ * `given`, by the id an entry has now, its file and, when that has no id in it, its long id: `{ file, long }`;
+ * `names`, the names of all the files.
  */
 export async function idsOfEntries(dirAbs) {
   const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
@@ -136,7 +137,7 @@ export async function idsOfEntries(dirAbs) {
   }
   const given = new Map();
   for (const [id, { rel, long }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long });
-  return { carried, besides, given };
+  return { carried, besides, given, names: new Set(names) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */

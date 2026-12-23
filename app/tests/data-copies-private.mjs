@@ -146,7 +146,7 @@ try {
     // One marked by an earlier version, which kept no file.
     const file = at('privacy/exclusions.json');
     const rules = JSON.parse(await fs.readFile(file, 'utf8'));
-    rules.items = rules.items.map(({ file: _, ...x }) => x);
+    rules.items = rules.items.map(({ files: _, ...x }) => x);
     rules.items.push({ ref: 'h-2025-04-20-pears', kind: 'memory' });
     await fs.writeFile(file, JSON.stringify(rules));
     for (const n of ['Nuts', 'Pears']) await put(yours(n), day(n, '2025-04-20'));
@@ -171,6 +171,119 @@ try {
     assert.equal(await isExcluded(dir, ids.Kiln), true);
     await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
     await ask('DELETE', `/api/privacy/exclusions?ref=${ids.Kiln}&allow=1`);
+  });
+
+  await check('opening an entry leaves the mark of the one that had its id before', async () => {
+    const day = (title) => `---\ndate: 2025-04-12\ntitle: ${title}\n---\n\nWords.\n`;
+    const both = async (want) => {
+      const ids = await until(['Harp', 'Lute']);
+      assert.deepEqual([ids.Harp, ids.Lute], ['h-2025-04-12', 'h-2025-04-12-lute']);
+      assert.deepEqual([await isExcluded(dir, ids.Harp), await isExcluded(dir, ids.Lute)], want);
+    };
+    for (const open of [() => ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-12'), () => allow('h-2025-04-12')]) {
+      await put(yours('Lute'), day('Lute'));
+      await until(['Lute']);
+      await shut('h-2025-04-12');
+      await put(yours('Harp'), day('Harp'));
+      await until(['Harp']);
+      await again();
+      await both([true, true]);
+      await open();
+      await both([false, true]);
+      await fs.unlink(at(yours('Harp')));
+      await again();
+      assert.equal(await isExcluded(dir, 'h-2025-04-12'), true, 'Lute has the short id again');
+      // Not there for a while, and back.
+      await put(yours('Harp'), day('Harp'));
+      await fs.unlink(at(yours('Lute')));
+      await again();
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-12');
+      await put(yours('Lute'), day('Lute'));
+      await both([false, true]);
+      await allow('h-2025-04-12-lute');
+      await both([false, false]);
+      for (const n of ['Harp', 'Lute']) await fs.unlink(at(yours(n)));
+      await again();
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-12&allow=1');
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-12-lute&allow=1');
+    }
+  });
+
+  await check('a mark goes along when its entry is renamed, or is given an id, in another program', async () => {
+    const day = (title) => `---\ndate: 2025-04-13\ntitle: ${title}\n---\n\nWords.\n`;
+    const learnt = async (file) => {
+      const end = Date.now() + 6000;
+      let items = [];
+      while (Date.now() < end && !items.some((x) => x.files?.includes(file))) {
+        await new Promise((r) => setTimeout(r, 40));
+        items = JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8')).items;
+      }
+      assert.ok(items.some((x) => x.files?.includes(file)), `The rule names ${file}`);
+    };
+    await put(yours('Quay'), day('Quay'));
+    await until(['Quay']);
+    await shut('h-2025-04-13');
+    await fs.rename(at(yours('Quay')), at(yours('The quay')));
+    await learnt('The quay.md');
+    await put(yours('Oar'), day('Oar'));
+    const ids = await until(['Oar', 'The quay']);
+    await again();
+    assert.equal((await entries()).Oar, 'h-2025-04-13');
+    assert.equal(await isExcluded(dir, (await entries())['The quay']), true);
+    await put(yours('The quay'), day('Quay').replace('date:', 'id: h-quay\ndate:'));
+    const end = Date.now() + 6000;
+    while (Date.now() < end && !(await fs.readFile(at('privacy/exclusions.json'), 'utf8')).includes('h-quay')) await new Promise((r) => setTimeout(r, 40));
+    await fs.rename(at(yours('The quay')), at(yours('Old quay')));
+    await until(['Old quay']);
+    assert.equal(await isExcluded(dir, 'h-quay'), true);
+    assert.ok(ids.Oar);
+  });
+
+  await check('a mark or an opening from an earlier version learns its entry at the start', async () => {
+    const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords.\n`;
+    await put(yours('Reed'), day('Reed', '2025-04-14'));
+    await put(yours('Silk'), day('Silk', '2025-04-15'));
+    await srv.close();
+    const file = at('privacy/exclusions.json');
+    const rules = JSON.parse(await fs.readFile(file, 'utf8'));
+    rules.items.push({ ref: 'h-2025-04-14', kind: 'memory' }, { ref: 'all:memory', kind: 'scope' });
+    rules.allow.push({ ref: 'h-2025-04-15', kind: 'memory' });
+    await fs.writeFile(file, JSON.stringify(rules));
+    await open();
+    await put(yours('Aster'), day('Aster', '2025-04-14'));
+    await put(yours('Birch'), day('Birch', '2025-04-15'));
+    await until(['Aster', 'Birch']);
+    await again();
+    const ids = await entries();
+    assert.deepEqual([ids.Aster, ids.Birch], ['h-2025-04-14', 'h-2025-04-15']);
+    assert.equal(await isExcluded(dir, ids.Birch), true, 'Birch was not opened');
+    assert.equal(await isExcluded(dir, ids.Silk), false, 'Silk was');
+    assert.deepEqual((await ask('GET', '/api/privacy/exclusions')).allow.map((x) => x.ref).filter((r) => r.startsWith('h-2025-04-15')), [ids.Silk], 'Settings names Silk');
+    await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
+    await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-14');
+    assert.equal(await isExcluded(dir, ids.Aster), false);
+    assert.equal(await isExcluded(dir, ids.Reed), true);
+  });
+
+  await check('a new entry never gets the id of one that has none in its file', async () => {
+    await put(yours('Vane'), '---\ndate: 2025-04-16\ntitle: Vane\n---\n\nWords.\n');
+    await until(['Vane']);
+    const made = await ask('POST', '/api/memory', { title: 'Attic', date: '2025-04-16', body: 'Dust.' });
+    await again();
+    const ids = await entries();
+    assert.equal(ids.Vane, 'h-2025-04-16');
+    assert.ok(Object.values(ids).includes('h-2025-04-16-attic'), JSON.stringify(made).slice(0, 200));
+  });
+
+  await check('an entry whose file starts with a byte order mark is the same one everywhere', async () => {
+    const day = (title) => `\uFEFF---\ndate: 2025-04-17\ntitle: ${title}\n---\n\nWords.\n`;
+    for (const n of ['Wren', 'Yarn']) await put(yours(n), day(n));
+    const ids = await until(['Wren', 'Yarn']);
+    assert.deepEqual([ids.Wren, ids.Yarn], ['h-2025-04-17', 'h-2025-04-17-yarn']);
+    await shut(ids.Yarn);
+    await fs.unlink(at(yours('Wren')));
+    await again();
+    assert.equal(await isExcluded(dir, (await entries()).Yarn), true);
   });
 
   const tide = "Tide (Work PC's conflicted copy 2024-05-01)";

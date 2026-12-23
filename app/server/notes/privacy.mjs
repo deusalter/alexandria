@@ -6,18 +6,14 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { filesOfRule } from '../memory/entry-rules.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
-const privacyQueues = new Map();
 
-function enqueuePrivacy(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = privacyQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  privacyQueues.set(key, next.catch(() => {}));
-  return next;
-}
+/** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
+const enqueuePrivacy = (archiveDir, fn) => withArchiveLock(archiveDir, 'privacy', fn);
 
 /**
  * Normalize a relative folder path inside `memory/notes/`.
@@ -105,14 +101,14 @@ export async function readPrivacyDoc(archiveDir) {
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
-      ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
+      ...filesOfRule(x),
     })),
     allow: allow.map((x) => ({
       ref: x.ref.trim(),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
-      ...(typeof x.file === 'string' && x.file ? { file: x.file } : {}),
+      ...filesOfRule(x),
     })),
   };
 }
@@ -319,7 +315,8 @@ export async function setEntityAgentAccess(archiveDir, entries) {
       const prevItem = itemsMap.get(refLower);
       const prevAllow = allowMap.get(refLower);
       if (allowAgents) {
-        if (prevItem) {
+        // A rule that names its files was made by you, for an entry that is there.
+        if (prevItem && !prevItem.files) {
           itemsMap.delete(refLower);
           changed = true;
         }
@@ -339,7 +336,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             kind,
             label: nextLabel,
             added: prevItem?.added || today,
-            ...(prevItem?.file ? { file: prevItem.file } : {}),
+            ...(prevItem?.files ? { files: prevItem.files } : {}),
           });
           changed = true;
         }
