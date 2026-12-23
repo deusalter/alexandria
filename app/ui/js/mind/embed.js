@@ -50,53 +50,51 @@ const withoutHash = s => normalizeHeading(String(s || '').replace(/#/g, ' '));
 function headingAt(src, blocks, query) {
   const parts = String(query || '')
     .split('#')
-    .map(normalizeHeading)
-    .filter(Boolean);
+    .filter(p => normalizeHeading(p));
   if (!parts.length) return null;
-  return headingAlong(src, blocks, [normalizeHeading(query)]) || headingAlong(src, blocks, parts) || headingAlong(src, blocks, [withoutHash(query)], withoutHash);
+
+  const heads = [];
+  const over = []; // the headings this one stands under
+  blocks.forEach((b, i) => {
+    const m = b.kind === 'head' && HEAD_RE.exec(src.slice(b.start, b.end).replace(/\r/g, ''));
+    if (!m) return;
+    const head = { startIdx: i, startLevel: m[1].length, name: m[2] };
+    while (over.length && over.at(-1).startLevel >= head.startLevel) over.pop();
+    head.path = [...over.map(x => x.name), head.name];
+    over.push(head);
+    heads.push(head);
+  });
+
+  const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
+  const alike = (a, b) => withoutHash(a) === withoutHash(b);
+  const under = eq => head => {
+    if (!eq(head.name, parts.at(-1))) return false;
+    let k = 0;
+    for (const name of head.path.slice(0, -1)) if (k < parts.length - 1 && eq(name, parts[k])) k++;
+    return k === parts.length - 1;
+  };
+  return heads.find(head => same(head.name, query)) || heads.find(under(same)) || heads.find(under(alike)) || heads.find(head => head.path.some((_, k) => alike(head.path.slice(k).join('#'), query))) || null;
 }
 
-function headingAlong(src, blocks, parts, named = normalizeHeading) {
-  let startIdx = -1;
-  let startLevel = 0;
-  let depth = 0;
-
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    if (b.kind !== 'head') continue;
-    const text = src.slice(b.start, b.end).replace(/\r/g, '');
-    const m = HEAD_RE.exec(text);
-    if (!m) continue;
-    const level = m[1].length;
-    const title = named(m[2]);
-
-    if (parts.length === 1) {
-      if (title === parts[0]) {
-        startIdx = i;
-        startLevel = level;
-        break;
-      }
-    } else if (title === parts[depth]) {
-      depth++;
-      if (depth === parts.length) {
-        startIdx = i;
-        startLevel = level;
-        break;
-      }
-    } else if (depth > 0 && level <= startLevel) {
-      depth = title === parts[0] ? 1 : 0;
-    }
-    if (depth === 1 && !startLevel) startLevel = level;
-  }
-
-  return startIdx < 0 ? null : { startIdx, startLevel };
-}
+/** What stands in a quotation or a callout, without its marks and its title. */
+const quoted = raw =>
+  raw
+    .split(/\r?\n/)
+    .map(l => l.replace(/^ {0,3}> ?/, ''))
+    .join('\n')
+    .replace(/^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/, '');
 
 /** Extract the slice of Markdown belonging to a heading path. */
 export function extractHeadingSlice(src, headingQuery) {
   const blocks = blocksOf(src);
   const found = headingAt(src, blocks, headingQuery);
-  if (!found) return null;
+  if (!found) {
+    for (const b of blocks) {
+      const inner = b.kind === 'quote' ? extractHeadingSlice(quoted(src.slice(b.start, b.end)), headingQuery) : null;
+      if (inner !== null) return inner;
+    }
+    return null;
+  }
   const { startIdx, startLevel } = found;
 
   let endIdx = blocks.length;
@@ -140,6 +138,12 @@ export function placeIn(el, src, at) {
       k = lines.findIndex(l => marks.tailRe.test(l));
     if (k < 0) continue;
     if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    if (blocks[i].kind === 'quote') {
+      // one callout in another: the inner one is meant
+      const inner = quoted(src.slice(blocks[i].start, blocks[i].end));
+      const room = el.children[i].querySelector(':scope > .md-call-body') || el.children[i];
+      if (blocksOf(inner).some(b => b.kind === 'quote' && inner.slice(b.start, b.end).split('\n').some(l => marks.tailRe.test(l)))) return placeIn(room, inner, at);
+    }
     return el.children[lines.length === 1 && i && marks.standaloneRe.test(lines[0]) ? i - 1 : i];
   }
   return null;
@@ -343,7 +347,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
     );
     import('./pdf.js').then(m => m.pages(P, rawUrl(resolvedPath), body, { onlyPage: parsed.pdfPage })).then(
       el => el && wrap.isConnected && body.replaceChildren(el),
-      () => {},
+      () => body.replaceChildren(h('p', { class: 'md-embed-lost' }, 'This file could not be read.')),
     );
     return wrap;
   }
