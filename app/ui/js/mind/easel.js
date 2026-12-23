@@ -20,7 +20,7 @@ const addressOf = graph =>
   `graphs/${graph}/index.html?embed=1&hosted=1&calm=0${graph === 'pixelfield' && document.documentElement.dataset.light === 'night' ? '&theme=night' : ''}`;
 function open(src) {
   letGo();
-  const width = Math.min(1600, screen.width); // as large as you could see it, and no larger
+  const width = Math.min(1600, window.screen.width); // as large as you could see it, and no larger
   const frame = h('iframe', {
     class: 'easel',
     width,
