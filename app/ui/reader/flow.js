@@ -268,7 +268,7 @@ export function makeFlow(scroller, o) {
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
     hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at });
-    if (switched && momentum) carry();
+    if (momentum && !type.turned) carry();   // also when the chapter was on the page already
     tell(); return P;
   }
 
