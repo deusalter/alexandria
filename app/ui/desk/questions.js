@@ -8,13 +8,13 @@ const SIDES = [['supports', 'For'], ['contradicts', 'Against']];
 /** Which side a piece of evidence is on. What contradicts anything is against. */
 export const sideOf = (n) => (n.links || []).some((l) => l.relation === 'contradicts') ? 'contradicts' : 'supports';
 /** Notes as they belong together: [{ …question, claims: [{ …claim, supports: [], contradicts: [] }], supports: [], contradicts: [], undecided: [] }]. Nothing is left out: a claim without a question, or evidence without a claim, stands under what is missing.
-    A passage may answer a question itself, with no claim; until it is said to be for or against, it is undecided. */
+    Until a passage is said to be for or against, it is undecided. */
 const kept = (all) => all.filter((n) => n.status !== 'proposed'); // what an agent found is weighed once you have taken it
 /** The passage itself, when a piece of evidence has no note of yours beside it. */
 const bare = (n) => (n.links || []).map((l) => l.quote).find((x) => x && x.trim() === n.title.trim()) || null;
 const undecided = (n) => (n.links || []).some((l) => l.relation === 'answers' || l.relation === 'context');
 export function tree(notes) {
-  const by = (kind) => notes.filter((n) => n.kind === kind), has = (kind, id) => notes.some((n) => n.kind === kind && n.id === id), all = by('claim').map((c) => ({ ...c, supports: [], contradicts: [] }));
+  const by = (kind) => notes.filter((n) => n.kind === kind), has = (kind, id) => notes.some((n) => n.kind === kind && n.id === id), all = by('claim').map((c) => ({ ...c, supports: [], contradicts: [], undecided: [] }));
   const qs = by('question').map((q) => ({ ...q, claims: [], supports: [], contradicts: [], undecided: [] }));
   const lost = { id: '', kind: 'claim', title: '', parentId: null, supports: [], contradicts: [] };
   for (const e of by('evidence')) {
@@ -28,7 +28,7 @@ export function tree(notes) {
 const memory = new Map(); // which claim was open, for each piece
 export function focusQuestion(msId, qId, cId = null) { if (msId && qId) memory.set(msId, { q: qId, c: cId ?? null }); }
 const tables = new Map(); // where you were in the table, for each piece
-const queues = new Map(), unsent = new Map(); // what is still being kept, and what could not be, when you have already left the page
+const queues = new Map(), unsent = new Map(), refused = new Set(), tries = new Map(); // what is still being kept; what waits for its line, when you have already left it; which of that was tried and could not be kept; and how often each line was tried
 
 // o: { host, api, ms?: { id, title }, projectId?: string, bookOf(textId or workId) -> name, draftTitle?(msId) -> title|null, store, works, chapter(textId), agentName, go(hash), toast(text, undo) }
 export async function makeQuestions(o) {
@@ -55,7 +55,7 @@ export async function makeQuestions(o) {
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
   async function remove(n) {
     const was = { ...open }, taken = []; let failed = '';
-    try { await run(async () => { for (const { id } of [n, ...under(n.id)].reverse()) { const x = notes.find((y) => y.id === id); /* as it is now: you may have written in it on the way to Remove */ if (!x) continue; await o.api('DELETE', url(id)); notes = notes.filter((y) => y.id !== id); noting.delete(id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; }
+    try { await run(async () => { for (const { id } of [n, ...under(n.id)].reverse()) { const x = notes.find((y) => y.id === id); /* as it is now: you may have written in it on the way to Remove */ if (!x) continue; await o.api('DELETE', url(id)); notes = notes.filter((y) => y.id !== id); noting.delete(id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; if (!dead && !taken.length) tell('It could not be taken away. ' + e.message); }
     if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
   }
   async function undo(back) {
@@ -65,12 +65,15 @@ export async function makeQuestions(o) {
   }
 
   // Words that could not be kept wait for their line to be on the page again.
-  const hold = (t, v) => { if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
+  // A line that has them again keeps them until they are kept, or the page goes: then they wait anew.
+  const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v && v !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, v); } };
+  const mine = (key) => scopeId + ' ' + key;
+  const hold = (t, v) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
 
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); let was = bare(n) ? '' : n.title; t.defaultValue = was; const quote = n.kind === 'evidence' && n.links?.find((l) => l.quote)?.quote;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v && !quote) { t.value = was; return; } const old = was, there = { ...open }; was = v; after?.(v); change(n, { title: v || quote }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); if (!v) { noting.delete(n.id); gone = { note: { id: n.id, title: old }, was: there }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); }); } }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v && !quote) { t.value = was; return; } const old = was, there = { ...open }; was = v; const key = mine(t.dataset.key), nth = (tries.get(key) || 0) + 1; tries.set(key, nth); refused.delete(key); lost.delete(t.dataset.key); going.add(t); after?.(v); change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); if (!v) { noting.delete(n.id); gone = { note: { id: n.id, title: old }, was: there }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); }); } }, () => { was = old; t.defaultValue = old; if (tries.get(key) === nth) hold(t, v); /* else you have written something newer */ if (!dead) after?.(old); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   // A note beside a passage that has none: one word opens it, and left empty it goes again.
@@ -82,7 +85,7 @@ export async function makeQuestions(o) {
   }
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; };
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; going.delete(t); };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -118,7 +121,7 @@ export async function makeQuestions(o) {
   function draw() {
     const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd];
     drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; else lost.set(k.key, k.value); }
-    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); } }
+    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); if (refused.has(mine(key)) && !say.textContent) tell('It could not be kept.'); } }
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
   }
   function lay() {
@@ -127,9 +130,10 @@ export async function makeQuestions(o) {
     const most = Math.max(3, ...all.flatMap((x) => [x.supports.length, x.contradicts.length, ...x.claims.flatMap((y) => [y.supports.length, y.contradicts.length])])), asked = all.some((x) => x.id), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
     list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, x.title || 'No question'), x.supports.length + x.contradicts.length ? balance(x, most) : null), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, y.title || 'No claim'), balance(y, most)))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); list.scrollTop = top;
     const label = (v) => { const b = side.querySelector(`[data-id="${CSS.escape((c || q).id)}"]`); if (b) (b.querySelector('span') || b).textContent = v; };
+    const unsaid = (x) => x.undecided?.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, x.undecided.map((n) => evidence(n, 'Undecided')))) : null;
     const both = (parent) => h('div', { class: 'ask-both' }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, h('span', null, kept(parent[key]).length || '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));
-    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, words(q, 'big', 'Question', label), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', onclick: () => goto(q, y) }, h('span', null, y.title || 'No claim'), balance(y, most))), newClaim(q)), q.undecided.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, q.undecided.map((n) => evidence(n, 'Undecided')))) : null, q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); return; }
-    main.replaceChildren(h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', onclick: () => goto(q, null) }, q.title) : null, words(c, 'big', 'Claim', label), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), both(c));
+    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, words(q, 'big', 'Question', label), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', onclick: () => goto(q, y) }, h('span', null, y.title || 'No claim'), balance(y, most))), newClaim(q)), unsaid(q), q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); return; }
+    main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', onclick: () => goto(q, null) }, q.title) : null, words(c, 'big', 'Claim', label), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), unsaid(c), both(c)].filter(Boolean));
   }
   side.addEventListener('keydown', (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.ask-q, .ask-c')) return; e.preventDefault(); const all = [...side.querySelectorAll('.ask-q, .ask-c')], to = all[all.indexOf(e.target) + by]; to?.click(); });
   try {
@@ -143,5 +147,5 @@ export async function makeQuestions(o) {
     if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); dead = true; root.remove(); } };
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }
