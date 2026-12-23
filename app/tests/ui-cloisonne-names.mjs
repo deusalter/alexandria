@@ -40,9 +40,19 @@ try {
     await page.waitForFunction(() => window.graph.at && window.graph.resting());
     await page.waitForTimeout(400);
     await control({ op: 'clear', back: false });
+    // A name breaks, if at all, when its pane has just become wide enough for it: out to the whole window, in to where
+    // the first names come, and on from there in small steps.
+    const wheel = async (by, times = 1) => {
+      await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
+      for (let i = 0; i < times; i++) await page.mouse.wheel(0, by);
+    };
+    await wheel(240, 6);
+    await rests();
+    await wheel(-200, 4);
     let names = 0;
     const cut = new Set();
-    for (let step = 0; step < 14; step++) {
+    for (let step = 0; step < 12; step++) {
+      await wheel(-50);
       await page.waitForTimeout(250);
       await rests();
       const now = await page.evaluate(() => {
@@ -63,8 +73,6 @@ try {
       names += now.names;
       now.cut.forEach(x => cut.add(x));
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/step-${step}.png` });
-      await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
-      await page.mouse.wheel(0, -60);
     }
     console.log(`     ${names} names looked at`);
     must(names > 30, `only ${names} names were seen`);
