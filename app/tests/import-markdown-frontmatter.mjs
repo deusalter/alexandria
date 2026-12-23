@@ -202,6 +202,23 @@ async function main() {
       const chPy = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', rPy.work.id, 'text', '001.json'), 'utf8'));
       assert.equal(chPy.blocks.length, 1);
       assert.equal(chPy.blocks[0].text, 'The lighthouse flashed twice.');
+
+      // 3. Inline `#3` / `#hashtag` in unquoted titles and tags must NOT be stripped as YAML comments
+      const hashMd = [
+        '---',
+        'title: Serial: #3',
+        'author: C. Scribe',
+        'year: 1924 # real inline comment',
+        'tags: [#sea, tide]',
+        '---',
+        '',
+        'Every compass needle turned westward.',
+        '',
+      ].join('\n');
+      const rHash = await importMarkdownBuffer(archiveDir, Buffer.from(hashMd, 'utf8'), 'serial-3.md');
+      assert.equal(rHash.work.title, 'Serial: #3', 'Issue number #3 must not be stripped as an inline comment');
+      assert.equal(rHash.work.year, 1924, 'Inline comment with space after # must still be stripped');
+      assert.deepEqual(rHash.work.tags, ['#sea', 'tide']);
     });
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});

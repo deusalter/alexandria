@@ -41,7 +41,11 @@ function stripYamlComment(raw) {
       if (ch === inQuote) inQuote = '';
     } else if ((ch === '"' || ch === "'") && canOpenQuote(raw, i)) {
       inQuote = ch;
-    } else if (ch === '#' && (i === 0 || /[ \t]/.test(raw[i - 1]))) {
+    } else if (
+      ch === '#' &&
+      (i === 0 || /[ \t]/.test(raw[i - 1])) &&
+      (i + 1 === raw.length || /[ \t]/.test(raw[i + 1]))
+    ) {
       return raw.slice(0, i).trimEnd();
     }
   }
