@@ -7,10 +7,12 @@ import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
+import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent } from './agents-see.js';
+import { command, mayRead, sent, writing } from './agents-see.js';
+import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
@@ -75,6 +77,7 @@ function agents(host) {
     return { id, said, what };
   });
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
+  wide('While you write', writing);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
@@ -89,6 +92,7 @@ function agents(host) {
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
   host.append(lines(line('Folder', where), line('Holds', holds), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
@@ -102,6 +106,7 @@ function archive(host) {
     removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
       h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { at.remove(); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
+  return stop;
 }
 
 // ---------- keys ----------
@@ -202,6 +207,25 @@ function keys(host) {
 }
 
 // ---------- about ----------
+/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+function builtWith() {
+  const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
+  fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
+    for (const part of parts) {
+      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      row.addEventListener('toggle', () => {
+        if (!row.open || row.childElementCount > 1) return;
+        // A list the app wrote itself (`asIs`) keeps its lines; licence texts are set as prose.
+        const own = part.asIs ? part.notice.split('\n\n') : paragraphs(part.notice);
+        const shared = part.terms ? paragraphs(terms[part.terms]) : [];
+        row.append(h('div', { class: 'set-notice' }, [...own, ...shared].map(p => h('p', null, p))));
+      });
+      list.append(row);
+    }
+  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  return list;
+}
+
 function about(host) {
   const desktop = window.alexandriaDesktop;
   const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
@@ -292,7 +316,7 @@ function about(host) {
     rows.push(line('Updates', btn, status));
   }
 
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows));
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows), builtWith());
   return stopProgress;
 }
 
@@ -305,7 +329,7 @@ export function mount(main, route, ctx) {
   const host = h('div', { class: 'set-part set-' + id });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
-  main.append(h('div', { class: 'page settings even' }, nav, h('div', { class: 'scroller' }, host)));
+  main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const stop = draw(host);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);

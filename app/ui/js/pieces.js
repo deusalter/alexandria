@@ -7,11 +7,27 @@ import { PLACES, hrefFor } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null;
+let toastTimer = null, sayTimer = null;
+/** Speaks once, politely, to screen readers through the always-mounted status region. */
+export function announce(msg) {
+  const el = document.getElementById('say');
+  const text = String(msg || '').replace(/\s+/g, ' ').trim();
+  if (!el || !text) return;
+  clearTimeout(sayTimer);
+  if (el.textContent === text) {
+    el.textContent = '';
+    sayTimer = setTimeout(() => { el.textContent = text; }, 20);
+  } else {
+    el.textContent = text;
+  }
+}
+
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
-  t.replaceChildren(msg, ...(action ? [h('button', { type: 'button', onclick: () => { hide(); action.run(); } }, action.label)] : [])); t.hidden = false;
+  const acts = [].concat(action || []);
+  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false;
+  announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);
   const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.matches(':hover, :focus-within') ? wait() : hide()), ms); };
   wait();
 }

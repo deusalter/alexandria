@@ -22,7 +22,7 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 .book .quoted { text-indent: calc(1.35em - .34em); }
 .book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; }
-.book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
+.book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
@@ -56,7 +56,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
 /* Margins */
-.book .margin > * { font-size-adjust: .47; }
+.book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
 .book .margin.right > * { left: 0; right: 0; }
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
@@ -86,8 +86,12 @@ html[data-theme] .book .margin.right .note[data-no]::before { all: unset; }
 html[data-theme] .book .margin.right .note[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
 html[data-theme] .book .margin.right .note[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
 .book mark[data-no]::after { padding-inline-start: .12em; }
-.book .who[data-no]::after { content: attr(data-no); margin-inline-start: .5em; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
-.book .tethers .no { font: calc(11px * var(--u, 1)) var(--f-label); fill: currentColor; text-anchor: end; }
+.book .who-no { margin-inline-start: .5em; font-style: normal; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
+.book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
+.book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
+.book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
+.book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
+html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
@@ -101,17 +105,20 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
-/* The next chapter follows on. */
-.book.scrolled { padding-bottom: calc(var(--line) * 3); }
-.book.scrolled + .book.scrolled .text-head { padding-top: calc(var(--line) * 4); }
+/* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
+.book.scrolled { padding-bottom: calc(var(--line) * 2); }
 
 /* The foot: where you are, and four words that leave while you read. */
 .reader-place { height: 100%; }
 .reader-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s-2); text-align: center; color: var(--ground-ink); opacity: 0; animation: wait-seen .3s .35s forwards; } @keyframes wait-seen { to { opacity: 1; } }
 .wait-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; max-width: 24em; text-wrap: balance; } .wait-whose { font-family: var(--f-text); font-style: italic; font-size: var(--t-3); opacity: .75; }
-.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(1px * var(--ax-scale, 1)); }
-.reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); -webkit-mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--page-fade, 30px)), transparent); overflow: hidden auto; overflow-anchor: none; outline: none; }
-body.quiet .reading-host > .page-run { --m: linear-gradient(transparent, #000 var(--page-fade, 30px), #000 calc(100% - var(--page-fade, 30px)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }   /* the bar is away: the words end softly there too */
+.book:not(.reading-now) .furniture > .at-edge { display: none; }
+.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
+.reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
+/* The words end softly at the foot, and under the bar once they have gone past it. */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease); }
+.reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; }
 .read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
 .read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
@@ -120,10 +127,11 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { font-style: italic; margin-inline-end: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
-.reading-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
+.reading-host.away .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
+.desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
 
 /* The line of the book, along the very edge. Pressing it goes there. */
 .read-thread { position: absolute; inset: auto 0 0 0; height: 3px; z-index: 21; color: color-mix(in srgb, var(--ground-ink) 24%, transparent); cursor: pointer; transition: height var(--m-1, 120ms); }
@@ -163,7 +171,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-find:focus-visible { border-color: transparent; } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
 .pp-count { position: absolute; right: 5px; top: 5px; line-height: calc(var(--control-h, 36px) - 10px); font-size: var(--t-1); font-family: var(--f-label); color: var(--ink-soft); font-variant-numeric: lining-nums; background: var(--leaf); padding-inline-start: var(--s-2); }
 .pp-tabs { display: flex; gap: var(--s-3); margin: 0 var(--s-4) var(--s-1) var(--edge, 52px); } .pp-tabs[hidden] { display: none; } .pp-tabs button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--control-h, 36px); color: var(--ink-soft); } .pp-tabs button[aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
-.pp-list { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--s-2) 0 var(--s-5); outline: none; scrollbar-width: thin; -webkit-mask-image: linear-gradient(transparent, #000 var(--s-2)); mask-image: linear-gradient(transparent, #000 var(--s-2)); }
+.pp-list { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--s-2) 0 var(--s-5); outline: none; scrollbar-width: thin; scroll-padding: var(--s-2) 0 var(--s-4); --m: linear-gradient(transparent, #000 var(--s-2), #000 calc(100% - var(--s-4)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
 .pp-row { padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 52px); cursor: pointer; font-family: var(--f-text); position: relative; } .pp-row:hover { background: var(--wash-1); } .pp-row[aria-selected=true] { background: var(--wash-2); }
 .pp-row.here::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-row.chapter { font-size: var(--t-3); line-height: 1.3; display: flex; } .pp-n { position: absolute; left: 0; width: calc(var(--edge, 52px) - var(--s-2)); text-align: end; color: var(--ink-soft); font-size: var(--t-2); line-height: calc(17 * var(--u, 1px) * 1.3); font-variant-numeric: oldstyle-nums tabular-nums; }

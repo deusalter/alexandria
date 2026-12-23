@@ -2,12 +2,15 @@
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
 import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
+import { directionOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
+import { pictureIn } from './picture.js';
 
 // ---- what each line is ----
 const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/;
 // Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
 // words of footnotes, which stand in the margin.
+//   picture (its caption stands in the line)
 //   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  break  blank (an empty paragraph)  gap  def
 export function lines(state, from, to) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
@@ -19,13 +22,37 @@ export function lines(state, from, to) {
     else if (!t.trim()) { run++; hidden = run % 2 === 1 && !(prev && (prev.kind === 'opening' || prev.kind === 'part') && run === 1); kind = hidden ? 'gap' : 'blank'; if (prev?.kind === 'opening' && run === 1) run = 0; }
     else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
     else {
-      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break'].includes(prev.kind); run = 0;
-      kind = /^#{1,3}\s/.test(t) ? 'h' : /^\s*(\*\s?\*\s?\*|#)\s*$/.test(t) ? 'break' : /^>\s?/.test(t) ? 'q' : close ? 'line' : 'p';
+      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind), p = pictureIn(t); run = 0;
+      if (p) extra = { p };
+      kind = p ? 'picture' : /^#{1,3}\s/.test(t) ? 'h' : /^\s*(\*\s?\*\s?\*|#)\s*$/.test(t) ? 'break' : /^>\s?/.test(t) ? 'q' : close ? 'line' : 'p';
     }
     const it = { line, kind, hidden, prev: prev?.kind || null, ...extra }; if (!hidden) prev = it; out.push(it);
     if (line.to >= to || line.number === doc.lines) return out;
   }
 }
+
+// ---- which way each runs ----
+// A paragraph runs the way of its first letter, and the lines after a single break run with it. One without letters
+// (empty, or a number) runs as the one before it; the first of all as the first that has letters.
+const joins = (x) => x.kind === 'line' || (x.kind === 'q' && x.prev === 'q');
+const FAR = 400;                                    // how many lines are looked through, up or down
+function begins(state, line) {
+  const doc = state.doc; let found = null, n = line.number - 1;
+  for (const least = Math.max(1, n - FAR); n >= least; n--) { const t = doc.line(n).text; if (!t.trim()) { if (found) return found; } else if (!DEF.test(t)) found = directionOf(t) || found; }
+  if (found) return found;
+  for (n = line.number; n <= Math.min(doc.lines, line.number + FAR); n++) { const t = doc.line(n).text; found = DEF.test(t) ? null : directionOf(t); if (found) return found; }
+  return 'ltr';
+}
+// all: what lines() gave. Fills in x.dir for each that shows.
+export function directions(state, all) {
+  if (!all.length) return all; const first = all[0].line, over = first.number > 1 && state.doc.line(first.number - 1); let was = begins(state, first);
+  const whole = !!over && !all[0].e && !!over.text.trim() && !DEF.test(over.text) && !state.field(places).some((e) => e.pos === over.from);   // it goes on from the line above
+  let own = whole ? was : null;                     // the way of the paragraph we are in, once a letter has told it
+  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; }
+  return all;
+}
+// The way the paragraph at a position runs.
+export const directionAt = (state, pos) => directions(state, lines(state, pos, pos)).findLast((x) => !x.hidden)?.dir || 'ltr';
 
 // ---- what stands inside a line ----
 // em, strong: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
@@ -50,29 +77,38 @@ class Sign extends WidgetType {
   toDOM() { const s = document.createElement('span'); s.className = this.cls; s.textContent = this.text; if (this.data) s.dataset.id = this.data; return s; }
   ignoreEvent() { return false; }
 }
+class Picture extends WidgetType {
+  constructor(name, draw) { super(); this.name = name; this.draw = draw; }
+  eq(o) { return o.name === this.name; }
+  toDOM(view) { return this.draw(this.name, view); }
+  ignoreEvent() { return false; }
+}
 const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' });
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
-// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state) }
+// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
+// picture(name, view) the picture itself }
 export function setting(o = {}) {
   const draw = (view) => {
     const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = lines(st, from, to);
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to));
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
-      if (kind === 'p' && (x.prev === 'p' || x.prev === 'line')) cls.push('ind');
+      if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind');
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
+      const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
-      attributes.class = cls.join(' '); deco.push(Decoration.line({ attributes }).range(line.from));
+      attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; deco.push(Decoration.line({ attributes }).range(line.from));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
-      const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || 0;
+      if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
+      const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
-      for (const p of pieces(line.text.slice(lead + off), line.from + lead + off)) {
+      for (const p of pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off)) {
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }

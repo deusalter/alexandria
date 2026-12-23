@@ -1,6 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
+import { direct, directionOf } from '../script.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
@@ -73,10 +74,14 @@ export function sheet({ text, ctx, onChange, complete }) {
       d.dataset.i = i;
       return d;
     });
+    direct(want);
     want.push(end);
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
     want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
+    if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
+      import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
+    }
   }
   const end = h('button', {
     type: 'button',
@@ -107,6 +112,14 @@ export function sheet({ text, ctx, onChange, complete }) {
     hide();
   };
 
+  const CODE = new Set(['code', 'math', 'front']);
+  /** The way what stands above it runs. */
+  const over = box => {
+    let x = box.previousElementSibling;
+    while (x && (!x.dir || x.tagName === 'PRE')) x = x.previousElementSibling;
+    return x ? x.dir : 'auto';
+  };
+
   /* Opens a stretch of the source for editing in place of `at`. */
   function edit(b, caret, at) {
     const box = h('textarea', {
@@ -122,10 +135,16 @@ export function sheet({ text, ctx, onChange, complete }) {
     remember();
     if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
+    const runs = () => {
+      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
+      box.dir = ways[0] || over(box);
+      box.classList.toggle('both', new Set(ways).size > 1);
+    };
     const fit = () => {
       box.style.height = '0';
       box.style.height = box.scrollHeight + 'px';
     };
+    runs();
     fit();
     box.focus({ preventScroll: true });
     box.setSelectionRange(caret, caret);
@@ -134,6 +153,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (!open || open.box !== box) return;
       src = src.slice(0, open.start) + box.value + src.slice(open.end);
       open.end = open.start + box.value.length;
+      runs();
       fit();
       change();
       suggest(box);
@@ -182,7 +202,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       step(-1);
     } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
-      step(1);
+      if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
       // joins this block to the one above it
       const i = blocks.findLastIndex(b => b.end <= open.start);
@@ -206,7 +226,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
       else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
-    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey) {
+    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
       const m = /b/i.test(e.key) ? '**' : '*',
         z = box.selectionEnd;
@@ -240,7 +260,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (!d) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
     let drawn = '';
-    if (pos && d.contains(pos.offsetNode)) {
+    if (pos && d.contains(pos.offsetNode) && !d.classList.contains('md-mermaid') && !d.classList.contains('md-math')) {
       const r = document.createRange();
       r.setStart(d, 0);
       r.setEnd(pos.offsetNode, pos.offset);
@@ -374,13 +394,43 @@ export function sheet({ text, ctx, onChange, complete }) {
     return false;
   }
 
+  /** Opens the page for writing at a place in its source. */
+  function write(at) {
+    const i = blocks.findLastIndex(b => b.start <= at),
+      b = blocks[i];
+    if (b && at <= b.end) return edit(b, at - b.start, el.children[i]);
+    if (b && !src.slice(b.end, at).includes('\n')) return edit({ ...b, end: at }, at - b.start, el.children[i]);
+    const room = h('div'); // a place of its own, between two blocks
+    el.insertBefore(room, el.children[i + 1] || null);
+    edit({ start: at, end: at, kind: 'text' }, 0, room);
+  }
+
+  let next = null; // where to begin in a page that was written for you, while it is as it was written
+
   paint();
   return {
     el,
     close,
+    /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere.
+        `stay`: you are busy elsewhere, so it is where you begin when you come into the page. */
+    fill(t, at, stay) {
+      close();
+      remember();
+      src = plain(t);
+      crlf = ends(t);
+      paint();
+      change();
+      if (at == null) return;
+      const to = plain(t.slice(0, at)).length;
+      if (stay) next = { to, src };
+      else write(to);
+    },
     isOpen: () => !!open,
     text: words,
     start() {
+      const begin = next?.src === src ? next.to : null;
+      next = null;
+      if (begin != null) return write(begin);
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
       else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);
