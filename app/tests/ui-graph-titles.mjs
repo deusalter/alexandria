@@ -70,7 +70,7 @@ try {
       const control = (op, more) => page.evaluate(m => postMessage(m, location.origin), { type: 'graph.control', op, ...more });
       const both = async (how, names, one = false) => {
         let all = [];
-        const missing = () => names.filter(n => !all.includes(n));
+        const missing = () => names.filter(n => !all.some(s => s.replace(/\d+$/, '') === n)); // Planet counts what a summit holds
         for (const end = Date.now() + 30000; Date.now() < end && (!all.length || missing().length > one); await page.waitForTimeout(200))
           all = await said();
         must(missing().length <= one, `${how}, ${missing()} is not named: ${all.join(' | ').slice(0, 400)}`);
