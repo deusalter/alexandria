@@ -76,7 +76,12 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title; col.setAttribute('aria-label', title || chapter.label || inf.label || '');
+    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    P.land = (block) => {
+      const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
+      at.tabIndex = -1; at.focus({ preventScroll: true });
+    };
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
@@ -108,7 +113,7 @@ export function makeFlow(scroller, o) {
     const x = P.blocks.get(id); if (!x) return;
     const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
-    x.el.replaceWith(el); x.el = el;
+    const had = x.el === document.activeElement; x.el.replaceWith(el); x.el = el; if (had) P.col.focus({ preventScroll: true });
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }
 

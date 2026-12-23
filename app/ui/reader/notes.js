@@ -47,7 +47,7 @@ export function makeNotes(o) {
     });
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async () => { it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.col.focus({ preventScroll: true }); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.land(m.block); } });
     m._words = words; return it;
   }
   function items(page) {
@@ -239,7 +239,7 @@ export function makeNotes(o) {
     const note = unsavedEdit ? live : (m.note || '');
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
-    m.gone = true; leaving.add(m); discard(page, m); page.col.focus({ preventScroll: true });
+    m.gone = true; leaving.add(m); discard(page, m); page.land(m.block);
     const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {

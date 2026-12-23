@@ -68,7 +68,7 @@ const LIMIT = 12;
 
 export function mayRead(host) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', oninput: () => draw() });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', oninput: () => draw() });
   host.append(find, list);
   let rules = null, vaults = new Set(), files = null, all = false;
   const turned = new Set(); // what you changed here stays in the list, to be changed back

@@ -258,7 +258,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   emit('search:open');
   host.hidden = false;
   from = document.activeElement;
-  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
   clear = h('button', { type: 'button', class: 'word', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } }, 'Clear');
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });

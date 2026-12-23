@@ -25,13 +25,13 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `Alt J` | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. (marked) |
 | `Alt N` | Your note, textbox, on “The surveyors worked in calm weather, measuring twice…” |
 | “Read twice” | (nothing) |
-| `Esc` | On Benchmarks, article |
+| `Esc` | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure., paragraph |
 | `Alt B` | Bookmarked. |
-| `Alt ]` | White Paper, article |
-| `Alt [` | On Benchmarks, article |
+| `Alt ]` | White Paper, heading |
+| `Alt [` | On Benchmarks, heading |
 | `Alt C` | Contents, complementary › Find in this book, combobox, open › 1 On Benchmarks, option, chosen, current |
 | `↓` | 2 White Paper, option, chosen |
-| `Esc` | On Benchmarks, article |
+| `Esc` | On Benchmarks, heading |
 
 ## Beginning a piece
 
