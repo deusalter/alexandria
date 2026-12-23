@@ -114,8 +114,9 @@ export async function listen(page) {
   await page.addInitScript(inPage);
   const ear = {
     kept: [],
-    /** What was said since the last time, once nothing more has come for `quiet` ms. */
-    async said({ quiet = 160, most = 4000 } = {}) {
+    /** What was said since the last time, once nothing more has come for `quiet` ms. first: how long to wait for the first word, where a busy computer may take its time. */
+    async said({ quiet = 160, most = 4000, first = 0 } = {}) {
+      if (first) await page.waitForFunction(() => window.__ear.size(), null, { timeout: first }).catch(() => {});
       const until = Date.now() + most;
       let n = -1;
       for (;;) {

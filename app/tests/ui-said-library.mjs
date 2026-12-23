@@ -42,8 +42,8 @@ try {
     const { page, ear } = await open(300);
     await page.locator('.shelf').focus();
     await ear.said();
-    once(await ear.press('Home', { quiet: 400 }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
-    once(await ear.press('End', { quiet: 400 }), /, option, chosen, .*300 of 300$/, 'End');
+    once(await ear.press('Home', { quiet: 400, first: 4000 }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
+    once(await ear.press('End', { quiet: 400, first: 4000 }), /, option, chosen, .*300 of 300$/, 'End');
     await page.keyboard.press('Tab');
     once(await ear.said(), /^Read .+, button$/, 'The way in');
     once(await ear.press('ArrowRight'), /^Read .+, button$/, 'Another book, from the way in');
