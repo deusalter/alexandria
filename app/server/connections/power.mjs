@@ -12,6 +12,12 @@ const PROBE_TIMEOUT_MS = 3_000;
 
 let cachedStatus = null;
 let cachedAt = 0;
+let known = null;
+
+/** The desktop app is told by the system itself: nothing has to be started to find out. onBattery: () => boolean. */
+export function setPowerSource(onBattery) {
+  known = onBattery;
+}
 
 function runProbeCmd(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
   return new Promise((resolve) => {
@@ -124,6 +130,11 @@ export async function getPowerStatus({ forceRefresh = false, probe = null } = {}
       source: res?.source || (res?.onBattery ? 'battery' : 'ac'),
       checkedAt: Date.now(),
     };
+  }
+
+  if (known) {
+    const onBattery = Boolean(known());
+    return { onBattery, source: onBattery ? 'battery' : 'ac', checkedAt: Date.now() };
   }
 
   const now = Date.now();

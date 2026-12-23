@@ -47,6 +47,12 @@ else {
       await t.page.route('**/draft', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue())); await put(t.page, 'And then'); await t.page.keyboard.type(' some'); await waitForCondition(() => copies().includes('And then some'), 'kept here', 8000); equal(await t.page.inputValue('.dl-line'), 'Does the tide turn?', 'still beside it'); await leave(3, 'asked, when the chapter could not be saved either');
       await t.page.unroute('**/draft'); await put(t.page, 'some'); await t.page.keyboard.type(' more'); await waitForCondition(() => file().includes('And then some more'), 'saved after all', 15000); await close(t); t = null;
     });
+    await runner.check('a question half typed beside the manuscript is asked about before the window closes', async () => {
+      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
+      const asked = () => t.app.evaluate(() => globalThis.asked.map((d) => d.buttons.join())), answer = (n) => t.app.evaluate(({ dialog }, n) => { globalThis.asked = []; dialog.showMessageBoxSync = (_w, o) => { globalThis.asked.push(o); return n; }; }, n);
+      await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(async () => (await asked()).length === 1, 'not asked about', 8000);
+      equal([await asked(), await line.inputValue(), await line.evaluate((el) => el.readOnly)], [['Close Anyway,Stay'], 'Who saw the tide', false], 'you stay, and go on typing'); await answer(0); await close(t); t = null;
+    });
     await runner.check('a chapter’s name the archive would not take is there when the app opens again', async () => {
       t = await start(); await t.page.route('**/draft', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue()); await put(t.page, 'Low Water'); await t.page.keyboard.type(' at Dawn');
       await waitForCondition(() => copies().includes('Low Water at Dawn'), 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(name(), 'Low Water', 'not in the archive');

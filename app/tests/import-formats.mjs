@@ -924,6 +924,18 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.equal(kind('Errands\n- bindery | monday\n\nAnd the post.\n==========\n'), null);
       assert.equal(kind('Walden (Thoreau)\n- Your Highlight on page 3 | Added on 1 May 2026 10:00:00\n\nSimplify.\n==========\nWalden (Thoreau)\n- Your Bookmark on page 9 | Added on 2 May 2026 10:01:00\n\n\n==========\n'), 'kindle-clippings');
       assert.equal(kind('\uFEFFWalden (Thoreau)\n- Your Highlight on page 3 | Added on Monday, 4 May 2026 10:00:00\n\nSimplify.\n==========\n'), 'kindle-clippings');
+      // Chinese and Japanese wrapped in a source file go on with no space; Korean and mixed lines keep theirs.
+      const jp = '吾輩は猫である。どこで生れたかとんと見当がつ\nかぬ。', korean = '나는 고양이로소이다. 이름은\n아직 없다.', mixed = 'The word 猫\nmeans cat.';
+      for (const [name, wrap] of [['cat.txt', (t) => `${t}\n`], ['cat.md', (t) => `${t}\n`], ['cat-list.md', (t) => `- ${t.replace('\n', '\n  ')}\n`], ['cat-quote.md', (t) => `> ${t.replace('\n', '\n> ')}\n`], ['cat.html', (t) => `<html><body><p>${t}</p></body></html>`]]) {
+        const said = [];
+        for (const t of [jp, korean, mixed]) {
+          const bring = name.endsWith('.md') ? importMarkdownBuffer : name.endsWith('.html') ? importHtmlBuffer : importTextBuffer;
+          const r = await bring(tmpArchive, Buffer.from(wrap(t), 'utf8'), name, { keepBoth: true });
+          const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+          said.push(ch.blocks.map((b) => b.text).join(' ').replace(/^[-•]\s*/, ''));
+        }
+        assert.deepEqual(said, [jp.replace('\n', ''), korean.replace('\n', ' '), mixed.replace('\n', ' ')], name);
+      }
 
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
