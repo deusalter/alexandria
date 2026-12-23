@@ -8,7 +8,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
-import { linkTo, toast } from '../pieces.js';
+import { announce, linkTo, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { askServer } from '../stream.js';
@@ -168,7 +168,7 @@ function read(agent) {
   const end = line => {
     reading.delete(agent);
     if (line) toast(line, 6000);
-    if (here()) redraw();
+    if (here()) redraw({ waits: true });
   };
   reading.set(agent, it);
   redraw();
@@ -203,7 +203,10 @@ export function mount(main, r, ctx) {
   if (!known.installed) findAgents();
   if (!known.items) {
     const slow = setTimeout(
-      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      () => {
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        announce('Reading the agents’ memory');
+      },
       600,
     );
     load().then(() => {
@@ -389,6 +392,7 @@ function one(page, c, ctx) {
       class: 'mk-you',
       placeholder: 'What is so?',
       'aria-label': 'What is so instead',
+      'data-unsent': '',
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';

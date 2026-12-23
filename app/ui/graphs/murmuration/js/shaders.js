@@ -1,6 +1,7 @@
 // GLSL for Murmuration. Conventions: world units with y up; uCenter = camera centre (world);
 // uZoom = device px per world unit; uViewport = backing-store size in device px.
 // Everything that flies is evaluated from (cluster, sheet-uv, time) so it is deterministic.
+import { TIES } from '../../composed.js';
 
 export const TRI_VS = `#version 300 es
 out vec2 vUv;
@@ -221,6 +222,10 @@ out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out 
 ${COMMON}
 ${STREAM}
 ${INKS}
+#ifdef MADE
+MADE_TOOLS
+out float vLight;
+#endif
 vec4 stateOf(int i){ return texelFetch(uState, ivec2(i % uTexW, i / uTexW), 0); }
 float settledOfNode(int i){
   ivec2 tc = ivec2(i % uTexW, i / uTexW);
@@ -310,11 +315,24 @@ void main(){
     shape = sentAu > 0.5 ? 4 : 3;
   }
   ink *= mix(aerial * inkMul, vec3(1.0), land);
+#ifdef MADE
+  // an agent's composition (../../composed.js): the bird is painted, or gives light, instead of standing in the way of it
+  int who = leader;
+  vec2 here = (p - uCenter) * uZoom / (0.5 * uViewport.y), madeMove = vec2(0.0);
+  float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
+  vec3 madeColour = vec3(0.75, 0.0, 0.0);
+  MADE_BIRD
+  ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
+  p += madeMove * clu(c, 0).z * (1.0 - s); glow = 0.0; gild = 0.0; vLight = madeLight;
+#endif
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
   float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
   if (kind == 0 && uFocusOn > 0.5) { if (ring > 0.9) node = max(node, 4.2 * uDpr); else if (F.r > 0.85) node = max(node, 3.0 * uDpr); }
   float Rq = kind == 0 ? max(bird * 0.62, node + (ring > 0.0 || shape == 1 ? 7.5 * uDpr : 1.5)) + 1.0 : (kind == 2 ? bird * (shape == 4 ? 2.15 : 1.25) : bird * 0.62) + 1.0;
   if (glow > 0.001) Rq = max(Rq, (node * 0.75 + 0.8 * uDpr) * 3.2);
+#ifdef MADE
+  if (kind != 1 && madeLight > 0.05) Rq = max(Rq, mix(bird, node * 1.6, land) * 1.7 + 2.0);
+#endif
   vec2 px = (p - uCenter) * uZoom;
   vec2 hv = uViewport * 0.5 + Rq;
   if (a < 0.003 || abs(px.x) > hv.x || abs(px.y) > hv.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -332,6 +350,9 @@ export const BIRD_FS = `#version 300 es
 precision highp float;
 in vec2 vQ; in float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; in vec3 vInk; flat in int vShape;
 uniform float uDpr;
+#ifdef MADE
+in float vLight;
+#endif
 out vec4 o;
 float sdSeg(vec2 p, vec2 a, vec2 b, out float h){ vec2 pa = p - a, ba = b - a; h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
 // a starling from below: short body, pointed triangular wings swept back, square tail
@@ -375,6 +396,12 @@ void main(){
   else if (vShape == 1) cn = max(disc, 0.6 * clamp(1.0 - abs(d - (vNode + 2.6 * uDpr)) / uDpr, 0.0, 1.0));
   float cov = mix(cb, cn, vLand);
   if (vRing > 0.0) { float rr = vNode + 5.5 * uDpr; cov = max(cov, vRing * vLand * clamp(1.0 - abs(d - rr) / (0.75 * uDpr), 0.0, 1.0)); }
+#ifdef MADE
+  float lamp = mix(vBird, vNode * 1.6, vLand) * 0.62, halo = vLight * exp(-d * d / (lamp * lamp)) * smoothstep(1.7, 1.2, d / max(mix(vBird, vNode * 1.6, vLand), 1.0));
+  if (cov * vA < 0.002 && halo * vA < 0.002) discard;
+  o = vec4(vInk * vA * (cov * (1.0 + vLight) + halo * 0.4), cov * vA * (1.0 - 0.8 * clamp(vLight, 0.0, 1.0)));
+  return;
+#endif
   // a real record, landed, after dark: a faint window of light (alpha carries emission)
   float glow = vGlow * exp(-d * d / (2.0 * pow(vNode * 0.75 + 0.8 * uDpr, 2.0)));
   // gilded: warm catchlight on the sunward leading edge of individual turning birds
@@ -400,6 +427,10 @@ uniform int uTexW, uNTexW;
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uDpr, uRoostG, uNearG, uBridgeG, uFocusOn;
 out float vAcross, vHw, vT, vLen, vConf, vA; out vec3 vInk; flat out int vKind;
+#ifdef MADE
+flat out vec4 vTie;
+${TIES}
+#endif
 ${COMMON}
 ${INKS}
 float landed(int i, out vec2 p){
@@ -453,6 +484,9 @@ void main(){
   else a *= 1.0 - smoothstep(0.75 * diag, 1.6 * diag, len);
   vA = a * fade;
   vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * (aSel > 1.5 ? 1.0 : 0.8);
+#ifdef MADE
+  vTie = tieOf(0.3, prov > 1);
+#endif
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
@@ -464,6 +498,9 @@ precision highp float;
 in float vAcross, vHw, vT, vLen, vConf, vA; in vec3 vInk; flat in int vKind;
 uniform float uDpr;
 out vec4 o;
+#ifdef MADE
+flat in vec4 vTie;
+#endif
 float line(float x, float hw){ return clamp(hw + 0.5 - abs(x), 0.0, 1.0); }
 void main(){
   float s = vT * vLen / uDpr, x = vAcross / uDpr, hw = vHw / uDpr;
@@ -488,6 +525,9 @@ void main(){
     a *= mix(0.55, 1.0, vConf);
   }
   if (a * vA < 0.002) discard;
+#ifdef MADE
+  o = vec4(vTie.rgb, 1.0) * a * vA * vTie.a; return;
+#endif
   o = vec4(vInk * a * vA, 0.0);
 }`;
 
@@ -499,10 +539,14 @@ precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in vec2 aTS;
 layout(location=1) in vec4 aAB;        // home centroids of the two groups
 layout(location=2) in vec4 aInfo;      // count, radius a, radius b, level
-layout(location=3) in vec2 aClu;       // their flocks
+layout(location=3) in vec4 aClu;       // their flocks, how strong it is, and whether most of it is an agent's
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uDpr, uG0, uG1, uFocusOn, uWScale;
 out float vAcross, vHw, vA;
+#ifdef MADE
+flat out vec4 vTie;
+${TIES}
+#endif
 ${COMMON}
 void main(){
   int ca = int(aClu.x + 0.5), cb = int(aClu.y + 0.5);
@@ -534,18 +578,27 @@ void main(){
   float hw = 0.5 * wpx * (0.45 + 0.55 * sin(3.14159 * t));
   p += n * aTS.y * (hw + 1.0);
   vAcross = aTS.y * (hw + 1.0); vHw = hw; vA = a;
+#ifdef MADE
+  vTie = tieOf(aClu.z, aClu.w > 0.5);
+#endif
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
 export const BUNDLE_FS = `#version 300 es
 precision highp float;
 in float vAcross, vHw, vA;
+#ifdef MADE
+flat in vec4 vTie;
+#endif
 out vec4 o;
 void main(){
   float a = clamp(vHw + 0.5 - abs(vAcross), 0.0, 1.0);
   // a band of fine parallel strokes, not a solid bar: many relations, drawn together
   float k = 1.0 - 0.35 * step(1.6, vHw) * smoothstep(0.25, 0.5, abs(fract(vAcross / 1.7) - 0.5));
   if (a * vA < 0.002) discard;
+#ifdef MADE
+  o = vec4(vTie.rgb, 1.0) * a * k * vA * vTie.a; return;
+#endif
   o = vec4(vec3(1.55, 1.58, 1.52) * a * k * vA, 0.0);
 }`;
 
@@ -611,6 +664,10 @@ uniform vec2 uRes;
 uniform vec3 uWB, uSun, uSkyTop, uSkyLow, uCloudWarm, uWaterDeep, uGlintCol;
 uniform vec3 uFwd, uRight, uUp;
 uniform float uTanH, uAspect;
+#ifdef MADE
+MADE_TOOLS
+uniform sampler2D uClu; uniform int uFlocks; uniform vec4 uCam;   // the camera: where it is, half as high as the picture is, and how wide against that
+#endif
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float gh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -781,7 +838,49 @@ void main(){
     float reflY = mix(-rd.y, -rd.y * 2.55 + 0.028 * wFrac, smoothstep(0.0, 0.62, wFrac));
     ray = normalize(vec3(rd.x + g.x * rough * 2.1, reflY + (abs(g.y) + abs(fineRipple) * 0.35) * rough * 1.4, rd.z));
   }
+#ifdef MADE
+  // an agent's composition (../../composed.js): its own sky, and the water mirrors it
+  float line0 = uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y * 2.0 - 1.0; if (uWater < 0.5) line0 = -2.0;
+  vec2 here = vec2(s.x * uAspect, s.y); float madeWater = water ? 1.0 : 0.0, below = line0 - here.y;
+  vec2 seen = here;
+  if (water) here = vec2(here.x + (g.x * 0.10 + fineRipple * 0.02) * (0.4 + wFrac), line0 + below * 1.15 + abs(g.y) * 0.10 * (0.3 + wFrac));
+  float madeHigh = clamp((here.y - line0) / (1.0 - line0), 0.0, 1.0), madeHills = 0.0;
+#ifdef USES_HILLS
+  { vec3 r2 = normalize(uFwd + uRight * (here.x / uAspect) * uTanH * uAspect + uUp * here.y * uTanH); float el = asin(clamp(r2.y, -1.0, 1.0)), az = atan(r2.x, -r2.z), pe = pxEl * (water ? 2.4 : 1.0);
+    float h1 = radians(0.45 + 2.75 * pow(fbm1(az * 3.1 + 1.4), 2.2)), h2_ = radians(0.22 + 1.78 * pow(fbm1(az * 4.6 + 5.2), 2.3)), h3_ = radians(0.05 + 0.54 * pow(fbm1(az * 11.5 + 9.0), 1.8));
+    madeHills = max(0.3333 * smoothstep(-pe, pe, h1 - el), max(0.6667 * smoothstep(-pe, pe, h2_ - el), smoothstep(-pe, pe, h3_ - el))); }
+#endif
+  vec2 madeNear = vec2(0.0);
+#if defined(USES_NEAR) || defined(USES_GROUP)
+  { vec2 w = uCam.xy + vec2(here.x, water ? here.y : here.y) * uCam.z; float best = 1e9;
+    for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
+#ifdef USES_GROUP
+    madeNear.y = groupNumber(int(madeNear.y));
+#endif
+    madeNear.x = min(madeNear.x, 1.0); }
+#endif
+  vec3 madeColour = vec3(0.2, 0.0, 0.0);
+  MADE_SKY
+  scene = f_light(madeColour);
+  vec4 Mb = Ab;
+  if (water) {
+    float fres = 0.12 + 0.88 * pow(1.0 - clamp(-rd.y * 1.38 + abs(g.y) * 0.025, 0.0, 1.0), 3.1);
+    float crest = (g.y * 0.80 + fineRipple * 0.55) * (0.40 + 0.60 * wFrac) * (0.45 + 0.85 * uWind);
+    scene *= mix(0.42, 0.92, fres) * (0.94 + 0.35 * crest);
+    vec2 m = vec2(vUv.x + (g.x * 0.014 + fineRipple * 0.005) * (0.55 + 1.1 * wFrac), mix(hUv, 0.92, pow(wFrac, 0.84)) + g.y * (0.013 + 0.026 * wFrac));
+    if (m.y < 0.99 && m.y > hUv) {
+      float sx = 0.0035 + 0.009 * wFrac, sy = 0.007 + 0.016 * wFrac; vec4 q = vec4(0.0);
+      for (int k = 0; k < 6 * uOne; k++) q += texture(uAbs, clamp(m + vec2(sx, sy) * (vec2(hn(float(k) * 3.7), float(k) / 5.0) - 0.5) * 2.0, vec2(0.002), vec2(0.998))) / 6.0;
+      Mb = Mb + q * fres * 0.75 * smoothstep(0.0, 0.048, wFrac) * smoothstep(0.99, 0.86, m.y) * (1.0 - Mb.a);
+    }
+  }
+  vec3 mc = scene * (1.0 - min(Mb.a, 1.0)) + Mb.rgb;
+  mc = f_screen(f_knee(mc, 0.3, 0.35, 1.0));
+  mc += (gh(gl_FragCoord.xy) + gh(gl_FragCoord.xy * 1.7 + 3.1) - 1.0) * uGrain * 0.008 + (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+  o = vec4(mc, 1.0); return;
+#else
   scene = skyLand(ray, water ? pxEl * 2.4 : pxEl, lm);
+#endif
   if (water) {
     float fres = 0.12 + 0.88 * pow(1.0 - clamp(-rd.y * 1.38 + abs(g.y) * 0.025, 0.0, 1.0), 3.1);
     vec3 deep = uWaterDeep + scene * mix(0.14, 0.34, uMist);

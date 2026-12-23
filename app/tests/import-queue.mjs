@@ -591,6 +591,24 @@ async function run() {
       const trashedBytes = await fs.readFile(path.join(tmpArchive, 'trash', 'replaced', origTrashName), 'utf8');
       assert.ok(trashedBytes.includes('ORIGINAL FIRST EDITION'));
 
+      // A file you put in a book's folder, and the old details, go to the trash and are not deleted.
+      await fs.mkdir(path.join(tmpArchive, 'books', journeyId, 'mine'), { recursive: true });
+      await fs.writeFile(path.join(tmpArchive, 'books', journeyId, 'mine', 'thoughts.txt'), 'KEEP-THESE-WORDS');
+      const qAgain = await (await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'c.md' },
+        body: origMd,
+      })).json();
+      const stateOf = (id, state) => waitFor(async () => (await apiJson(srv.baseUrl, 'GET', '/api/import')).json.items.find((x) => x.id === id && x.state === state) || null);
+      await stateOf(qAgain.item.id, 'same');
+      assert.equal((await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(qAgain.item.id)}`, { action: 'replace' })).status, 200);
+      await stateOf(qAgain.item.id, 'done');
+      const kept = (await fs.readdir(path.join(tmpArchive, 'trash', 'replaced'), { recursive: true })).map((f) => f.split(path.sep).join('/'));
+      const mine = kept.find((f) => f.endsWith('/mine/thoughts.txt'));
+      assert.ok(mine, kept.join(', '));
+      assert.equal(await fs.readFile(path.join(tmpArchive, 'trash', 'replaced', mine), 'utf8'), 'KEEP-THESE-WORDS');
+      assert.ok(kept.includes(mine.replace('mine/thoughts.txt', 'meta.json')), 'the old details are kept');
+
       // (b) Re-importing an EPUB with its own cover preserves a user-chosen cover
       const epubWithCoverZip = new AdmZip(buildEpub({ title: 'Cover Keep Test', author: 'Sam Keeper', body: 'Book text.' }));
       const builtInPng = buildSolidPng(80, 120, 180, 50, 50);
@@ -826,6 +844,76 @@ async function run() {
       assert.equal(recOnDisk.calibreMeta, null, 'calibreMeta must be cleared after done');
       assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
       assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
+
+      // (d) Orphaned staging files and stale build-* folders are swept when import-queue.json is valid,
+      //     but an unreadable/corrupt import-queue.json NEVER sweeps staged uploads!
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const stageDir = path.join(tmpArchive, '.alexandria', 'import-staging');
+      await fs.mkdir(stageDir, { recursive: true });
+      const orphanFile = path.join(stageDir, 'imp-orphan-sigkill.md');
+      await fs.writeFile(orphanFile, 'orphan staging payload', 'utf8');
+      const staleBuildDir = path.join(stageDir, 'build-stale-crash');
+      await fs.mkdir(staleBuildDir, { recursive: true });
+      await fs.writeFile(path.join(staleBuildDir, 'partial.json'), '{}', 'utf8');
+      const oldTime = new Date(Date.now() - 120_000);
+      await fs.utimes(staleBuildDir, oldTime, oldTime);
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(await fs.stat(orphanFile).then(() => true, () => false), false, 'Orphaned staging file must be swept on restart');
+      assert.equal(await fs.stat(staleBuildDir).then(() => true, () => false), false, 'Stale build-* folder must be swept on restart');
+
+      // Corrupt queue file must NOT delete staged uploads
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const keptStaged = path.join(stageDir, 'imp-keep-on-corrupt.md');
+      await fs.writeFile(keptStaged, 'do not delete on corrupt queue json', 'utf8');
+      const prevQueueText = await fs.readFile(queuePath, 'utf8');
+      await fs.writeFile(queuePath, '{corrupt json', 'utf8');
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(await fs.stat(keptStaged).then(() => true, () => false), true, 'Unreadable queue file must never sweep staged uploads');
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      await fs.writeFile(queuePath, prevQueueText, 'utf8');
+      await fs.unlink(keptStaged).catch(() => {});
+      srv = await bootServer(tmpArchive);
+
+      // (e) A concurrent one-off import outside the queue is still detected as 'same' by subsequent queued items
+      const dupBuf = Buffer.from('---\ntitle: Concurrent One-Off\nauthor: River Stone\n---\n\n# One\n\nConcurrent body.\n', 'utf8');
+      const otherBuf = Buffer.from('---\ntitle: Queue Warmup Book\nauthor: Lake Stone\n---\n\n# One\n\nWarmup body.\n', 'utf8');
+      // Warm up queue dupIndex with one queued item
+      const qWarm = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'warmup.md' },
+        body: otherBuf,
+      });
+      assert.equal(qWarm.status, 202);
+      const warmId = (await qWarm.json()).item.id;
+      await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        return res.json.items.find((x) => x.id === warmId && x.state === 'done') || null;
+      }, 10000);
+      // Direct non-queue import adds Concurrent One-Off
+      const directPath = path.join(tmpArchive, 'inbox', 'concurrent-oneoff.md');
+      await fs.writeFile(directPath, dupBuf);
+      const directRes = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/concurrent-oneoff.md' });
+      assert.equal(directRes.status, 200);
+      // Now enqueue the exact same book through the queue -> must pause in 'same'
+      const qDup = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'concurrent-oneoff.md' },
+        body: dupBuf,
+      });
+      assert.equal(qDup.status, 202);
+      const dupItemId = (await qDup.json()).item.id;
+      const dupItem = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === dupItemId);
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(dupItem.state, 'same', `Expected duplicate after concurrent one-off import to pause in 'same', got '${dupItem.state}'`);
+      assert.equal(dupItem.same, directRes.json.work.id);
     });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }

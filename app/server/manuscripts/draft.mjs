@@ -1,3 +1,4 @@
+import { formerFiles } from './former-files.mjs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
@@ -856,6 +857,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         n,
         title,
         file: targetFile,
+        ...formerFiles(existing, targetFile),
         part: partValue,
         words: chWords,
         rev: chRev,
@@ -1180,6 +1182,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         n: targetN,
         title: typeof vEntry.title === 'string' ? vEntry.title : '',
         file: targetFile,
+        ...formerFiles(existing, targetFile),
         part: restoredPart,
         words,
         rev,
@@ -1282,6 +1285,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
           n,
           title: typeof vEntry.title === 'string' ? vEntry.title : '',
           file: targetFile,
+          ...formerFiles(existing, targetFile),
           part: vEntry.part !== undefined ? vEntry.part : null,
           words,
           rev,
