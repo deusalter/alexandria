@@ -2234,7 +2234,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       // The marks are matched with their books once, after the last book, also when an earlier sweep was cut short.
       await inQueue(() => {
-        if (!this.closed && this.db && this.getMeta('marks_due')) this._reconcileAnnotationsIfNeeded();
+        if (!this.closed && this.db && this.getMeta('marks_due')) found.changes.push(...this._reconcileAnnotationsIfNeeded());
       });
       this._tellOfSweep(found);
     } catch (err) {
@@ -2252,7 +2252,6 @@ export class ArchiveIndex extends EventEmitter {
     if (this.closed || !this.db) return;
     const { scanned, updated, removed, changes } = await this._syncSingleBook(dirName, this._rowsOfBook(dirName));
     if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
-    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
     found.changes.push(...changes);
     found.filesScanned += scanned;
     found.filesUpdated += updated;
@@ -3701,6 +3700,8 @@ export class ArchiveIndex extends EventEmitter {
     if (this.closed || !this.db || !prep.hasChanges) {
       return { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
     }
+    // Written before the book is, so that marks still find their chapters if the app closes between the two.
+    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
     const applied = await this._applyPreparedBookSliced(prep);
     return { scanned: prep.scanned, ...applied };
   }
@@ -3778,7 +3779,9 @@ export class ArchiveIndex extends EventEmitter {
     };
   }
 
+  /** Matches every mark with its chapter again, and gives the changes: the marks that had to be written. */
   _reconcileAnnotationsIfNeeded() {
+    const changes = [];
     const countRow = this._stmts.countAnnotations.get();
     const nfc = (text) => sqlStr(text).normalize('NFC');
 
@@ -3814,11 +3817,13 @@ export class ArchiveIndex extends EventEmitter {
           r.raw_json,
           data
         );
+        const id = sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`);
+        changes.push({ kind: 'annotation', action: 'updated', id, workId: norm.workId, textId: norm.textId });
         const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
         this._stmts.upsertSearch.run(
           `note-row:${r.file_name}:${r.seq}`,
           'note',
-          sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`),
+          id,
           sqlStr(norm.workId),
           sqlNullableStr(norm.textId),
           sqlStr(norm.target),
@@ -3830,6 +3835,7 @@ export class ArchiveIndex extends EventEmitter {
         );
       }
     });
+    return changes;
   }
 
   async _syncSingleNoteFile(fileName, existingFiles) {
