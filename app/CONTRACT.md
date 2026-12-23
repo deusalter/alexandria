@@ -359,9 +359,12 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 - Four calls: each answers alone, then each reads the other's claims. The second two start only when both answers are there; when one fails or is stopped, the other's stands alone.
 - Both get the same passages: the place it is asked about with its neighbours, and what else in the books answers the question, 24 at most. Neither has tools. In a second round neither sees the other's new answer.
+- What is marked never to be sent stays out by every road: the words it is asked about, words of a private book in the question or in a reply (`403`, and no agent is called), passages, and earlier turns that drew on such a book. It is looked at again before each of the four calls. `privacy/outbound.jsonl` holds the words it is asked about too (`kind: 'anchor'`).
 - An answer is a list of claims, and `text` is those claims, unchanged. Nothing is summed up or judged by the server or by a third call. Quotations are checked as in an errand.
 - They answer at the same moment. With less than 2.5 GB of memory free the second starts when the first is through.
-- It is one conversation in `summons/`. Nothing goes on by itself: what was running when the app closed is `stopped`.
+- A claim the other disagrees with is proposed with `disputed: { agent, note }`, the other's reason in its name; a disagreement that is taken carries the claim it is against.
+- With a reply go your questions first, then both answers of each round to the same length, the latest first; what is too long ends after a whole claim.
+- It is one conversation in `summons/`. `turns`, `invite`, `retry` and `crux` of the ordinary conversation routes refuse it. Nothing goes on by itself: what was running when the app closed is `stopped`.
 
 ## Errands (`app/server/agents/errands.mjs`)
 

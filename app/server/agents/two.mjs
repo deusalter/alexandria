@@ -12,7 +12,7 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { recordOutbound } from '../memory/index.mjs';
+import { previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
@@ -29,7 +29,8 @@ const CALL_TIMEOUT_MS = 240_000;
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters: all of these
 // together with the rules stay below it, and both agents are given the same.
 const PASSAGE_ROOM = 13_000;
-const EARLIER_ROOM = 4_500;
+const EARLIER_ROOM = 9_000;
+const EARLIER_QUESTION = 1_000; // of an earlier question of yours, when it is longer, its beginning
 const MAX_PASSAGES = 24;
 const LONG_PASSAGE = 1_300; // of a longer paragraph only what stands around the answer goes along
 // With less than this free, the second agent starts when the first is through. It is as blind as before.
@@ -46,6 +47,17 @@ const tell = (archiveDir, id) => broadcastArchiveChange(archiveDir, [{ kind: 'tw
 
 // ---------- what both are given ----------
 
+const PRIVATE = 'marked never to be sent to agents.';
+
+/** What is asked, and the words it is asked about, may leave: neither is private, nor taken from something private. */
+async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
+  const about = await loadAnchorContextBlocks(archiveDir, anchor);
+  const { allowed, blockedReason } = await previewOutbound(archiveDir, { prompt, place, anchor: anchor && { ...anchor, workId: anchor.workId || about.workId || undefined, title: about.title || anchor.ref } });
+  if (!allowed) throw httpError(403, blockedReason || `This is ${PRIVATE}`);
+  const words = [prompt, anchor?.quote].filter(Boolean).map((text, i) => ({ id: `words-${i}`, by: 'you', text }));
+  if ((await filterPriorTurnsForPrivacy(archiveDir, null, words)).excludedIds.size) throw httpError(403, `Your question holds words ${PRIVATE}`);
+}
+
 /** The two agents, as they were chosen: two different ones, and each allowed here. */
 async function bothOf(archiveDir, raw) {
   const agents = Array.isArray(raw) ? raw.map(normalizeAgentId) : [];
@@ -54,7 +66,7 @@ async function bothOf(archiveDir, raw) {
   return agents;
 }
 
-/** Where in a long paragraph the excerpt stands that the search showed: { from, to }, or nothing for the whole of it. */
+/** Where in a long paragraph the words stand that were asked about or found: { from, to }, its beginning when there are none, or nothing for the whole of it. */
 function around(whole, excerpt) {
   if (whole.length <= LONG_PASSAGE) return {};
   const words = excerpt.replace(/^\s*…\s*|\s*…\s*$/g, '');
@@ -84,7 +96,7 @@ async function readPlaces(archiveDir, places, hidden) {
     const note = block ? null : (at.text.footnotes || []).find((f) => f.id === ref);
     const words = block ? blockText(block) : (note?.paragraphs || []).join('\n');
     if (!words.trim() || hidden(at.work.id, { workId: at.work.id, kind: 'work' }) || hidden(ref, { workId: at.work.id, textId, kind: 'block' })) continue;
-    const { from = 0, to = words.length } = excerpt ? around(words, excerpt) : cut;
+    const { from = 0, to = words.length } = excerpt === undefined ? cut : around(words, excerpt);
     out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, at.text.title].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
   }
   return out;
@@ -97,12 +109,14 @@ async function gather(archiveDir, { prompt, anchor, places = null }) {
   const own = about.blocks.filter((b) => b.kind === 'linked-note').map((b) => ({ ref: b.ref, workId: null, textId: null, n: 0, title: b.title, whole: b.text, asked: true }));
   if (!places) {
     // The place it is asked about comes first, then its neighbours, then what the rest of the books say.
-    const near = about.blocks.filter((b) => b.kind !== 'linked-note').sort((a, b) => Number(Boolean(b.isAnchored)) - Number(Boolean(a.isAnchored))).map((b) => b.ref);
+    const near = about.blocks.filter((b) => b.kind !== 'linked-note').sort((a, b) => Number(Boolean(b.isAnchored)) - Number(Boolean(a.isAnchored))).slice(0, 7)
+      .map((b) => ({ ref: b.ref, excerpt: b.isAnchored ? anchor.quote || '' : '' }));
+    const isNear = new Set(near.map((p) => p.ref));
     const found = await findPassages(archiveDir, {
       q: [prompt, anchor?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES, snippetChars: LONG_PASSAGE - 200,
       mayRead: (r) => !hidden(r.text_id, { workId: r.work_id, textId: r.text_id, kind: 'text' }),
     });
-    places = [...near.slice(0, 7).map((ref) => ({ ref })), ...found.filter((f) => !near.slice(0, 7).includes(f.ref)).map((f) => ({ ref: f.ref, excerpt: f.snippet }))].slice(0, MAX_PASSAGES);
+    places = [...near, ...found.filter((f) => !isNear.has(f.ref)).map((f) => ({ ref: f.ref, excerpt: f.snippet }))].slice(0, MAX_PASSAGES);
   }
   const passages = [];
   let left = PASSAGE_ROOM;
@@ -112,7 +126,7 @@ async function gather(archiveDir, { prompt, anchor, places = null }) {
     let words = p.whole;
     if (roomOf(words) > room) {
       if (passages.length) continue;
-      words = words.slice(0, Math.floor(room * 0.9)); // one long paragraph, asked about: its beginning
+      words = words.slice(0, Math.floor(room * 0.9)); // a long note, asked about: its beginning
     }
     left -= roomOf(words) + p.ref.length + roomOf(p.title) + 8;
     passages.push({ ...p, whole: words });
@@ -137,18 +151,27 @@ const shown = (turn) => turn.by === 'you' ? `The person: ${turn.text}` : [
   ...(turn.claims || []).filter((c) => c.said?.stance === 'disagree').map((c) => `  (${AGENT_DISPLAY_NAME[c.said.by]} disagreed with "${c.text}": ${c.said.why})`),
 ].join('\n');
 
-/** What was said before this question: the latest of it that fits. */
+/** What was said before this question, as much as fits: your questions first, then the latest answers, both of a round
+    to the same length. An answer that is too long ends after a whole claim. */
 function earlierOf(turns) {
-  const out = [];
+  const said = turns.filter((t) => t.text);
+  const out = new Map();
   let left = EARLIER_ROOM;
-  for (const t of [...turns].reverse()) {
-    if (!t.text) continue;
-    const words = shown(t);
-    if (roomOf(words) > left) break;
-    left -= roomOf(words);
-    out.unshift(words);
+  const add = (t, words, room) => {
+    const lines = words.split('\n');
+    let kept = words;
+    while (roomOf(kept) > room && lines.length > 1) { lines.pop(); kept = [...lines, '…'].join('\n'); }
+    if (roomOf(kept) > room) return;
+    out.set(t, kept);
+    left -= roomOf(kept) + 2;
+  };
+  for (const t of said.filter((x) => x.by === 'you').reverse()) add(t, shown(t.text.length > EARLIER_QUESTION ? { ...t, text: `${t.text.slice(0, EARLIER_QUESTION)} …` } : t), left / 2);
+  const answers = said.filter((x) => x.by !== 'you').reverse();
+  for (let i = 0; i < answers.length; i += 2) {
+    const share = left / 2;
+    for (const t of answers.slice(i, i + 2)) add(t, shown(t), share);
   }
-  return out.join('\n\n');
+  return said.filter((t) => out.has(t)).map((t) => out.get(t)).join('\n\n');
 }
 
 function answerPrompt({ agent, question, quote, passages, earlier }) {
@@ -162,6 +185,7 @@ function answerPrompt({ agent, question, quote, passages, earlier }) {
     'Answer it as a list of claims, in the order somebody would want to read them. Rules:',
     `- At most ${MAX_CLAIMS} claims, the fewest that answer the question. Each is one or two plain sentences that can stand alone.`,
     '- Each claim rests on at least one quotation, copied character for character from one passage, at least three words and at most forty, with the reference that stands in brackets before that passage.',
+    '- When the question asks for a judgment, begin with yours and what in the books speaks for it most. Where they pull two ways, say which way weighs more.',
     '- Say only what the passages bear out. If they do not settle the question, say that in a claim, without a quotation if there is none.',
     '- Speak of the books and of what they say, never of passages, references or yourself.',
     `- ${DATA_RULE(nonce)}`,
@@ -180,8 +204,9 @@ function readPrompt({ agent, question, passages, claims }) {
     `The question: ${question}`,
     '',
     'Go through its claims one by one and say of each what the passages bear out. Rules:',
-    '- "agree" when they bear the claim out, "disagree" when they speak against it or it says more than they do, "cannot say" when they do not settle it. Do not agree out of politeness, and do not look for a quarrel.',
-    '- Why, in one or two plain sentences that can stand alone.',
+    '- First judge for yourself what they say to the question, then hold each claim against that.',
+    '- "agree" when they bear out all of it. "disagree" when they speak against it, when it says more than they do, or when it leaves out something there that changes it. "cannot say" when they do not settle it. Do not agree out of politeness, and do not look for a quarrel.',
+    '- Why, in one or two plain sentences that can stand alone: what in the books decides it, not the claim in other words.',
     '- With "agree" and "disagree" at least one quotation, copied character for character from one passage, at least three words and at most forty, with the reference that stands in brackets before that passage.',
     '- Speak of the books and of what they say, never of passages, references or yourself.',
     `- ${DATA_RULE(nonce)}`,
@@ -241,6 +266,7 @@ async function call(archiveDir, { agent, prompt, items, excluded, thread, purpos
 }
 
 const itemsOf = (thread, question, passages) => [
+  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: thread.anchor.quote }] : []),
   { ref: `${thread.id}:${question.id}`, kind: 'conversation-question', title: 'Your question', text: question.text },
   ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : 'linked-note', title: p.title, text: p.whole })),
 ];
@@ -249,6 +275,7 @@ const itemsOf = (thread, question, passages) => [
 async function answer(archiveDir, id, agent, signal) {
   const thread = await getConversation(archiveDir, id);
   const { at, question } = lastRound(thread);
+  await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   if (!passages.length) throw new Error('Nothing in your books bears on this.');
   const prior = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns.slice(0, at + 1));
@@ -272,6 +299,7 @@ async function read(archiveDir, id, agent, signal) {
   const thread = await getConversation(archiveDir, id);
   const { question, answers } = lastRound(thread);
   const other = answers.find((t) => t.by !== agent);
+  await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
   const { excludedIds, excluded } = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns);
   if (excludedIds.has(question.id) || excludedIds.has(other.id)) throw new Error('The other answer draws on material marked never to be sent to agents.');
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
@@ -307,6 +335,7 @@ async function run(archiveDir, id, controllers) {
       Object.assign(turn, got, { at: new Date().toISOString() });
       const first = t.turns.find((x) => x.by !== 'you' && x.status === 'done');
       if (first) {
+        t.agent = first.by; // the list and the search show this answer, in its author's name
         t.response = first.claims?.map((c) => c.text) || t.response;
         t.residue = { ...t.residue, gloss: makeGloss(t.response) };
       }
@@ -329,6 +358,7 @@ async function run(archiveDir, id, controllers) {
 }
 
 function start(archiveDir, id, agents) {
+  if (closing.has(archiveDir)) { activeRuns.delete(id); return; } // it stands there as stopped
   const controllers = Object.fromEntries(agents.map((agent) => [agent, new AbortController()]));
   const controller = { abort: () => Object.values(controllers).forEach((c) => c.abort()) };
   activeRuns.set(id, { runId: `${id}:two:${Date.now()}`, controller, controllers, turnId: null, agent: agents.join('+') });
@@ -366,7 +396,9 @@ export async function planTwo(archiveDir, body = {}) {
   let passages = [];
   try {
     agents = await bothOf(archiveDir, body.agents);
-    passages = await gather(archiveDir, { prompt: questionOf(body.prompt), anchor: normalizeAnchorInput(body.anchor) });
+    const asked = { prompt: questionOf(body.prompt), anchor: normalizeAnchorInput(body.anchor) };
+    await mayBeSent(archiveDir, asked);
+    passages = await gather(archiveDir, asked);
     if (!passages.length) blockedReason = 'Nothing in your books bears on this.';
   } catch (err) {
     if (!err?.statusCode) throw err;
@@ -381,6 +413,7 @@ export async function askTwo(archiveDir, body = {}) {
   const agents = await bothOf(archiveDir, body.agents);
   const prompt = questionOf(body.prompt);
   const anchor = normalizeAnchorInput(body.anchor);
+  await mayBeSent(archiveDir, { prompt, anchor });
   const passages = await gather(archiveDir, { prompt, anchor });
   if (!passages.length) throw httpError(409, 'Nothing in your books bears on this.');
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
@@ -399,6 +432,8 @@ export async function askTwo(archiveDir, body = {}) {
   return getTwo(archiveDir, thread.id);
 }
 
+const idOf = (raw) => String(raw || '').trim().toLowerCase();
+
 async function mustBe(archiveDir, id) {
   const thread = await getConversation(archiveDir, id);
   if (!Array.isArray(thread?.two)) throw httpError(404, 'That conversation is not here.');
@@ -406,11 +441,13 @@ async function mustBe(archiveDir, id) {
 }
 
 /** With words of yours, they go to both. Without, what is missing of the last round is asked for again. */
-export async function goOnTwo(archiveDir, id, body = {}) {
+export async function goOnTwo(archiveDir, rawId, body = {}) {
+  const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
   if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
   await bothOf(archiveDir, thread.two);
   const prompt = body.prompt === undefined ? null : questionOf(body.prompt);
+  await mayBeSent(archiveDir, { prompt: prompt || lastRound(thread).question.text, anchor: thread.anchor, place: thread.place });
   const passages = prompt ? await gather(archiveDir, { prompt: `${prompt} ${thread.prompt}`, anchor: thread.anchor }) : null;
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
   if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
@@ -419,6 +456,8 @@ export async function goOnTwo(archiveDir, id, body = {}) {
     await withArchiveLock(archiveDir, 'summons', async () => {
       const t = await mustBe(archiveDir, id);
       if (prompt) {
+        // What was cut off when the app ended stays cut off: nobody is writing it now.
+        for (const turn of t.turns) for (const x of [turn, turn.read]) if (x?.status === 'streaming') x.status = 'stopped';
         const n = t.turns.length;
         t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, waitingTurn(n + 2, t.two[0]), waitingTurn(n + 3, t.two[1]));
       } else {
@@ -436,7 +475,8 @@ export async function goOnTwo(archiveDir, id, body = {}) {
 }
 
 /** The conversation as it is now. What was being answered when the app closed was stopped. */
-export async function getTwo(archiveDir, id) {
+export async function getTwo(archiveDir, rawId) {
+  const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
   const running = activeRuns.has(id);
   if (!running) {
@@ -451,7 +491,8 @@ export async function getTwo(archiveDir, id) {
   return { ...thread, running, callsLeft };
 }
 
-export async function stopTwo(archiveDir, id, agent = null) {
+export async function stopTwo(archiveDir, rawId, agent = null) {
+  const id = idOf(rawId);
   await mustBe(archiveDir, id);
   const active = activeRuns.get(id);
   const one = agent ? active?.controllers?.[normalizeAgentId(agent)] : active?.controller;
@@ -460,7 +501,8 @@ export async function stopTwo(archiveDir, id, agent = null) {
 }
 
 /** Taking a claim, or what the other says of it, keeps it as a proposed note signed by who said it. */
-export async function decideTwo(archiveDir, id, turnId, claimId, { state, said = false } = {}) {
+export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, said = false } = {}) {
+  const id = idOf(rawId);
   if (!['open', 'taken', 'left'].includes(state)) throw httpError(400, 'A claim is open, taken or left.');
   await mustBe(archiveDir, id);
   await withArchiveLock(archiveDir, 'summons', async () => {
@@ -473,7 +515,9 @@ export async function decideTwo(archiveDir, id, turnId, claimId, { state, said =
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`);
+      // What the other holds against a claim goes with it; against an objection stands the claim.
+      const disputed = claim.said?.stance === 'disagree' ? (said ? { agent: turn.by, note: claim.text } : { agent: claim.said.by, note: claim.said.why }) : null;
+      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, disputed);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;
     await saveThreadRecord(archiveDir, thread);
