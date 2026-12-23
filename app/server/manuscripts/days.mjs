@@ -155,7 +155,7 @@ async function fromVersions(archiveDir, msId, { began, empty, current }) {
         const x = a.get(n), y = b?.get(n); if (!last && (x?.textFile === y?.textFile || (y && seen.has(n + ' ' + y.textFile)))) continue;    // the same, or an earlier text put back
         const was = x ? await read(x) : '', is = last ? current.get(n) ?? '' : y ? await read(y) : ''; if (was === null || is === null) { whole = false; continue; } if (was !== is) parts.push([n, was, is]);
       }
-      const t = tally(parts.map((p) => p[1]), parts.map((p) => p[2])); told = { ...t, n: t.began ? parts.find((p) => p[2].includes(t.began))?.[0] ?? null : null };
+      const t = tally(parts.map((p) => p[1]), parts.map((p) => p[2])); told = { added: t.added, out: t.out, began: t.began, n: t.began ? parts.find((p) => p[2].includes(t.began))?.[0] ?? null : null };
       if (key && whole) { if (between.size >= KEPT) between.clear(); between.set(key, told); }
     }
     if (told.added || told.out) sittings.push({ at: list[i].at, until: list[i + 1]?.at ?? null, ...told });
