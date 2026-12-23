@@ -336,6 +336,13 @@ html[data-theme=legenda] mark.hl.k-crossref {
   background-image: none;
   border-bottom: 1.4px solid color-mix(in srgb, var(--p-you) 72%, transparent);
 }
+/* On the morning page the lines stand closer: the mark stays with its own words. */
+html[data-theme=legenda] .mn-leaf mark.hl:is(.k-note, .k-crossref) {
+  border-bottom: 0;
+  text-decoration: underline max(1px, .04em) color-mix(in srgb, var(--p-you) 72%, transparent);
+  text-underline-offset: .17em;
+  text-decoration-skip-ink: none;
+}
 html[data-theme=legenda] mark.hl.k-objection {
   background-image: none;
   text-decoration: underline wavy 1.3px var(--p-you);
