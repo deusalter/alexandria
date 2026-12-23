@@ -728,6 +728,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
     if (opts.of && !opts.of(e.d.params || {})) return;
+    if (opts.graph && e.graph !== opts.graph) return;
     if (normSurf) {
       const t = e.d.target || {};
       const tSurf = t.surface ? normListSurface(t.surface) : null;
