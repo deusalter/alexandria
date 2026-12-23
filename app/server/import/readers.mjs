@@ -10,7 +10,7 @@ import { decodeTextBuffer, httpError, stripSoftHyphens } from './common.mjs';
 
 const text = (v) => stripSoftHyphens(typeof v === 'string' ? v : '').replace(/\r\n?/g, '\n').trim();
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/\.[^.]{1,8}$/, '');
+const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/\.(?:calibre_\w+|[^.]{1,8})$/, '');
 
 /** The day of a moment, as it was where you are. Nothing for one that cannot be. */
 function dayOf(ms) {
@@ -71,7 +71,7 @@ export function readLuaValue(source) {
     skip();
     if (source[i] === '"' || source[i] === "'") return string();
     if (source[i] === '{') return table(depth);
-    const word = /^(?:true|false|nil|-?(?:0x[\da-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|inf|nan|math\.huge))/i.exec(source.slice(i, i + 40))?.[0];
+    const word = /^(?:true|false|nil|-?(?:0x[\da-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:\/0)?|inf|nan|math\.huge))/i.exec(source.slice(i, i + 40))?.[0];
     if (!word) throw wrong();
     i += word.length;
     return word === 'true' ? true : word === 'false' ? false : word === 'nil' ? null : Number(word) || 0;
@@ -237,25 +237,34 @@ export async function readAppleFile(file, kind) {
 
 // ---------- which is which ----------
 
-const SOURCES = { 'koreader-lua': 'koreader', 'koreader-json': 'koreader', 'moon-reader': 'moon-reader', 'hypothesis-json': 'hypothesis', 'calibre-json': 'calibre', 'apple-books': 'apple-books', 'apple-library': 'apple-books' };
+const SOURCES = { 'koreader-lua': 'koreader', 'koreader-json': 'koreader', 'moon-reader': 'moon-reader', 'hypothesis-json': 'hypothesis', 'calibre-json': 'calibre', 'apple-books': 'apple-books', damaged: 'damaged', 'apple-library': 'apple-books' };
 export const READER_FORMATS = Object.keys(SOURCES);
 export const READER_EXTENSIONS = ['.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 export const sourceOf = (format) => SOURCES[format];
 
 const parsed = (buf) => { try { return JSON.parse(decodeTextBuffer(buf)); } catch { return null; } };
-const isLua = (sample) => /^\uFEFF?(?:\s|--[^\n]*\n)*return\s*\{/.test(sample) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
+const isLua = (sample, ours) => /^\uFEFF?(?:\s|--[^\n]*\n)*return\s*\{/.test(sample) && (ours || /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample));
+
+const KOREADERS = /^metadata\.[a-z0-9]+\.lua$/i;
 
 /** The kind of a file by its name and what is in it, or null when it is none of these. */
 export function readerFormat(filename, buf) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   if (buf.subarray(0, 15).toString('latin1') === 'SQLite format 3') return buf.includes('ZAEANNOTATION') ? 'apple-books' : buf.includes('ZBKLIBRARYASSET') ? 'apple-library' : null;
   if (ext === '.mrexpt') return 'moon-reader';
-  if (ext === '.lua') return isLua(decodeTextBuffer(buf)) ? 'koreader-lua' : null;
-  if (ext === '.json' || ext.startsWith('.calibre_')) return jsonKind(parsed(buf));
+  if (ext === '.lua') {
+    const ours = KOREADERS.test(path.basename(filename));
+    return isLua(decodeTextBuffer(buf), ours) ? 'koreader-lua' : ours ? 'damaged' : null;
+  }
+  if (ext === '.json' || ext.startsWith('.calibre_')) {
+    const doc = parsed(buf);
+    return doc === null && (ext !== '.json' || HOLDS_HIGHLIGHTS.test(decodeTextBuffer(buf.subarray(0, 65536)))) ? 'damaged' : jsonKind(doc);
+  }
   return null;
 }
 
 export function parseReaderFile(format, buf, filename) {
+  if (format === 'damaged') throw httpError(400, 'Could not read this file. Check that it is not damaged.');
   if (format === 'koreader-lua') return parseKoreaderLua(decodeTextBuffer(buf), filename);
   if (format === 'koreader-json') return parseKoreaderJson(parsed(buf));
   if (format === 'moon-reader') return parseMoonReader(decodeTextBuffer(buf));
@@ -266,7 +275,7 @@ export function parseReaderFile(format, buf, filename) {
 /** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken. */
 export async function belongsInFolder(file) {
   const name = path.basename(file).toLowerCase();
-  if (name.endsWith('.lua')) return /^metadata\.[a-z0-9]+\.lua$/.test(name);
+  if (name.endsWith('.lua')) return KOREADERS.test(name);
   if (!name.endsWith('.json')) return true;
   const fh = await open(file, 'r').catch(() => null);
   try {
@@ -282,4 +291,4 @@ export async function belongsInFolder(file) {
 export const orderInFolder = (name) => (/^BKLibrary.*\.sqlite$/i.test(name) ? 2 : /\.(?:lua|json|mrexpt|calibre_\w+|sqlite|csv)$|clippings\.txt$/i.test(name) ? 1 : 0);
 
 // The same words, and the same order, are in ui/js/adding.js.
-const HOLDS_HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{[^{}]*"(?:drawer|chapter|page)"/;
+const HOLDS_HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;

@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { detectHighlightFormat, importHighlightsBuffer, listWaitingHighlights, parseKindleHtml, restoreWaitingHighlight, trashWaitingHighlight } from '../server/import/highlights.mjs';
 import { importBuffer } from '../server/import/index.mjs';
+import { reconcileWaitingHighlights } from '../server/import/highlights.mjs';
 import { deleteAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -74,6 +75,43 @@ await check('a note you wrote since goes to the highlight that is here, and to o
   assert.equal((await marks()).length, 2);
 });
 
+const late = (at, text, { book = 'Harbour Light (Ada Tester)', where = 'Location' } = {}) => `${book}\r\n- Your Note on ${where} ${at} | Added on Friday, April 5, 2024 8:00:00 PM\r\n\r\n${text}\r\n==========\r\n`;
+
+await check('a note written days later stands at the end of the file, and goes to its highlight all the same', async () => {
+  const { dir, marks } = await shelf();
+  const other = { book: 'Another Shore (Ben Tester)' };
+  const file = [clip(1), clip(2), clip(3), clip(1, { ...other, text: 'Salt and rope and tar.' }), clip(2, { ...other, text: 'And then the sea.' })];
+  await bring(dir, ...file);
+  const again = await bring(dir, ...file, late(12, 'Too quiet.'));
+  assert.deepEqual([again.placed, again.waiting, again.noted, again.duplicates, again.works], [0, 0, 1, 4, []]);
+  assert.deepEqual((await marks()).map((m) => m.note), ['Too quiet.', '', '']);
+  const more = await bring(dir, ...file, late(12, 'Too quiet.'), late(11, 'And later still.'));
+  assert.deepEqual([more.placed, more.waiting, more.noted], [0, 0, 1], 'and one more, on the same highlight');
+  assert.deepEqual((await marks()).map((m) => m.note), ['Too quiet.\n\nAnd later still.', '', '']);
+  assert.equal((await bring(dir, ...file)).duplicates, 5);
+  const fresh = await shelf();
+  assert.deepEqual([(await bring(fresh.dir, ...file, late(12, 'Too quiet.'), late(47, 'Nowhere.'))).waiting, (await fresh.marks()).map((m) => m.note)], [3, ['Too quiet.', '', '']], 'one that stands at no highlight waits');
+});
+
+await check('by its page alone a late note finds its highlight only when that is the one there', async () => {
+  const paged = (n) => clip(n).replace(/Location \d+-\d+/, `page ${n < 3 ? n : 2}`);
+  const { dir, marks } = await shelf();
+  const others = [1, 2, 3].map((n) => clip(n, { book: 'Another Shore (Ben Tester)', text: `Line ${n} of another book.` }));
+  await bring(dir, paged(1), paged(2), paged(3), ...others, late(1, 'On one.', { where: 'page' }), late(2, 'On which?', { where: 'page' }));
+  assert.deepEqual((await marks()).map((m) => m.note), ['On one.', '', '']);
+  assert.ok((await listWaitingHighlights(dir)).items.some((i) => i.note === 'On which?'));
+});
+
+await check('one that waited, got its note and found its book is known by the file from before', async () => {
+  const dir = path.join(root, 'waited');
+  await bring(dir, clip(1));
+  assert.equal((await bring(dir, clip(1, { note: 'Too quiet.' }))).noted, 1);
+  const { work } = await importBuffer(dir, Buffer.from(`---\ntitle: Harbour Light\nauthor: Ada Tester\n---\n\n# One\n\n${LINES.join('\n\n')}\n`), 'harbour.md');
+  await reconcileWaitingHighlights(dir, { workId: work.id });
+  assert.equal((await listWaitingHighlights(dir)).total, 0);
+  assert.deepEqual([(await bring(dir, clip(1))).duplicates, (await bring(dir, clip(1, { note: 'Too quiet.' }))).duplicates], [1, 1]);
+});
+
 await check('a note of your own is not written over: the one from the device comes beside it', async () => {
   const { dir, marks } = await shelf();
   await bring(dir, clip(1));
@@ -98,6 +136,8 @@ await check('a text with an underlined heading and a list is a text', async () =
   const text = 'Plans\n==========\n\nShopping\n- Milk | monday 3\n- Bread | tuesday\n\nAnd then the sea.\n';
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from(text)), null);
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Shopping list\n- Milk | monday\n\nPlans\n==========\n')), null);
+  assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Plans\n==========\n\n- Task 1 | monday\n- Task 2 | tuesday\n\nAnd then the sea.\n')), null);
+  assert.equal(detectHighlightFormat('notes.txt', Buffer.from('Shopping Notes\n\n- Buy 2 loaves | bakery\n- Buy 3 apples | market\n\n==========\nEnd of list.\n')), null);
   assert.equal(detectHighlightFormat('My Clippings.txt', Buffer.from('\uFEFF' + clip(1))), 'kindle-clippings');
 });
 

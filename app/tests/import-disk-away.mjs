@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-import { applyCalibreMetadata, runCalibreImport } from '../server/import/calibre.mjs';
+import { runCalibreImport } from '../server/import/calibre.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
-import { updateWorkMeta } from '../server/import/works.mjs';
+import { trashWork, updateWorkMeta } from '../server/import/works.mjs';
 import { calibreLibrary } from './helpers/calibre-library.mjs';
 
 let failed = 0;
@@ -109,8 +110,8 @@ await check('a text among them may be a list of highlights, so they are not call
   await close(archive);
 });
 
-await check('the cover of a book whose disk goes just then comes later; its details are there at once, and what you change stays', async () => {
-  const archive = path.join(root, 'three'), library = path.join(root, 'Cover Library');
+/** A book from Calibre that is here with its details, and whose disk went just before its cover was read. */
+async function coverWaits(archive, library) {
   await calibreLibrary(library, [{ title: 'Harbour One', author: 'Ada Tester', tags: ['Sea'], cover: true, files: { txt: 'Harbour 1\nby nobody\n\nChapter 1\n\nThe tide was one foot high.\n' } }]);
   const queue = queueOf(archive);
   await queue.ensureLoaded();
@@ -122,10 +123,16 @@ await check('the cover of a book whose disk goes just then comes later; its deta
   queue._coverWaits = async (rec) => { queue._coverWaits = waits; await unplug(library); return waits.call(queue, rec); };
   queue.processing = false; queue._kickWorker();
   await until('it waits', async () => (await queue.list()).away[0]?.count === 1);
+  await fs.writeFile(path.join(`${library} (away)`, cover), bytes);
+  return queue;
+}
+
+await check('the cover of a book whose disk goes just then comes later; its details are there at once, and what you change stays', async () => {
+  const archive = path.join(root, 'three'), library = path.join(root, 'Cover Library');
+  const queue = await coverWaits(archive, library);
   const [then] = await meta(archive);
   assert.deepEqual([then.title, then.tags, then.cover || null], ['Harbour One', ['Sea'], null]);
   await updateWorkMeta(archive, then.id, { title: 'My Harbour', tags: [] });
-  await fs.writeFile(path.join(`${library} (away)`, cover), bytes);
   await plugIn(library);
   await until('it is done', async () => (await states(queue))[0] === 'done');
   const [now] = await meta(archive);
@@ -133,14 +140,103 @@ await check('the cover of a book whose disk goes just then comes later; its deta
   await close(archive);
 });
 
+await check('a book you delete while its cover waits does not come again with the disk', async () => {
+  const archive = path.join(root, 'six'), library = path.join(root, 'Left Library');
+  const queue = await coverWaits(archive, library);
+  await trashWork(archive, (await meta(archive))[0].id);
+  await plugIn(library);
+  await until('it is settled', async () => !(await states(queue)).some((s) => s === 'waiting' || s === 'reading'));
+  assert.deepEqual([await queue.list(), await meta(archive)], [{ items: [], away: [] }, []]);
+  await close(archive);
+});
+
 await check('when a book is replaced, tags that are new in Calibre come, and those you took away do not', async () => {
-  const archive = path.join(root, 'five'), file = path.join(archive, 'books/w-one/meta.json');
-  const apply = async (tags, preserveExisting = true) => (await applyCalibreMetadata(archive, 'w-one', { calibreKey: 'c:1', title: 'One', tags }, { preserveExisting })).tags;
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify({ id: 'w-one', title: 'One', author: 'Ada Tester', tags: ['mine'] }));
-  assert.deepEqual(await apply(['Nature', 'Sea']), ['mine', 'Nature', 'Sea']);
-  await updateWorkMeta(archive, 'w-one', { tags: ['mine', 'Sea'] });
-  assert.deepEqual(await apply(['Nature', 'Sea', 'Harbours']), ['mine', 'Sea', 'Harbours']);
+  const archive = path.join(root, 'five'), library = path.join(root, 'Tagged Library');
+  await calibreLibrary(library, [{ title: 'Harbour One', author: 'Ada Tester', tags: ['Nature', 'Sea'], files: { txt: 'Harbour 1\nby nobody\n\nChapter 1\n\nThe tide was one foot high.\n' } }]);
+  const queue = queueOf(archive);
+  const tagIt = (dir) => { const db = new DatabaseSync(path.join(dir, 'metadata.db')); db.exec("INSERT INTO tags (id, name) VALUES (9, 'Harbours'); INSERT INTO books_tags_link (book, tag) VALUES (1, 9)"); db.close(); };
+  const replaced = async () => {
+    await runCalibreImport(archive, { folder: library, skipAlreadyHere: false });
+    await until('it is asked', async () => (await states(queue)).at(-1) === 'same');
+    await queue.act((await queue.list()).items.at(-1).id, 'replace');
+    await until('it is replaced', async () => (await states(queue)).at(-1) === 'done');
+    return (await meta(archive)).map((m) => m.tags);
+  };
+  await runCalibreImport(archive, { folder: library });
+  await until('it has come', async () => (await states(queue))[0] === 'done');
+  const [{ id, tags }] = await meta(archive);
+  assert.deepEqual(tags, ['Nature', 'Sea']);
+  await updateWorkMeta(archive, id, { tags: ['mine', 'Sea'] });
+  assert.deepEqual(await replaced(), [['mine', 'Sea']]);
+  tagIt(library);
+  assert.deepEqual(await replaced(), [['mine', 'Sea', 'Harbours']]);
+  await updateWorkMeta(archive, id, { tags: ['mine'] });
+  assert.deepEqual(await replaced(), [['mine']]);
+  await close(archive);
+
+  // One that had no tag at first.
+  const bare = path.join(root, 'five-bare'), plain = path.join(root, 'Plain Library');
+  await calibreLibrary(plain, [{ title: 'Harbour One', author: 'Ada Tester', files: { txt: 'Harbour 1\nby nobody\n\nChapter 1\n\nThe tide was one foot high.\n' } }]);
+  const other = queueOf(bare);
+  await runCalibreImport(bare, { folder: plain });
+  await until('it has come', async () => (await states(other))[0] === 'done');
+  tagIt(plain);
+  await runCalibreImport(bare, { folder: plain, skipAlreadyHere: false });
+  await until('it is asked', async () => (await states(other)).at(-1) === 'same');
+  await other.act((await other.list()).items.at(-1).id, 'replace');
+  await until('it is replaced', async () => (await states(other)).at(-1) === 'done');
+  assert.deepEqual((await meta(bare)).map((m) => m.tags), [['Harbours']]);
+  await close(bare);
+});
+
+await check('a folder you add again is there again, at once; and the window hears of each that you let go', async () => {
+  const archive = path.join(root, 'seven'), folder = path.join(root, 'Letters');
+  await fs.mkdir(folder);
+  for (const n of [1, 2, 3]) await fs.writeFile(path.join(folder, `Letter ${n}.md`), `# Letter ${n}\n\nWritten in the year ${1900 + n}, and never sent.\n`);
+  const queue = queueOf(archive), heard = [];
+  queue.awayLookMs = 600000; // so that nothing but the adding can find the folder
+  queue.on('change', (e) => { if (e.type === 'away') heard.push(e.away.map((x) => x.count)); });
+  const add = (dir = folder, recursive = true) => queue.enqueueFolder(dir, { recursive, allowOutsideArchive: true });
+  const goneWith = async (n, dir = folder) => {
+    await queue.ensureLoaded();
+    await until('it rests', async () => !queue.processing);
+    queue.processing = true;
+    await add(dir); await unplug(dir);
+    queue.processing = false; queue._kickWorker();
+    await until('they wait', async () => (await queue.list()).away[0]?.count === n && !(await states(queue)).includes('reading'));
+  };
+  await goneWith(3);
+  await queue.act((await queue.list()).items[0].id, 'dismiss');
+  assert.deepEqual(heard.at(-1), [2]);
+  await queue.cancelAllWaiting();
+  assert.deepEqual(heard.at(-1), []);
+  await queue.cancelAllWaiting({ dismiss: true });
+  await plugIn(folder);
+  await add();
+  await until('they come after a stop', async () => (await states(queue)).join() === 'done,done,done');
+  await queue.cancelAllWaiting({ dismiss: true });
+  await fs.writeFile(path.join(folder, 'Letter 4.md'), '# Letter 4\n\nThe last one, sent after all.\n');
+  await goneWith(4);
+  await plugIn(folder);
+  await add();
+  await until('those that waited go on too', async () => !(await states(queue)).some((s) => s === 'waiting' || s === 'reading'));
+  assert.equal((await meta(archive)).length, 4);
+
+  // A folder with nothing new in it, and one that is only tried again.
+  const rest = () => until('all of them go on', async () => !(await states(queue)).some((s) => s === 'waiting' || s === 'reading'));
+  const shelf = path.join(root, 'Shelf');
+  await fs.mkdir(path.join(shelf, 'deeper'), { recursive: true });
+  for (const n of [1, 2]) await fs.writeFile(path.join(shelf, 'deeper', `Log ${n}.md`), `# Log ${n}\n\nThe wind was ${n} all day, and the glass fell.\n`);
+  await goneWith(2, shelf);
+  await plugIn(shelf);
+  assert.equal((await add(shelf, false)).total, 0);
+  await rest();
+  await goneWith(2, shelf);
+  for (const { id, state } of (await queue.list()).items) if (state === 'waiting') await queue.act(id, 'cancel');
+  await plugIn(shelf);
+  await queue.act((await queue.list()).items.at(-1).id, 'retry');
+  await rest();
+  await close(archive);
 });
 
 await check('when the best format of a book cannot be read the next one is, and when none can the first is said', async () => {
