@@ -8,6 +8,9 @@ function stableCanonicalJson(value) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableCanonicalJson(value[k])}`).join(',')}}`;
 }
 
+/** What a line says, whatever the order of its fields. */
+export const linePrint = (obj) => crypto.createHash('sha256').update(stableCanonicalJson(obj)).digest('hex');
+
 function shortHash(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 6);
 }
@@ -128,10 +131,19 @@ function mergeAgentMemoryPair(a, b) {
  * - When both computers edited the SAME annotation with different non-empty note text, flags a
  *   `recordConflicts` entry instead of silently picking one.
  * - Preserves unparseable lines verbatim.
+ * - `removed` holds the prints of lines that were taken out on purpose (`removed.mjs`): one that stands
+ *   in only one of the two copies stays out.
  */
-export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations' } = {}) {
-  const primaryRecords = parseJsonlRecords(primaryRaw);
-  const incomingRecords = parseJsonlRecords(conflictRaw);
+export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations', removed = null } = {}) {
+  const allPrimary = parseJsonlRecords(primaryRaw);
+  const allIncoming = parseJsonlRecords(conflictRaw);
+  const without = (records, others) => {
+    if (!removed?.size) return records;
+    const there = new Set(others.map((r) => r.canon));
+    return records.filter((r) => !r.obj || there.has(r.canon) || !removed.has(linePrint(r.obj)));
+  };
+  const primaryRecords = without(allPrimary, allIncoming);
+  const incomingRecords = without(allIncoming, allPrimary);
 
   const out = [];
   const byId = new Map(); // id -> index in `out`
@@ -142,7 +154,7 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
   let reidCount = 0;
   let duplicateCount = 0;
   const recordConflicts = [];
-  let changed = false;
+  let changed = primaryRecords.length !== allPrimary.length;
 
   for (const rec of primaryRecords) {
     if (seenCanon.has(rec.canon)) {
@@ -275,10 +287,10 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
 /**
  * Resolve git in-file conflict markers inside a `.jsonl` file by merging both sides by record.
  */
-export function mergeGitConflictedJsonl(rawText, { domain = 'annotations' } = {}) {
+export function mergeGitConflictedJsonl(rawText, { domain = 'annotations', removed = null } = {}) {
   const markers = detectGitConflictMarkers(rawText);
   if (!markers) return null;
-  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain });
+  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain, removed });
 }
 
 const ADDITIVE_STATE_MAPS = new Set([

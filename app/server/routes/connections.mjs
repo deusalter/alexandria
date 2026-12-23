@@ -41,11 +41,11 @@ import {
 } from '../connections/store.mjs';
 import { canonicalPairKey } from '../connections/text-utils.mjs';
 import {
+  NOT_ASKED,
   abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
   isContestAnswerInFlight,
-  lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
 import {
@@ -54,6 +54,8 @@ import {
   forgetWhileWritingTrouble,
   whileWritingTrouble,
 } from '../connections/while-writing.mjs';
+import { lookForOne } from '../connections/finding.mjs';
+import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -107,7 +109,7 @@ async function discoverySettingsPayload(archiveDir) {
   }
   const settings = await getDiscoverySettings(archiveDir);
   const needPower =
-    settings.mode === 'daily' &&
+    settings.mode === 'daily' && !settings.asks &&
     settings.respectBattery &&
     settings.usedToday < settings.ceiling &&
     settings.foundToday < settings.perDay;
@@ -117,6 +119,7 @@ async function discoverySettingsPayload(archiveDir) {
   let pausedReason = null;
   if (settings.mode === 'off') pausedReason = 'Off until you turn discoveries on.';
   else if (settings.mode === 'ask') pausedReason = 'Only looks when you ask.';
+  else if (settings.asks) pausedReason = NOT_ASKED;
   else if (settings.usedToday >= settings.ceiling) pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
   else if (settings.foundToday >= settings.perDay) pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
   else if (settings.respectBattery && power.onBattery) pausedReason = 'Paused while running on battery power.';
@@ -161,11 +164,12 @@ export const routes = [
       const updated = await updateDiscoverySettings(archiveDir, body);
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+      } else if ('agent' in body && updated.asks) {
+        abortActiveLooks(archiveDir, NOT_ASKED);
       }
-      if (updated.mode !== 'daily') {
-        const sched = getDiscoveryScheduler(archiveDir);
-        if (sched && typeof sched.abortActive === 'function') sched.abortActive();
-      }
+      const sched = getDiscoveryScheduler(archiveDir);
+      if (updated.mode !== 'daily' || updated.asks) sched?.abortActive();
+      sched?.settingsChanged();
       if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
       else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
       const payload = await buildSettingsPayload(archiveDir);
@@ -289,7 +293,7 @@ export const routes = [
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const between = body.between ?? null;
       const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim() : null;
-      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 4;
+      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : CALLS.asked;
 
       let normalizedBetween = null;
       let normalizedAbout = about;
@@ -354,11 +358,11 @@ export const routes = [
       };
 
       try {
-        const result = await lookForDiscovery(archiveDir, {
+        const result = await lookForOne(archiveDir, {
           between: normalizedBetween,
           about: normalizedAbout,
           agent: chosenAgent,
-          maxAttempts: Math.floor(maxAttempts),
+          maxAttempts: Math.min(CALLS.asked, Math.floor(maxAttempts)), // no more than you said yes to
           signal: ac.signal,
           runner: testRunner,
           onLooking: (payload) => {
@@ -381,6 +385,7 @@ export const routes = [
             ...(result.blocked ? { blocked: true } : {}),
             ...(result.ceilingReached ? { ceilingReached: true } : {}),
             ...(result.modeOff ? { modeOff: true } : {}),
+            ...(result.asks ? { asks: true } : {}),
             ...(result.aborted ? { aborted: true } : {}),
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
