@@ -638,7 +638,7 @@ export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
   const manifests = [];
-  let unreadableCount = 0;
+  const unreadable = [];
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
     let rec = null;
@@ -646,7 +646,7 @@ export async function readAllSnapshotManifests(archiveDir) {
       rec = await readJsonIfExists(safeResolve(daysDir, e.name), null);
     } catch {
       // Skip truncated or half-synced manifest files rather than failing all history routes.
-      unreadableCount += 1;
+      unreadable.push(e.name);
       continue;
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
@@ -654,7 +654,7 @@ export async function readAllSnapshotManifests(archiveDir) {
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {
-      unreadableCount += 1;
+      unreadable.push(e.name);
     }
   }
   manifests.sort((a, b) => {
@@ -663,11 +663,96 @@ export async function readAllSnapshotManifests(archiveDir) {
     return String(a._fileName || '').localeCompare(String(b._fileName || ''));
   });
   Object.defineProperty(manifests, '_unreadableCount', {
-    value: unreadableCount,
+    value: unreadable.length,
     enumerable: false,
     configurable: true,
   });
+  Object.defineProperty(manifests, '_unreadable', { value: unreadable, enumerable: false, configurable: true });
   return manifests;
+}
+
+/**
+ * What the days that cannot be read still say: the pages they name for each object, as far as their text goes. A page is
+ * null where its name is lost. The whole day may be back tomorrow, when the rest of it has arrived.
+ */
+async function pagesInUnreadableDays(archiveDir, manifests) {
+  const pages = new Map();
+  for (const name of manifests._unreadable || []) {
+    const raw = (await safeReadBuf(safeResolve(historyDaysDir(archiveDir), name)))?.toString('utf8') || '';
+    let page = null;
+    for (const [, key, value] of raw.matchAll(/"(path|obj)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
+      let text = null;
+      try {
+        text = JSON.parse(value);
+      } catch {}
+      if (key === 'path') page = text;
+      else {
+        if (!pages.has(text)) pages.set(text, new Set());
+        pages.get(text).add(page);
+        page = null;
+      }
+    }
+  }
+  return pages;
+}
+
+const foldCase = process.platform === 'win32' || process.platform === 'darwin';
+const pageKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
+const pagePrint = (p) => sha256Buf(Buffer.from(pageKey(p), 'utf8'));
+
+/**
+ * What was forgotten and is still to be removed from the disk: { file, pages }, with the prints of the names the page had.
+ * No day names it any more, so a file that was locked, or a stop halfway, would otherwise leave it there for as long as one
+ * day cannot be read.
+ */
+const toRemoveFile = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'history-forgotten.json');
+async function readToRemove(archiveDir) {
+  const list = await readJsonIfExists(toRemoveFile(archiveDir), null).catch(() => null);
+  return (Array.isArray(list?.files) ? list.files : []).filter(
+    (x) =>
+      typeof x?.file === 'string' &&
+      /^(?:history\/objects\/[^/\\]+|\.trash)\/[^/\\]+$/.test(x.file) &&
+      !hasPathTraversal(x.file) &&
+      Array.isArray(x.pages)
+  );
+}
+async function writeToRemove(archiveDir, files) {
+  if (files.length) await atomicWriteJson(toRemoveFile(archiveDir), { files });
+  else await fs.unlink(toRemoveFile(archiveDir)).catch(() => {});
+}
+
+/**
+ * Removes what was forgotten. An object that a day names is kept, and so is one that a day which cannot be read names for
+ * another page: that one is looked at again later. `stuck` are the files that could not be removed.
+ */
+async function removeForgotten(archiveDir, files, manifests) {
+  const done = { removedObjects: 0, removedCopies: 0, freedBytes: 0, stuck: [] };
+  if (!files.length) return done;
+  const named = new Set(manifests.flatMap((m) => m.files.map((f) => f.obj)));
+  const doubtful = await pagesInUnreadableDays(archiveDir, manifests);
+  const left = [];
+  for (const it of files) {
+    const copy = it.file.startsWith('.trash/');
+    const obj = it.file.slice('history/objects/'.length);
+    if (!copy && named.has(obj)) continue;
+    if (!copy && [...(doubtful.get(obj) || [])].some((page) => page === null || !it.pages.includes(pagePrint(page)))) {
+      left.push(it);
+      continue;
+    }
+    const abs = safeResolve(archiveDir, ...it.file.split('/'));
+    const st = await safeStat(abs);
+    try {
+      await fs.unlink(abs);
+      done[copy ? 'removedCopies' : 'removedObjects'] += 1;
+      done.freedBytes += st?.size || 0;
+    } catch (err) {
+      if (err.code === 'ENOENT') continue;
+      left.push(it);
+      done.stuck.push(it.file);
+    }
+  }
+  await writeToRemove(archiveDir, left);
+  return done;
 }
 
 /**
@@ -1033,9 +1118,11 @@ async function pruneHistoryUnlocked(
     }
   }
 
+  // What was forgotten and could not be removed then goes now.
+  let { removedObjects } = await removeForgotten(base, await readToRemove(base), keptManifests);
+
   // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
   // object garbage collection so we never delete objects that manifest still references.
-  let removedObjects = 0;
   if (!(manifests._unreadableCount > 0)) {
     const GRACE_MS = 60 * 60 * 1000;
     const nowMs = Date.now();
@@ -1085,10 +1172,8 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       throw httpError(400, 'path, ref, or paths is required.');
     }
 
-    const foldCase = process.platform === 'win32' || process.platform === 'darwin';
-    const normKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
     const targetList = [...targets];
-    const targetKeys = new Set(targetList.map(normKey));
+    const targetKeys = new Set(targetList.map(pageKey));
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
 
@@ -1096,87 +1181,88 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     // that chapter from snapshots (never touching undeclared sibling files like sync copies).
     const declaredTargets = [];
     const trashed = [];
+    const ownKeys = new Set(targetKeys); // every name these pages had
     for (const t of targetList) {
       const chInfo = await getDeclaredChapterInfo(base, t);
       if (chInfo) declaredTargets.push(chInfo);
       const alternates = await collectHistoricalChapterPaths(base, manifests, chInfo);
+      for (const p of alternates) ownKeys.add(pageKey(p));
       trashed.push(...(await listForgettableTrashCopies(base, t, alternates, manifests)));
     }
 
     let updatedSnapshots = 0;
     let removedEntries = 0;
-    const stillReferenced = new Set();
     const removedObjRefs = new Set();
+    const changed = [];
 
     for (const m of manifests) {
       const snapTargetKeys = new Set(targetKeys);
       for (const dt of declaredTargets) {
         const histDeclared = await getSnapshotDeclaredChapterPath(base, m, dt.msId, dt.chNum);
-        if (histDeclared) snapTargetKeys.add(normKey(histDeclared));
+        if (histDeclared) snapTargetKeys.add(pageKey(histDeclared));
       }
       const beforeLen = m.files.length;
       const keptFiles = [];
       for (const f of m.files) {
-        if (snapTargetKeys.has(normKey(f.path))) {
+        if (snapTargetKeys.has(pageKey(f.path))) {
           removedEntries += 1;
           if (f.obj) removedObjRefs.add(f.obj);
           continue;
         }
         keptFiles.push(f);
-        if (f.obj) stillReferenced.add(f.obj);
       }
       // A checkpoint made before a restore also names the files that restore changed, brought back or made private.
       const named = {};
       let unnamed = false;
       for (const key of ['changedByRestore', 'addedByRestore', 'madePrivateByRestore']) {
         if (!Array.isArray(m[key])) continue;
-        named[key] = m[key].filter((x) => x && !snapTargetKeys.has(normKey(x.path ?? x)));
+        named[key] = m[key].filter((x) => x && !snapTargetKeys.has(pageKey(x.path ?? x)));
         if (named[key].length !== m[key].length) unnamed = true;
       }
       if (keptFiles.length !== beforeLen || unnamed) {
         const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
         const updated = { ...m, counts, totalBytes, ...named, files: keptFiles };
-        const fname = m._fileName || `${m.id}.json`;
-        await atomicWriteJson(safeResolve(daysDir, fname), updated);
-        updatedSnapshots += 1;
+        changed.push([m._fileName || `${m.id}.json`, updated]);
+        m.files = keptFiles;
       }
     }
 
-    const { objects } = await measureHistoryObjects(base);
-    let removedObjects = 0;
-    let freedBytes = 0;
-    let removedCopies = 0;
-    let stuck = 0; // kept copies of what was forgotten that are still on the disk
-    // Copies of the page in `.trash/` are listed among its earlier days, so they go with them.
-    for (const name of new Set(trashed)) {
-      const abs = safeResolve(base, '.trash', name);
-      const st = await safeStat(abs);
-      await fs.unlink(abs).then(
-        () => {
-          removedCopies += 1;
-          freedBytes += st?.size || 0;
-        },
-        (err) => {
-          if (err.code !== 'ENOENT') throw err;
-        }
-      );
+    // Copies of the page in `.trash/` are listed among its earlier days, so they go with them. What is to go is written down
+    // before the days let go of it.
+    const pages = [...ownKeys].map(pagePrint);
+    const now = new Set([...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)]);
+    const before = await readToRemove(base);
+    const toRemove = [
+      ...before.filter((x) => !now.has(x.file)),
+      ...[...now].map((file) => ({ file, pages: [...new Set([...pages, ...(before.find((x) => x.file === file)?.pages || [])])] })),
+    ];
+    if (toRemove.length) await writeToRemove(base, toRemove);
+    for (const [fname, updated] of changed) {
+      await atomicWriteJson(safeResolve(daysDir, fname), updated);
+      updatedSnapshots += 1;
     }
-    // A damaged day may hold objects nothing else names, so orphans stay while one exists. What
-    // a forgotten entry held goes all the same: that is what you asked to have destroyed.
+    // stuck: kept copies of what was forgotten that are still on the disk
+    const gone = await removeForgotten(base, toRemove, manifests);
+    let { removedObjects, freedBytes } = gone;
+    const { removedCopies } = gone;
+    const stuck = gone.stuck.filter((file) => now.has(file)).length;
+
+    // A damaged day may hold objects nothing else names, so other orphans stay while one exists, and so do fresh ones, which
+    // may belong to a day that is still syncing from another computer.
     const unreadableDays = manifests._unreadableCount || 0;
-    for (const [objRel, info] of objects) {
-      if (stillReferenced.has(objRel)) continue;
-      // Only remove objects that were referenced by a forgotten entry, or stale orphans;
-      // never delete unrelated fresh objects still syncing from another computer.
-      if (!removedObjRefs.has(objRel)) {
-        if (unreadableDays > 0 || Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
-      }
-      try {
-        await fs.unlink(info.abs);
-        removedObjects += 1;
-        freedBytes += info.size;
-      } catch (err) {
-        if (err.code !== 'ENOENT' && removedObjRefs.has(objRel)) stuck += 1;
+    if (!unreadableDays) {
+      const stillReferenced = new Set(manifests.flatMap((m) => m.files.map((f) => f.obj)));
+      const { objects } = await measureHistoryObjects(base);
+      for (const [objRel, info] of objects) {
+        if (stillReferenced.has(objRel) || removedObjRefs.has(objRel)) continue;
+        if (Date.now() - (info.mtimeMs || 0) < 60 * 60 * 1000) continue;
+        try {
+          await fs.unlink(info.abs);
+          removedObjects += 1;
+          freedBytes += info.size;
+        } catch {
+          // Locked: the next pass removes it.
+        }
       }
     }
 
