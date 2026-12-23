@@ -60,7 +60,12 @@ try {
     await at('agent-memory');
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
-    await page.click('.vc[data-agent=claude] >> text=Read me');
+    await page.setViewportSize({ width: 600, height: 800 }); // the narrowest window: the buttons stand apart, each with all of its words
+    const all = await page.locator('.vc :is(h2, .big)').evaluateAll(all => all.map(e => ({ ...e.getBoundingClientRect().toJSON(), cut: e.scrollWidth - e.clientWidth })));
+    const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    must(all.length === 5 && all.every((a, i) => a.right <= 600 && a.cut < 2 && all.slice(i + 1).every(b => apart(a, b))), `they lie over each other: ${JSON.stringify(all)}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click('.vc[data-agent=claude] >> text=Let it get to know you');
     must(
       /notes, journal entries and drafts will be sent to Claude Code/.test(await page.textContent('.vc-ask p')),
       'it does not say what is sent',
@@ -89,6 +94,21 @@ try {
     ],
   });
   const guess = await add('claude', 'You may be writing about tides.', 0.4);
+
+  await runner.check('while only one of them knows something, the buttons of the others stay in their columns', async () => {
+    const three = r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: true })) });
+    await page.route(/\/api\/agents$/, three);
+    for (const [place, width] of [['agent-memory', 600], ['agent-memory/claude', 760]]) {
+      await at(place);
+      await page.waitForSelector('.vc[data-agent=antigravity] .vc-read');
+      await page.setViewportSize({ width, height: 800 });
+      const all = await page.locator('.vc-read').evaluateAll(all => all.map(e => [e.closest('.vc').getBoundingClientRect().right - e.getBoundingClientRect().right, e.scrollWidth - e.clientWidth]));
+      must(all.length === 3 && all.every(([room, cut]) => room >= -0.5 && cut < 2), `at ${width} a button leaves its column: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.unroute(/\/api\/agents$/, three);
+  });
+
   const other = await add('codex', 'You read letters before treatises.', 0.7);
   await add('codex', 'Benchmarks of 1894', 0.5, { kind: 'research', summary: 'They were cut above mean high water.', evidence: [] });
 
@@ -335,7 +355,7 @@ try {
     must(await inSight('.cm-mid .th-acts'), 'it cannot be answered');
     must((await page.textContent('.cm-mid .th-acts .on')) === 'Not so', 'what you said is not shown');
     await page.click('.cm-sure button');
-    must(await page.isVisible('.cm-why >> text=You kept three more in May.'), 'it does not say what changed its mind');
+    must((await page.locator('.cm-why').textContent()) === 'You kept three more in May.', 'it does not say what changed its mind, and only that');
     await page.click('.th-acts >> text=Not so');
     await page.waitForSelector('.cm-slip textarea');
     must(await inSight('.cm-slip .th-acts'), 'your answer cannot be saved');
@@ -397,7 +417,7 @@ try {
         body: frames.map(([k, d]) => `event: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join(''),
       });
     });
-    await page.click('.vc[data-agent=claude] >> text=Have it read you again');
+    await page.click('.vc[data-agent=claude] >> text=Let it look again');
     await page.click('text=Send them');
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
