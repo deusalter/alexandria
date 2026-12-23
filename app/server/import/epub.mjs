@@ -38,6 +38,7 @@ import {
   extractHtmlDocument,
   collectNoteCalls,
   cutMarker,
+  sameTitle,
   isPgLicenseText,
 } from './html-extract.mjs';
 import {
@@ -953,13 +954,16 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   return validSections.map((sec) => {
     const leadingHeadings = [];
-    let bodyStartIdx = 0;
+    // Notes that were found by their marks can stand before the title, and the rule under them: the title still leads.
+    let bodyStartIdx = sec.items.findIndex((it) => it.kind !== 'break' && !(it.kind === 'fn-inline' && it.fnEntry.called));
+    const notesFirst = sec.items.slice(0, Math.max(0, bodyStartIdx)).filter((it) => it.kind === 'fn-inline');
+    if (!notesFirst.length || sec.items[bodyStartIdx]?.kind !== 'h') { bodyStartIdx = 0; notesFirst.length = 0; }
     while (bodyStartIdx < sec.items.length && sec.items[bodyStartIdx].kind === 'h') {
       leadingHeadings.push(sec.items[bodyStartIdx]);
       bodyStartIdx++;
     }
     const headingTexts = leadingHeadings.map((h) => h.text);
-    const bodyItems = sec.items.slice(bodyStartIdx);
+    const bodyItems = [...notesFirst, ...sec.items.slice(bodyStartIdx)];
 
     return {
       fullPath: sec.fullPath,
@@ -1408,7 +1412,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       continue;
     }
 
-    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(te.label)));
+    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(sameTitle(te.label))));
     const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
@@ -1740,7 +1744,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             resolvedRefs.push({
               fnId,
               mark,
-              canStripMarker: Boolean(ref.canStripMarker),
+              canStripMarker: Boolean(ref.canStripMarker || (fnEntry.called && ref.mark === fnEntry.mark)),
               markerStart: typeof ref.markerStart === 'number' ? ref.markerStart : (typeof ref.at === 'number' ? ref.at : block.text.length),
               markerEnd: typeof ref.markerEnd === 'number' ? ref.markerEnd : (typeof ref.at === 'number' ? ref.at : block.text.length),
             });

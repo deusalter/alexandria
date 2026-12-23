@@ -22,6 +22,7 @@ import {
   extractPlainTextSimple,
   extractHtmlDocument,
   cutMarker,
+  collectNoteCalls,
 } from './html-extract.mjs';
 
 // ---------- HTML <head> Metadata Extraction ----------
@@ -199,7 +200,7 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
       resolvedRefs.push({
         fnId,
         mark,
-        canStripMarker: Boolean(ref.canStripMarker),
+        canStripMarker: Boolean(ref.canStripMarker || (fnEntry.called && ref.mark === fnEntry.mark)),
         markerStart: typeof ref.markerStart === 'number' ? ref.markerStart : (typeof ref.at === 'number' ? ref.at : block.text.length),
         markerEnd: typeof ref.markerEnd === 'number' ? ref.markerEnd : (typeof ref.at === 'number' ? ref.at : block.text.length),
       });
@@ -283,6 +284,7 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     resolveImage,
     defaultDir: headMeta.dir,
     defaultLang: headMeta.lang,
+    noteCalls: collectNoteCalls(html, filename || 'document.html'),
   });
 
   // Filter out chapter-marker / fn-inline pseudo-items while tracking inline footnotes

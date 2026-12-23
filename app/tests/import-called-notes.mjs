@@ -9,6 +9,7 @@ import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { importEpubBuffer } from '../server/epub.mjs';
 import { importHtmlBuffer } from '../server/import/html.mjs';
+import { importWebPage } from '../server/import/web.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -94,6 +95,57 @@ try {
     assert.deepEqual(b.words[0], [LONG, 'It was so.']);
     assert.deepEqual(b.notes[0], [['7', 'By custom only.']]);
   });
+  await check('A paragraph that begins with its call stays text; only what it calls is a note', async () => {
+    const b = await book('Letters', { 'a.xhtml': `<h2>Letters</h2><p>${LONG}</p><p><a href="#fn-1" id="fnref-1"><sup>[1]</sup></a>‘What words can I find to fit my luck?</p><p><a id="r2" href="#x2">2</a> What more, he wrote.</p>
+      <p class="footnote"><a id="fn-1"></a><a href="#fnref-1">[1]</a> To a friend, i. 2.</p><p id="x2"><a href="#r2">2</a> To another.</p>` });
+    assert.deepEqual(b.words[0].slice(1, 2), ['‘What words can I find to fit my luck?']);
+    assert.ok(b.words[0][2].endsWith('What more, he wrote.'), b.words[0][2]);
+    assert.deepEqual(b.notes[0][0], ['1', 'To a friend, i. 2.']);
+  });
+
+  await check('Numbers that lead back to a list of numbers are no notes', async () => {
+    const b = await book('Sayings', { 'a.xhtml': `<h2>Sayings</h2><p><a id="i1" href="#s1">1</a> <a id="i2" href="#s2">2</a></p><p>${LONG}</p><p><a id="s1" href="#i1">1</a> The hill is patient.</p><p><a id="s2" href="#i2">2</a> The valley is not.</p>` });
+    assert.deepEqual(b.words[0].slice(-2), ['1 The hill is patient.', '2 The valley is not.']);
+    assert.deepEqual(b.notes[0], []);
+  });
+
+  await check('What holds a note and the text after it, or two notes, is taken apart', async () => {
+    const b = await book('Wrapped', { 'a.xhtml': `<h2>Chapter I</h2><p>${LONG}${call(1)} And<a id="r1" href="#x1"><sup>7</sup></a> so<a id="r2" href="#x2"><sup>8</sup></a>.</p>
+      <div><p id="linknote-1">1 ${back(1)} [ Short note.]</p><p>The first year.</p><p>The second year.</p></div>
+      <div><p id="x1"><a href="#r1">7</a> First.</p><p id="x2"><a href="#r2">8</a> Second.</p></div>
+      <p><a id="linknote-9"></a></p><div id="linknote-9b"><p>The end.</p><p>Of it.</p></div>` });
+    assert.deepEqual(b.words[0], [`${LONG} And so.`, 'The first year.', 'The second year.', 'The end.', 'Of it.']);
+    assert.deepEqual(b.notes[0], [['1', 'Short note.'], ['7', 'First.'], ['8', 'Second.']]);
+  });
+
+  await check('A note ends with its bracket, whatever stands behind it', async () => {
+    const b = await book('Brackets', { 'a.xhtml': `<h2>Chapter I</h2><p>${LONG}${call(1)}${call(2)}${call(3)}${call(4)}${call(5)}</p>
+      <p id="linknote-1">1 ${back(1)} [ One.] —Ed.</p><p>The first paragraph after it.</p><p>It was the year of the bridge [1776]</p>
+      <p id="linknote-2">2 ${back(2)} [ Two.</p><p>Second <em>italic.]</em><a id="linknote-3"></a></p><p>3 ${back(3)} [ See p. 39, 40.] This seems very doubtful, and nobody who has walked the road believes it now. —G.]</p>
+      <p id="linknote-4">[4] ${back(4)} [ Or in April.] ${LONG}</p><p>So it ended.</p>
+      <p id="linknote-5">5 ${back(5)} [</p><div class="poem"><p>The road was old before the hill,</p></div><p>And so on.]</p>
+      <div><h2>Chapter II</h2><p>${LONG}</p><p>That was in the end [1800]</p></div>` });
+    assert.deepEqual(b.words, [[LONG, 'The first paragraph after it.', 'It was the year of the bridge [1776]', LONG, 'So it ended.'], [LONG, 'That was in the end [1800]']]);
+    assert.deepEqual(b.notes[0], [['1', '[ One.] —Ed.'], ['2', 'Two. / Second italic.'], ['3', 'See p. 39, 40.] This seems very doubtful, and nobody who has walked the road believes it now. —G.'], ['4', 'Or in April.'], ['5', 'The road was old before the hill, / And so on.']]);
+    const two = b.texts[0].footnotes[1];
+    for (const [i, text] of two.paragraphs.entries()) for (const [, to] of two.em?.[i] || []) assert.ok(to <= text.length, 'italics end where the words do');
+  });
+
+  await check('Marks with a letter, a star or a sign written by its name leave the words; a first word that is a letter does not', async () => {
+    const b = await book('Letters and Stars', { 'a.xhtml': `<h2>Chapter I</h2><p>${LONG}<a href="#linknote-2a" id="linknoteref-2a">2a</a> The first<a href="#linknote-d" id="linknoteref-d">&dagger;</a> and<a href="#note_s" id="s">[*]</a> the last<a href="#note_a"><sup>a</sup></a> one<a href="#note_i"><sup>i</sup></a>.</p>
+      <p id="linknote-2a">2a ${back('2a')} [ An addition.]</p><p id="linknote-d">&dagger; ${back('d')} [ Under a dagger.]</p><p id="note_s">[*] Under a star.</p><p id="note_a">A Greek historian says otherwise.</p><p id="note_i">I have seen it.</p>` });
+    assert.ok(b.words[0][0].startsWith(`${LONG} The first and the last`), b.words[0][0].slice(-60));
+    const all = [...b.words[0].slice(1), ...b.notes[0].map((n) => n[1])];
+    for (const said of ['An addition.', 'Under a dagger.', 'Under a star.', 'A Greek historian says otherwise.', 'I have seen it.']) assert.ok(all.includes(said), `${said} in ${JSON.stringify(all)}`);
+  });
+
+  await check('A page from the web keeps the words of its notes', async () => {
+    const page = `<html><head><title>From the Web</title></head><body><article><h1>From the Web</h1>${`<p>${LONG}</p>`.repeat(12)}<p>It ends here.${call(1)}</p><p><a id="linknote-1"></a></p><p>1 ${back(1)} [ An important note.]</p></article></body></html>`;
+    const { work } = await importWebPage(archive, 'https://example.org/road', { _prefetchedHtmlBuffer: Buffer.from(page), _prefetchedFinalUrl: 'https://example.org/road', _prefetchedContentType: 'text/html' });
+    const t = await fs.readFile(path.join(archive, 'books', work.id, 'text', '001.json'), 'utf8');
+    assert.match(t, /An important note\./);
+  });
+
   await check('The same in a web page kept as one file', async () => {
     const { work } = await importHtmlBuffer(archive, Buffer.from(`<html><head><title>One Page</title></head><body><h1>One Page</h1><p>${LONG}${call(1)} Nobody was paid.</p><p>It was so.</p><p><a id="linknote-1"></a></p><p>1 ${back(1)}<br/>[ So the register.]</p></body></html>`), 'one-page.html');
     const t = JSON.parse(await fs.readFile(path.join(archive, 'books', work.id, 'text', '001.json'), 'utf8'));
