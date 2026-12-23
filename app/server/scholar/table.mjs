@@ -19,7 +19,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId } from './util.mjs';
+import { assertSafeId, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -128,9 +128,10 @@ function syntheticCslFromWorkMeta(workId, meta) {
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  if (meta?.short && meta.short !== meta.title) item['title-short'] = meta.short;
   const authors = parsePerson(meta?.author);
   if (authors.length) item.author = authors;
+  const short = shortTitleAlone(meta?.short, meta?.title, authors);
+  if (short && short !== meta.title) item['title-short'] = short;
   const editors = parsePerson(meta?.editor);
   if (editors.length) item.editor = editors;
   const translators = parsePerson(meta?.translator);
@@ -171,7 +172,7 @@ async function resolveProjectStyle(archiveDir, project, requestedStyle) {
 
 function shortTitleForTable(cslItem) {
   const explicit = cslItem?.['title-short'];
-  if (explicit && String(explicit).trim()) return String(explicit).trim();
+  if (explicit && String(explicit).trim()) return shortTitleAlone(explicit, cslItem.title, cslItem.author);
   const raw = String(cslItem?.title || cslItem?.id || '').trim();
   if (!raw) return '';
   const beforeColon = raw.split(/[:;]/)[0].trim() || raw;
