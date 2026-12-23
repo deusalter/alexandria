@@ -104,10 +104,11 @@ export function createEvidencePicker({ A, api, store, go }) {
     const workId = page.chapter?.workId || A.get?.(textId)?.workId || null;
     const blockId = part.block;
     const start = Number.isInteger(part.start) ? part.start : 0;
-    const end = Number.isInteger(part.end) ? part.end : start + quote.length;
+    const last = sel.parts.at(-1), across = last?.block && last.block !== blockId && Number.isInteger(last.end); // it goes on past its first paragraph
+    const end = across ? last.end : Number.isInteger(part.end) ? part.end : start + quote.length;
     const pageLabel = pageLabelAt(page, blockId, start);
 
-    const place = `${blockId} ${start}-${end}`, left = leftAt(place);
+    const place = `${blockId} ${start}-${across ? last.block + ' ' : ''}${end}`, left = leftAt(place);
     let side = left?.side || 'supports';
     let allProjects = [];
     let loadState = 'loading';
@@ -184,6 +185,7 @@ export function createEvidencePicker({ A, api, store, go }) {
           blockId,
           start,
           end,
+          ...(across ? { endBlockId: last.block } : {}),
           ...(pageLabel ? { page: pageLabel } : {}),
           quote,
         };

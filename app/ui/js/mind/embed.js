@@ -2,7 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, stem, toNote } from './folders.js';
+import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
 import { blocksOf, draw } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -10,12 +10,18 @@ const PDF = /\.pdf$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PAGE_RE = /^page=(\d+)$/i;
+const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
-const clearCache = () => noteCache.clear();
-on('notes:changed', clearCache);
-on('archive:changed', clearCache);
+/** What is shown of another note is read again, on the page too. (canvas.js: its cards that are notes) */
+function again() {
+  noteCache.clear();
+  for (const el of document.querySelectorAll('.md-embed, .cv-node')) el.again?.();
+}
+on('notes:changed', again);
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
@@ -42,48 +48,66 @@ function normalizeHeading(s) {
     .toLowerCase();
 }
 
-/** Extract the slice of Markdown belonging to a heading path (`Section` or `Parent#Child`). */
-export function extractHeadingSlice(src, headingQuery) {
-  const parts = String(headingQuery || '')
+/** Obsidian leaves the # of a heading's own name out of a link to it: "C#" is linked as "C", "Issue #4" as "Issue 4". */
+const withoutHash = s => normalizeHeading(String(s || '').replace(/#/g, ' '));
+
+/** The headings of a text, each with the names it stands under. above: those over the callout or quotation the text is from. */
+function headsOf(src, blocks, above = []) {
+  const heads = [];
+  const over = above.map(name => ({ startLevel: 0, name }));
+  blocks.forEach((b, i) => {
+    const m = b.kind === 'head' && HEAD_RE.exec(src.slice(b.start, b.end).replace(/\r/g, ''));
+    if (!m) return;
+    const head = { startIdx: i, startLevel: m[1].length, name: m[2] };
+    while (over.length && over.at(-1).startLevel >= head.startLevel) over.pop();
+    head.path = [...over.map(x => x.name), head.name];
+    over.push(head);
+    heads.push(head);
+  });
+  return heads;
+}
+
+/** The heading that a path means (`Section` or `Parent#Child`). Headings in between can be left out, and a # may be part of a name. */
+function headingAt(heads, query) {
+  const parts = String(query || '')
     .split('#')
-    .map(normalizeHeading)
-    .filter(Boolean);
+    .filter(p => normalizeHeading(p));
   if (!parts.length) return null;
 
-  const blocks = blocksOf(src);
-  let startIdx = -1;
-  let startLevel = 0;
-  let depth = 0;
+  const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
+  const alike = (a, b) => withoutHash(a) === withoutHash(b);
+  // The last name takes the last part, or several when it has a # itself; what is left is for the names above it.
+  const leads = eq => {
+    const to = (path, rest) => rest.some((_, k) => eq(path.at(-1), rest.slice(k).join('#')) && (!k || path.some((_, i) => i && to(path.slice(0, i), rest.slice(0, k)))));
+    return head => to(head.path, parts);
+  };
+  return heads.find(head => same(head.name, query)) || heads.find(leads(same)) || heads.find(leads(alike)) || null;
+}
 
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    if (b.kind !== 'head') continue;
-    const text = src.slice(b.start, b.end).replace(/\r/g, '');
-    const m = HEAD_RE.exec(text);
-    if (!m) continue;
-    const level = m[1].length;
-    const title = normalizeHeading(m[2]);
+/** What stands in a quotation or a callout, without its marks and its title. */
+const quoted = raw =>
+  raw
+    .split(/\r?\n/)
+    .map(l => l.replace(/^ {0,3}> ?/, ''))
+    .join('\n')
+    .replace(/^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/, '');
 
-    if (parts.length === 1) {
-      if (title === parts[0]) {
-        startIdx = i;
-        startLevel = level;
-        break;
-      }
-    } else if (title === parts[depth]) {
-      depth++;
-      if (depth === parts.length) {
-        startIdx = i;
-        startLevel = level;
-        break;
-      }
-    } else if (depth > 0 && level <= startLevel) {
-      depth = title === parts[0] ? 1 : 0;
+/** The names over a block. */
+const over = (heads, i, above) => heads.filter(x => x.startIdx < i).at(-1)?.path || above;
+
+/** Extract the slice of Markdown belonging to a heading path. */
+export function extractHeadingSlice(src, headingQuery, above = []) {
+  const blocks = blocksOf(src),
+    heads = headsOf(src, blocks, above);
+  const found = headingAt(heads, headingQuery);
+  if (!found) {
+    for (const [i, b] of blocks.entries()) {
+      const inner = b.kind === 'quote' ? extractHeadingSlice(quoted(src.slice(b.start, b.end)), headingQuery, over(heads, i, above)) : null;
+      if (inner !== null) return inner;
     }
-    if (depth === 1 && !startLevel) startLevel = level;
+    return null;
   }
-
-  if (startIdx < 0) return null;
+  const { startIdx, startLevel } = found;
 
   let endIdx = blocks.length;
   for (let i = startIdx + 1; i < blocks.length; i++) {
@@ -103,13 +127,62 @@ export function extractHeadingSlice(src, headingQuery) {
   return src.slice(bodyBlocks[0].start, bodyBlocks.at(-1).end);
 }
 
-/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
-export function extractBlockSlice(src, blockId) {
+/** What tells a line that ends with `^id`, and one that is nothing else. */
+function idMarks(blockId) {
   const target = String(blockId || '').replace(/^\^/, '').trim();
   if (!target) return null;
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tailRe = new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`);
-  const standaloneRe = new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`);
+  return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
+}
+
+/** Where the words of a drawn quotation or callout stand. */
+const roomOf = el => el.querySelector(':scope > .md-call-body') || el;
+
+/** The drawn heading of a path, the text itself before its callouts and quotations: as extractHeadingSlice looks for it. */
+function headingIn(el, src, at, above = []) {
+  const blocks = blocksOf(src),
+    heads = headsOf(src, blocks, above),
+    found = headingAt(heads, at);
+  if (found) return el.children[found.startIdx];
+  for (const [i, b] of blocks.entries()) {
+    const inner = b.kind === 'quote' && el.children[i] ? headingIn(roomOf(el.children[i]), quoted(src.slice(b.start, b.end)), at, over(heads, i, above)) : null;
+    if (inner) return inner;
+  }
+  return null;
+}
+
+/** Where `Section`, `Parent#Child` or `^id` stands in a note that is drawn: its heading, its block, or the item of a list. */
+export function placeIn(el, src, at) {
+  const blocks = blocksOf(src);
+  if (!at.startsWith('^')) {
+    const found = headingIn(el, src, at);
+    if (found) return found;
+    const drawn = [...el.querySelectorAll('[id^="h-"]')].filter(x => !x.closest('.md-embed')); // one in a list
+    return drawn.find(x => normalizeHeading(x.textContent) === normalizeHeading(at)) || drawn.find(x => withoutHash(x.textContent) === withoutHash(at.split('#').pop() || at)) || null;
+  }
+  const marks = idMarks(at);
+  for (let i = 0; marks && i < blocks.length; i++) {
+    const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
+      k = lines.findIndex(l => marks.tailRe.test(l));
+    if (k < 0) continue;
+    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    if (blocks[i].kind === 'quote') {
+      // one callout in another: the inner one is meant, also when the mark stands on a line of its own after it
+      const inner = quoted(src.slice(blocks[i].start, blocks[i].end)),
+        within = blocksOf(inner),
+        said = b => (b ? inner.slice(b.start, b.end) : '');
+      if (within.some((b, j) => b.kind === 'quote' && (said(b).split('\n').some(l => marks.tailRe.test(l)) || marks.standaloneRe.test(said(within[j + 1]))))) return placeIn(roomOf(el.children[i]), inner, at);
+    }
+    return el.children[lines.length === 1 && i && marks.standaloneRe.test(lines[0]) ? i - 1 : i];
+  }
+  return null;
+}
+
+/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
+export function extractBlockSlice(src, blockId) {
+  const marks = idMarks(blockId);
+  if (!marks) return null;
+  const { tailRe, standaloneRe } = marks;
 
   const blocks = blocksOf(src);
   for (let i = 0; i < blocks.length; i++) {
@@ -182,6 +255,35 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
   return img;
 }
 
+/** A box in what is only shown here cannot be ticked, and says so. */
+export function onlyShown(els) {
+  for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
+  return els;
+}
+
+const plain = s => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s; // a % that stands for itself
+  }
+};
+
+/** The links of a note. [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written, unless ./Beds.md and Beds lead to two. */
+export function linksOf(links) {
+  const found = new Map(),
+    written = t => plain(t).split('#')[0].replace(/\.md$/i, ''),
+    named = t => written(t).replace(/^\.\//, '');
+  const learn = all => {
+    for (const l of all || []) {
+      found.set(written(l.target), l);
+      if (!found.get(named(l.target))?.resolvedPath) found.set(named(l.target), l);
+    }
+  };
+  learn(links);
+  return { learn, find: t => found.get(written(t)) || found.get(named(t)) };
+}
+
 /** Render a block list read-only inside an embed container. */
 function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
@@ -195,47 +297,40 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   }
   if (!blocks.length) return [];
 
-  const found = new Map();
-  const plain = s => {
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      return s;
-    }
-  };
-  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
-  for (const l of noteData?.outgoingLinks || []) found.set(named(l.target), l);
+  const known = linksOf(noteData?.outgoingLinks);
 
   const innerCtx = {
     ...baseCtx,
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
-      const l = found.get(named(target));
+      const l = known.find(target);
       const resolvedPath = l?.resolvedPath;
       if (resolvedPath) {
         return h(
           'a',
           {
             class: 'wl',
-            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : ''),
+            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : ''),
           },
           shown,
         );
       }
-      return h('span', { class: 'wl new' }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
     },
+    address: (href, kids) => // [near](./Near.md) is meant from the note it is written in
+      /^(https?|mailto):/i.test(href) ? baseCtx.address(href, kids) : innerCtx.link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
     embed: (raw, alt) =>
       renderEmbed(raw, alt, {
         P,
         currentPath: basePath,
         embedsList: noteData?.embeds || [],
-        resolveLocal: t => found.get(named(t)),
+        resolveLocal: known.find,
         baseCtx,
         trail,
       }),
   };
 
-  return blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx));
+  return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
@@ -297,7 +392,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
     );
     import('./pdf.js').then(m => m.pages(P, rawUrl(resolvedPath), body, { onlyPage: parsed.pdfPage })).then(
       el => el && wrap.isConnected && body.replaceChildren(el),
-      () => {},
+      () => body.replaceChildren(h('p', { class: 'md-embed-lost' }, 'This file could not be read.')),
     );
     return wrap;
   }
@@ -332,8 +427,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       body,
     );
 
-    fetchEmbeddedNote(resolvedPath).then(targetNote => {
-      if (!wrap.isConnected) return;
+    let shown = null;
+    const show = targetNote => {
+      if (!wrap.isConnected || (shown !== null && targetNote?.content === shown)) return;
+      shown = targetNote?.content ?? null;
+      wrap.dataset.kind = kind;
+      if (!body.isConnected) wrap.append(body);
       if (!targetNote || typeof targetNote.content !== 'string') {
         wrap.dataset.kind = 'missing';
         body.remove();
@@ -364,7 +463,13 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
           import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
         }
       } else body.remove();
-    });
+    };
+    let asked = null; // an older answer may come after a newer one
+    wrap.again = () => {
+      const now = (asked = fetchEmbeddedNote(resolvedPath));
+      now.then(note => now === asked && show(note));
+    };
+    wrap.again();
 
     return wrap;
   }

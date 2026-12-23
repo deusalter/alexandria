@@ -8,6 +8,7 @@ import {
   renderManuscriptCitations,
   renderManuscriptCitationsForArchive,
 } from '../server/scholar/citations.mjs';
+import { prepareManuscriptCitations } from '../server/export/scholar-citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
 import { shortTitleAlone } from '../server/scholar/util.mjs';
 import {
@@ -718,6 +719,9 @@ await check('Regression pass 4: footnote block interrupters, code blocks after l
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Again.[^b] Three [@m, 7].\n\n[^a]: Mine.\n[^b]: Mine too.\n'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
   assert.deepEqual((await own('Zero [@w]. One.[^a] Two [@m, 7].\n\n[^a]: See [@m, 5].\n')).slice(1, 2), ['Melville (n 2) 7.']);
   assert.deepEqual(await own('A[^none] [@m, 5]. B [@m, 7].'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.'], 'a footnote without its words has a number too');
+  // A footnote inside a footnote is printed in it: it is read there, and what it cites is found under that number
+  const nested = await own('One.[^a] Two [@m, 7].\n\n[^b]: See [@m, 5].\n\n[^a]: Mine.[^b]\n');
+  assert.deepEqual(nested, ['Melville (n 1) 7.', 'Herman Melville Moby-Dick 5.']);
   // Numbers begin again in each chapter: there it is cited in full, and then by the number it has in that chapter
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Two [@w]. Three [@m, 7].\n\n[^a]: Mine.\n', { priorClusters: [{ items: [{ key: 'w' }] }, { items: [{ key: 'm', locator: '1' }] }] }).then((t) => [t[0], t[2]]), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
 
@@ -1110,6 +1114,38 @@ await check('MLA and Chicago author-date put a comma after the first of two edit
     const { bibliography } = await renderManuscriptCitations('See [@two].', { sources, styleId });
     assert.ok(bibliography[0].text.startsWith('Doe, Jane, and Kim Roe'), `${styleId}: ${bibliography[0].text}`);
   }
+});
+
+await check('a footnote nobody refers to does not take the full citation from a note that is printed', async () => {
+  const sources = [
+    { id: 'moby', 'citation-key': 'm', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] }, publisher: 'Harper', 'publisher-place': 'New York' },
+    { id: 'walden', 'citation-key': 'w', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] }, publisher: 'Ticknor', 'publisher-place': 'Boston' },
+  ];
+  const notes = async (text, more = {}) => (await renderManuscriptCitations(text, { styleId: 'chicago-note-bibliography', sources, ...more })).citations.map((c) => c.text);
+  const FULL = /^Herman Melville, Moby-Dick \(New York: Harper, 1851\), 5\.?$/;
+  // Written above the text, below it, and between two notes.
+  const [, above] = await notes('[^old]: Cut: [@m, 5].\n\nThe whale [@m, 5].'); assert.match(above, FULL);
+  const [below] = await notes('The whale [@m, 5].\n\n[^old]: Cut: [@m, 5].'); assert.match(below, FULL);
+  const [, , after] = await notes('The whale [@m, 5].\n\n[^old]: Cut: [@w].\n\nAgain [@m, 5].'); assert.equal(after, 'Ibid.', 'and it does not come between two notes');
+  const read = await notes('First.[^old]\n\n[^old]: Kept: [@m, 5].\n\nThe whale [@m, 5].'); assert.equal(read[1], 'Ibid.', 'one that is referred to counts as before');
+  // From chapter to chapter, in the export.
+  await withTempDir(async (dir) => {
+    const { chapterPlans } = await prepareManuscriptCitations(dir, { chapters: [{ rawText: 'One.\n\n[^old]: Cut: [@m, 5].' }, { rawText: 'The whale [@m, 5].' }] }, { citationStyle: 'chicago-note-bibliography', sources });
+    assert.match([...chapterPlans.values()][1].citations[0].text, FULL);
+  });
+  // In a style with numbers it takes none from the works that are read, and is counted after them.
+  const styleXml = `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>Numbers</title></info>
+    <citation><layout prefix="[" suffix="]" delimiter=", "><text variable="citation-number"/></layout></citation>
+    <bibliography><sort><key variable="citation-number"/></sort><layout><text variable="citation-number" suffix=". "/><text variable="title"/></layout></bibliography></style>`;
+  const numbered = await renderManuscriptCitations('One.\n\n[^old]: Cut: [@w].\n\nThe whale [@m].', { styleId: 'numbers', styleXml, sources });
+  assert.equal(numbered.citations[1].text, '[1]');
+  assert.deepEqual(numbered.bibliography.map((b) => b.text), ['1. Moby-Dick', '2. Walden']);
+  await withTempDir(async (dir) => {
+    await saveCustomStyle(dir, { id: 'numbers', xml: styleXml });
+    const { chapterPlans, works } = await prepareManuscriptCitations(dir, { chapters: [{ rawText: 'One.\n\n[^old]: Cut: [@w].' }, { rawText: 'The whale [@m].' }] }, { citationStyle: 'numbers', sources });
+    assert.equal([...chapterPlans.values()][1].citations[0].text, '[1]');
+    assert.deepEqual(works.map((b) => b.text), ['1. Moby-Dick', '2. Walden']);
+  });
 });
 
 await check('a footnote written about in a comment, in code or in a quotation is no footnote, and does not move Ibid.', async () => {

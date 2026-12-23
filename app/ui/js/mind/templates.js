@@ -17,8 +17,9 @@ const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
     vars()        what {{title}}, {{date}} and the rest stand for on this page
     give(text, at, own) writes it in, the cursor at `at`; own when nobody pressed for it
     back()        returns to the page
+    drawn()       the names have arrived, for a page that has to be measured again
     start         a page that has just been made: the one that starts every such page is written in by itself */
-export function offer(kind, { empty, vars = () => ({}), give, back, start = false }) {
+export function offer(kind, { empty, vars = () => ({}), give, back, drawn, start = false }) {
   const el = h('nav', { class: 'tp-names', 'aria-label': 'Templates', hidden: true });
   let some = false,
     every = null; // the one that starts every such page
@@ -53,6 +54,7 @@ export function offer(kind, { empty, vars = () => ({}), give, back, start = fals
       ...(all.length > 5 ? [h('a', { href: TEMPLATES }, 'All templates')] : []),
     );
     sync();
+    drawn?.();
     every = all.find(t => t.isDefault) || null;
     if (start) fill();
   }, () => {});
