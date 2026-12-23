@@ -14,7 +14,7 @@ import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { buildBook } from '../server/export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
-import { parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
+import { inlinesToPlainText, parseInlines, parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
 import { getExportOptions } from '../server/export/options.mjs';
 
 let failed = 0;
@@ -375,6 +375,30 @@ try {
     ]) assert.equal(smartenText(typed), set);
     const words = (n) => n.text ?? (n.children || n.inlines || []).map(words).join('');
     assert.equal(parseMarkdown('צה"*ל*\n\n他说"*你好*"。', { smartTypography: true }).blocks.map(words).join(''), 'צה״ל他说“你好”。');
+  });
+
+  await check('a quotation mark beside italics, a note mark, code, a picture or a citation turns the way the words beside it say', () => {
+    for (const [typed, set] of [
+      ['The *drug*". Then.', 'The drug\u201d. Then.'],
+      ['\'*"Hamlet"* bores me,\'', '\u2018\u201cHamlet\u201d bores me,\u2019'],
+      ['\'"Yes," they said.\'', '\u2018\u201cYes,\u201d they said.\u2019'],
+      ['[^1]"Hello," they said.', '\u201cHello,\u201d they said.'],
+      ['![a](b.png)"Hello."', 'a\u201cHello.\u201d'], // the picture's words, then yours
+      ['A half-*"truth"* and/*"or"*.', 'A half-\u201ctruth\u201d and/\u201cor\u201d.'],
+      ['Wait\u2014*"...and then."*', 'Wait\u2014\u201c\u2026and then.\u201d'],
+      ['It is "a drug[^1]". Then.', 'It is \u201ca drug\u201d. Then.'],
+      ["It is 'a **drug**'. Then.", 'It is \u2018a drug\u2019. Then.'],
+      ['*"drug"* here.', '\u201cdrug\u201d here.'],
+      ['He said *"no"*.', 'He said \u201cno\u201d.'],
+      ["He said *'no'*.", 'He said \u2018no\u2019.'],
+      ['He said\u2014*"Go."*', 'He said\u2014\u201cGo.\u201d'],
+      ['Run "`ls`". Then.', 'Run \u201cls\u201d. Then.'],
+      ["The `map`'s edge.", 'The map\u2019s edge.'],
+      ['a drug [@plato]". Then.', 'a drug [@plato]\u201d. Then.'],
+      ['\u05d0\u05de\u05e8 *\u05db\u05df*". \u05e2\u05d5\u05d3', '\u05d0\u05de\u05e8 \u05db\u05df\u201d. \u05e2\u05d5\u05d3'],
+      ['\u4ed6\u8bf4"*\u597d*"\u7136\u540e\u8d70\u4e86', '\u4ed6\u8bf4\u201c\u597d\u201d\u7136\u540e\u8d70\u4e86'],
+      ['\u4ed6\u8bf4*\u597d*"\u7136\u540e\u8d70\u4e86', '\u4ed6\u8bf4\u597d\u201d\u7136\u540e\u8d70\u4e86'],
+    ]) assert.equal(inlinesToPlainText(parseInlines(typed, { smartTypography: true })), set, typed);
   });
 
   await check('smartenText and inline smart typography handle quotes, em-dashes, en-dashes, and scene breaks', async () => {
