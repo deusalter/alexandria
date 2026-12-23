@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
+import { takeFromBackup } from './backups.mjs';
 import { chapterIds, chapterPlaces, coverFile, isChapter, readChapter, tocOf } from './books.mjs';
 import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
@@ -79,7 +80,7 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
 }
 
 const stagingDir = (base) => safeResolve(base, '.alexandria', 'check-staging');
-/** What a stopped mending left there. It is only ever a copy of what a book's own file gives. */
+/** What a stopped mending left there. It is only ever a copy of what a book's own file or a backup gives. */
 export const clearStaging = (base) => fs.rm(stagingDir(base), { recursive: true, force: true }).catch(() => {});
 
 /**
@@ -108,9 +109,26 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
   return out;
 }
 
-/** The same for several books, one after the other. A book that fails gives nothing. */
+/**
+ * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
+ * in `from`, or its whole folder from the backup `whole`. A book that fails gives nothing.
+ */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
-  for (const { dir, rels } of books) out.push(await rebuildParts(archiveDir, { dir, rels, write: true }).catch(() => []));
+  const stage = () => path.join(stagingDir(path.resolve(archiveDir)), crypto.randomBytes(6).toString('hex'));
+  for (const { dir, rels = [], from = {}, whole } of books) {
+    const made = [];
+    try {
+      if (whole) {
+        const folder = stage();
+        out.push({ folder, files: await takeFromBackup(folder, whole, dir) });
+        continue;
+      }
+      const own = rels.filter((rel) => !from[rel]);
+      if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
+      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file)).catch(() => []));
+    } catch { /* it changed, or the backup is no longer there */ }
+    out.push(made);
+  }
   return out;
 }

@@ -1043,7 +1043,7 @@ async function openZipSource(backupInput, maxBytes) {
  * Parse the ZIP central directory and verify local headers via random-access reads
  * without loading entry payloads into memory.
  */
-async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES } = {}) {
+async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES, only = null } = {}) {
   if (source.size < 22) {
     throw httpError(400, 'Backup file is not a valid ZIP archive.');
   }
@@ -1196,6 +1196,8 @@ async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes
       throw httpError(400, `Backup contains duplicate ZIP entry: ${name}`);
     }
     seenNames.add(name);
+
+    if (only && !only(name)) { pos = headerEnd; continue; }
 
     // Verify local file header consistency and bounds via random-access read.
     if (localHeaderOffset + 30 > cdOffset) {
@@ -1910,6 +1912,31 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
     totalBytes: totalFileBytes,
     descriptors: verifiedDescriptors,
   };
+}
+
+/**
+ * Look into one backup for some of its files, without reading the rest. `wanted(path)` says which paths of the archive.
+ * `read` gives the bytes of one, checked as they were packed; `copy` writes them to a file and gives their SHA-256.
+ */
+export async function openBackup(file, wanted) {
+  const maxBytes = Number.MAX_SAFE_INTEGER;
+  const source = await openZipSource(file, maxBytes);
+  try {
+    const prefix = 'archive/';
+    const entries = await parseZipIndex(source, { maxEntries: 5_000_000, maxBytes, only: (name) => name.startsWith(prefix) && !name.endsWith('/') && wanted(name.slice(prefix.length)) });
+    const files = new Map(entries.map((e) => [e.name.slice(prefix.length), e]));
+    const take = (rel, opts) => streamZipEntry(source, files.get(rel), { remainingBudget: files.get(rel).uncompressedSize, maxBytes, ...opts });
+    return {
+      files: new Map([...files].map(([rel, e]) => [rel, e.uncompressedSize])),
+      read: async (rel) => (await take(rel, { collectBuffer: true })).buffer,
+      copy: async (rel, to) => (await take(rel, { writeToPath: to })).sha256,
+      hash: async (rel) => (await take(rel, {})).sha256,
+      close: () => source.close(),
+    };
+  } catch (err) {
+    await source.close();
+    throw err;
+  }
 }
 
 /**

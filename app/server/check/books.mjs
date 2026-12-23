@@ -9,6 +9,10 @@ import { isOnlineOnly, statOrNull } from './files.mjs';
 const CHAPTER = /^books\/[^/]+\/text\/[^/]+\.json$/i;
 const PICTURE = /^assets\/([^/\\]+)$/;
 const MOST_NAMES = 12;
+const SOURCE = /^books\/[^/]+\/source\.[a-z0-9]+$/i;
+const SOURCE_NAMES = { epub: 'epub', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
+// The files books came from are large. Each full reading goes on with those that were read longest ago.
+const MOST_PROVED = 4 * 1024 * 1024 * 1024;
 
 export const isChapter = (rel) => CHAPTER.test(rel);
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
@@ -85,6 +89,8 @@ export function saidOf(parts, { total, called }) {
   const broken = of('picture', 'broken').length;
   if (gone) said.push(many(gone, 'A picture in it is gone.', 'of its pictures are gone.'));
   if (broken) said.push(many(broken, 'A picture in it cannot be shown.', 'of its pictures cannot be shown.'));
+  if (of('source', 'gone').length) said.push('The file it came from is gone.');
+  if (of('source', 'broken').length) said.push('The file it came from is damaged.');
   return said.join(' ');
 }
 
@@ -101,7 +107,7 @@ async function holdsNothing(file, stat) {
 }
 
 /** One book, looked at closely: the parts that are gone, broken or in another's place. */
-async function partsOf(base, dir, meta, own, { states, read, inCloud }) {
+async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
   const parts = [];
   const ids = [...new Set(chapterIds(meta))];
   const here = new Map(); // file name -> chapter id, null for one that cannot be read, undefined for one not looked into
@@ -148,11 +154,48 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud }) {
     const stat = await statOrNull(file);
     if (stat?.isFile() && !isOnlineOnly(stat, inCloud) && await holdsNothing(file, stat).catch(() => false)) parts.push({ rel, is, why: 'broken' });
   }
+  // The file it came from: there, and once in a while read to see that it is still the same.
+  const name = SOURCE_NAMES[String(meta.sourceFormat || '').toLowerCase()];
+  if (name && typeof meta.sourceHash === 'string') {
+    const kept = own.find((rel) => SOURCE.test(rel));
+    if (!kept) parts.push({ rel: `${dir}/source.${name}`, is: 'source', why: 'gone' });
+    else if (proof && !proof.ok) parts.push({ rel: kept, is: 'source', why: 'broken' });
+  }
   for (const part of parts) {
     const stat = part.why === 'gone' ? null : await statOrNull(path.join(base, ...part.rel.split('/')));
     part.stamp = stat ? [stat.size, stat.mtimeMs] : null;
   }
   return { parts, total: ids.length };
+}
+
+/** Which of the files books came from are still the ones they were: `{ stamp, ok, at }` by book, `at` when it was read. */
+async function proveSources(base, own, { before, states, full, inCloud, now }) {
+  const proofs = new Map();
+  const asked = [];
+  for (const [dir, rels] of own) {
+    const rel = rels.find((r) => SOURCE.test(r));
+    if (!rel || !states[`${dir}/meta.json`]) continue;
+    const stat = await statOrNull(path.join(base, ...rel.split('/'))).catch(() => null);
+    if (!stat?.isFile()) continue;
+    const stamp = [stat.size, stat.mtimeMs].join();
+    const was = before[dir]?.proof;
+    proofs.set(dir, was?.stamp === stamp ? was : { stamp, ok: true, at: 0 });
+    if (!isOnlineOnly(stat, inCloud)) asked.push({ dir, rel, size: stat.size, at: was?.stamp === stamp ? was.at : 0 });
+  }
+  let left = full ? MOST_PROVED : 0;
+  for (const { dir, rel, size } of asked.sort((a, b) => a.at - b.at)) {
+    if (left <= 0) break;
+    left -= size;
+    try {
+      const { sourceHash } = parse(await fs.readFile(path.join(base, dir, 'meta.json'))) || {};
+      if (typeof sourceHash !== 'string') continue;
+      const hash = crypto.createHash('sha256');
+      const fh = await fs.open(path.join(base, ...rel.split('/')), 'r');
+      for await (const chunk of fh.createReadStream()) hash.update(chunk);
+      proofs.set(dir, { ...proofs.get(dir), ok: hash.digest('hex') === sourceHash.trim().toLowerCase(), at: now });
+    } catch { /* busy: another time */ }
+  }
+  return proofs;
 }
 
 /**
@@ -167,10 +210,11 @@ export async function lookAtBooks(base, { files: all, states, pictures, unread, 
   }
   const books = {};
   const wrong = [];
+  const proofs = await proveSources(base, own, { before, states, full, inCloud, now });
   for (const [dir, rels] of own) {
     const metaRel = `${dir}/meta.json`;
     if (!states[metaRel] || states[metaRel][2] || unread.some((u) => u === dir || u.startsWith(`${dir}/`) || dir.startsWith(`${u}/`))) continue;
-    const key = crypto.createHash('sha256').update(rels.map((rel) => `${rel}\0${(states[rel] || []).slice(0, 2).join()}`).sort().join('\n')).digest('hex').slice(0, 16);
+    const key = crypto.createHash('sha256').update(rels.map((rel) => `${rel}\0${(states[rel] || []).slice(0, 2).join()}`).sort().join('\n') + (proofs.get(dir)?.stamp || '')).digest('hex').slice(0, 16);
     const was = before[dir];
     if (!full && was?.key === key && (!was.parts || await partsStand(base, was))) {
       books[dir] = was;
@@ -181,13 +225,15 @@ export async function lookAtBooks(base, { files: all, states, pictures, unread, 
       const meta = parse(await fs.readFile(path.join(base, metaRel)));
       if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
       const read = async (rel) => pictures.get(rel) || readChapter(await fs.readFile(path.join(base, rel)))?.pictures || [];
-      const { parts, total } = await partsOf(base, dir, meta, rels, { states, read, inCloud });
-      if (!parts.length) { books[dir] = { key }; continue; }
+      const proof = proofs.get(dir);
+      const { parts, total } = await partsOf(base, dir, meta, rels, { states, read, inCloud, proof });
+      const kept = proof?.at ? { proof } : {};
+      if (!parts.length) { books[dir] = { key, ...kept }; continue; }
       const toc = tocOf(meta);
       const called = (id) => toc.get(id)?.label;
       const names = parts.filter((p) => p.is === 'chapter').map((p) => called(p.textId)).filter(Boolean);
       books[dir] = {
-        key, parts, seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }),
+        key, ...kept, parts, hash: typeof meta.sourceHash === 'string' ? meta.sourceHash.trim().toLowerCase() : null, seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }),
         opens: parts.filter((p) => p.is === 'chapter').length < total,
         ...(names.length > 1 ? { detail: names.slice(0, MOST_NAMES).join(', ') + (names.length > MOST_NAMES ? '…' : '') } : {}),
       };

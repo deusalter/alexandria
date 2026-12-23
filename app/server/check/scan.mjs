@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { atomicWriteFile, moveToTrash } from '../fs-atomic.mjs';
+import { backupsHere, findInBackups } from './backups.mjs';
 import { isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone } from './gone.mjs';
@@ -185,19 +186,34 @@ async function offerEarlier(base, found, inCloud) {
   }
 }
 
-/** A book is made whole from the file it came from, when that file still gives the same book. */
-async function offerOwnFile(base, items, before, { full, until }) {
-  const known = new Map(before.map((i) => [i.id, i]));
+/**
+ * A book is made whole from the file it came from, when that file still gives the same book, and otherwise from the
+ * newest backup that has the same book.
+ */
+async function offerBooks(base, items, before, { full, until, backups }) {
+  const known = new Map((before.items || []).map((i) => [i.id, i]));
+  const others = JSON.stringify(before.backups || []) !== JSON.stringify(backups.map((b) => b.file));
   let untried = false;
+  const asked = [];
   for (const item of items) {
     const was = known.get(item.id);
-    if (!full && was?.stamp === item.stamp && !was.untried) { item.fix = was.fix; continue; }
+    const ofOwn = was?.fix.kind === 'book' && !was.fix.whole && !Object.keys(was.fix.from).length;
+    if (!full && was && was.stamp === item.stamp && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
-    const rels = (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
-    if (rels.length) item.fix = { kind: 'book', label: rels.length === 1 ? 'Bring it back' : 'Bring them back', rels };
+    const own = item.whole ? [] : (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
+    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
+  }
+  const found = await findInBackups(base, asked.filter((b) => b.whole || b.parts.length), { backups, until: until + TRYING_MS });
+  for (const { item, own, dir } of asked) {
+    const { from = {}, at = null, whole } = found.get(dir) || {};
+    const rels = [...own, ...Object.keys(from)];
+    if (whole) item.fix = { kind: 'book', whole, at };
+    else if (rels.length) item.fix = { kind: 'book', rels, from, at: own.length ? null : at };
   }
   return untried;
 }
+
+const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 /** The entries for what is gone. A book whose whole folder is gone is one entry, not one for each of its files. */
 async function goneItems(base, gone, { inCloud, now }) {
@@ -209,7 +225,7 @@ async function goneItems(base, gone, { inCloud, now }) {
     const book = /^books\/[^/]+(?=\/meta\.json$)/.exec(rel)?.[0];
     const whole = book && !(await statOrNull(path.join(base, book)));
     if (g.size <= MOST_BYTES) was.set(rel, (await readHistoryObject(base, g.obj, g.sha).catch(() => null))?.toString('utf8') || '');
-    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null }));
+    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, hash: json(was.get(rel))?.sourceHash?.trim?.().toLowerCase() || null } : {}) }));
   }
   return { items, was };
 }
@@ -335,7 +351,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const file = book.parts.length === 1 ? book.parts[0].rel : book.dir;
       const stamp = book.parts.map((p) => [p.rel, p.why, ...(p.stamp || [])].join()).sort().join('|');
       found.push(makeItem('book', book.dir, {
-        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, problem: book.problem, ...(book.detail ? { detail: book.detail } : {}),
+        file, dir: book.dir, hash: book.hash, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, problem: book.problem, ...(book.detail ? { detail: book.detail } : {}),
         stamp: crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16),
       }));
     }
@@ -349,7 +365,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     settledNow[item.id] = left[item.id];
     return false;
   });
-  const untried = await offerOwnFile(base, open.filter((i) => i.code === 'book'), before.items, { full, until: Date.now() + TRYING_MS });
+  const asking = open.filter((i) => i.code === 'book' || i.whole);
+  const backups = asking.length ? await backupsHere(base) : [];
+  const untried = await offerBooks(base, asking, before, { full, until: Date.now() + TRYING_MS, backups });
   await Promise.all(open.filter((i) => i.code !== 'restore').map(async (item) => {
     const named = await nameFor(base, item, inCloud, was).catch(() => null);
     delete item.known;
@@ -360,7 +378,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
-  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, books, left: settledNow };
+  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, books, backups: backups.map((b) => b.file), left: settledNow };
   const again = untried ? RETRY_MS : arriving || (inCloud && Object.values(gone).some((g) => now - g.seen < ARRIVING_MS)) ? ARRIVING_MS : 0;
   const signs = (list) => list.map((i) => `${i.id} ${i.stamp} ${i.fix.kind}`).join();
   await writeState(base, state);
