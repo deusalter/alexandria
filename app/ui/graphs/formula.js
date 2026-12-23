@@ -548,13 +548,15 @@ const FAR = {
   '/': ([x, y], a, b) => (x + (y * larger(a)) / nearest(b)) / nearest(b),
   '%': ([x, y], a, b) => x + (y * larger(a)) / Math.max(1e-9, least(b)),
 };
+/** Several that say together where something is: while each goes one way, so do they. */
+const along = p => ({ ...joined(p), bends: sum(p.map(g => g.bends)) });
 /** What becomes of the bends and leaps of what goes in; those that are not here join them. key: what the leaps go by. */
 const TURNS = {
   wave: (key, a) => repeats(a),
   sin: (key, a) => repeats(a, 1 / TAU),
   cos: (key, a) => repeats(a, 1 / TAU),
-  noise: (key, ...p) => repeats(joined(p)),
-  clouds: (key, ...p) => repeats(joined(p), 3),
+  noise: (key, ...p) => repeats(along(p)),
+  clouds: (key, ...p) => repeats(along(p), 3),
   line: (key, ...p) => repeats(joined(p)),
   hump: (key, x, at, wide) => joined([foldedAt(numberOf('-', [x, at])), foldedAt(wide)]),
   abs: (key, a) => foldedAt(a),
