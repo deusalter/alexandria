@@ -156,6 +156,20 @@ try {
     await waitForCondition(async () => (await saved())['light.computer'] === false, 'D did not take the choice back');
   });
 
+  await runner.check('Mordant’s stains end before the line where words begin, at every size and while the window changes', async () => {
+    const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 800 }); await open(p, '#human-memory', '&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
+    for (const [width, height] of [[1280, 800], [1199, 800], [1024, 720], [1040, 1000], [1280, 960], [1280, 1024], [1600, 900], [1920, 1080], [2560, 1440]]) { // one page, resized, and nobody goes anywhere
+      await p.setViewportSize({ width, height }); await p.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      const { stains, edge } = await p.evaluate(() => ({ edge: document.querySelector('.wordmark').getBoundingClientRect().left, stains: [...document.querySelectorAll('.m-washes canvas')].map((c) => {
+        const W = c.width, H = c.height, v = new OffscreenCanvas(W, H).getContext('2d'); v.drawImage(c, 0, 0); const d = v.getImageData(0, 0, W, H).data, at = c.getBoundingClientRect(); let from = W, to = 0;
+        for (let i = 0, n = 0; i < d.length; i += 4, n++) if (Math.min(d[i], d[i + 1], d[i + 2]) < 238) { from = Math.min(from, n % W); to = Math.max(to, n % W + 1); }
+        return c.classList.contains('left') ? at.left + to * at.width / W : innerWidth - at.left - from * at.width / W; // how far it comes in from its side
+      }) }));
+      ok(stains.length === 4 && stains.every((x) => x > 20 && x < edge), `${width}x${height}: they reach ${stains.map(Math.round)}, words begin at ${edge}`);
+    }
+    await p.close();
+  });
+
   await runner.check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
     const wear = async (id) => { await page.locator(`.look[data-id=${id}]`).click(); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, id); return (await worn(page)).light; };
     await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
