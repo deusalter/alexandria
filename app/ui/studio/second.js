@@ -1,0 +1,41 @@
+// The manuscript a second time, in the pane beside the page: to read one place while you write at another. It follows
+// every change of the page. Nothing is written in it; the two places change about instead (see swap in beside.js).
+import { EditorState } from '../vendor/codemirror/state.js';
+import { EditorView } from '../vendor/codemirror/view.js';
+import { h } from '../reader/set.js';
+import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
+import { setting } from './setting.js';
+
+// o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section), onRest() }
+export function makeSecond(o) {
+  const page = h('div', { class: 'writing-page second' }); o.place.replaceChildren(page);
+  let owed = null, frame = 0, spot = null, over = null, rest = 0;
+  const view = new EditorView({ parent: page, state: EditorState.create({ doc: o.of().doc, extensions: [
+    places, setting({ ...o.set, still: true }), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
+    EditorView.contentAttributes.of({ class: 'ed', tabindex: '0', 'aria-label': 'Beside the page', ...(o.lang ? { lang: o.lang } : {}) }), EditorView.clipboardOutputFilter.of(copied),
+    EditorView.updateListener.of((u) => { if (u.docChanged && spot != null) spot = u.changes.mapPos(spot); if (u.selectionSet && u.transactions.some((t) => t.isUserEvent('select'))) spot = u.state.selection.main.head; }),
+  ] }) });
+  const st = () => view.state, box = view.scrollDOM;
+
+  // The page is written first; the pane is right again in the same moment for the eye.
+  function follow(u) { owed = owed ? owed.compose(u.changes) : u.changes; frame ||= requestAnimationFrame(caught); }
+  function caught() { cancelAnimationFrame(frame); frame = 0; const c = owed; owed = null; if (c) view.dispatch({ changes: c }); }
+
+  // As wide as the page is set, or as there is room for.
+  function dress() { const g = o.geo(), W = o.place.clientWidth; if (!g || !W) return; for (const [k, v] of Object.entries({ write: g.write, line: g.line, measure: Math.max(120, Math.min(g.measure, W - 2 * Math.round(28 * g.scale) - 12)) })) page.style.setProperty('--' + k, v + 'px'); view.requestMeasure(); }
+
+  // ---- where it is open ----
+  const top = () => { const r = box.getBoundingClientRect(); return view.lineBlockAtHeight(Math.max(0, r.top + r.height * .2 - view.documentTop)).from; };
+  function tell() { const s = section(st(), indexAt(st(), top())); if (s && s.pos !== over) { over = s.pos; o.onPlace(s); } }
+  box.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.onRest, 400); requestAnimationFrame(() => { if (view.dom.isConnected) tell(); }); }, { passive: true });
+  function go(pos) {
+    caught(); pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body; spot = pos;
+    view.dispatch({ effects: EditorView.scrollIntoView(opening ? s.pos : pos, { y: 'start', yMargin: opening ? Math.round(o.geo().line * 1.5) : box.clientHeight * .3 }) }); requestAnimationFrame(() => { if (view.dom.isConnected) tell(); });
+  }
+  const step = (d) => { const l = sections(st()).filter((s) => s.kind === 'chapter'), i = l.findLastIndex((s) => s.pos <= top()), s = l[Math.max(0, i + d)]; if (s) go(s.body); return true; };
+  // The place you pressed, or came to, while it is in sight; else what stands at the head of the pane.
+  function at() { caught(); if (spot != null) { const b = view.lineBlockAt(spot), y = view.documentTop + b.top - box.getBoundingClientRect().top; if (y + b.height > 0 && y < box.clientHeight) return spot; } return top(); }
+
+  dress();
+  return { view, go, at, step, follow, dress, chapter: (n) => { caught(); const s = sectionOf(st(), 'chapter', n); if (s) go(s.body); return !!s; }, focus: () => view.contentDOM.focus({ preventScroll: true }), destroy() { clearTimeout(rest); cancelAnimationFrame(frame); view.destroy(); page.remove(); } };
+}
