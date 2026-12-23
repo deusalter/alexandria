@@ -27,6 +27,8 @@ const BOOKS = [ // title, author, year, series, its place, format
   ['Lost Pages', 'Nora Hale', 1911, '', 1, 'GONE'],
 ];
 const MANY = Array.from({ length: 24 }, (_, i) => [`Logbook ${i + 1}`, 'Ruth Lind', 1920 + i, 'Logbooks', i + 1, 'EPUB']);
+// From the third on, every second of the many is a long book, so that on a fast machine too some are left when the app closes.
+const long = Array.from({ length: 24 }, (_, c) => ({ title: `Chapter ${c + 1}`, body: Array.from({ length: 160 }, (_, p) => `On day ${c * 160 + p} the wind was in the west, and the log says what it always says of such a day, that the light was seen by all who looked for it and that nobody came.`) }));
 function makeLibrary(library, books) {
   fs.mkdirSync(library, { recursive: true });
   const db = new DatabaseSync(path.join(library, 'metadata.db'));
@@ -38,7 +40,7 @@ function makeLibrary(library, books) {
   books.forEach(([title, author, year, series, place, format], i) => {
     const id = i + 1, at = `${author}/${title} (${id})`, name = `${title} - ${author}`, sort = author.split(' ').reverse().join(', ');
     fs.mkdirSync(path.join(library, at), { recursive: true });
-    if (format !== 'GONE') fs.writeFileSync(path.join(library, at, `${name}.${format.toLowerCase()}`), format === 'EPUB' ? createSampleEpub({ title, author, year: String(year), chapters: [{ title: 'Chapter I', body: [`This is the first page of ${title}, and there is no other.`] }] }) : 'x');
+    if (format !== 'GONE') fs.writeFileSync(path.join(library, at, `${name}.${format.toLowerCase()}`), format === 'EPUB' ? createSampleEpub({ title, author, year: String(year), chapters: [{ title: 'Chapter I', body: [`This is the first page of ${title}, and there is no other like it.`] }, ...(books === MANY && i > 1 && i % 2 === 0 ? long : [])] }) : 'x');
     if (id < 3) fs.writeFileSync(path.join(library, at, 'cover.png'), id === 1 ? png(140, 40, 32) : png(30, 60, 110));
     db.prepare('INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?)').run(id, title, title, `${year}-01-01 00:00:00+00:00`, place, sort, '', at, id < 3 ? 1 : 0);
     db.prepare('INSERT INTO authors VALUES (?,?,?)').run(id, author, sort); db.prepare('INSERT INTO books_authors_link VALUES (?,?,?)').run(id, id, id);
@@ -148,8 +150,9 @@ try {
     const was = here().length; await page.locator('.lib-go .primary').click();
     await until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent));
     await comes(() => here().length >= was + 2);
-    srv = await srv.restart(); const then = here().length; must(then < was + 24, 'They were all there before it closed'); await authenticateContext(ctx, srv);
-    await open(); await until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent));
+    await srv.stop(false); const then = here().length; must(then < was + 24, 'They were all there before it closed'); // counted while it is closed: once it is open again it goes on at once
+    srv = await startRealServer({ archiveDir: srv.archiveDir, port: srv.port }); await authenticateContext(ctx, srv);
+    await open(); await Promise.race([until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent)), comes(() => here().length === was + 24)]);
     for (const end = Date.now() + 4 * ms; here().length < was + 24 && Date.now() < end;) await page.waitForTimeout(200);
     must(here().length === was + 24, `${here().length - was} of 24 came`);
   });
@@ -158,7 +161,7 @@ try {
   await ctx.close();
 } finally {
   if (browser) await browser.close();
-  if (srv) await srv.stop();
+  if (srv) await srv.stop(true); // the archive made above, also after it was opened again
   fs.rmSync(dir, { recursive: true, force: true });
 }
 process.exit(runner.finish() ? 1 : 0);
