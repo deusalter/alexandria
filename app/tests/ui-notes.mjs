@@ -203,6 +203,22 @@ try {
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
   });
 
+  await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    const broken = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) {
+        wear(id, light);
+        document.querySelector('.nc-foot').getBoundingClientRect();
+        await document.fonts.ready;
+        if (new Set([...document.querySelectorAll('.nc-foot > *')].map(el => el.offsetTop)).size !== 1) out.push(id);
+      }
+      wear(theme, light);
+      return out;
+    });
+    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+  });
+
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
     await at('/n/Garden/Diary.md');
     await page

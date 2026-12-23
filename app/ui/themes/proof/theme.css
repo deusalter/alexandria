@@ -220,3 +220,7 @@ html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }
 
 /* Its months are set in a wide face. */
 html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
+
+/* Three words at the foot of the list of notes, in one line in the wide face as well. */
+html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)); }
+html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
