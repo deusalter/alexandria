@@ -689,6 +689,142 @@ async function run() {
         assert.equal(hugeExists, true);
       }
     });
+
+    // 7. Large-batch queue behavior: cancel-all { dismiss: true }, crash-after-write recovery, compact queue JSON
+    await check('cancel-all { dismiss: true } removes cancelled items in one write, crash-after-write recovers as done (not same), and queue JSON trims toc/calibreMeta', async () => {
+      // (a) cancel-all with dismiss: true removes all waiting items in a single write
+      const batchDir = path.join(tmpArchive, 'inbox', 'BulkCancel');
+      await fs.mkdir(batchDir, { recursive: true });
+      for (let i = 0; i < 25; i++) {
+        await fs.writeFile(
+          path.join(batchDir, `cancel-book-${i}.md`),
+          `---\ntitle: Cancel Volume ${i}\nauthor: Bulk Author ${i}\n---\n\n# One\n\nText ${i}.\n`,
+          'utf8'
+        );
+      }
+      const beforeItems = (await apiJson(srv.baseUrl, 'GET', '/api/import')).json.items.length;
+      const enq = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/BulkCancel' });
+      assert.equal(enq.status, 202);
+      const enqIds = new Set(enq.json.items.map((x) => x.id));
+      const cancelDis = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', {
+        includeReading: true,
+        dismiss: true,
+      });
+      assert.equal(cancelDis.status, 200);
+      assert.ok(cancelDis.json.cancelled >= 1, 'Expected at least 1 item cancelled');
+      assert.ok(cancelDis.json.dismissed >= cancelDis.json.cancelled, 'All cancelled items (including prior cancelled) must be dismissed');
+      assert.equal(
+        cancelDis.json.items.some((x) => x.state === 'cancelled' || (enqIds.has(x.id) && x.state === 'waiting')),
+        false,
+        'No cancelled or newly cancelled waiting items should remain after cancel-all { dismiss: true }'
+      );
+
+      // (a2) Sending cancel-all { dismiss: true } AFTER an earlier Stop also drops previously cancelled entries
+      const enq2 = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/BulkCancel' });
+      assert.equal(enq2.status, 202);
+      const stopOnly = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', { includeReading: true });
+      assert.equal(stopOnly.status, 200);
+      if (stopOnly.json.cancelled > 0) {
+        const dismissLater = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', { dismiss: true });
+        assert.equal(dismissLater.status, 200);
+        assert.ok(dismissLater.json.dismissed >= stopOnly.json.cancelled, 'Second call with dismiss:true must drop previously cancelled items');
+        assert.equal(dismissLater.json.items.some((x) => x.state === 'cancelled'), false);
+      }
+
+      // (b) Crash-after-write recovery for BOTH sourcePath AND staged upload whose staged file is already gone
+      const crashFile = path.join(tmpArchive, 'inbox', 'crash-after-write.md');
+      await fs.writeFile(
+        crashFile,
+        '---\ntitle: Crash Window Chronicle\nauthor: Maya Harbor\n---\n\n# Chapter One\n\nQuiet waves hit the seawall.\n',
+        'utf8'
+      );
+      const syncImp = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/crash-after-write.md' });
+      assert.equal(syncImp.status, 200);
+      const crashWorkId = syncImp.json.work.id;
+      const crashMetaPath = path.join(tmpArchive, 'books', crashWorkId, 'meta.json');
+      const crashMeta = JSON.parse(await fs.readFile(crashMetaPath, 'utf8'));
+      crashMeta.importQueueId = 'imp-crashed-right-after-write';
+      await fs.writeFile(crashMetaPath, JSON.stringify(crashMeta, null, 2), 'utf8');
+
+      // Also upload a book through POST /api/import/queue (staged upload) and simulate a crash where
+      // its staged file is already gone while import-queue.json still says state: 'reading'
+      const upBuf = Buffer.from('---\ntitle: Uploaded Crash Book\nauthor: Nora Quay\n---\n\n# Tide\n\nFog cleared at noon.\n', 'utf8');
+      const upRes = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'uploaded-crash.md' },
+        body: upBuf,
+      });
+      assert.equal(upRes.status, 202);
+      const upItem = (await upRes.json()).item;
+      const upDone = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === upItem.id);
+        return cur && cur.state === 'done' ? cur : null;
+      }, 10000);
+      const upWorkId = upDone.work.id;
+      const queuePath = path.join(tmpArchive, '.alexandria', 'import-queue.json');
+      await waitFor(async () => {
+        const d = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+        return d.items.some((x) => x.id === upItem.id && x.state === 'done') ? true : null;
+      }, 5000);
+
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const qData = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+      qData.items.push({
+        id: 'imp-crashed-right-after-write',
+        filename: 'crash-after-write.md',
+        state: 'reading',
+        stagedPath: null,
+        sourcePath: 'inbox/crash-after-write.md',
+        sourceDir: 'inbox',
+        collections: [],
+        calibreMeta: {
+          calibreId: 77,
+          calibreKey: 'crash-lib:77',
+          series: 'Seawall Trilogy',
+          seriesIndex: 2,
+          tags: ['Coastal'],
+        },
+        mode: 'normal',
+        replaceWorkId: null,
+      });
+      // Revert the staged upload entry to state: 'reading' with a missing stagedPath (simulating kill after commit/unlink)
+      const upDiskRec = qData.items.find((x) => x.id === upItem.id);
+      assert.ok(upDiskRec, 'Expected uploaded item in persisted queue');
+      upDiskRec.state = 'reading';
+      delete upDiskRec.work;
+      upDiskRec.stagedPath = `.alexandria/import-staging/${upItem.id}.md`;
+      await fs.writeFile(queuePath, JSON.stringify(qData, null, 2), 'utf8');
+
+      srv = await bootServer(tmpArchive);
+      const recovered = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === 'imp-crashed-right-after-write');
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(recovered.state, 'done', `Expected recovered item to finish as 'done', got '${recovered.state}'`);
+      assert.equal(recovered.work.id, crashWorkId);
+      assert.equal(recovered.work.series, 'Seawall Trilogy', 'Unfinished calibreMeta must be applied on crash recovery');
+
+      const upRecovered = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === upItem.id);
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(upRecovered.state, 'done', `Expected staged upload crash recovery as 'done', got '${upRecovered.state}'`);
+      assert.equal(upRecovered.work.id, upWorkId);
+
+      // (c) Persisted import-queue.json trims toc/textIds/calibreMeta on done items
+      const recOnDisk = await waitFor(async () => {
+        const persisted = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+        const rec = persisted.items.find((x) => x.id === 'imp-crashed-right-after-write');
+        return rec && rec.state === 'done' ? rec : null;
+      }, 5000);
+      assert.equal(recOnDisk.calibreMeta, null, 'calibreMeta must be cleared after done');
+      assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
+      assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     closeImportQueue(tmpArchive);
