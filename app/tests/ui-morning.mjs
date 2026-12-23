@@ -54,7 +54,7 @@ try {
   const { work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'); let ms;
   await runner.check('after you wrote and read, the next day opens on both, at the very words', async () => {
     const made = await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Keeper', kind: 'novel' }) }); ms = (await made.json()).manuscript; assert.ok(ms?.id, 'no manuscript');
-    const p = await start('2027-03-01T20:00:00Z', `#studio/${ms.id}`); await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.type('The keeper kept two books. The tides would not stay in their column. They ran over into');
+    const p = await start('2027-03-01T20:00:00Z', `#studio/${ms.id}`); await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.type('The keeper kept two books. The tides would not stay in their column. They ran over into');
     await kept((s) => s['place.' + ms.id]?.at > 80, 'the caret was not kept'); await p.waitForTimeout(0); await waitForCondition(() => JSON.stringify(fs.readdirSync(path.join(dir, 'manuscripts', ms.id)).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, 'manuscripts', ms.id, f), 'utf8'))).includes('ran over into'), 'your words were not kept');
     await p.evaluate((id) => { location.hash = '#reader/' + id; }, work.id); await p.waitForSelector('.reading-host .page'); await kept((s) => s['place.' + work.id] && s.lastPlace.startsWith('#reader'), 'your place in the book was not kept'); await p.context().close();
 
