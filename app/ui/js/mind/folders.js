@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
 import { announce, toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
@@ -113,6 +114,19 @@ function settle(list, rows) {
   }
   clear(at, null);
 }
+/* What you were in, the last first: notes by their paths, and the addresses of the last book and the last chapter
+   of yours. A note's path is asked for again before it is shown. */
+export function wasIn(what, before) {
+  const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
+  let notes = 0; // the two addresses stay, however many notes follow them
+  if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
+}
+export async function lastNotes() {
+  const paths = store.get('lately', []).filter(x => x[0] !== '#');
+  if (!paths.length) return [];
+  return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
+}
+
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,

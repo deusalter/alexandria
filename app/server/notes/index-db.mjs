@@ -6,6 +6,7 @@ import { bare, bareWithPlaces, plain } from '../bare.mjs';
 import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
@@ -1323,8 +1324,9 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
+ * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
  */
-export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
+export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   if (force || !isFullSyncDone(db)) {
     const res = await syncNoteIndex(archiveDir);
@@ -1336,6 +1338,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
+  if (upToDate) await cached?.bgSync;
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
@@ -1826,6 +1829,29 @@ function saidAround(all, rawQuery) {
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
+/** The notes at these paths, those that are gone left out; shared says another file has the same name. */
+export function queryNamed(db, paths) {
+  const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
+  const alike = db.prepare('SELECT COUNT(*) AS c FROM files WHERE stem_lower = ?');
+  const rows = paths.slice(0, 50).map((p) => row.get(p)).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
+  return { total: rows.length, rows };
+}
+
+/** The names near what was typed that are not found yet: the nearest first, then the last written on. */
+function nearRows(db, q, scopeSql, scopeParams, seen) {
+  const typed = q.includes('"') ? [] : nameWords(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const found = [];
+  for (const r of db.prepare(`SELECT f.path, f.title, f.stem_lower, f.mtime_ms FROM files f WHERE 1 ${scopeSql}`).all(...scopeParams)) {
+    if (seen.has(r.path)) continue;
+    const far = Math.min(farFrom(typed, r.title), farFrom(typed, r.stem_lower));
+    if (far <= 2) found.push({ path: r.path, at: r.mtime_ms, far, over: nameWords(r.title).length });
+  }
+  found.sort((a, b) => a.far - b.far || a.over - b.over || b.at - a.at); // then the shortest name: the nearest is never crowded out
+  const row = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+  return found.slice(0, 20).map(({ path: p, far }) => ({ ...row.get(p), far }));
+}
+
 /**
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
@@ -1886,6 +1912,16 @@ export function queryListSearch(
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
+  // Then names that have it with letters left out, or by their first letters: before the words in notes.
+  const near = nearRows(db, q, scopeSql, scopeParams, seen);
+  const add = (rows) => {
+    for (const r of rows) {
+      seen.add(r.path);
+      combined.push({ ...r, match: null });
+    }
+  };
+  add(near.filter((r) => r.far < 2));
+
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
   // Those that say it as it was typed come before those that have the words somewhere.
   const matchExpr = buildFtsMatchExpr(q);
@@ -1910,6 +1946,9 @@ export function queryListSearch(
       // Malformed FTS syntax falls back cleanly to title matches
     }
   }
+
+  // A slip is forgiven only when nothing is called what you typed, or says it.
+  if (!combined.length) add(near);
 
   const page = combined.slice(off, off + cap);
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);

@@ -150,10 +150,11 @@ try {
     }
     await page.keyboard.press('Escape');
   });
-  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
+  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
+    await lean.waitForTimeout(400); // the book you were in is first, and its words are not asked for yet
     ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
@@ -219,7 +220,7 @@ try {
           delayedOnce = true;
           await new Promise((r) => setTimeout(r, 250));
         }
-        await route.continue();
+        await route.continue().catch(() => {}); // it may be let go by then: the refresh cancels it
       };
       await page.route('**/api/search?*', delayRoute);
       try {
@@ -337,6 +338,49 @@ try {
     const within = await (await fetch(srv.baseUrl + '/api/search?kind=passage&q=of&workId=' + work.id, { headers: srv.headers })).json();
     ok(within.hits.some((h) => h.subtitle === 'Out of the Tide'), 'a search kept to one book lost a chapter: ' + JSON.stringify(within.hits.map((h) => h.subtitle)));
     await page.keyboard.press('Escape');
+  });
+  await runner.check('the notes you were in last are offered before you type and after [[, and a slip still finds them', async () => {
+    await post('/api/notes/file', { path: 'Last/Low water.md', content: 'The slip is bare.\n' });
+    await post('/api/notes/file', { path: 'Last/Kedging.md', content: 'An anchor laid out ahead.\n' });
+    const open = async (name) => { await page.evaluate((n) => { location.hash = '#human-memory/n/Last/' + n + '.md'; }, encodeURIComponent(name)); await waitForCondition(async () => (await page.locator('.ns-title').inputValue().catch(() => '')) === name, name + ' does not open'); };
+    await page.evaluate(() => { location.hash = '#studio/' + ALEXANDRIA.manuscripts.find((m) => m.title === 'Field Notes on Ice').id; }); await page.waitForSelector('.cm-content');
+    await open('Low water');
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.texts[0]); await page.waitForSelector('.book');
+    await open('Kedging');
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
+    ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
+    ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
+    // Another day, in another window: nothing is behind you, and they are still offered.
+    const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
+    await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
+    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Low water'));
+    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 4).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered[2] === 'Low water Last' && /Field Notes on Ice$/.test(offered[3]), 'not the note, the book, the note and your chapter as you left them: ' + offered.join(' / '));
+    await later.close();
+    await page.keyboard.press('Escape');
+    await open('Kedging');
+    await page.locator('.ns .sheet > *').last().click(); await page.locator('.ns textarea:not(.ns-title)').press('End'); await page.keyboard.type(' [[');
+    await page.waitForSelector('.sheet-links button');
+    ok((await page.locator('.sheet-links button').first().innerText()).startsWith('Low water'), 'the note you were in is not first after [[: ' + (await page.locator('.sheet-links').innerText()));
+    await page.keyboard.press('Escape'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    // An address typed by hand that cannot be decoded leaves Search working.
+    await page.evaluate(() => { location.hash = '#human-memory/n/100%.md'; }); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    ok((await type('kedging')).some((r) => /^Kedging/.test(r)), 'Search is dead after a bare %: ' + (await rows()).join(' / '));
+    await page.keyboard.press('Escape');
+    // However many notes came after, the last book and chapter keep their places.
+    for (let i = 1; i <= 10; i++) await post('/api/notes/file', { path: `Last/Post ${i}.md`, content: 'Read.\n' });
+    await page.evaluate(async () => { const { wasIn } = await import('/ui/js/mind/folders.js'); for (let i = 1; i <= 10; i++) wasIn(`Last/Post ${i}.md`); });
+    const after = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(after.context(), srv); after.on('pageerror', (e) => pageErrors.push(e.message));
+    await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
+    await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));
+    const still = await after.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.filter((r) => /^Post \d+ Last$/.test(r)).length === 6, 'the book or the chapter was pushed out: ' + still.join(' / '));
+    await after.close();
+    // A book's own address is not a chapter's: its words are not asked for under that name.
+    const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.work.id); await page.waitForSelector('.book'); await page.waitForTimeout(500);
+    ok(!missed.length, 'asked for a chapter by a book’s name: ' + missed.join(' '));
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
