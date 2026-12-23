@@ -8,6 +8,7 @@ import {
   deleteSource,
   getCachedSourcesMap,
   getSource,
+  importSingleSource,
   listSourcePickerRows,
   listSources,
   listSourcesWithPicker,
