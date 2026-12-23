@@ -14,7 +14,7 @@ import { findGone, readPast } from './gone.mjs';
 import { hasWords, mend } from './mend.mjs';
 import { dayName, nameFor } from './names.mjs';
 import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
-import { ownFileStamp, rebuildParts } from './rebuild.mjs';
+import { ownFileStamp, rebuildParts, sparedIn } from './rebuild.mjs';
 import { findSpoiled } from './spoiled.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
@@ -257,7 +257,8 @@ async function offerBooks(base, items, before, { full, until, backups }) {
   const found = await findInBackups(base, asked.filter((b) => b.whole || b.parts.length), { backups, until: until + TRYING_MS });
   for (const { item, own, dir } of asked) {
     const { from = {}, at = null, whole } = found.get(dir) || {};
-    const rels = [...own, ...Object.keys(from)];
+    const rels = whole ? [] : await sparedIn(base, dir, [...own, ...Object.keys(from)]).catch(() => []);
+    for (const rel of Object.keys(from)) if (!rels.includes(rel)) delete from[rel];
     if (whole) item.fix = { kind: 'book', whole, at };
     else if (rels.length) item.fix = { kind: 'book', rels, from, at: own.length ? null : at };
   }
