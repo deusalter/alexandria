@@ -890,13 +890,31 @@ function drawOverlay(v, sem, now) {
       let roads = true, loose = false;   // whether it keeps off the roads, and whether it may stand about as near to the edge of another shape as to its own
       const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
       const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > ROAD || covered(r) > BARE)) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
+      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > ROAD || covered(o) > BARE)) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
           const r = [x, y, x + w, y + h];
           if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
         }
+        return null;
+      };
+      // Bare paper can lie between those ways: then everywhere around it, in squares, a little farther than where its own shape ends.
+      const between = () => {
+        loose = true;
+        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
+        for (let s = 2, on = true, end = far; on && s <= end; s += 2) {
+          on = false;
+          for (let d = 0; d <= s; d = d > 0 ? -d : 2 - d) for (const [x, y] of [[x0 + s, y0 + d], [x0 - s, y0 + d], [x0 + d, y0 + s], [x0 + d, y0 - s]]) {
+            const r = [x, y, x + w, y + h];
+            if (!nearest(r)) continue;
+            on = true;
+            if (landUnder(r, v, land)) continue;
+            end = Math.min(end, s + h * 6);
+            if (free(r, Infinity)) { r.forEach((n, k) => { q[k] = n; }); return r; }
+          }
+        }
+        loose = false;
         return null;
       };
       // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
@@ -926,7 +944,7 @@ function drawOverlay(v, sem, now) {
         return to || aside() || straight() || off(2, around);
       }
       const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = steps(); roads = false;
+      const to = straight() || off(2, around) || between(); roads = false;
       return to || steps() || least();
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
