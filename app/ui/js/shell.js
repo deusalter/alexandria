@@ -70,7 +70,6 @@ function drawOrnament() {
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
-  const at = keepScroll && main.contains(document.activeElement) && document.activeElement;
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
@@ -101,7 +100,7 @@ function render({ restore = null, keepScroll = false } = {}) {
     } else {
       booted = true;
     }
-  } else if (at && (!document.activeElement || document.activeElement === document.body) && !state.place.goOn?.(at)) (twin(at) || main).focus({ preventScroll: true }); // drawn again under your hands: you are where you were
+  }
 }
 
 function rememberPlace() {
@@ -170,7 +169,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } render({ keepScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();
