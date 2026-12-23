@@ -113,5 +113,7 @@ const checks = [
     const p = await open({ none: true }); await p.waitForTimeout(300); equal(await p.locator('.read-foot button:has-text("Listen")').isVisible(), false, 'not shown'); await p.keyboard.press('l'); await until(p, () => /no voice on this computer/.test(document.getElementById('toast').textContent)); equal(await now(p), null, 'nothing');
   }),
 ];
+const all = checks.findIndex((c) => String(c).includes('readable in every theme')), [themes] = checks.splice(all, 1);
 await t.together(checks, 3);
+await themes();   // alone: it draws the page in one theme after another, and pages beside it would wait for their turn
 await t.finish();
