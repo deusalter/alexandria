@@ -90,6 +90,12 @@ export async function note(P, at) {
       shown,
     );
   };
+  /** The folder that ./ and ../ lead to from this one, never above the first. */
+  const walk = (home, way) => {
+    const at = home ? home.split('/') : [];
+    for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
+    return at.join('/');
+  };
   async function follow(target, l, from = P.path) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
     await save();
@@ -98,7 +104,8 @@ export async function note(P, at) {
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        folder = to.includes('/') ? parent(to) : from === P.path ? P.folder : parent(from);
+        home = from === P.path ? P.folder : parent(from),
+        folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
       go(toNote(made.note.path));

@@ -274,6 +274,8 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
       }
       return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
     },
+    address: (href, kids) => // [near](./Near.md) is meant from the note it is written in
+      /^(https?|mailto):/i.test(href) ? baseCtx.address(href, kids) : innerCtx.link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
     embed: (raw, alt) =>
       renderEmbed(raw, alt, {
         P,

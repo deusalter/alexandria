@@ -246,6 +246,26 @@ try {
     must(fs.readFileSync(path.join(root, 'Sub', 'Far.md'), 'utf8') === 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'Far.md was modified');
   });
 
+  await runner.check('a link with ./ or ../ is meant from the note it is written in, also where that note is shown in another', async () => {
+    fs.mkdirSync(path.join(root, 'Sub', 'Deep'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Near.md'), 'The wrong one.\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'Sub', 'Near.md'), '# Near\n\n## Old quay\n\nThe right one.\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'Sub', 'Deep', 'Way.md'), '[the quay](../Near.md#Old%20quay) and [a new one](../Made%20here.md) and [the web](https://example.org/a.md)\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'Shows.md'), '![[Sub/Deep/Way]]\n', 'utf8');
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=Shows.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 1 && note.embeds[0].resolvedPath;
+    }, 'the new files are not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Shows.md`);
+    const links = page.locator('.md-embed[data-kind="note"] .md-embed-body a');
+    await page.waitForFunction(() => /the web/.test(document.querySelector('.md-embed[data-kind="note"]')?.textContent));
+    must((await links.filter({ hasText: 'the web' }).getAttribute('href')) === 'https://example.org/a.md', 'an address of the web stays as it is');
+    must(decodeURIComponent(await links.filter({ hasText: 'the quay' }).getAttribute('href')) === '#human-memory/n/Sub/Near.md?at=Old quay', 'it leads to ' + (await links.filter({ hasText: 'the quay' }).getAttribute('href')));
+    await links.filter({ hasText: 'a new one' }).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Sub/Made here.md'));
+    must(fs.existsSync(path.join(root, 'Sub', 'Made here.md')), 'made where the way leads');
+  });
+
   await runner.check('a heading with a # in its name is found, and one in a folded callout is unfolded', async () => {
     const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
     fs.writeFileSync(path.join(root, 'Marks.md'), `# Marks\n\n${long}\n\n## C#\n\nSharp.\n\n${long}\n\n## Issue #4\n\nFour.\n\n${long}\n\n> [!note]- Box\n> ## Inside Call\n> Kept inside. ^kept\n>\n> > [!tip]- Smaller\n> > Kept deeper. ^deep\n\n${long}\n\n## Parent\n\n### C\n\nThe third.\n\n### Issue #4\n\nThe other four.\n`, 'utf8');
