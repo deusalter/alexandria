@@ -350,14 +350,28 @@ async function pathExists(p) {
   }
 }
 
-/** The folder backups go to, made if it can be. One on a disk that is not plugged in cannot. */
-async function ensureBackupFolder(folder) {
+/**
+ * The folder backups go to, made if it can be. One on a disk that is not plugged in cannot. `make: false` for a folder
+ * that has held backups: when it is gone, it was renamed or is elsewhere, and an empty one of its name would hide that.
+ */
+export async function ensureBackupFolder(folder, { make = true } = {}) {
+  if (await fs.stat(folder).then((s) => s.isDirectory(), () => false)) return;
   try {
-    await ensureDir(folder);
-  } catch (err) {
-    if (await pathExists(folder)) throw err;
-    throw httpError(409, 'The folder is not there.');
+    if (make) return await ensureDir(folder);
+  } catch {
+    // It cannot be made: said below.
   }
+  throw httpError(409, 'The folder is not there.');
+}
+
+export const sameFolder = (a, b) => isSameOrInsideSync(a, b) && isSameOrInsideSync(b, a);
+
+/** Why a backup could not be written, in plain words. `written`: the file it was going to be. */
+export function whyNotWritten(err, written) {
+  if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') return httpError(507, 'The disk is full.');
+  const itself = written && err?.path && sameFolder(path.dirname(err.path), path.dirname(written));
+  if (itself && /^(EACCES|EPERM|EROFS)$/.test(err.code)) return httpError(403, 'Nothing can be written in the folder.');
+  return err;
 }
 
 async function renameWithRetry(src, dest) {
@@ -1763,7 +1777,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
           err?.code === 'EPERM' ||
           /changed (?:size )?while reading|file changed during backup/i.test(msg);
         if (!isTransient || attempt >= maxAttempts) {
-          throw err;
+          throw options.destDir ? whyNotWritten(err, writtenPath) : err;
         }
         await new Promise((resolve) => setTimeout(resolve, attempt * 40));
       }
@@ -2951,7 +2965,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   }
 
   const archiveId = await resolveBackupTag(base);
-  await ensureBackupFolder(settings.folder);
+  await ensureBackupFolder(settings.folder, { make: !settings.lastBackupAt });
   const today = formatUtcDate(nowDate);
   const existing = await listBackups(settings.folder, { archiveId });
   const todaysBackup = existing.find((b) => b.date === today);

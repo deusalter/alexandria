@@ -25,6 +25,7 @@ import {
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
+  ensureBackupFolder,
   inspectBackup,
   restoreArchiveBackup,
   recoverInterruptedRestore,
@@ -33,6 +34,7 @@ import {
   listBackups,
   thinBackups,
   runScheduledBackupIfDue,
+  sameFolder,
   startBackupScheduler,
 } from '../export/backup.mjs';
 
@@ -483,6 +485,8 @@ export const routes = [
           throw httpError(400, 'Choose a backup folder first (or pass destDir).');
         }
         assertLocalFolderParam(targetDir, 'Backup folder', httpError);
+        const usual = Boolean(settings.folder) && sameFolder(targetDir, settings.folder);
+        if (usual) await ensureBackupFolder(targetDir, { make: !settings.lastBackupAt });
         const created = await createArchiveBackup(archiveDir, {
           destDir: targetDir,
           includeTrash,
@@ -490,7 +494,7 @@ export const routes = [
           returnBuffer: false,
           timestamped: Boolean(body.timestamped),
         });
-        if (settings.folder && path.resolve(targetDir) === path.resolve(settings.folder)) {
+        if (usual) {
           await updateBackupSettings(archiveDir, { lastBackupAt: new Date().toISOString(), lastBackupFile: created.filename });
         }
         let thinned = null;
@@ -583,11 +587,14 @@ export const routes = [
       const patch = { ...body };
       delete patch.runNow;
       const settings = await updateBackupSettings(archiveDir, patch);
-      let scheduled = null;
+      // The folder you have just chosen is made. If it cannot be, the first backup says so.
+      if (patch.folder && settings.folder) await ensureBackupFolder(settings.folder).catch(() => {});
+      let scheduled = null, failed = null;
       if (runNow && settings.enabled && settings.folder) {
-        scheduled = await runScheduledBackupIfDue(archiveDir);
+        // What was asked for is kept, also when today's backup cannot be made.
+        scheduled = await runScheduledBackupIfDue(archiveDir).catch((err) => { failed = { at: new Date().toISOString(), error: err.message }; });
       }
-      sendJson(res, 200, scheduled ? { settings, scheduled } : { settings });
+      sendJson(res, 200, { settings: scheduled?.settings || settings, ...(scheduled ? { scheduled } : {}), ...(failed ? { failed } : {}) });
     },
   },
   {
@@ -604,7 +611,7 @@ export const routes = [
       assertLocalFolderParam(folder, 'Backup folder', httpError);
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
-      const missing = !backups.length && !(await fs.stat(folder).catch((err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
+      const missing = !backups.length && !(await fs.stat(folder).then((s) => s.isDirectory(), (err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
       sendJson(res, 200, { folder, backups, ...(missing ? { missing } : {}) });
     },
   },
