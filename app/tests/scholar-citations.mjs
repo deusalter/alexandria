@@ -7,6 +7,7 @@ import {
   parseCitations,
   renderManuscriptCitations,
   renderManuscriptCitationsForArchive,
+  renderManuscriptCitationsSync,
 } from '../server/scholar/citations.mjs';
 import { prepareManuscriptCitations } from '../server/export/scholar-citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
@@ -16,6 +17,8 @@ import {
   listStyles,
   saveCustomStyle,
 } from '../server/scholar/styles.mjs';
+
+const AUTHOR_DATE = await fs.readFile(new URL('../server/scholar/styles/chicago-author-date.csl', import.meta.url), 'utf8');
 
 let failed = 0;
 
@@ -1187,6 +1190,22 @@ await check('two works of one author never shorten to the same title', async () 
   assert.deepEqual(notes([LONG]), ['The Collected Letters'], 'alone it stays short');
   assert.deepEqual(notes(['Tides: The Early Years', 'Tides: The Later Years']), ['Tides: The Early Years', 'Tides: The Later Years']);
   assert.deepEqual(notes([LONG, OTHER], { 0: { 'title-short': 'The Collected Letters' } }), ['The Collected Letters', 'The Collected Letters and Diaries'], 'a short title of yours stays');
+});
+
+await check('behind a name in the text, a footnote and another citation stand for themselves', () => {
+  const known = new Map(['plato', 'yates'].map((id) => [id, { id, type: 'book', title: id, author: [{ family: id === 'plato' ? 'Plato' : 'Yates' }], issued: { 'date-parts': [[1966]] } }]));
+  const read = (md) => parseCitations(md, { knownKeys: known }).map((c) => [c.raw, c.items.map((x) => x.key + (x.locator ? ' ' + x.locator : '')).join('; ')]);
+  assert.deepEqual(read('As @plato[^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @plato [^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @yates [@plato] says.'), [['@yates', 'yates'], ['[@plato]', 'plato']]);
+  assert.deepEqual(read('As @yates [see @plato, 5; -@yates] says.'), [['@yates', 'yates'], ['[see @plato, 5; -@yates]', 'plato 5; yates']]);
+  assert.deepEqual(read('As @plato [274b][^4] said.'), [['@plato [274b]', 'plato 274b']]);
+  assert.deepEqual(read('As @plato\n[274b] said.'), [['@plato\n[274b]', 'plato 274b']]);
+  assert.deepEqual(read('So says @plato\n\n[274b] begins another paragraph.'), [['@plato', 'plato']]);
+
+  const r = renderManuscriptCitationsSync('As @yates [@plato] says, and @plato[^4] too.\n\n[^4]: Mine.', { sources: known, styleId: 'chicago-author-date', styleXml: AUTHOR_DATE });
+  assert.equal(r.renderedMarkdown.split('\n')[0], 'As Yates (1966) (Plato 1966) says, and Plato (1966)[^4] too.');
+  assert.deepEqual(r.bibliography.map((b) => b.id), ['plato', 'yates']);
 });
 
 await check('a short title that begins with the author does not name the author twice', () => {

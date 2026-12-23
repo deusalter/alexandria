@@ -645,8 +645,10 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
             let suffix = '';
 
             const afterSlice = text.slice(endPos, Math.min(len, endPos + 160));
-            const locBracket = /^(\s*)\[([^\[\]\n]+)\]/.exec(afterSlice);
-            if (locBracket && afterSlice[locBracket[0].length] !== '(') {
+            // The place in the work, "@key [274b]". A footnote "[^4]" or another citation "[@other]" behind the name is
+            // its own, and so is a bracket that begins the next paragraph.
+            const locBracket = /^([ \t]*(?:\r?\n[ \t]*)?)\[([^\[\]\n]+)\]/.exec(afterSlice);
+            if (locBracket && !/^\s*\^|(?:^|[^\p{L}\p{M}\p{N}_.])@[\p{L}\p{N}_{]/u.test(locBracket[2]) && afterSlice[locBracket[0].length] !== '(') {
               const parsedLoc = parseLocatorAndSuffix(locBracket[2]);
               locator = parsedLoc.locator;
               label = parsedLoc.label;
