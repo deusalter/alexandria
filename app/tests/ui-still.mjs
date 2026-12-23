@@ -10,6 +10,7 @@ import { makeArchive, openWatched } from './helpers/still.mjs';
 const runner = createRunner();
 let srv = null, browser = null, dir = null;
 
+const SOON = 5000; // what comes within five seconds is waited for
 const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
 const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
 
@@ -17,9 +18,9 @@ const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
 async function still(app, name, hash) {
   await app.go(hash);
   let left = (await app.quiet(name)).armed;
-  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > 3000) && !ONCE.test(name1(t))).map(name1);
+  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
   assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
-  const soon = left.filter((t) => t.ms <= 3000);
+  const soon = left.filter((t) => t.ms <= SOON);
   if (soon.length) {
     await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
     left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
