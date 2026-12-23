@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const DEFAULT_RELEASE_PAGE = 'https://github.com/deusalter/alexandria/releases';
 const CHECK_TIMEOUT_MS = 10000;
-const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const STALL_MS = 30 * 1000; // a slow connection may take as long as it needs, one that sends nothing may not
 const MAX_CHECKSUM_BYTES = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
@@ -300,8 +301,7 @@ export async function checkForUpdates({
     return {
       status: 'disabled',
       currentVersion,
-      message: 'Checking for updates is turned off.',
-      detail: 'Enable updates in update-config.json or set updates.feedUrl to check GitHub Releases.',
+      message: 'Checking for new versions is turned off in this copy of Alexandria.',
     };
   }
 
@@ -380,11 +380,37 @@ export async function checkForUpdates({
   }
 }
 
+async function sha256Of(file) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+/** What the network and the disk report, in words for the person. Our own errors are in words already. */
+function inWords(err) {
+  if (err && err.code === 'ENOSPC') return new Error('There is no room left on the disk for the new version.');
+  if (err && err.syscall) return new Error('Alexandria could not write the new version to the disk.');
+  if (err && ['TypeError', 'AbortError', 'TimeoutError'].includes(err.name)) {
+    const what = err.message === 'fetch failed' ? 'The new version could not be reached.' : 'The download stopped.';
+    return new Error(`${what} Check your internet connection and try again.`);
+  }
+  return err;
+}
+
 /**
  * Download a release asset to destDir and verify its SHA-256 digest against the release's SHA256SUMS.txt.
  * Refuses to proceed if no valid checksum exists for the file or if the digest does not match.
+ * An installer that is there already, and is the right one, is not downloaded again.
  */
-export async function downloadAndVerifyUpdate({
+export async function downloadAndVerifyUpdate(options = {}) {
+  try {
+    return await fetchAndVerify(options);
+  } catch (err) {
+    throw inWords(err);
+  }
+}
+
+async function fetchAndVerify({
   assetUrl,
   assetName,
   checksumsUrl = null,
@@ -395,7 +421,8 @@ export async function downloadAndVerifyUpdate({
   fetchImpl = fetch,
   onProgress = null,
   maxBytes = MAX_DOWNLOAD_BYTES,
-} = {}) {
+  stallMs = STALL_MS,
+}) {
   const safeName = sanitizeAssetFilename(assetName);
   if (!safeName) {
     throw new Error('The release file name is not valid.');
@@ -447,16 +474,29 @@ export async function downloadAndVerifyUpdate({
   const partPath = path.join(resolvedDest, `.${safeName}.${process.pid}.${Date.now()}.part`);
   const finalPath = path.join(resolvedDest, safeName);
 
+  if (await sha256Of(finalPath).catch(() => null) === expectedHash) {
+    const { size } = await fs.stat(finalPath);
+    return { ok: true, filePath: finalPath, fileName: safeName, sha256: expectedHash, bytes: size };
+  }
+
+  const stop = new AbortController();
+  let silence = null;
+  const heard = () => {
+    clearTimeout(silence);
+    silence = setTimeout(() => stop.abort(), stallMs);
+  };
+
   const hash = crypto.createHash('sha256');
   let fh = null;
   let receivedBytes = 0;
 
   try {
+    heard();
     const res = await fetchImpl(assetUrl, {
       method: 'GET',
       redirect: 'follow',
       headers: { 'User-Agent': `Alexandria/${currentVersion}` },
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      signal: stop.signal,
     });
     if (!res.ok) {
       throw new Error(`Download failed (server returned ${res.status}).`);
@@ -477,6 +517,7 @@ export async function downloadAndVerifyUpdate({
       let lastReport = 0;
       while (true) {
         const { done, value } = await reader.read();
+        heard();
         if (done) break;
         const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
         receivedBytes += chunk.length;
@@ -536,5 +577,137 @@ export async function downloadAndVerifyUpdate({
     }
     await fs.unlink(partPath).catch(() => {});
     throw err;
+  } finally {
+    clearTimeout(silence);
   }
+}
+
+/**
+ * Take away installers up to a version, except the one to keep, and downloads that broke off.
+ * A portable copy stays: it may be the very one you run.
+ */
+export async function tidyUpdates(dir, { upTo, keep = null } = {}) {
+  const gone = [];
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    const made = /^Alexandria-(?:Setup-)?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-(?:x64|arm64|universal)\.(?:exe|dmg)$/.exec(name);
+    const file = path.join(dir, name);
+    let old = Boolean(made && name !== keep && parseSemver(upTo) && compareSemver(made[1], upTo) <= 0);
+    if (/^\.Alexandria-.*\.part$/.test(name)) {
+      const stat = await fs.stat(file).catch(() => null);
+      old = Boolean(stat && Date.now() - stat.mtimeMs > 60 * 60 * 1000); // another window may still be writing a young one
+    }
+    if (old && await fs.unlink(file).then(() => true, () => false)) gone.push(name);
+  }
+  return gone;
+}
+
+/**
+ * The one new version this running app knows of, and how far it has come. Settings and the menu both ask it, so a
+ * download goes on when you leave Settings and is still there when you come back.
+ * phase: idle, checking, available, downloading, ready
+ */
+export function createUpdater({ version, dir, configure = () => ({}), onState = () => {}, openPath, showItem }) {
+  let now = { phase: 'idle' };
+  let known = null; // the newer version the last check found
+  let file = null; // its installer, downloaded and verified
+  let checking = null;
+  let taking = null;
+  let opening = null;
+
+  const state = () => ({
+    phase: now.phase,
+    percent: typeof now.percent === 'number' ? now.percent : null,
+    message: now.message || '',
+    version: known ? known.latestVersion : null,
+    size: (known && known.asset && known.asset.size) || null,
+    canTake: Boolean(known && known.asset && known.asset.url && known.asset.name && (known.checksumsUrl || known.expectedSha256)),
+    isPortable: Boolean(known && known.isPortable),
+    releaseUrl: known ? known.releaseUrl : null,
+  });
+  const set = (next) => {
+    now = next;
+    onState(state());
+  };
+
+  async function look() {
+    const before = now;
+    set({ phase: 'checking' });
+    const res = await checkForUpdates({ currentVersion: version, ...configure() });
+    if (res.status === 'available') {
+      if (file && file.version !== res.latestVersion) file = null;
+      known = res;
+      set({ phase: file ? 'ready' : 'available' });
+    } else if (res.status === 'error' && known) {
+      set({ ...before, message: res.message }); // what was found before is still there
+    } else {
+      known = null;
+      file = null;
+      set({ phase: 'idle', message: res.message || 'Up to date.' });
+    }
+    return res;
+  }
+
+  async function fetchIt(it) {
+    set({ phase: 'downloading', percent: 0 });
+    try {
+      const got = await downloadAndVerifyUpdate({
+        assetUrl: it.asset.url,
+        assetName: it.asset.name,
+        checksumsUrl: it.checksumsUrl,
+        expectedSha256: it.expectedSha256,
+        feedUrl: it.feedUrl,
+        destDir: dir,
+        currentVersion: version,
+        onProgress: ({ percent }) => set({ phase: 'downloading', percent }),
+      });
+      file = { ...got, version: it.latestVersion };
+      set({ phase: 'ready' });
+      await tidyUpdates(dir, { upTo: it.latestVersion, keep: got.fileName });
+      return { ok: true, version: it.latestVersion, fileName: got.fileName, isPortable: Boolean(it.isPortable) };
+    } catch (err) {
+      set({ phase: 'available', message: err.message });
+      return { ok: false, error: err.message };
+    }
+  }
+
+  async function openIt({ filePath, sha256 }) {
+    if (await sha256Of(filePath).catch(() => null) !== sha256) {
+      file = null;
+      set({ phase: 'available', message: 'The installer is no longer as it was downloaded. Download it again.' });
+      return { ok: false, error: now.message };
+    }
+    if (known.isPortable) {
+      showItem(filePath);
+    } else if (await openPath(filePath)) {
+      showItem(filePath);
+      set({ phase: 'ready', message: 'It could not be opened. Open it from its folder.' });
+      return { ok: false, error: now.message };
+    }
+    return { ok: true };
+  }
+
+  return {
+    state,
+    /** The answer of checkForUpdates, or status 'downloading' while the last one it found is on its way. */
+    check() {
+      if (taking) return Promise.resolve({ status: 'downloading', currentVersion: version, latestVersion: known.latestVersion });
+      checking ||= look().finally(() => { checking = null; });
+      return checking;
+    },
+    async take() {
+      if (checking) await checking;
+      if (!state().canTake) return { ok: false, error: 'Check for a new version first.' };
+      taking ||= fetchIt(known).finally(() => { taking = null; });
+      return taking;
+    },
+    /** Opened only when you ask, and only if it is still the file that was verified. */
+    async open() {
+      if (!file) return { ok: false, error: 'Check for a new version first.' };
+      opening ||= openIt(file).finally(() => { opening = null; });
+      return opening;
+    },
+    show() {
+      if (file) showItem(file.filePath);
+    },
+  };
 }
