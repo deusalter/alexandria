@@ -371,6 +371,7 @@ export function parseQuotationMarkers(markdown) {
     const beforeOnLine = text.slice(lineStart, start);
 
     let extractedQuote = null;
+    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, its last line, or the words between quotation marks
     let placement = 'standalone';
 
     if (beforeOnLine.trimStart().startsWith('>')) {
@@ -403,6 +404,9 @@ export function parseQuotationMarkers(markdown) {
           .replace(/\s*\[[^\]]*@[^\]]*\]\s*$/, '')
           .trim();
       }
+      const whole = bqLines.join('\n').replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim();
+      otherReadings = [...new Set([whole, withoutTrailingCite, extractLastQuotedSpan(bqLines.join('\n'))])]
+        .filter((x) => x && x !== extractedQuote);
     } else if (beforeOnLine.trim()) {
       // Inline marker after text on the same line (may wrap across lines within the same paragraph)
       placement = 'inline';
@@ -453,6 +457,7 @@ export function parseQuotationMarkers(markdown) {
       raw: m[0],
       placement,
       extractedQuote,
+      ...(otherReadings.length ? { otherReadings } : {}),
       ...meta,
     });
   }
@@ -907,7 +912,7 @@ export async function verifyQuotations(
 
       // IMPORTANT: Never substitute savedRecord.quote when verifying a manuscript marker!
       // If no quoted text was extracted from the manuscript itself, report it as changed.
-      const actualQuote = marker.extractedQuote;
+      let actualQuote = marker.extractedQuote;
       if (!actualQuote || !actualQuote.trim()) {
         const expected =
           ref.start != null && ref.end != null && ref.end <= block.text.length
@@ -930,7 +935,17 @@ export async function verifyQuotations(
         continue;
       }
 
-      const cmp = compareQuoteToBlock(actualQuote, block.text, ref.start, ref.end, savedRecord?.quote || null);
+      let cmp = compareQuoteToBlock(actualQuote, block.text, ref.start, ref.end, savedRecord?.quote || null);
+      // Another reading counts only where the marker says which words were copied: a part of them is never enough.
+      if (cmp.status === 'changed' && ref.start != null && ref.end > ref.start && ref.end <= block.text.length) {
+        for (const reading of marker.otherReadings || []) {
+          const other = compareQuoteToBlock(reading, block.text, ref.start, ref.end, savedRecord?.quote || null);
+          if (other.status === 'changed') continue;
+          actualQuote = reading;
+          cmp = other;
+          break;
+        }
+      }
       results.push({
         id: ref.id || null,
         status: cmp.status,

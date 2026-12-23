@@ -9,6 +9,7 @@ import {
   renderManuscriptCitationsForArchive,
 } from '../server/scholar/citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
+import { shortTitleAlone } from '../server/scholar/util.mjs';
 import {
   deleteCustomStyle,
   listStyles,
@@ -1094,6 +1095,49 @@ await check('Issue #37: footnote ref before colon stays in reading order, and ti
   const proc = createCslProcessor({ styleXml: titleStyle, styleId: 'tc', sources, citedIds: ['beta'] });
   const rendered = proc.formatCitationCluster([{ key: 'beta' }]).text;
   assert.equal(rendered, 'U.S. Policy and C\u030capek’s Plays, e.g. Roe v. Wade');
+});
+
+await check('MLA and Chicago author-date put a comma after the first of two editors, whose name is turned round', async () => {
+  const sources = [{ id: 'two', type: 'book', title: 'Letters', publisher: 'Pub', editor: [{ family: 'Doe', given: 'Jane' }, { family: 'Roe', given: 'Kim' }], issued: { 'date-parts': [[2001]] } }];
+  for (const styleId of ['mla', 'chicago-author-date']) {
+    const { bibliography } = await renderManuscriptCitations('See [@two].', { sources, styleId });
+    assert.ok(bibliography[0].text.startsWith('Doe, Jane, and Kim Roe'), `${styleId}: ${bibliography[0].text}`);
+  }
+});
+
+await check('a footnote written about in a comment, in code or in a quotation is no footnote, and does not move Ibid.', async () => {
+  const sources = [
+    { id: 'alpha', type: 'book', title: 'Alpha Book', author: [{ family: 'Ada', given: 'M.' }], issued: { 'date-parts': [[2001]] } },
+    { id: 'beta', type: 'book', title: 'Beta Book', author: [{ family: 'Bram', given: 'J.' }], issued: { 'date-parts': [[2002]] } },
+  ];
+  const tail = '\n\nFirst [@alpha, 1].\n\nThen[^n].\n\n[^n]: Later [@alpha, 2].\n';
+  for (const head of ['<!-- see [^n] -->', 'Write `[^n]` for one.', '```\n[^n]\n[^n]: As in this.\n```', '> [^n]: Somebody else’s note.', '- [^n]: One in a list.']) {
+    const { citations } = await renderManuscriptCitations(head + tail, { sources, styleId: 'chicago-note-bibliography' });
+    const [body, note] = [false, true].map((x) => citations.find((c) => c.inFootnote === x));
+    assert.ok(body?.text.startsWith('M. Ada, Alpha Book'), `${head}: ${body?.text}`);
+    assert.ok(note?.text.startsWith('Ibid.'), `${head}: ${note?.text}`);
+  }
+  // What stands in a footnote is still one, and a reference in a quotation still counts.
+  const quoted = await renderManuscriptCitations('> He says so.[^n]\n\nThen [@alpha, 2].\n\n[^n]: First [@alpha, 1].\n', { sources, styleId: 'chicago-note-bibliography' });
+  assert.ok(quoted.citations.find((c) => !c.inFootnote).text.startsWith('Ibid.'));
+});
+
+await check('title case leaves vs., etc. and et al. small, and knows letters whose accent is written apart', async () => {
+  const styleOf = (how) => `<?xml version="1.0" encoding="utf-8"?><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>T</title><id>http://example.org/t</id></info><citation><layout><text variable="title" text-case="${how}"/></layout></citation></style>`;
+  const set = (title, how) => createCslProcessor({ styleXml: styleOf(how), styleId: how, sources: [{ id: 't', type: 'book', title }], citedIds: ['t'] }).formatCitationCluster([{ key: 't' }]).text;
+  assert.equal(set('man vs. nature, letters etc. and the school of smith et al. today', 'title'), 'Man vs. Nature, Letters etc. and the School of Smith et al. Today');
+  assert.equal(set('the u.s.’s part in it, cf. vol. two', 'title'), 'The U.S.’s Part in It, cf. Vol. Two');
+  assert.equal(set('the e\u0301.u. at work', 'title'), 'The E\u0301.U. at Work');
+  assert.equal(set('Walks A\u0300 Paris', 'sentence'), 'Walks a\u0300 paris');
+});
+
+await check('a short title that begins with the author does not name the author twice', () => {
+  const emerson = [{ family: 'Emerson', given: 'Ralph Waldo' }];
+  assert.equal(shortTitleAlone('Emerson, Essays', 'Essays', emerson), 'Essays');
+  assert.equal(shortTitleAlone('Ralph Waldo Emerson, Essays', 'Essays: First Series', emerson), 'Essays');
+  assert.equal(shortTitleAlone('Emerson, Mind on Fire', 'Emerson, Mind on Fire: A Life', emerson), 'Emerson, Mind on Fire');
+  assert.equal(shortTitleAlone('Moby-Dick', 'Moby-Dick; or, The Whale', emerson), 'Moby-Dick');
+  assert.equal(shortTitleAlone(undefined, 'Essays', undefined), '');
 });
 
 if (failed > 0) {
