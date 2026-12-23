@@ -94,6 +94,8 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.equal(undone.items.length, 9);
   assert.ok(!(await there(path.join(dir, 'state.json'))));
   assert.equal((await fs.readdir(path.join(dir, '.trash'))).length, 9, 'taken back into the trash, not deleted');
+  assert.equal((await look(dir)).items.length, 9, 'Undo made the next reading forget them');
+  assert.equal((await look(dir, { full: true })).items.length, 9);
   await close(dir);
 });
 
@@ -121,6 +123,48 @@ await check('what you moved, renamed or removed in the app is not gone', async (
   await atomicWriteFile(path.join(dir, 'manuscripts/ms-door/01-the-first.md'), 'All new.');
   assert.deepEqual(listed((await look(dir)).items), []);
   await close(dir);
+});
+
+const DAILY = '---\ntags: daily\nmood: calm\n---\n## Today\n\n- Grateful for:\n';
+await check('a new page from the same template, or with one line of it, does not hide that a page is gone', async () => {
+  const dir = await archive('template', {
+    'memory/notes/daily/2026-12-20.md': DAILY + 'Nothing much.\n- Plan:\n- Read:\n- Seen:\n',
+    'memory/notes/daily/2026-12-21.md': DAILY + 'The long letter I wrote to the sea.\n- Plan:\n- Read:\n- Seen:\n',
+    'memory/notes/long.md': 'See [[Home]]\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n',
+  });
+  await lose(dir, 'memory/notes/daily/2026-12-21.md');
+  await lose(dir, 'memory/notes/long.md');
+  await put(dir, 'memory/notes/daily/2026-12-22.md', DAILY + '- Plan:\n- Read:\n- Seen:\n');
+  await put(dir, 'memory/notes/short.md', 'See [[Home]]\n');
+  assert.deepEqual(listed((await look(dir)).items).sort(), ['gone memory/notes/daily/2026-12-21.md', 'gone memory/notes/long.md']);
+  await put(dir, 'memory/notes/daily/another.md', DAILY + 'The long letter I wrote to the sea.\nAnd a line more.\n- Plan:\n- Read:\n');
+  await lose(dir, 'memory/notes/long.md').catch(() => {});
+  assert.deepEqual(listed((await look(dir)).items), ['gone memory/notes/long.md'], 'the renamed one is still called gone');
+});
+
+await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
+  const dir = await archive('trash', {
+    'scholar/projects/rp-one/project.json': '{"id":"rp-one"}', 'scholar/projects/rp-two/project.json': '{"id":"rp-two"}',
+    'scholar/projects/rp-three/project.json': '{"id":"rp-three"}', 'memory/notes/templates.md': 'On templates.\n', 'memory/notes/idea.md': 'Another idea.\n',
+    'scholar/quotations/q-1.json': '{"id":"q-1"}', 'templates/letter.md': 'Dear reader,\n', 'discoveries/d-7.json': '{"id":"d-7"}',
+  });
+  const stamp = (at = Date.now() + 1000) => new Date(at).toISOString().replace(/[:.]/g, '-');
+  await put(dir, `trash/scholar/projects/${stamp()}-0a1b2c-rp-two/project.json`, '{"id":"rp-two"}');
+  await put(dir, `trash/templates/${Date.now() + 1000}-0a1b2c3d-letter.md`, 'x');
+  await put(dir, `trash/arrangements/${stamp()}-idea-of-order.json`, '{}');
+  await put(dir, `trash/scholar/quotations/${stamp()}-0a1b2c-q-11.json`, '{}');
+  await put(dir, `trash/summons/${stamp(YESTERDAY - HOUR)}-s-1.json`, '{}');
+  await put(dir, 'trash/discoveries/d-7-2.json', '{}');
+  await put(dir, `.trash/pre-restore-${stamp(YESTERDAY - HOUR)}-0a1b2c3d/state.json`, '{}');
+  await put(dir, 'trash/notes/manifest.jsonl', JSON.stringify({ id: 'tr-1', originalPath: 'deep/idea.md', trashedAt: new Date(YESTERDAY - HOUR).toISOString() }) + '\n');
+  await copyToTrash(dir, path.join(dir, 'manuscripts/ms-door/02-two.md')); // before it is written over, and read once more since
+  await look(dir);
+  const lost = ['scholar/projects/rp-one/project.json', 'memory/notes/templates.md', 'memory/notes/idea.md', 'scholar/quotations/q-1.json', 'summons/s-1.json', 'state.json', 'memory/notes/deep/idea.md', 'manuscripts/ms-door/02-two.md'];
+  for (const rel of [...lost, 'scholar/projects/rp-two/project.json', 'templates/letter.md', 'discoveries/d-7.json']) await lose(dir, rel);
+  assert.deepEqual((await look(dir)).items.map((i) => i.file).sort(), lost.sort());
+  assert.equal((await look(dir)).items.length, lost.length, 'one is forgotten at the next reading');
+  await put(dir, `trash/scholar/quotations/${stamp()}-0a1b2c-q-1.json`, '{}');
+  assert.ok(!(await look(dir)).items.some((i) => i.file.startsWith('scholar/quotations/')), 'thrown away in the app');
 });
 
 await check('what another program moved or renamed is not gone', async () => {
