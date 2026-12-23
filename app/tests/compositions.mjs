@@ -263,6 +263,9 @@ try {
     assert.match(kept, /harbour-in-fog\.jpg/);
     assert.equal((await keep({ land: { colour: 'glow(fog)' } })).status, 400);
     assert.equal((await keep({ evil: { script: 'x' } })).status, 400);
+    const sunk = await keep({ land: { colour: 'fog' }, sea: { colour: 'fog' } }); // from somebody else, it may hide things here
+    assert.equal(sunk.status, 422);
+    assert.match((await sunk.json()).error, /nobody would find them/);
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
   });
 
@@ -281,7 +284,7 @@ try {
 
   await test('five kept at the same moment under one title are five', async () => {
     const all = await Promise.all(
-      ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
+      ['#7d99a3', '#8d99a3', '#9d99a3', '#ad99a3', '#bd99a3'].map(fog =>
         call('POST', '/api/compositions', {
           composition: { ...MADE, title: 'Same Name', colours: { ...MADE.colours, fog } },
           agent: 'claude',

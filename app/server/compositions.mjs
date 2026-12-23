@@ -95,6 +95,9 @@ async function keepNow(archiveDir, { composition, agent, wish, picture }) {
     jpeg = readPicture(picture),
     by = normalizeAgentId(agent);
   if (!by) throw refusal(400, 'A composition is signed by the agent who made it: claude, codex or antigravity.');
+  const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]),
+    lost = hidden(made, facts(graph, archive.works, { kept: made.groups }), graph.nodes);
+  if (lost) throw refusal(422, lost);
   await ensureDir(safeResolve(archiveDir, DIR));
   const base = slugify(made.title, 'untitled');
   let id = base;
