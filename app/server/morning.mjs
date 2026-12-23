@@ -57,11 +57,12 @@ const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['l
 
 /** A chapter without your notes to yourself, and without the paragraphs that quote something you keep from agents. What is taken out keeps its place until `closed`. */
 function forAgents(body, open) {
-  const text = body.split(/(\n[ \t\r]*\n)/).map((part) => {
+  const quoted = body.split(/(\n[ \t\r]*\n)/).map((part) => {
     const from = (part.match(/<!--\s*ax-quote\s[\s\S]*?-->/g) || []).map(parseSingleQuotationMarker).filter(Boolean);
     return from.every((q) => [q.workId, q.textId, q.blockId].filter(Boolean).every(open)) ? part : '\0'.repeat(part.length);
   }).join('');
-  return struck(text, NOTES);
+  // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
+  return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
 }
 
 /** Everything the page can be made of, as { kind, ref, title, text }: nothing you keep from agents is in it. */
@@ -178,8 +179,8 @@ export async function morningDue(archiveDir, { now = Date.now(), date } = {}) {
   return calls.length >= MOST || calls.some((e) => now - Date.parse(e.at) < APART) ? null : day;
 }
 
-/** What stood on the pages before: the questions asked, and of the passages chosen those that could be again, so that none comes twice. */
-const stood = async (archiveDir, day, open, items) => (await earlier(archiveDir, day)).map((p) => p.do[0].params).flatMap((p) => [open(p.question?.about) && p.question.text, items.some((i) => i.kind === 'passage' && i.ref === p.passage?.ref && i.marked.includes(p.passage.quote)) && `${p.passage.ref} “${cut(p.passage.quote, 80)}”`]).filter(Boolean);
+/** What stood on the pages before: the questions asked and the passages chosen, those that could be again, so that none comes twice. */
+const stood = async (archiveDir, day, items) => (await earlier(archiveDir, day)).map((p) => p.do[0].params).flatMap((p) => [items.some((i) => i.ref === p.question?.about) && p.question.text, items.some((i) => i.kind === 'passage' && i.ref === p.passage?.ref && i.marked.includes(p.passage.quote)) && `${p.passage.ref} “${cut(p.passage.quote, 80)}”`]).filter(Boolean);
 
 /** What stands on the page, as the page itself tells it: the kinds of things. Which one, and an agent's own question, only where they are about something in the brief,
     so nothing kept from agents is told here either. Whatever else is sent along is left out. */
@@ -194,14 +195,14 @@ export async function morningBrief(archiveDir, { now = Date.now(), standing = nu
   const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
   if (!items.length) return null;
   const has = standsNow(standing, items);
-  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, open, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
+  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
 }
 
 /** Makes the page for a day and keeps it. Every call counts towards the daily limit; a reply that cannot be used is asked for once more. */
 export async function composeMorning(archiveDir, { day, agent = 'claude', date, now = Date.now(), runner = null, signal = null, shouldContinue = null } = {}) {
   const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds, open } = await gather(archiveDir, archive, state, day);
   if (!items.length) return { status: 'empty', reason: 'There is nothing an agent may see.' };
-  const before = await stood(archiveDir, day, open, items);
+  const before = await stood(archiveDir, day, items);
   const shown = state.morning?.page, led = shown && shown.day < day ? (shown.theirs || shown).lead : null, lastLed = led === 'shelf' ? 'passage' : led;
   let wrong = null;
   for (let attempt = 1; attempt < 3; attempt++) {

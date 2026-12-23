@@ -105,10 +105,12 @@ try {
     for (const ref of ['w-shore', 't-shore-1', 'a-1']) assert.ok(!(await said(ref)).includes(MARKED), `what you marked, with ${ref} private`);
     const stood = (put) => put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'passage', passage: { ref: 't-shore-1:1', quote: MARKED }, question: { text: 'Who?', about: 't-sea-1' } } }] });
     assert.ok(!(await said('w-shore', stood)).includes(MARKED), 'what stood on the page before, private since');
+    const asked = (put) => { put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'question', question: { text: 'Why did you write that beside the shells?', about: 't-shore-1:1' } } }] }); };
+    assert.ok((await said([], asked)).includes('beside the shells')); assert.ok(!(await said('a-1', asked)).includes('beside the shells'), 'an earlier question about a mark that is private since');
     const draft = `<!-- SELF-NOTE ask nobody about this -->\n\nHe wrote “${MARKED}” [@shore, 1] <!-- ax-quote work="w-shore" text="t-shore-1" block="t-shore-1:1" --> and slept.\n\n> ${MARKED}\n> <!-- ax-quote work="w-shore" text="t-shore-1" block="t-shore-1:1" -->\n\n${DRAFT}`;
     const quoting = (put) => { put('manuscripts/ms-salt/01.md', draft); put('notes/w-shore.jsonl', ''); put('state.json', { 'last.studio': 'ms-salt/01' }); };
     const quoted = await said([], quoting); assert.ok(quoted.includes(MARKED) && quoted.includes('and slept') && quoted.includes(all)); assert.ok(!/ask nobody|SELF-NOTE|ax-quote/.test(quoted), 'a note to yourself is sent');
-    const closed = await said('w-shore', quoting); assert.ok(closed.includes(all)); assert.ok(!closed.includes(MARKED), 'a private book, quoted in an open draft');
+    const closed = await said('w-shore', (put) => { quoting(put); put('manuscripts/ms-salt/01.md', draft.replace(' and slept.', ' <!-- SELF-NOTE this\n\nand nobody hears that --> and slept.')); }); assert.ok(closed.includes(all) && !closed.includes('nobody hears'), 'the end of a note to yourself that begins beside a private quotation'); assert.ok(!closed.includes(MARKED), 'a private book, quoted in an open draft');
   });
 
   await check('with nothing an agent may see nobody is asked for a page, and a discovery is still looked for', async () => {
