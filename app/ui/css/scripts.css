@@ -9,6 +9,8 @@
 :is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi), :lang(ja), :lang(zh), :lang(ko), :lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th))::first-line { font-family: inherit !important; font-size: inherit !important; font-variant-caps: normal !important; letter-spacing: 0 !important; text-transform: none !important; }
 /* Letters that join, or carry signs over each other, are not spread. */
 :is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th)) { letter-spacing: 0 !important; }
+/* Where the computer has none of the faces we name, the browser takes another, and must not slant it either. */
+:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi), :lang(ja), :lang(zh), :lang(ko), :lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th)) { font-synthesis-style: none; }
 /* No italics: words set apart are heavier, and in Chinese and Japanese each has its dot. */
 :is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi), :lang(ko), :lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th)) :is(em, i, .ed-em) { font-weight: 700; font-synthesis: weight; }
 :is(:lang(ja), :lang(zh)) :is(em, i, .ed-em) { text-emphasis: filled dot; text-emphasis-position: over right; }
