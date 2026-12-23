@@ -41,6 +41,7 @@ jobs:
       - name: Suites
         run: |
           read -ra words <<< "$NAMES"
+          [ ${#words[@]} -gt 0 ] || { echo 'Which suites?'; exit 2; }
           node tests/run.mjs "${words[@]}"
         env:
           NAMES: ${{ inputs.names }}

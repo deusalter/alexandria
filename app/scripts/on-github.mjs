@@ -3,10 +3,17 @@
 //   node scripts/on-github.mjs ui-studio any-day     words from their names, as with tests/run.mjs
 // It runs what is pushed, so push first; a draft may do this too. Usually two to five minutes.
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 
 const names = process.argv.slice(2);
 if (!names.length || names.some((n) => !/^[a-z0-9][\w.-]*$/i.test(n))) {
   console.log('Which suites? node scripts/on-github.mjs ui-studio any-day');
+  process.exit(2);
+}
+const suites = fs.readdirSync(new URL('../tests/', import.meta.url)).filter((f) => f.endsWith('.mjs'));
+const unknown = names.filter((n) => !suites.some((f) => f.includes(n)));
+if (unknown.length) {
+  console.log(`No suite has this in its name: ${unknown.join(', ')}`);
   process.exit(2);
 }
 const out = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 27 }).trim();
@@ -29,6 +36,9 @@ if (branch === 'HEAD' || here !== there) {
   process.exit(2);
 }
 
+const open = out('git', 'status', '--porcelain', '--untracked-files=no');
+if (open) console.log(`Not committed, so GitHub does not have it:\n${open}\n`);
+
 const mark = `${Date.now().toString(36)}-${process.pid}`;
 out('gh', 'workflow', 'run', 'suites.yml', '--ref', branch, '-f', `names=${names.join(' ')}`, '-f', `mark=${mark}`);
 let id;
@@ -47,6 +57,8 @@ do {
   run = JSON.parse(await ask('run', 'view', String(id), '--json', 'status,conclusion'));
 } while (run.status !== 'completed' && Date.now() < end);
 if (run.status !== 'completed') { console.log('No answer after 40 minutes.'); process.exit(1); }
+
+if (run.conclusion === 'cancelled') { console.log('cancelled: another run on this branch took its place, or somebody stopped it'); process.exit(1); }
 
 const lines = (await ask('run', 'view', String(id), '--log')).split('\n').map((l) => l.split('\t'));
 const said = lines.filter((l) => l[1] === 'Suites').map((l) => l.slice(2).join('\t').replace(/^\uFEFF?\S+Z /, ''));
