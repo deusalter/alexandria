@@ -6,7 +6,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendo
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
-import { KEEP, lastWord } from '../studio/setting.js';
+import { signs } from '../studio/setting.js';
 import { footnotes } from '../studio/sides.js';
 import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
@@ -40,19 +40,20 @@ export function makeCiting(room) {
     ignoreEvent() { return false; }
   }
   const open = (state, c) => state.selection.ranges.some((r) => r.from < c.to && r.to > c.from) && state.selection.main.empty;
+  // The space before a number is not shown.
+  const gapOf = (state, c) => (c.note && !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0);
   // A citation in the line stands where it was written. A note's number stands after the point or comma that follows, with
   // no space before it, as a printer sets it; the text keeps both. Two numbers in a row have a comma between them.
   function drawn(state) {
     const deco = [], whole = []; let number = -1;
     for (const c of state.field(all)) {
       if (open(state, c)) continue; if (!c.note) { const d = Decoration.replace({ widget: new Printed(c) }).range(c.from, c.to); deco.push(d); whole.push(d); continue; }
-      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
+      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = gapOf(state, c), mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
       const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')) }).range(c.to + after)); whole.push(d); number = c.to + after;
-      if (!c.name || c.name.length < 25) deco.push(KEEP.range(c.from - gap - (c.name ? 0 : lastWord(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))), number)); // on one line with its word: so the number has no side of its own, which would end what is held before it
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
   }
-  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return h('span', null, this.n); } }
+  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return h('span', { class: 'cite-name' }, this.n); } }
   const inText = StateField.define({
     create: drawn, update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(set)) ? drawn(tr.state) : value),
     provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.atomicRanges.of((v) => v.state.field(f).whole)],
@@ -165,7 +166,7 @@ export function makeCiting(room) {
   const offers = ViewPlugin.fromClass(class { update(u) { if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => { const v = room.view(); if (v) offer(v); }); else if (u.geometryChanged && !box.hidden) place(u.view); } });
 
   Object.assign(api, {
-    extensions: [all, inText, works, keys, press, offers, watch], again, ask, enter,
+    extensions: [all, inText, signs.of((state) => state.field(all).filter((c) => !open(state, c)).map((c) => ({ from: c.from - gapOf(state, c), to: c.to, own: !c.note || !!c.name }))), works, keys, press, offers, watch], again, ask, enter,
     learnStyles: () => room.api('GET', '/api/styles').then((l) => { styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
