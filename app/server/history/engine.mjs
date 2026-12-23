@@ -490,7 +490,8 @@ export async function collectTrackedArchiveFiles(archiveDir) {
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
       if (ent.isDirectory()) {
-        if (ent.name === 'versions' && relPrefix.startsWith('manuscripts/')) continue;
+        // Versions keep their own past, and the days of writing are numbers, not pages to go back to.
+        if (['versions', 'days'].includes(ent.name) && /^manuscripts\/[^/]+$/.test(relPrefix)) continue;
         await walk(abs, rel);
       } else if (ent.isFile()) {
         found.push({ path: normalizePosix(rel), abs, referenceOnly: false });
