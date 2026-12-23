@@ -15,7 +15,13 @@ const MADE = {
   ],
   murmuration: [
     { sky: { colour: 'mix(#7a1030, #a01840, wave(time * 0.5))' }, bird: { colour: '#ffd080', light: '1' } },
-    { sky: { colour: '#0c6a50' }, bird: { colour: '#101418', size: '1 + age' }, ties: { colour: '#ffffff' } },
+    {
+      colours: { _far__off: '#0c6a50' },
+      names: { __deep: '1 + age', a__b: '__deep' },
+      sky: { colour: '_far__off' },
+      bird: { colour: '#101418', size: 'a__b' },
+      ties: { colour: 'agent ? #ffffff : #c0ffe0', seen: 'strength' },
+    },
   ],
 };
 const SIZE = { width: 420, height: 280 };
@@ -50,8 +56,11 @@ const compare = (a, b) =>
     [a, b].map(p => p.toString('base64')),
   );
 
-async function wears(name) {
-  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+/** Does something with one of the graphs, where it is that hour of the day. */
+async function on(name, work, hour = 12) {
+  const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12,
+    timezoneId = `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce', timezoneId });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
@@ -73,6 +82,16 @@ async function wears(name) {
       }
       throw new Error('it never stands still');
     };
+    const got = await work({ page, wear, picture });
+    must(!errors.length, errors.join(' | '));
+    return got;
+  } finally {
+    await context.close();
+  }
+}
+
+const wears = name =>
+  on(name, async ({ page, wear, picture }) => {
     const [red, green] = MADE[name],
       plain = await picture();
 
@@ -82,9 +101,16 @@ async function wears(name) {
     must(first.apart > 12, `worn, it looks as before: ${first.apart}`);
     must(first.mean[0] > first.mean[1] * 1.3, `not the colours that were asked for: ${first.mean.map(Math.round)}`);
 
-    const no = await wear({ sky: { colour: 'wave(' }, pane: { colour: 'wave(' } });
+    const [part, some] = Object.keys(red),
+      no = await wear({ ...red, [part]: { colour: 'wave(' } });
     must(/ends too early/.test(no), `not refused in words: ${no}`);
+    const other = await page.evaluate(m => window.graph.wear(m).catch(e => e.message), { graph: 'nowhere', sky: { colour: '#112233' } });
+    must(/^graph: /.test(other), `not refused as another graph's: ${other}`);
+    must(/says nothing/.test(await wear({ [part]: {} })), 'one that says nothing was worn');
     must((await compare(worn, await picture())).apart < 0.5, 'a composition that was refused changed the picture');
+    must((await wear({ ...red, [some]: {} })) === true, 'a part with nothing in it');
+    await picture();
+    must((await wear(red)) === true, 'it was not worn again');
 
     const both = await page.evaluate(
       ([a, b]) => Promise.all([window.graph.wear(a), window.graph.wear(b)]),
@@ -100,11 +126,7 @@ async function wears(name) {
     must((await wear(null)) === true, 'it was not taken off');
     const again = await compare(plain, await picture());
     must(again.apart < 0.5, `taken off, it is not as it was: ${again.apart}`);
-    must(!errors.length, errors.join(' | '));
-  } finally {
-    await context.close();
-  }
-}
+  });
 
 try {
   srv = await startRealServer();
@@ -117,6 +139,19 @@ try {
   browser = await launchBrowser();
   desk = await (await browser.newContext()).newPage();
   for (const name of Object.keys(MADE)) await runner.check(`${name}: worn, refused, changed and taken off`, () => wears(name));
+  await runner.check('a window worn at midnight is as light as at noon', async () => {
+    const worn = await Promise.all(
+      [12, 0].map(hour =>
+        on(
+          'cloisonne',
+          async ({ wear, picture }) => (must(await wear({ pane: { colour: '#e01404' } }), 'it was not worn'), picture()),
+          hour,
+        ),
+      ),
+    );
+    const { apart, mean } = await compare(...worn);
+    must(apart < 0.5 && mean[0] > 40, `${apart} apart, ${mean.map(Math.round)} at midnight`);
+  });
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

@@ -2,7 +2,7 @@
 // HDR target with a small bloom, tonemapped composite.
 
 import { beginPrograms, withConstants } from '../../programs.js';
-import { wardrobe, dress } from '../../composed.js';
+import { wardrobe, dress, tiesOf, TIES } from '../../composed.js';
 const TEXW = 2048;
 
 const GLASS_VS = `#version 300 es
@@ -271,7 +271,9 @@ void main(){
     sr = clamp(mix(vec3(lum), sr, 0.8) * 1.0 + 0.015, 0.0, 1.0);   // opaque enamel is a muted medium: no louder than the glass
     vec3 e = pow(sr, vec3(2.2));
     if (h3.z > 1.5) e = mix(e, vec3(0.62, 0.66, 0.72), 0.25);
+#ifndef HAS_GROUND
     if (plain) e = vec3(0.012, 0.022, 0.026);
+#endif
     e = mix(e, e * 0.35, patLine * 0.7);
     if (bubble > 0.0) e = mix(e, e * 1.35 + 0.02, bubble * 0.25);
     colFlat = e;
@@ -685,7 +687,8 @@ precision highp float; precision highp int;
 in vec2 vLocal; in float vLen; in float vS0; in float vS1; flat in int vSeam; in float vHW;
 uniform sampler2D uSeams; uniform float uZoom, uDecor, uTime, uDpr, uSetAlpha, uNight, uGlint;
 uniform vec4 uCraft;
-uniform vec4 uTie, uTieAgent;   // what an agent composed for them; 0: gold, and broken silver
+uniform int uComposed;   // 1: an agent composed them (tieOf); 0: gold, and broken silver
+${TIES}
 out vec4 o;
 
 uniform vec4 uNameR[32]; uniform float uNameA[32]; uniform int uNameN;
@@ -751,7 +754,7 @@ void main(){
     vec3 clGold = metal < 0.5 ? vec3(0.96, 0.64, 0.12) : metal < 1.5 ? vec3(0.92, 0.36, 0.10) : vec3(0.92, 0.96, 1.0);
     gold = mix(gold, clGold, uCraft.y * uDecor);
   }
-  vec4 tie = agent ? uTieAgent : uTie; if (tie.a > 0.0) { gold = tie.rgb; alpha *= tie.a; }
+  if (uComposed == 1) { vec4 tie = tieOf(p1.w, agent); gold = tie.rgb; alpha *= tie.a; }
   float n = clamp(across / max(r, 0.5), -1.0, 1.0);
   float z = sqrt(max(0.0, 1.0 - n * n));
   vec3 lit = gold * (0.22 + 1.05 * z) * shadeMod + gold * vec3(1.0, 0.9, 0.7) * pow(z, 10.0) * 0.6 * smoothstep(0.0, 1.0, n + 0.6);
@@ -1065,9 +1068,9 @@ export async function createRenderer() {
   R.made = null;
   const change = wardrobe(gl, programs, { glass: [GLASS_VS, withConstants(GLASS_FS, { ...NO_CRAFT, uNight: '0.0' })] });
   R.wear = async (composed, truths) => {
+    const ties = composed?.parts.ties && tiesOf(composed, [1, 0.6, 0.16], 1);
     const next = await change(composed, truths); if (next === undefined) return false;
-    const t = composed?.parts.ties, tie = (agent) => (t ? [...(t.value('colour', { strength: 0.6, agent }) || [1, 0.6, 0.16]), Math.max(0.004, t.value('seen', { strength: 0.6, agent }) ?? 1)] : [0, 0, 0, 0]);
-    R.made = next && { ...next, tie: tie(0), tieAgent: tie(1) }; return true;
+    R.made = next && { ...next, ties }; return true;
   };
   R.draw = (v) => {
     const { cx, cy, zoom, dpr, W: cw, H: ch } = v;
@@ -1106,7 +1109,7 @@ export async function createRenderer() {
     const S = P.seam; gl.useProgram(S.p);
     gl.uniform2f(S.u.uCenter, cx, cy); gl.uniform1f(S.u.uZoom, zp); gl.uniform2f(S.u.uRes, w, h); gl.uniform1f(S.u.uDpr, dpr);
     gl.uniform1f(S.u.uDecor, v.decor); gl.uniform1f(S.u.uTime, v.time); setNames(S, v);
-    gl.uniform4f(S.u.uCraft, Cr[0], Cr[1], Cr[2], Cr[3]); gl.uniform4fv(S.u.uTie, R.made ? R.made.tie : [0, 0, 0, 0]); gl.uniform4fv(S.u.uTieAgent, R.made ? R.made.tieAgent : [0, 0, 0, 0]);
+    gl.uniform4f(S.u.uCraft, Cr[0], Cr[1], Cr[2], Cr[3]); gl.uniform1i(S.u.uComposed, R.made?.ties ? 1 : 0); if (R.made?.ties) gl.uniform4fv(S.u.uTies, R.made.ties);
     gl.uniform1f(S.u.uNight, (v.light && v.light.night) || 0); gl.uniform1f(S.u.uGlint, v.glint || 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.seamTex); gl.uniform1i(S.u.uSeams, 0);
     for (const name of v.order) { const s = R.sets[name]; if (!s || !s.n || s.alpha <= 0.003) continue; gl.uniform1f(S.u.uSetAlpha, s.alpha); gl.bindVertexArray(s.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.n); }

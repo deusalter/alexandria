@@ -10,7 +10,9 @@ const FORMULAS = [
   ...'sin(age * 9)|cos(age * 9)|wave(age * 2.2)|abs(age - 0.6)|floor(age * 5)|fract(age * 5)|sqrt(age - 0.3)|exp(age * 2 - 1)'.split('|'),
   ...'(age - 0.4) ^ 1.5|min(age, ties, 0.4)|max(age, ties, 0.4)|clamp(age * 3 - 1)|clamp(age, 0.3, 0.6)|step(0.5, age)'.split('|'),
   ...'smoothstep(0.2, 0.8, age)|smoothstep(0.8, 0.2, age)|hump(age, 0.5, 0.2)|dist(age, ties)|angle(age - 0.5, ties - 0.5)'.split('|'),
-  ...'noise(age * 7, ties * 5, 1.3)|noise(age * 40 - 20, 3)|clouds(age * 3, ties * 3, 0.2)|random(age)|1 / (age - 0.5)|1 % 0'.split('|'),
+  ...'noise(age * 7, ties * 5, 1.3)|noise(age * 40 - 20, 3)|clouds(age * 3, ties * 3, 0.2)|random(age)|1 / (age - 0.5)|1 % 0|line(age * 3, 1)|line(ties * 2, age * 8)|10 ^ (age * 60)|(age - 1) ^ -3'.split(
+    '|',
+  ),
   ...'lightness(light(red, age))|age == ties|mix(2, 5, age)'.split('|'),
   ...'red|mix(red, blue, age)|ramp(age, red, #ffffff, blue, #000000)|pick(age * 9, red, #ffffff, blue)|lch(age, 0.2, ties)'.split('|'),
   'age' + ' + ties * 0.1'.repeat(58), // as deep as it may be
