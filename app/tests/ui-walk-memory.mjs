@@ -9,7 +9,6 @@ import {
   createRunner,
   UI_SELECTORS,
   importEpubApi,
-  pressShortcut,
   waitForCondition,
   authenticateContext,
 } from './ui-harness.mjs';
