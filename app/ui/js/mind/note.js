@@ -140,6 +140,7 @@ export async function note(P, at) {
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
+  const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
@@ -329,7 +330,10 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
-  title.addEventListener('input', fit);
+  title.addEventListener('input', () => {
+    fit();
+    heading.textContent = title.value.trim() || 'Untitled';
+  });
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
@@ -346,6 +350,7 @@ export async function note(P, at) {
     h(
       'header',
       { class: 'ns-head' },
+      heading,
       title,
       h(
         'button',
