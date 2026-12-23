@@ -98,8 +98,13 @@ function isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, link, sourcePa
     if (candidate && !candidate.startsWith('..')) {
       try {
         const valid = validateRelPath(candidate);
-        if (checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: false })) return true;
-        if (checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder: true })) return true;
+        // A name alone says no folder. When it leads to an open note, a rule for all does not make a private one of it.
+        const known = Boolean(link.resolvedPath) && !valid.includes('/');
+        const shut = (isFolder) => {
+          const hit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, valid, { isFolder });
+          return hit && !(known && (hit.ref.startsWith('all:') || hit.ref === 'note-folder:.'));
+        };
+        if (shut(false) || shut(true)) return true;
       } catch {}
     }
   }

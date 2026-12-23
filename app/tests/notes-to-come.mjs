@@ -12,7 +12,8 @@ import { setExclusion } from '../server/memory/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
-import { readPrivacyDoc, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { readPrivacyDoc, setFolderAgentAccess, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { moveNoteOrFolder } from '../server/notes/store.mjs';
 
 let failed = 0;
 const check = async (name, fn) => {
@@ -93,6 +94,57 @@ try {
       assert.equal(await reads(), 'fifth');
       await put(notes, 'Amber/Coral.md', 'sixth');
       assert.equal(await reads(), 'fifth sixth');
+    }));
+
+  await check('a folder opened with all in it: closed again, or moved into a private one, what was in it is private', () =>
+    made('inner', async ({ dir, start, move, reads }) => {
+      await move();
+      await start();
+      const open = () => setFoldersAgentAccess(dir, ['Garnet/Deep', 'Garnet'].map((folder) => ({ folder, allowAgents: true })));
+      await open();
+      assert.equal(await reads(), 'second third');
+      assert.deepEqual((await readPrivacyDoc(dir)).allow.map((x) => x.ref), ['note-folder:Garnet']);
+      await setFolderAgentAccess(dir, 'Garnet', false);
+      assert.equal(await reads(), '');
+      await open();
+      await put(dir, 'memory/notes/Secret/Key.md', 'key');
+      await moveNoteOrFolder(dir, 'Garnet/Deep', 'Secret/Deep');
+      assert.equal(await reads(), 'second');
+      // One folder inside a private one, opened by itself, is still open by itself.
+      await setFolderAgentAccess(dir, 'Secret/Deep', true);
+      assert.equal(await reads(), 'second third');
+    }));
+
+  await check('a link between two open notes keeps its name, one to a private note does not', () =>
+    made('links', async ({ dir, notes, start, move }) => {
+      await move();
+      await fs.mkdir(path.join(notes, 'Amber'));
+      await fs.writeFile(path.join(notes, 'Amber', 'Pearl.md'), '# Pearl\n\nBeside [[Coral]] and [[Topaz]] and [[Garnet/Opal]].\n');
+      await fs.writeFile(path.join(notes, 'Amber', 'Coral.md'), '# Coral\n\nWords.\n');
+      await setFolderAgentAccess(dir, 'Amber', true);
+      await start();
+      const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+      let said = '';
+      // While the app has not read where a link leads, its name is hidden as well.
+      for (const end = Date.now() + 8000; !said.includes('[[Coral]]') && Date.now() < end; await new Promise((r) => setTimeout(r, 60))) {
+        said = JSON.stringify(await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_passage', arguments: { ref: 'note:Amber/Pearl.md' } } }));
+        assert.doesNotMatch(said, /topaz|opal|garnet/i);
+      }
+      await mcp.close?.();
+      assert.match(said, /\[\[Coral\]\]/);
+      assert.doesNotMatch(said, /topaz|opal|garnet/i);
+    }));
+
+  await check('everything opened before the move: what is there stays open, what comes is private', () =>
+    made('every', async ({ dir, notes, start, move, reads }) => {
+      await put(notes, 'Harbour/Lamp.md', 'lamp');
+      await setExclusion(dir, 'all:notes');
+      await setFolderAgentAccess(dir, '', true);
+      await move();
+      await start();
+      assert.equal(await reads(), 'lamp');
+      await put(notes, 'Pearl.md', 'fourth');
+      assert.equal(await reads(), 'lamp');
     }));
 
   await check('notes that agents could read before the move can still be read, also what comes to their folder', () =>

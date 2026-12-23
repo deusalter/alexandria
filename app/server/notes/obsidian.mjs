@@ -1118,6 +1118,7 @@ export async function importObsidianVault(
     if (!vaultEntry.closedToCome && !isStopping() && notesBucket.length > 0 && notesBucket.every((x) => !x.allowAgents)) {
       await closeNotesToCome(archiveDir, (await filesOf(archiveDir)).names);
       vaultEntry.closedToCome = true;
+      await appendManifestJournal(archiveDir, { type: 'vaultMeta', vaultKey, closedToCome: true });
     }
 
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
