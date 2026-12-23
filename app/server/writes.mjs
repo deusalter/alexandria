@@ -358,7 +358,8 @@ const madeKeyOf = (archiveDir, { key }) => (typeof key === 'string' && key && ke
 
 /**
  * The note that some words were in when they were sent the first time, when nobody remembers under which name: one on the
- * very same words of the book. Of several, a private one, for it may have been that.
+ * very same words of the book. Of several, a private one, for it may have been that: first one that has a rule of its own,
+ * since this stays when the book is opened to agents again.
  */
 async function sentAs(archiveDir, { workId, textId, target, start, end }, lines) {
   const there = [];
@@ -370,7 +371,9 @@ async function sentAs(archiveDir, { workId, textId, target, start, end }, lines)
   }
   if (there.length < 2) return there[0] || null;
   const exclusions = await getExclusions(archiveDir);
-  return there.find((id) => matchExclusion(exclusions, id, { workId, textId, kind: 'note' })) || there[0];
+  const own = { ...exclusions, items: exclusions.items.filter((x) => /^a-/i.test(x.ref)) };
+  const shut = (rules) => there.find((id) => matchExclusion(rules, id, { workId, textId, kind: 'note' }));
+  return shut(own) || shut(exclusions) || there[0];
 }
 
 export async function createAnnotation(archiveDir, body) {

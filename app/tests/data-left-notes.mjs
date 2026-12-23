@@ -58,14 +58,14 @@ async function openedAgain(left, send = api) {
   return { ...answer, left: store.get('alexandria.unsaved-notes') ?? null };
 }
 /** A note that window `from` has sent as `first`, without hearing back, and in which it went on writing. */
-async function leftBehind(from, first, later, { sent = true, restarted = false, before = null } = {}) {
-  const at = spot(), key = `${from} draft-1`, keeper = page();
-  keeper.put('draft-1', { ...at, note: first });
-  if (sent) keeper.sends('draft-1', first);
+async function leftBehind(from, first, later, { sent = true, restarted = false, before = null, made: reached = true, id = 'draft-1' } = {}) {
+  const at = spot(), key = `${from} ${id}`, keeper = page();
+  keeper.put(id, { ...at, note: first });
+  if (sent) keeper.sends(id, first);
   const kept = keeper.kept().sent;
   if (before) await post({ ...at, kind: 'note', note: before });
-  const made = await post({ ...at, kind: first ? 'note' : 'mark', note: first, key: restarted ? `${key} before the server was started again` : key });
-  return { at, made, left: { [key]: { ...at, note: later, id: 'draft-1', from, at: Date.now() - 10_000, ...(sent === null ? {} : { sent: kept }) } } };
+  const made = reached && await post({ ...at, kind: first ? 'note' : 'mark', note: first, key: restarted ? `${key} before the server was started again` : key });
+  return { at, made, left: { [key]: { ...at, note: later, id, from, at: Date.now() - 10_000, ...(sent === null ? {} : { sent: kept }) } } };
 }
 
 const FIRST = 'I think the tide', LATER = 'I think the tide had turned';
@@ -109,6 +109,50 @@ try {
     await openedAgain(left);
     const its = Object.fromEntries(await Promise.all((await notesAt(at)).map(async (a) => [a.note, await isPrivate(a.id)])));
     assert.deepEqual(its, { 'An open one': false, Rewritten: true, [LATER]: true });
+  });
+
+  await check('also when the book, the chapter or all notes were private then, and are not any more', async () => {
+    for (const wider of [{ ref: 'w-tide', kind: 'work' }, { ref: 't-tide-1', kind: 'text' }, { ref: 'all:notes', kind: 'scope' }]) {
+      const { at, made, left } = await leftBehind(wider.ref, FIRST, LATER, { restarted: true, before: 'An open one' });
+      await api('POST', '/api/privacy/exclusions', { ref: made.id, kind: 'note', label: FIRST });
+      await api('POST', '/api/privacy/exclusions', { ...wider, label: 'All of it' });
+      await patch(made, { note: 'Rewritten' });
+      await openedAgain(left);
+      await api('DELETE', `/api/privacy/exclusions?ref=${encodeURIComponent(wider.ref)}`);
+      const its = Object.fromEntries(await Promise.all((await notesAt(at)).map(async (a) => [a.note, await isPrivate(a.id)])));
+      assert.deepEqual(its, { 'An open one': false, Rewritten: true, [LATER]: true }, wider.ref);
+    }
+  });
+
+  await check('and never takes the leave of a note that you opened in a book that is private', async () => {
+    const { at, made, left } = await leftBehind('opened', FIRST, LATER, { restarted: true, before: 'An open one' });
+    const [open] = await notesAt(at);
+    await api('POST', '/api/privacy/exclusions', { ref: 'w-tide', kind: 'work', label: 'The Tide' });
+    await api('POST', '/api/privacy/exclusions', { ref: open.id, kind: 'note', allow: true });
+    await patch(made, { note: 'Rewritten' });
+    await openedAgain(left);
+    const shut = async (a) => Boolean(matchExclusion(await getExclusions(dir), a.id, { kind: 'note', workId: 'w-tide', textId: 't-tide-1' }));
+    const its = Object.fromEntries(await Promise.all((await notesAt(at)).map(async (a) => [a.note, await shut(a)])));
+    await api('DELETE', '/api/privacy/exclusions?ref=w-tide');
+    assert.deepEqual(its, { 'An open one': false, Rewritten: true, [LATER]: true });
+  });
+
+  await check('and when a closed window had not sent it yet, and the answer to the one that did was lost too', async () => {
+    const { at, left } = await leftBehind('closed', FIRST, FIRST, { sent: false, made: false, id: 'draft-9' });
+    assert.deepEqual(left['closed draft-9'].sent, []);
+    const lost = await openedAgain(left, async (method, url, body) => {
+      const answer = await api(method, url, body);
+      if (method === 'POST') throw new Error('The answer is lost');
+      return answer;
+    });
+    assert.equal(lost.refused, 1);
+    const [made] = await notesAt(at);
+    await api('POST', '/api/privacy/exclusions', { ref: made.id, kind: 'note', label: FIRST });
+    await patch(made, { note: 'Rewritten' });
+    await openedAgain(JSON.parse(lost.left), (method, url, body) => api(method, url, body && 'key' in body ? { ...body, key: 'after the server was started again ' + body.key } : body));
+    const notes = await notesAt(at);
+    assert.deepEqual(notes.map((a) => a.note).sort(), [FIRST, 'Rewritten'].sort());
+    for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
   });
 
   await check('and when the window that kept it is still open, and has not seen what the archive has', async () => {

@@ -49,6 +49,8 @@ export function makeKeep(ctx) {
     if (all[k]) { all[k] = { ...all[k], sent }; write(all); }
     return again;
   }
+  // The same for what another window left. What an older version of this page kept does not say, and stays so.
+  function told(key, w) { const all = read(); if (w.sent && all[key]?.at === w.at) { all[key] = { ...all[key], sent: [...new Set([...w.sent, print(w.note)])] }; write(all); } }
   function drop(id, extraKey, spot) {
     if (!local) return;
     const all = read(), k = mine(id);
@@ -95,7 +97,7 @@ export function makeKeep(ctx) {
         let a = was; const named = w.rev ? `${key} ${w.at}` : key;
         if (!was) {
           const again = w.sent ? w.sent.length > 0 : isNew(w.id);   // the archive may have had it, until somebody wrote in it
-          if (w.from === me && isNew(w.id)) sends(w.id, w.note);
+          if (isNew(w.id)) { if (w.from === me) sends(w.id, w.note); else told(key, w); }
           a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
         }
         if ((a.note || '') !== w.note) {
