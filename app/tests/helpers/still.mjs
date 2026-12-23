@@ -1,13 +1,13 @@
-// What goes on in the app while nobody touches it. Used by ui-still*.mjs.
-// A page is quiet when for a second no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
+// What goes on in a window of the app while nobody touches it. Used by ui-still.mjs.
+// A page is quiet when for a moment (REST) no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
 // Counts, not times: a busy machine takes longer to become quiet, and is judged by the same rule.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fork } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { generateSyntheticArchive } from '../../scripts/seed-generator.mjs';
-import { REPO_ROOT, SERVER_ENTRY, authenticateContext, patient } from '../ui-harness.mjs';
+import { authenticateContext, patient } from '../ui-harness.mjs';
+
+const REST = 1300; // longer than a second, so that what looks again every second is caught
 
 /** Twelve books, two manuscripts, some days and notes. */
 export async function makeArchive() {
@@ -20,39 +20,12 @@ export async function makeArchive() {
   return dir;
 }
 
-/** The real server in a process of its own, watched from inside (still-server.mjs). No agent program is within reach. */
-export async function startWatchedServer(archiveDir) {
-  const probe = pathToFileURL(path.join(REPO_ROOT, 'app', 'tests', 'helpers', 'still-server.mjs')).href;
-  const proc = fork(SERVER_ENTRY, ['--archive', archiveDir, '--port', '0'], {
-    cwd: REPO_ROOT, execArgv: ['--expose-gc', '--import', probe], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env: { ...process.env, PATH: path.dirname(process.execPath), Path: path.dirname(process.execPath) },
-  });
-  let said = '', wrong = '';
-  proc.stderr.on('data', (d) => { wrong += d; });
-  const { port, token } = await new Promise((resolve, reject) => {
-    const late = setTimeout(() => { proc.kill(); reject(new Error(`the server did not start: ${wrong}`)); }, patient(20000));
-    proc.once('exit', (code) => { clearTimeout(late); reject(new Error(`the server stopped (${code}): ${wrong}`)); });
-    proc.stdout.on('data', (d) => {
-      const m = (said += d).match(/http:\/\/127\.0\.0\.1:(\d+)\/\?token=([A-Za-z0-9_-]+)/);
-      if (m) { clearTimeout(late); resolve({ port: m[1], token: m[2] }); }
-    });
-  });
-  return {
-    baseUrl: `http://127.0.0.1:${port}`, token, headers: { 'X-Alexandria-Token': token }, archiveDir,
-    /** What it has started and not finished, and what ran since it was last asked. */
-    goesOn: () => new Promise((resolve) => { proc.once('message', resolve); proc.send('what goes on'); }),
-    async stop() {
-      if (proc.exitCode !== null) return;
-      const gone = new Promise((r) => proc.once('exit', r));
-      proc.kill();
-      await gone;
-    },
-  };
-}
-
 /** Runs in every frame before its own scripts. */
 function watchFrame() {
   const P = (window.__still = { last: performance.now(), log: [], armed: new Map() });
+  window.__later = window.setTimeout.bind(window); // for the check itself: not counted
+  const Stream = window.EventSource;
+  if (Stream) window.EventSource = class extends Stream { constructor(...a) { super(...a); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
   const where = () => {
     const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
     return line ? line.replace(/^.*?\/(ui|node_modules)\//, '').replace(/\?[^:]*/, '').replace(/\)$/, '') : '';
@@ -109,9 +82,9 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     const until = performance.now() + patient(within);
     for (;;) {
       const now = await page.evaluate(look), since = performance.now() - asked;
-      if (now.rested > 1000 && since > 1000 && !now.moving.length) return now;
+      if (now.rested > REST && since > REST && !now.moving.length) return now;
       if (performance.now() > until) {
-        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= 1000 && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= 1000 && `asks: ${tally(sent.slice(-10)).join(', ')}`];
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
       await wait(150);
