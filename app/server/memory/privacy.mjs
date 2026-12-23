@@ -387,7 +387,9 @@ async function removedBeside(archiveDir, ref, taken) {
     }
   };
   if (taken) await read('notes', ({ row }) => { if (row.id === ref) present.push(row); });
-  const same = (a, b) => a.date === b.date && markUids(a).some((u) => markUids(b).includes(u));
+  // One that says other words may be another note. It is then private once too often, not once too seldom.
+  const same = (a, b) => a.date === b.date && markUids(a).some((u) => markUids(b).includes(u))
+    && (Boolean(a.uids && b.uids) || (a.note || '') === (b.note || ''));
   await read('.trash', ({ line, row }) => {
     const label = String(row.note || row.quote || '').trim().slice(0, 80);
     if (noteIdsBefore(row.id).includes(ref)) out.push({ id: row.id, label });
