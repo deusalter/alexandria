@@ -911,10 +911,12 @@ function findCodeSpanEnd(line, pos) {
 
 /**
  * Scan `line` starting at `startIdx` for the matching `-->` that brings comment nesting depth to 0,
- * skipping inline code spans. Returns `{ end, depth }` where `end` is the index of the closing `-->`
- * (or -1 if still inside a comment at end of line) and `depth` is the remaining nesting depth.
+ * skipping inline code spans. When `requireLineEnd` is true (line-starting multi-line block comments),
+ * the outermost `-->` that brings depth to 0 must end the line (trailing whitespace allowed),
+ * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ * Returns `{ end, depth }` where `end` is the index of the closing `-->` (or -1 if still inside a comment).
  */
-function findCommentCloseOnLine(line, startIdx, initialDepth = 1) {
+function findCommentCloseOnLine(line, startIdx, initialDepth = 1, requireLineEnd = false) {
   let depth = initialDepth;
   let i = startIdx;
   while (i < line.length) {
@@ -928,8 +930,15 @@ function findCommentCloseOnLine(line, startIdx, initialDepth = 1) {
       continue;
     }
     if (line.startsWith('-->', i)) {
+      if (depth === 1) {
+        if (!requireLineEnd || line.slice(i + 3).trim() === '') {
+          return { end: i, depth: 0 };
+        }
+        // Mid-line arrow `A --> B` cannot close a line-starting multi-line block comment.
+        i += 3;
+        continue;
+      }
       depth -= 1;
-      if (depth === 0) return { end: i, depth: 0 };
       i += 3;
       continue;
     }
@@ -974,8 +983,8 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
     }
     if (inFence) continue;
 
-    // Scan line using the exact same nested depth rule as the stripping loop.
-    const res = findCommentCloseOnLine(line, 0, depth);
+    // Scan line using the exact same nested depth & block-end rule as the stripping loop.
+    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment);
     if (res.end !== -1) return true;
     depth = res.depth;
   }
@@ -985,7 +994,8 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDept
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
  * and inline code spans, including nested `<!-- ... -->` comments inside multi-line comments.
- * - A line-starting multi-line comment (`^\s*<!--`) closes when its matching `-->` brings depth to 0.
+ * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
+ *   at the end of a line (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
  *   `>`-only quote breaks, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
@@ -1028,7 +1038,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let i = 0;
     while (i < line.length) {
       if (commentDepth > 0) {
-        const closed = findCommentCloseOnLine(line, i, commentDepth);
+        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment);
         if (closed.end === -1) {
           if (keepCurrentComment) res += line.slice(i);
           commentDepth = closed.depth;

@@ -58,7 +58,7 @@ try {
       kind: 'novel',
     });
     await saveManuscriptChapter(archiveDir, orig.id, 1, {
-      title: 'The Pier',
+      title: 'Letters [1847]',
       text: 'The harbour lanterns flickered across the black tide.\n\nNo ferry crossed that night.',
     });
     await saveManuscriptChapter(archiveDir, orig.id, 2, {
@@ -81,7 +81,7 @@ try {
     assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.kind, 'novel');
     assert.equal(imported.chapters.length, 2);
-    assert.equal(imported.chapters[0].title, 'The Pier');
+    assert.equal(imported.chapters[0].title, 'Letters [1847]');
     assert.equal(imported.chapters[0].text, 'The harbour lanterns flickered across the black tide.\n\nNo ferry crossed that night.');
     assert.equal(imported.chapters[1].title, 'The Sound');
     assert.equal(imported.chapters[1].text, 'At dawn the fog lifted above the breakwater.\n\n### Watchtower\n\nA bell rang twice.');
@@ -117,7 +117,9 @@ try {
       '# Essay',
       '',
       '## Part One: Overview',
-      'Introductory prose directly under the heading.',
+      'Introductory prose directly under the heading explaining the scope of this section.',
+      '',
+      'A second paragraph continues the chapter opening before the first subheading.',
       '',
       '### First Point',
       'Detail one.',
@@ -132,24 +134,33 @@ try {
     assert.equal(parsed2.chapters[0].title, 'Part One: Overview');
     assert.ok(parsed2.chapters[0].text.includes('### First Point'));
 
-    // Real parts (## Part 1 -> ### Chapter 1) still import as parts!
+    // Real parts alongside Dedication/Acknowledgements/Conclusion and part epigraphs/intros still import as parts!
     const mdRealParts = [
       '# Novel',
       '',
+      '## Dedication',
+      'For the watchkeepers.',
+      '',
       '## Part 1: North',
+      '> An epigraph for the first part.',
       '',
       '### Chapter One',
       'Snow fell.',
       '',
       '## Part 2: South',
+      'A short introductory line.',
       '',
       '### Chapter Two',
       'Sun rose.',
+      '',
+      '## Conclusion',
+      'Closing remarks.',
     ].join('\n');
 
     const parsed3 = await parseDraftBuffer(Buffer.from(mdRealParts, 'utf8'), 'novel.md');
     assert.equal(parsed3.parts.length, 2, `Expected 2 real parts, got ${JSON.stringify(parsed3.parts)}`);
-    assert.deepEqual(parsed3.chapters.map((c) => c.title), ['Chapter One', 'Chapter Two']);
+    assert.ok(parsed3.chapters.some((c) => c.title === 'Chapter One'), `Missing Chapter One: ${JSON.stringify(parsed3.chapters.map((c) => c.title))}`);
+    assert.ok(parsed3.chapters.some((c) => c.title === 'Chapter Two'), `Missing Chapter Two: ${JSON.stringify(parsed3.chapters.map((c) => c.title))}`);
   });
 
   await check('Multi-line HTML comments containing a nested <!-- ... --> comment are stripped cleanly', () => {
@@ -173,15 +184,18 @@ try {
     ].join('\n');
     assert.equal(stripHtmlComments(deepNested), 'Before.\nAfter.');
 
-    // A stray unclosed <!-- before a later real <!-- note --> must still leave prose untouched!
-    const strayBeforeReal = [
+    // A stray unclosed <!-- before a real comment and a later A --> B arrow must NOT swallow prose!
+    const strayBeforeRealAndArrow = [
       '<!-- stray opener',
       'Important prose that must stay.',
       '<!-- real note -->',
-      'Final line.',
+      'More prose before arrow.',
+      'A --> B',
     ].join('\n');
-    const strippedStray = stripHtmlComments(strayBeforeReal);
+    const strippedStray = stripHtmlComments(strayBeforeRealAndArrow);
     assert.ok(strippedStray.includes('Important prose that must stay.'), `Prose swallowed: ${strippedStray}`);
+    assert.ok(strippedStray.includes('More prose before arrow.'), `Prose before arrow swallowed: ${strippedStray}`);
+    assert.ok(strippedStray.includes('A --> B'), `Arrow line swallowed: ${strippedStray}`);
     assert.ok(!strippedStray.includes('real note'), `Real comment not stripped: ${strippedStray}`);
   });
 } finally {

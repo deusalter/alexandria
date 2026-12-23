@@ -2433,7 +2433,7 @@ function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
   });
 }
 
-const STANDALONE_H2_MATTER_RE = /^(?:prologue|epilogue|preface|foreword|introduction|afterword|interlude|coda|bibliography|references|works\s+cited|appendix(?:\s+\S+)?|notes|endnotes|acknowledgments?|colophon|index)$/i;
+const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|appendix(?:\s+\S+)?|notes|endnotes|acknowledg(?:e)?ments?|colophon|index|about\s+the\s+author)$/i;
 
 function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
@@ -2452,31 +2452,45 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
 
   if (partLevel === 2) {
     const candidateLines = new Set(candidates.map((c) => c.heading.lineIndex));
-    // If sibling `##` headings are ordinary chapters (not parts or front/back matter),
-    // then `##` is the chapter level and `###` headings underneath are subheadings, not chapters.
-    const hasOrdinaryChapterH2 = headings.some(
-      (h) =>
-        h.level === 2 &&
-        !candidateLines.has(h.lineIndex) &&
-        !STANDALONE_H2_MATTER_RE.test(extractHeadingFootnoteRefs(h.title).title.trim())
+    const otherH2s = headings.filter((h) => h.level === 2 && !candidateLines.has(h.lineIndex));
+
+    // If sibling `##` headings are explicitly numbered chapters ("## Chapter 1"), `##` is the chapter level.
+    const hasExplicitChapterSiblingH2 = otherH2s.some((h) => {
+      const clean = extractHeadingFootnoteRefs(h.title).title.trim();
+      return /^chapter\b|^ch\.\s/i.test(clean);
+    });
+    if (hasExplicitChapterSiblingH2) return new Set();
+
+    // Multiple `## Part ...` headings with `###` children are genuine parts, even alongside Dedication/Conclusion or part intros.
+    if (candidates.length >= 2) {
+      return candidateLines;
+    }
+
+    // A single `## Part ...` heading among other non-frontmatter `##` chapters (e.g. `## Arrival`, `## Return`)
+    // is a chapter whose title happens to look like a part, not a part.
+    const hasOrdinaryChapterH2 = otherH2s.some(
+      (h) => !STANDALONE_H2_MATTER_RE.test(extractHeadingFootnoteRefs(h.title).title.trim())
     );
     if (hasOrdinaryChapterH2) return new Set();
 
-    // If a `##` candidate has body prose before its first `###` child and its `###` children
-    // are ordinary subheadings (not explicit chapters), keep it as a chapter rather than a part.
-    const partLines = new Set();
-    for (const { heading, children } of candidates) {
-      const hasBodyBeforeChild =
-        Array.isArray(lines) &&
-        lines.slice(heading.lineIndex + 1, children[0].lineIndex).some((l) => l.trim() !== '');
-      const hasExplicitChapterChild = children.some((c) => {
-        const clean = extractHeadingFootnoteRefs(c.title).title.trim();
-        return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
-      });
-      if (hasBodyBeforeChild && !hasExplicitChapterChild) continue;
-      partLines.add(heading.lineIndex);
+    // A lone `## Part ...` heading with substantial body prose (not just an epigraph or short intro line)
+    // before non-chapter `###` subheadings is a chapter with subheadings, not a part.
+    const { heading, children } = candidates[0];
+    const hasExplicitChapterChild = children.some((c) => {
+      const clean = extractHeadingFootnoteRefs(c.title).title.trim();
+      return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
+    });
+    if (!hasExplicitChapterChild && Array.isArray(lines)) {
+      const between = lines
+        .slice(heading.lineIndex + 1, children[0].lineIndex)
+        .map((l) => l.trim())
+        .filter((l) => l !== '' && !l.startsWith('>'));
+      const joined = between.join(' ');
+      if (between.length >= 2 || joined.length > 120) {
+        return new Set();
+      }
     }
-    return partLines;
+    return candidateLines;
   }
 
   return new Set(candidates.map((c) => c.heading.lineIndex));
@@ -3573,15 +3587,21 @@ function stripLeadingMatchingH1(text, title) {
 function parseMarkdownZip(zip, filename, options = {}) {
   const warnings = [];
   const mdEntries = [];
+  let hasImageEntries = false;
   for (const entry of zip.entries) {
     if (entry.isDirectory) continue;
     const norm = normalizeZipEntryPath(entry.entryName);
     if (norm.startsWith('__MACOSX/') || path.posix.basename(norm).startsWith('._')) continue;
     if (/\.(?:md|markdown)$/i.test(norm)) {
       mdEntries.push({ norm, base: path.posix.basename(norm) });
+    } else if (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(norm)) {
+      hasImageEntries = true;
     }
   }
   if (mdEntries.length === 0) return null;
+  if (hasImageEntries) {
+    addWarning(warnings, 'Pictures inside the zip were not imported; add them again in the Studio.');
+  }
 
   // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
   const readmeEntry = mdEntries
@@ -3626,7 +3646,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
         continue;
       }
       if (inContents) {
-        const m = /^\d+\.\s+\[([^\]]+)\]\(([^)]+)\)/.exec(trimmed);
+        const m = /^\d+\.\s+\[(.+)\]\(([^)\r\n]+)\)\s*$/.exec(trimmed);
         if (m) {
           const linkTarget = m[2].trim().replace(/^\.\//, '');
           const resolved = rootPrefix ? path.posix.normalize(`${rootPrefix}/${linkTarget}`) : path.posix.normalize(linkTarget);
@@ -3645,12 +3665,18 @@ function parseMarkdownZip(zip, filename, options = {}) {
     return parseMarkdownDraft(raw, nonReadmeMds[0].base || filename, options, warnings);
   }
 
-  let chapterSpecs = readmeChapterOrder;
-  if (chapterSpecs.length === 0) {
-    const filtered = nonReadmeMds.filter((e) => e.base.toLowerCase() !== 'bibliography.md');
-    const chosen = filtered.length > 0 ? filtered : nonReadmeMds;
-    chosen.sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
-    chapterSpecs = chosen.map((e) => ({ path: e.norm, title: '' }));
+  let chapterSpecs = [...readmeChapterOrder];
+  const listedPaths = new Set(chapterSpecs.map((s) => s.path.toLowerCase()));
+  const unlisted = nonReadmeMds
+    .filter((e) => !listedPaths.has(e.norm.toLowerCase()) && e.base.toLowerCase() !== 'bibliography.md')
+    .sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+  if (chapterSpecs.length === 0 && unlisted.length === 0) {
+    const fallback = nonReadmeMds.slice().sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+    chapterSpecs = fallback.map((e) => ({ path: e.norm, title: '' }));
+  } else {
+    for (const e of unlisted) {
+      chapterSpecs.push({ path: e.norm, title: '' });
+    }
   }
 
   const rawChapters = [];
