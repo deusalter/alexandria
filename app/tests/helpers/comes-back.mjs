@@ -62,7 +62,8 @@ export async function comesBackIn(...names) {
       const left = await leaves(app, 'Forty searches', async (n) => {
         await app.page.keyboard.press('/');
         await app.page.waitForFunction(() => document.activeElement?.matches('input'));
-        for (let i = n * 40; i < n * 40 + 40; i++) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, words[i]); await app.quiet('Search', { rest: 40, moving: true }); }
+        // The same word last every time: what it found stays in the closed Search until the next one.
+        for (const word of [...words.slice(n * 40, n * 40 + 40), 'the']) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, word); await app.quiet('Search', { rest: 40, moving: true }); }
         await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
       }, 3, 1);
       assert.equal(left, '', 'forty more searches leave');
