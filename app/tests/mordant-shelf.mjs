@@ -45,6 +45,15 @@ await runner.check('every group is named at its first book, also when it is one 
   for (const n of [5, 10, 26]) { const groups = Array.from({ length: n }, (_, i) => ({ name: 'This month ' + i, ids: ['w' + i] })), p = lay(n, { groups, W: n === 10 ? 1800 : 1176 }), at = new Map(all(p).map((b) => [b.id, b.x]));
     const named = p.rows.flatMap((r) => r.names); ok(named.length === n && named.every((x, i) => x.name === groups[i].name && x.x === at.get('w' + i)), n + ': ' + JSON.stringify(named)); }
 });
+await runner.check('no name reaches past the end of the shelf, also when it is wider than its books', () => {
+  for (const [n, W, long] of [[4, 700, 'Natural philosophy & observation '], [8, 1176, 'Natural philosophy & observation '], [12, 1176, 'Not opened yet, not even once '], [26, 960, 'Voyages and maritime narratives ']]) {
+    const groups = Array.from({ length: n }, (_, i) => ({ name: long + i, ids: ['w' + i] })), p = lay(n, { groups, W });
+    for (const x of p.rows.flatMap((r) => r.names)) ok(x.x + measure(x.name, 15) <= W, `${n} at ${W}: ${x.name} ends at ${x.x + measure(x.name, 15)}`);
+  }
+  // Nine opened today and one never opened: while the others turn to face you, the last name keeps its room.
+  const p = lay(10, { W: 1000, groups: [{ name: 'Today', ids: shelf(9).map((b) => b.id) }, { name: 'Not opened yet, not even once', ids: ['w9'] }] }), last = p.rows.at(-1).names.at(-1);
+  ok(last.x + measure(last.name, 15) <= 1000, last.name + ' ends at ' + (last.x + measure(last.name, 15)));
+});
 await runner.check('a group that runs on is named again only where nothing else is named', () => {
   const books = shelf(200), p = lay(200, { groups: [{ name: 'A', ids: books.slice(0, 150).map((b) => b.id) }, { name: 'B', ids: books.slice(150).map((b) => b.id) }] });
   ok(p.rows.every((r) => r.names.length === 1 || r.names.map((n) => n.name).join() === 'B'), JSON.stringify(p.rows.map((r) => r.names.map((n) => n.name)))); ok(p.rows[1].names[0].name === 'A', 'the second row says nothing');
