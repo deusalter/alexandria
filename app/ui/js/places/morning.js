@@ -46,11 +46,11 @@ function plate(work) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
-    t.before && w.whole && (big ? most > 80 : t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && (big ? most > 80 : most > 20 && t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
-  reading: (t, big, book, most = big ? 58 : 32, on = t.said(big ? { most } : { least: 14, most })) => [
+  reading: (t, big, book, most = big ? 58 : 32, on = t.said(big ? { most } : { least: Math.min(14, most), most })) => [
     book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
@@ -133,22 +133,25 @@ export function mount(main, route, ctx) {
     // a passage that leads or was found ends sooner, and of a long sentence of yours the end is shown.
     const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
     const say = (el, t, big, most) => el.replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
-    // So many words each: your sentence under the rule, and where it leads; a passage that leads; the two that were found.
-    const STEPS = [[34, 90, 58, 30], [34, 90, 42, 30], [34, 90, 42, 30, true], [26, 90, 42, 22, true], [26, 70, 30, 22, true], [18, 54, 30, 16, true], [12, 40, 24, 12, true], [12, 30, 18, 12, true]], mine = draft ? 0 : 1;
-    /** Lays the page out so, and says by how much it is too tall. That what leads stays off the rule counts most. */
-    const over = ([under, first, most, ends, full]) => {
-      sheet.classList.toggle('is-full', !!full);
+    const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
+    // So many words each: your sentence under the rule, and where it leads; a passage that leads, and one under the rule; the two that were found.
+    const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true]], mine = draft ? 0 : 1;
+    /** Lays the page out so, and says by how much it is too tall. */
+    const over = ([under, first, most, few, ends, full]) => {
+      sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
       if (find) say(find, had, false, ends);
       if (passages) say(lead, book, true, most);
+      for (const [el, t] of open) el.querySelector('.mn-text').replaceWith(DRAW[t.kind](t, false, true, few).at(-1));
       fit(lead);
-      return 1000 * Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
+      return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
     const settle = () => {
       let least = Infinity, best;
       for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
       if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      sheet.classList.toggle('is-grown', lead.scrollHeight > lead.clientHeight + 1);
     };
     keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
