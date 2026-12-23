@@ -84,7 +84,11 @@ export function sheet({ text, ctx, onChange, complete }) {
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
     want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
-    if (left && el.children[wide.dataset.i]) el.children[wide.dataset.i].scrollLeft = left;
+    const again = left && el.children[wide.dataset.i];
+    if (again) {
+      again.style.contentVisibility = 'visible'; // or it has no width yet to move in
+      again.scrollLeft = left;
+    }
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
@@ -278,6 +282,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       const back = /z/i.test(e.key) && !e.shiftKey;
       if (!back) return;
       e.preventDefault();
+      e.stopPropagation(); // the page would hear it too, and take back one more
       close();
       el.focus({ preventScroll: true });
       undo(before, after);

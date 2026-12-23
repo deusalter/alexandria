@@ -260,7 +260,7 @@ export function grid(page) {
       } else if (e.key === 'Tab' && bare) {
         const k = c + (e.shiftKey ? -1 : 1);
         if (k >= 0 && k < cols) move(r, k, null, from);
-        else if (!e.shiftKey) down > last ? move(last + 1, 0, null, from, addRow(src)) : move(down, 0, null, from);
+        else if (!e.shiftKey) down > last ? move(last + 1, 0, null, 0, addRow(src)) : move(down, 0, null, 0);
         else if (up >= 0) move(up, cols - 1, null, from);
       } else if (e.key === 'Enter' && bare) {
         const rule = r === 2 && last === 2 && box.value.includes('|') && begun(rows[0].line + '\n' + box.value);

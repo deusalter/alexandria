@@ -72,8 +72,12 @@ await Promise.all([
     const p = await lay('Beds.\n'); await p.click('.sheet-end'); await p.keyboard.type('| Bed | Spring |'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n|  |  |', 'begun'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n| --- | --- |\n| Lower | beans |', 'and written');
     await keys(p, 'Shift+Tab', 'Control+a', 'Backspace', 'Tab', 'Control+a', 'Backspace', 'Shift+Tab'); await p.keyboard.type('|:--|--:|'); await keys(p, 'Enter'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n|:--|--:|\n|  |  |', 'the line under the head, by your own hand'); await p.keyboard.type('Lower'); await keys(p, 'Tab'); await p.keyboard.type('beans');
     await keys(p, 'ArrowLeft', 'F2'); equal(await at(p), 'not a cell: | Bed | Spring |\n|:--|--:|\n| Lower | bean|s |', 'its signs, the caret where it was'); await keys(p, 'F2'); equal(await at(p), 'bean|s', 'and back');
-    await keys(p, 'Shift+ArrowUp', 'Delete'); equal(await now(p), 'Beds.', 'taken out whole'); await keys(p, 'Control+z'); ok((await now(p)).endsWith('| Lower | beans |'), 'and undone');
+    await keys(p, 'Shift+ArrowUp', 'Delete'); equal(await now(p), 'Beds.', 'taken out whole'); await keys(p, 'Control+z'); equal(await now(p), 'Beds.\n\n| Bed | Spring |\n|:--|--:|\n| Lower | beans |', 'and one undo gives it back');
     await cell(p, 'beans').click(); await keys(p, 'Control+a'); equal(await p.evaluate(() => { const b = document.activeElement; return b.value.slice(b.selectionStart, b.selectionEnd); }), 'beans', 'Ctrl A is the cell'); await keys(p, 'Control+a'); ok(await p.evaluate(() => /Beds[^]*beans/.test(getSelection().toString())), 'and then the note');
+  }),
+  t.runner.check('one undo takes back one step, also from a paragraph you only stand in', async () => {
+    const p = await lay('One.\n\nTwo.\n\nThree.\n'), para = (n) => p.locator('.sheet > p').nth(n); for (const n of [0, 1]) { await para(n).click(); await keys(p, 'End'); await p.keyboard.type('+'); await keys(p, 'Escape'); }
+    await para(2).click(); await keys(p, 'Control+z'); equal(await now(p), 'One.+\n\nTwo.\n\nThree.\n', 'the last one'); await keys(p, 'Control+z'); equal(await now(p), 'One.\n\nTwo.\n\nThree.\n', 'and the one before'); await keys(p, 'Control+y', 'Control+y'); equal(await now(p), 'One.+\n\nTwo.+\n\nThree.\n', 'and both again');
   }),
 ]);
 await t.finish();
