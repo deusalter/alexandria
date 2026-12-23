@@ -54,5 +54,15 @@ export function languageOf(text, known = null) {
   if (['ja', 'zh', 'ko', 'yue'].includes(base)) return known;
   return ONLY_SIMPLE.test(t) ? 'zh-Hans' : ONLY_FULL.test(t) ? 'zh-Hant' : 'zh';
 }
+/** What the paragraphs of a page say of themselves where they differ from it: { dir, lang } for each, or nothing. One
+    without letters runs as the one before it. Latin letters on a page of another script are of no known language. */
+export function differing(texts, page) {
+  const LATIN = !languageOf(SAMPLE[String(page.lang || '').split('-')[0]] || ''); let was = page.dir, east = EAST.test(page.lang || '') ? page.lang : null;
+  const all = texts.map((t) => { was = directionOf(t) || was; return { dir: was, lang: /\p{L}/u.test(t) ? languageOf(t, page.lang) || (LATIN ? null : 'und') : null }; });
+  east ||= all.find((x) => EAST.test(x.lang))?.lang;
+  return all.map(({ dir, lang }) => { if (EAST.test(lang)) east = lang; else if (lang === 'zh' && east) lang = east; return { ...(dir !== page.dir && { dir }), ...(lang && lang !== page.lang && { lang }) }; });
+}
+// One letter of each script a page can be in; a language that is not here is written with Latin letters.
+const SAMPLE = { ar: 'ع', fa: 'ع', ur: 'ع', ps: 'ع', ckb: 'ع', ug: 'ع', sd: 'ع', he: 'א', yi: 'א', el: 'λ', grc: 'λ', ru: 'ж', uk: 'ж', be: 'ж', sr: 'ж', bg: 'ж', mk: 'ж', kk: 'ж', ky: 'ж', mn: 'ж', tg: 'ж', hi: 'क', mr: 'क', ne: 'क', sa: 'क', th: 'ก', ko: '한', ja: 'の', zh: '字' };
 /** What to write on an element that shows these words. */
 export const runs = (text, known) => ({ dir: directionOf(text), lang: languageOf(text, known) });
