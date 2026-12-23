@@ -22,11 +22,14 @@ const said = StateField.define({ create: () => Decoration.none, provide: (f) => 
 
 /** Whether two texts are one paragraph, before and after more was written in it: most words of the shorter are in the longer. */
 export function samePlace(a, b) { const x = wordsOf(a), y = wordsOf(b), [few, many] = x.size < y.size ? [x, y] : [y, x]; if (!few.size) return false; let n = 0; for (const w of few) if (many.has(w)) n++; return n / few.size >= .6; }
+// The paragraph that holds these lines: as far as words stand line upon line, within its chapter.
+function reach(state, s, from, to) {
+  const doc = state.doc; let a = doc.lineAt(from), b = doc.lineAt(to); if (a.text.trim()) while (a.from > s.body && doc.line(a.number - 1).text.trim()) a = doc.line(a.number - 1); if (b.text.trim()) while (b.to < s.end && doc.line(b.number + 1).text.trim()) b = doc.line(b.number + 1); return [a, b];
+}
 /** The paragraph the caret is in, when it is one of your own: { from, to, text, n } */
 export function paragraph(state) {
-  const r = state.selection.main, s = section(state, indexAt(state, r.head)); if (!r.empty || !s || s.kind !== 'chapter' || r.head < s.body) return null; const doc = state.doc; let a = doc.lineAt(r.head), b = a; if (!a.text.trim()) return null;
-  while (a.from > s.body && doc.line(a.number - 1).text.trim()) a = doc.line(a.number - 1); while (b.to < s.end && doc.line(b.number + 1).text.trim()) b = doc.line(b.number + 1);
-  const text = state.sliceDoc(a.from, b.to); return /^(?:#|>|\[\^[^\]]+\]:|\s*[*_-](?:\s*[*_-]){2,}\s*$)/.test(text) || pictureIn(a.text) ? null : { from: a.from, to: b.to, text, n: s.n };
+  const r = state.selection.main, s = section(state, indexAt(state, r.head)); if (!r.empty || !s || s.kind !== 'chapter' || r.head < s.body || !state.doc.lineAt(r.head).text.trim()) return null;
+  const [a, b] = reach(state, s, r.head, r.head), text = state.sliceDoc(a.from, b.to); return /^(?:#|>|\[\^[^\]]+\]:|\s*[*_-](?:\s*[*_-]){2,}\s*$)/.test(text) || pictureIn(a.text) ? null : { from: a.from, to: b.to, text, n: s.n };
 }
 /** The first free place of this height from `top` on that begins above `last`. taken: [[top, bottom]]. Or null. */
 export function freeAt(top, last, height, taken) {
@@ -65,13 +68,13 @@ export function makeNear(room) {
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
     if (!on()) { if (here || stand || flight) leave(); return; }
-    if (u.docChanged) { map(here, u.changes); for (const x of [stand, flight]) if (x) { map(x.p, u.changes); x.p.to = u.state.doc.lineAt(x.p.to).to; } moved(u); typed = performance.now(); }
+    if (u.docChanged) { map(here, u.changes); for (const x of [stand, flight]) if (x) { map(x.p, u.changes); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
       if (stand && !by(stand, u.state, wrote)) drop(); if (flight && !by(flight, u.state, wrote)) halt();
       if (!same) { clearTimeout(timer); const done = wrote && was?.mine && !quiet && r.head > was.to; quiet = false; here = p; if (done) ask({ ...was, text: u.state.sliceDoc(was.from, was.to) }, true); }
-      else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; if (it?.asks && !samePlace(stand.p.text, p.text)) drop(); }
+      else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; if (it?.asks && !samePlace(stand.p.text, u.state.sliceDoc(stand.p.from, stand.p.to))) drop(); }
       if (p && wrote && !quiet) { here.mine = true; wait(u.state); }
     }
     if (el && (u.docChanged || u.geometryChanged)) settle();
@@ -132,11 +135,13 @@ export function makeNear(room) {
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); drop(); };
-  function later() { quiet = true; halt(); drop(); }
+  // You put it away. Beside the paragraph you are in, nothing else comes; if it stood beside the last one, what is looked for here still may.
+  function still() { quiet = !stand?.went; }
+  function later() { still(); if (quiet) halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
-  function never() { room.store.set(key, put(kept(), it)); quiet = true; back(); }
+  function never() { room.store.set(key, put(kept(), it)); still(); back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
-  function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; if (it.asks) { later(); return true; } away = put(away, it); quiet = true; drop(); return true; }
+  function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; if (it.asks) { later(); return true; } away = put(away, it); still(); drop(); return true; }
   return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; leave(); } };
 }
