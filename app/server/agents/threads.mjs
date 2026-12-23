@@ -7,6 +7,7 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { stateForAgents } from '../graph-private.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -1391,7 +1392,7 @@ export async function runConversationTurn(
         if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
         else delete nextState.lastOpen;
       }
-      safeState = nextState;
+      ({ state: safeState } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
 
