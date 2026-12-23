@@ -123,6 +123,13 @@ try {
     must(yes.status === 'applied', JSON.stringify(yes));
     must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
     must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
+    const covered = await page.evaluate(() => {
+      const [t, f] = ['#toast', '.gfoot'].map(q => document.querySelector(q).getBoundingClientRect());
+      return t.height > 0 && t.bottom > f.top;
+    });
+    must(!covered, 'what is said lies over the foot');
+    await page.mouse.move(2, 2);
+    await page.waitForFunction(() => document.getElementById('toast').hidden);
     await page.click('.gfoot-which');
     await page.click('.mind-menu >> text=Cloisonné');
     must(!/Step back/.test(await shows('Cloisonné', 'cloisonne')), 'your choice is still signed');
