@@ -267,6 +267,77 @@ try {
     await page.unroute('**/api/two');
   });
 
+  await check('a question as long as they come leaves the answers their room, and is read whole at one press', async () => {
+    mood = {};
+    await ask();
+    const long = 'What did the keeper do on that night, and why was nobody told of it? '.repeat(26).trim();
+    await page.locator('.dl-line').fill(long);
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').press('Enter');
+    await settled();
+    for (const [width, height] of [[1280, 800], [1280, 560], [800, 700]]) {
+      await page.setViewportSize({ width, height });
+      const room = await page.evaluate(() => ['.du-rows', '.du-book', '.du-ask'].map(x => Math.round(document.querySelector(x).getBoundingClientRect().height)));
+      ok(room[0] >= 150 && room[1] >= 150, `At ${width} by ${height}: ${room}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().click({ trial: true });
+    const more = page.getByRole('button', { name: 'Whole question' });
+    await more.click();
+    equal(await page.locator('.du-q').evaluate(x => { x.scrollTop = x.scrollHeight; return [x.textContent.length, x.scrollTop + x.clientHeight >= x.scrollHeight - 2]; }), [long.length, true], 'All of it can be reached');
+    await page.getByRole('button', { name: 'Whole answers' }).click();
+    equal(await page.locator('.du-whole').count(), 2, 'And the answers');
+    await page.getByRole('button', { name: 'Whole answers' }).click();
+    await more.click();
+    await page.setViewportSize({ width: 800, height: 1100 });
+    await page.setViewportSize({ width: 800, height: 600 });
+    await waitForCondition(() => page.evaluate(() => { const x = document.querySelector('.duo-spread'), r = document.querySelector('.du-rows'); return x.scrollHeight <= r.offsetTop + r.offsetHeight + 4; }), 'there is nothing under it to scroll to');
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await check('a reply sent as you leave does not take the address back; the keyboard stays, and Search finds your words', async () => {
+    mood = {};
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('Was the purse the reason?');
+    await page.keyboard.press('Enter');
+    await page.locator('.du-q', { hasText: 'the purse' }).waitFor();
+    await settled();
+    equal(await page.evaluate(() => document.activeElement.className.includes('du-q')), true, 'The keyboard is at the question');
+    const slow = hold();
+    await page.route('**/api/two/*/go-on', async r => { await slow.until; await r.continue(); });
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('And the oil?');
+    const answered = page.waitForResponse('**/api/two/*/go-on');
+    await page.keyboard.press('Enter');
+    await page.evaluate(() => { location.hash = '#notes'; });
+    await page.waitForFunction(() => !document.querySelector('.duo'));
+    slow.letGo();
+    await answered;
+    await page.waitForTimeout(150);
+    equal(await page.evaluate(() => location.hash.startsWith('#two')), false, 'The address');
+    await page.unroute('**/api/two/*/go-on');
+    await open('#two/s-99');
+    await page.keyboard.press('/');
+    await page.keyboard.type('Was the purse the reason');
+    await page.getByRole('option', { name: /You: Was the purse the reason/ }).first().waitFor().catch(async () => { throw new Error('Found: ' + (await page.getByRole('option').allInnerTexts()).join(' | ')); });
+    await page.keyboard.press('Escape');
+  });
+
+  await check('while they read, the keyboard on Take stays with its claim', async () => {
+    const reading = hold();
+    mood = { reads: reading.until };
+    await ask();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').press('Enter');
+    await page.locator('.du-who.r .ans-pulse[aria-label="Reading the other answer"]').waitFor();
+    const on = () => page.evaluate(() => [document.activeElement.textContent, document.activeElement.closest('.du-point')?.querySelector('.du-say').textContent]);
+    await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).focus();
+    const before = await on();
+    reading.letGo();
+    await settled();
+    equal(await on(), before, 'The keyboard');
+  });
+
   await check('while you choose nothing it stays with the first point, also when both have read', async () => {
     const reading = hold();
     mood = { reads: reading.until };

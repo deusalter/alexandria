@@ -1,11 +1,17 @@
 /* Two agents on one question: the book between them. The leaf, the threads and the marks are the mind's (mind.css). */
 .duo { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
 .duo > .fd-foot { min-height: calc(56 * var(--u)); }
-.duo-spread { --mid: minmax(0, 1.16fr); position: relative; z-index: 0; min-height: 0; display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) var(--mid) minmax(0, 1fr); column-gap: calc(56 * var(--u)); width: 100%; max-width: calc(1640 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
+.duo-spread { --mid: minmax(0, 1.16fr); position: relative; z-index: 0; min-height: 0; display: grid; grid-template: auto auto minmax(calc(240 * var(--u)), 1fr) / minmax(0, 1fr) var(--mid) minmax(0, 1fr); overflow: hidden auto; scrollbar-width: none; column-gap: calc(56 * var(--u)); width: 100%; max-width: calc(1640 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
 .du-head { display: contents; }
 .du-ask { grid-column: 1 / -1; display: grid; justify-items: center; padding: calc(28 * var(--u)) 0 var(--s-2); }
 .mind .du-q { font: 400 var(--t-6)/1.14 var(--f-you); color: var(--ground-ink); text-align: center; text-wrap: balance; overflow-wrap: anywhere; margin: 0; max-width: 30em; }
+.mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.mind .du-q.all { display: block; max-height: 36vh; overflow: hidden auto; padding-bottom: 1em; mask-image: linear-gradient(#000 calc(100% - 1.2em), transparent); }
 .mind .du-q:focus { outline: none; }
+.mind .du-q.all:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.du-more { color: var(--ground-soft); font-size: var(--t-2); }
+.du-more[hidden] { display: none; }
+.du-more[aria-pressed=true] { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .mind .du-q.long { font-size: var(--t-5); line-height: 1.24; }
 .du-earlier, .mind .du-about { max-width: min(100%, 44em); padding: var(--s-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ground-soft); text-decoration: none; font-size: var(--t-3); line-height: 1.4; }
 .du-earlier { font-family: var(--f-you); }
@@ -70,7 +76,7 @@ html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline
 
 /* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
 @media (max-width: 859px) {
-  /* The book always has room for a few lines. What then does not fit is reached by scrolling the whole. */
+  /* Here too the book and the answers keep some room. What then does not fit is reached by scrolling the whole. */
   .duo-spread { grid-template: auto minmax(calc(190 * var(--u)), 5fr) auto minmax(calc(170 * var(--u)), 7fr) / minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(24 * var(--u)); overflow: hidden auto; }
   .mind .du-q, .mind .du-q.long { font-size: var(--t-4); line-height: 1.3; }
   .du-earlier, .mind .du-about { padding-block: var(--s-1); }

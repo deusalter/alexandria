@@ -22,11 +22,14 @@ function partingOf(s) {
   }
   return null;
 }
-/** What each of the two said last, each paragraph under the name of the one who said it: never one's words as the word of both. */
+/** What was said after the first question, each paragraph under the name of the one who said it: never one's words as the word of both. */
 function saidByTwo(s) {
   const turns = Array.isArray(s.turns) ? s.turns : [];
-  return s.two.flatMap((agent) => (turns.findLast((t) => t?.by === agent && Array.isArray(t.claims) && t.claims.length > 0)?.claims || [])
-    .map((c) => `${AGENT_DISPLAY_NAME[agent] || agent}: ${safeToString(c?.text)}`));
+  const line = (by, text) => (text ? `${by === 'you' ? 'You' : AGENT_DISPLAY_NAME[by] || by}: ${safeToString(text)}` : null);
+  const first = turns.findIndex((t) => t?.by === 'you');
+  return turns.slice(first + 1).flatMap((t) => (t?.by === 'you'
+    ? [line('you', t.text)]
+    : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), line(c?.said?.by, c?.said?.why)]))).filter(Boolean);
 }
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';

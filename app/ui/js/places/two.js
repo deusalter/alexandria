@@ -67,6 +67,7 @@ function one(page, id, chosenId, note) {
     follows = !chosenId && !note, // while they answer, the first point is shown until you choose
     passage = 0,
     whole = false,
+    wholeQuestion = false, // a long one is held to three lines, so that the answers have room
     book = null;
   const canvas = threads(),
     rows = h('div', { class: 'du-rows', onscroll: () => tie() }),
@@ -93,6 +94,7 @@ function one(page, id, chosenId, note) {
     if (!round && !chosenId && note) follows = !(chosenId = claimOf(c, note));
     if (!round && chosenId) askedId = askedIn(c, chosenId.split('/')[0]) || null;
     round = roundOf(c, askedId);
+    if (rows.querySelector('.du-point.on .ec-acts')?.contains(document.activeElement)) follows = false; // whoever stands on Take has chosen
     const had = chosen && round.points.find(p => p.id === chosen.id);
     chosen = (!follows && had) || (!follows && round.points.find(p => p.id === chosenId)) || round.points[0] || null;
     if (chosen !== had) passage = 0;
@@ -133,6 +135,7 @@ function one(page, id, chosenId, note) {
     askedId = asked;
     chosen = null;
     follows = true;
+    wholeQuestion = false;
     passage = 0;
     round = roundOf(c, askedId);
     chosen = round.points[0] || null;
@@ -151,7 +154,12 @@ function one(page, id, chosenId, note) {
   onKey(['k', 'K'], () => decideOn('taken'));
   onKey(['x', 'X'], () => decideOn('left'));
 
-  const goOn = body => api('POST', `/api/two/${id}/go-on`, body).then(r => { askedId = null; chosen = null; follows = true; replace('#two/' + id); take(r.conversation); });
+  const goOn = body => api('POST', `/api/two/${id}/go-on`, body).then(r => {
+    if (!page.isConnected) return; // you have gone elsewhere: the address is that page's
+    askedId = null; chosen = null; follows = true; wholeQuestion = false;
+    replace('#two/' + id);
+    take(r.conversation);
+  });
   const again = () => goOn({}).catch(sorry);
 
   // ---------- who they are, and what is missing ----------
@@ -223,7 +231,7 @@ function one(page, id, chosenId, note) {
     if (!prompt) return line.focus();
     if (sending) return;
     sending = true;
-    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
+    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); if (!page.isConnected) return; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
   }
 
   // ---------- the page ----------
@@ -235,7 +243,8 @@ function one(page, id, chosenId, note) {
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
     head.replaceChildren(
       h('div', { class: 'du-ask' }, earlier(round.before),
-        h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : ''), tabindex: -1 }, round.asked.text),
+        h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
+        b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
@@ -251,7 +260,8 @@ function one(page, id, chosenId, note) {
     if (held && !spread.contains(document.activeElement)) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));
-      (same || [...spread.querySelectorAll('button')].find(x => x.textContent === held.text))?.focus({ preventScroll: true });
+      // What it stood on is gone: it stays with that point, else it goes to the question, never to the same button of another.
+      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
     }
     const all = chosen ? passagesOf(chosen) : [],
       at = all[passage],
@@ -310,6 +320,8 @@ function one(page, id, chosenId, note) {
   }
   function settle() {
     if (!spread.isConnected || !book) return;
+    const q = head.querySelector('.du-q');
+    head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight <= q.clientHeight + 4;
     if (book.view) settleLeaf(book);
     else book.settle?.();
     tie();
@@ -317,6 +329,7 @@ function one(page, id, chosenId, note) {
   /** From each agent that rests on these words a thread runs to them, from its own side. */
   function tie() {
     canvas.replaceChildren();
+    canvas.setAttribute('height', 0); // its old height would hold the page open
     const at = !whole && chosen && passagesOf(chosen)[passage];
     if (!at || !book?.words) return;
     const box = spread.getBoundingClientRect(),
