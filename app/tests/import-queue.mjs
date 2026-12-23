@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
-import { withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
+import { enterArchiveRequest, withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
 
@@ -946,6 +946,28 @@ async function run() {
       assert.equal(await refused, 409);
       // Once the books are in, a restore runs.
       assert.equal(await withExclusiveArchiveAccess(dir, async () => 'ran'), 'ran');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  await check('a restore asked for while a book is still uploading waits until the book is in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-upload-'));
+    await ensureArchiveLayout(dir);
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      // The upload's request is open; the restore is asked for; then the upload arrives and its request ends.
+      const request = await enterArchiveRequest(dir);
+      let seen;
+      let id;
+      const restore = withExclusiveArchiveAccess(dir, async () => { seen = (await queue.list()).items.find((item) => item.id === id)?.state; });
+      id = (await queue.enqueueBuffer(Buffer.from('A made-up book about the weir.\n'), 'weir.txt')).id;
+      request();
+      await restore;
+      assert.equal(seen, 'done');
     } finally {
       clearInterval(open);
       closeImportQueue(dir);
