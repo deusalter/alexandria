@@ -202,11 +202,11 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(t => ![...document.querySelectorAll('.sh-title')].some(e => e.textContent === t), LONG.title);
-    await paints({ ...LONG, pane: { colour: 'coal' } });
+    await paints({ ...LONG, colours: { coal: '#200604', moss: '#2c8a5c' }, pane: { colour: 'moss' } });
     await middle(LONG.title);
     must((await src()) !== first, 'it has the address of the old one');
-    const dark = await wears();
-    must(dark < lit / 2, `your graph wears the old one still: ${lit}, then ${dark}`);
+    const green = await wears();
+    must(green < 0, `your graph wears the old one still: ${lit}, then ${green}`);
     await back();
   });
 
