@@ -73,6 +73,7 @@ export function setWays(blocks, book = {}) {
       if (b.type === 'blockquote') { walk(b.blocks); Object.assign(b, firstOf(b.blocks)); }
       else if (b.type === 'list') { (b.items || []).forEach(walk); Object.assign(b, firstOf((b.items || []).flat())); }
       else if (b.type === 'verse') { b.ways = (b.lines || []).map(way); Object.assign(b, b.ways[0]); }
+      else if (b.type === 'table') { for (const c of [b.head || [], ...b.rows].flat()) Object.assign(c, way(c.inlines)); Object.assign(b, firstOf([b.head || [], ...b.rows].flat())); }
       else if (b.type === 'codeBlock') b.dir = 'ltr';
       else if (b.inlines) { Object.assign(b, way(b.inlines)); all.push(b); }
     }
@@ -83,6 +84,12 @@ export function setWays(blocks, book = {}) {
   if (sure) for (const x of all) if (x.lang === 'zh') x.lang = sure;
   return blocks;
 }
+/** A table as HTML. `cell` gives a cell's words, `way` its language and direction. */
+export function tableHtml(block, { cell, way, cls = '' }) {
+  const row = (cells, tag) => `<tr>${cells.map((c, i) => `<${tag}${tag === 'th' ? ' scope="col"' : ''}${block.aligns[i] === 'left' ? '' : ` class="${block.aligns[i]}"`}${way(c)}><p>${cell(c.inlines, tag === 'th')}</p></${tag}>`).join('')}</tr>`;
+  return `<table${cls ? ` class="${cls}"` : ''}${way({ dir: block.dir })}>${block.head ? `<thead>${row(block.head, 'th')}</thead>` : ''}<tbody>${block.rows.map((r) => row(r, 'td')).join('')}</tbody></table>`;
+}
+
 /** The same for a chapter and the notes under it, as parseMarkdown gives them. */
 export function setChapterWays({ blocks, footnotes }, book) {
   setWays(blocks, book);

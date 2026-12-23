@@ -18,7 +18,8 @@
      dots(pen, shade)       the notes; shade(k) is 1, or less when others stand out
      names(pen, shade)      the folders' names; shade(f) as above
      bring(list, free, books)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
-                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view)
+                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view,
+                            and the page has face(books, free): the same, turned or moved until these are in the rectangle)
      view(), giveBack(v)    where that is, and back to it
      near(k, x, y)          how far a point is from note k, where a note is not round
      written(k)             note k is its own name, large enough to be read: it is not written again
@@ -71,25 +72,6 @@ export function split(whole) {
     edges.push({ ...e, source: bookOf[e.source], target: bookOf[e.target] });
   });
   return { whole, books: { ...whole, nodes, edges, clusters }, folders, bookOf, noteOf, wholeOfBook, wholeOfNote, edgeOf, wholeOfEdge };
-}
-
-/** How far a point is from a thread, bent from a by way of by to b. It is measured to the stretches between points of the
- *  curve, not to the points alone: on a long thread those stand too far apart for a pointer between them to be found. */
-export function awayFrom([a, by, b], x, y) {
-  let least = Infinity,
-    from = null;
-  for (let s = 0.06; a && s < 0.95; s += 0.02) {
-    const q = 1 - s,
-      to = [q * q * a[0] + 2 * q * s * by[0] + s * s * b[0], q * q * a[1] + 2 * q * s * by[1] + s * s * b[1]];
-    if (from) {
-      const dx = to[0] - from[0],
-        dy = to[1] - from[1],
-        along = Math.max(0, Math.min(1, ((x - from[0]) * dx + (y - from[1]) * dy) / (dx * dx + dy * dy || 1)));
-      least = Math.min(least, Math.hypot(from[0] + along * dx - x, from[1] + along * dy - y));
-    }
-    from = to;
-  }
-  return least;
 }
 
 export function yours(archive) {
@@ -281,10 +263,18 @@ export function yours(archive) {
     let best = -1,
       near = 7;
     for (const t of threads) {
-      const d = awayFrom(course(t), x, y);
-      if (d < near) {
-        near = d;
-        best = t.e;
+      const [a, by, b] = course(t);
+      const on = (s, k) => (1 - s) ** 2 * a[k] + 2 * (1 - s) * s * by[k] + s * s * b[k];
+      // From one place on it to the next, however far apart they are.
+      for (let s = 0.06; a && s < 0.93; s += 0.02) {
+        const [px, py] = [on(s, 0), on(s, 1)],
+          [dx, dy] = [on(s + 0.02, 0) - px, on(s + 0.02, 1) - py],
+          part = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1))),
+          d = Math.hypot(px + part * dx - x, py + part * dy - y);
+        if (d < near) {
+          near = d;
+          best = t.e;
+        }
       }
     }
     return best;
@@ -404,7 +394,7 @@ export function yours(archive) {
         const some = only(list, noteOf),
           books = only(list, bookOf);
         if (!some.length) return ops.bring(books, free);
-        if (!painter.world) ops.whole();
+        if (!painter.world) books.length ? ops.face(books, free) : ops.whole();
         painter.bring(some, free, books);
       },
       at,
