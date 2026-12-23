@@ -6,7 +6,8 @@ import { bare, bareWithPlaces, plain } from '../bare.mjs';
 import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { copyOfNote } from '../sync/pages.mjs';
 
 const SCHEMA_VERSION = 6;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
@@ -532,9 +533,9 @@ export async function walkNotesRoot(archiveDir) {
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
-      if (name.startsWith('.') || isSyncTempFile(name)) continue;
+      if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (detectCloudPlaceholder(name) || parseConflictFilename(name, siblingFileNames) !== null)) {
+      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || copyOfNote(name, siblingFileNames))) {
         continue;
       }
       const absChild = path.join(absDir, name);

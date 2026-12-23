@@ -23,11 +23,11 @@ import {
   computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
-  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { copyIn } from './pages.mjs';
 import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
@@ -673,9 +673,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
-        allowAmbiguous: isStructuredArchiveDir(relPrefix),
-      });
+      const parsedConflict = await copyIn(relPrefix, dirAbs, name, siblingFileNames);
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
