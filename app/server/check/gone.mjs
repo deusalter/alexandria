@@ -81,20 +81,38 @@ function samePage(was, now) {
 }
 
 /**
- * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
- * before, `settled` which of that you left as it is. Answers with what is gone now, by path: { sha, size, obj, at, seen }.
+ * What the history last knew of each file (`last`), and what it knew when the archive was last read (`before`): a day
+ * kept since then may already hold the damage. `trash()` answers what the trash knows; it is read when first asked for.
  */
-export async function findGone(base, { files, unread, known = {}, settled = () => false, since = 0, inCloud, now }) {
+export async function readPast(base, { known = {}, settled = () => false, since = 0, inCloud }) {
   const asked = Object.entries(known).filter(([rel]) => !settled(rel));
   const days = await recentDays(base, Math.min(since, ...asked.map(([, g]) => Date.parse(g.at) || since)), inCloud);
   const last = new Map();
+  const before = new Map();
   for (const day of days) {
     for (const f of day.files) {
       // The file a book came from is known by name only, and an empty file had nothing in it to lose.
-      if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size || last.has(f.path)) continue;
-      last.set(f.path, { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag });
+      if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size) continue;
+      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag };
+      if (!last.has(f.path)) last.set(f.path, was);
+      if (!before.has(f.path) && (!(since > 0) || Date.parse(day.at) <= since)) before.set(f.path, { ...was, mtimeMs: f.mtimeMs });
     }
   }
+  for (const [rel, was] of last) if (!before.has(rel)) before.set(rel, was);
+  let trash = null;
+  return { days, last, before, trash: () => (trash ||= (async () => {
+    const files = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')];
+    return { files, knows: await trashKnows(base, files) };
+  })()) };
+}
+
+/**
+ * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
+ * before, `settled` which of that you left as it is. Answers with what is gone now, by path: { sha, size, obj, at, seen }.
+ */
+export async function findGone(base, { files, unread, past, known = {}, settled = () => false, inCloud, now }) {
+  const { days } = past;
+  const last = new Map(past.last);
   for (const [rel, g] of Object.entries(known)) {
     const newer = last.get(rel);
     last.set(rel, { ...(newer || g), seen: g.seen });
@@ -113,8 +131,7 @@ export async function findGone(base, { files, unread, known = {}, settled = () =
   if (inCloud) own = await (await import('../history/engine.mjs')).getMachineHistoryTag(base).catch(() => null);
 
   const { readHistoryObject } = await import('../history/engine.mjs');
-  const trash = [...await filesUnder(base, '.trash'), ...await filesUnder(base, 'trash')];
-  const inTrash = await trashKnows(base, trash);
+  const { files: trash, knows: inTrash } = await past.trash();
   const heldOn = new Map(days.map((d) => [d.at, new Set(d.files.map((f) => keyOf(String(f?.path))))]));
   const isNew = (rel, was) => !heldOn.get(was.at)?.has(keyOf(rel));
 

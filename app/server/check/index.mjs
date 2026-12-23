@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, renameWithRetry, todayIso } from '../fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, moveToTrash, pagesLeftBare, renameWithRetry, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { partsStand } from './books.mjs';
@@ -79,6 +79,9 @@ async function rebuild(dir, caches) {
   }
 }
 
+/** The bare pages the app left in this archive, by their path in it. */
+const ownBare = (dir) => Object.fromEntries([...pagesLeftBare()].filter(([file]) => file.startsWith(dir + path.sep)).map(([file, stamp]) => [path.relative(dir, file).split(path.sep).join('/'), stamp]));
+
 function say(dir, items) {
   if (items.length) broadcastArchiveChange(dir, [{ kind: 'check', action: 'issues', count: items.length }]);
 }
@@ -89,7 +92,7 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
-    const result = await inWorker(a, { full, retryMs, synced, databases: full ? databasesOf(a.dir) : [] });
+    const result = await inWorker(a, { full, retryMs, synced, own: ownBare(a.dir), databases: full ? databasesOf(a.dir) : [] });
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
     if (result.again && !a.stopped) a.timers.push(setTimeout(() => runCheck(a.dir).catch(() => {}), result.again).unref());
@@ -121,7 +124,7 @@ export async function getCheck(archiveDir) {
 }
 
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
-function shown({ stamp, dir, parts, meta, untried, whole, hash, ...item }) {
+function shown({ stamp, dir, parts, meta, untried, whole, hash, ids, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
   if (own) return { ...item, fix: { kind: 'book', label: item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
@@ -281,7 +284,7 @@ async function act(a, item, made) {
       }
       if (item.fix.mend) {
         // What is there now is mended, with whatever was written to it since it was listed.
-        const made = mend(await fs.readFile(from), earlier.buf);
+        const made = mend(await fs.readFile(from), earlier.buf, item.fix.ids);
         if (!made.mended) return null;
         ({ text: next, left } = made);
       } else if (!unchanged(await statOrNull(from), item.stamp)) return null;
@@ -468,4 +471,8 @@ export async function stopCheckScheduler(archiveDir) {
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
+  // What the app left bare since the last reading is known the next time it starts.
+  const own = ownBare(a.dir);
+  const state = Object.keys(own).length ? await readState(a.dir) : null;
+  if (state?.checkedAt) await writeState(a.dir, { ...state, bare: { ...state.bare, ...own } }).catch(() => {});
 }

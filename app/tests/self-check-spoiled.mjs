@@ -1,0 +1,172 @@
+// A file that can still be read and is not what it was: emptied, cut off, with marks missing, in another's place, or
+// with no record in it. And what you did yourself, in the app or by putting back an earlier day, is not taken for damage.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { closeArchiveIndex } from '../server/archive.mjs';
+import { getCheck, resolveCheck, runCheck, startCheckScheduler, stopCheckScheduler } from '../server/check/index.mjs';
+import { atomicWriteFile, todayIso } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { deleteAnnotation } from '../server/writes.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ')}`);
+  }
+}
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-self-check-spoiled-'));
+const DAY = 24 * 60 * 60 * 1000;
+const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(300, 7)]);
+const mark = (n, note) => `{"id":"a-00${n}","workId":"w-sea","note":"${note}"}\n`;
+const MARKS = mark(1, 'salt') + mark(2, 'foam') + mark(3, 'tide');
+const FILES = {
+  'state.json': '{"theme":"mordant"}',
+  'books/w-sea/meta.json': '{"id":"w-sea","title":"The Sea"}',
+  'notes/w-sea.jsonl': MARKS,
+  'manuscripts/ms-door/manuscript.json': '{"id":"ms-door","title":"The Door","chapters":[{"n":1,"file":"01-one.md","title":"One"},{"n":2,"file":"02-two.md","title":"Two"}]}',
+  'manuscripts/ms-door/01-one.md': 'The door stood open.\n\nNobody had touched it.\n',
+  'manuscripts/ms-door/02-two.md': 'The sea came in, and went out again.\n',
+  'manuscripts/ms-door/pictures/sea.png': PNG,
+  'memory/yours/2026-03-04-rain.md': '---\nid: h-rain\n---\nIt rained all day.\n',
+  'memory/notes/idea.md': '# Idea\n\nA first line of it.\n',
+  'memory/notes/sea.png': PNG,
+  'memory/notes/bare.md': '',
+  'summons/s-1.json': '{"id":"s-1","prompt":"What is water?"}',
+  'scholar/sources/x.json': '{"id":"x","title":"A Source"}',
+};
+const put = async (dir, rel, body) => { const f = path.join(dir, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, body); };
+const read = (dir, rel) => fs.readFile(path.join(dir, rel), 'utf8');
+const run = async (dir, options) => { await runCheck(dir, { retryMs: 0, synced: false, ...options }); return (await getCheck(dir)).items; };
+const close = async (dir) => { closeNoteIndex(dir); await closeArchiveIndex(dir); };
+const keepDay = (dir, now) => captureArchiveSnapshot(dir, { auto: true, now, day: todayIso(new Date(now)) });
+async function archive(name) {
+  const dir = path.join(root, name);
+  for (const [rel, body] of Object.entries(FILES)) await put(dir, rel, body);
+  await keepDay(dir, Date.now() - DAY);
+  assert.deepEqual(await run(dir), []);
+  return dir;
+}
+
+await check('what holds nothing any more is named, and comes back', async () => {
+  const dir = await archive('empty');
+  const emptied = ['notes/w-sea.jsonl', 'manuscripts/ms-door/02-two.md', 'manuscripts/ms-door/pictures/sea.png', 'memory/yours/2026-03-04-rain.md', 'memory/notes/idea.md'];
+  for (const rel of emptied) await put(dir, rel, '');
+  await put(dir, 'memory/notes/sea.png', Buffer.alloc(300));
+  const items = await run(dir);
+  assert.deepEqual(items.map((i) => `${i.code} ${i.file}`).sort(), ['empty manuscripts/ms-door/02-two.md', 'empty manuscripts/ms-door/pictures/sea.png', 'empty memory/notes/idea.md', 'empty memory/yours/2026-03-04-rain.md', 'marks notes/w-sea.jsonl']);
+  assert.ok(items.every((i) => i.fix.kind === 'restore' && i.leave === 'Leave it'));
+  assert.equal(items.find((i) => i.code === 'marks').problem, '3 marks in it are gone.');
+  await keepDay(dir, Date.now()); // a day that already holds the damage
+  assert.equal((await run(dir)).length, 5, 'still listed');
+  await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  for (const rel of emptied) assert.deepEqual(await fs.readFile(path.join(dir, rel)), Buffer.from(FILES[rel]), rel);
+  assert.deepEqual(await run(dir), []);
+  await close(dir);
+});
+
+await check('damage from before the first reading of today is seen, though today’s copy was kept after it', async () => {
+  const dir = await archive('kept-late');
+  await put(dir, 'notes/w-sea.jsonl', mark(1, 'salt'));
+  await put(dir, 'manuscripts/ms-door/01-one.md', 'The door stood op');
+  await keepDay(dir, Date.now());
+  assert.deepEqual((await run(dir)).map((i) => i.code).sort(), ['cut', 'marks']);
+  await close(dir);
+});
+
+await check('marks that vanished come back after the ones that are there, and one you removed does not', async () => {
+  const dir = await archive('marks');
+  await deleteAnnotation(dir, 'a-002');
+  assert.deepEqual(await run(dir), [], 'you removed it');
+  await put(dir, 'notes/w-sea.jsonl', mark(3, 'tide, and more') + mark(4, 'new'));
+  const [item] = await run(dir);
+  assert.equal(item.problem, 'A mark in it is gone.');
+  assert.match(item.fix.label, /^Mend from yesterday /);
+  const done = await resolveCheck(dir, { id: item.id });
+  assert.equal(await read(dir, 'notes/w-sea.jsonl'), mark(3, 'tide, and more') + mark(4, 'new') + mark(1, 'salt'));
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await read(dir, 'notes/w-sea.jsonl'), mark(3, 'tide, and more') + mark(4, 'new'));
+  await put(dir, 'notes/w-other.jsonl', mark(1, 'salt'));
+  await put(dir, 'notes/w-sea.jsonl', mark(3, 'tide, and more') + mark(4, 'new') + mark(5, 'newer'));
+  assert.deepEqual(await run(dir), [], 'it stands with another book now');
+  await close(dir);
+});
+
+await check('a file of marks cut in the middle of a line gets that line and the ones after it back', async () => {
+  const dir = await archive('torn');
+  await put(dir, 'notes/w-sea.jsonl', MARKS.slice(0, mark(1, 'salt').length + 20));
+  const items = await run(dir);
+  assert.equal(items.length, 1);
+  await resolveCheck(dir, { id: items[0].id });
+  assert.equal(await read(dir, 'notes/w-sea.jsonl'), MARKS);
+  await close(dir);
+});
+
+await check('a page whose end is missing is told from one you shortened', async () => {
+  const dir = await archive('cut');
+  await atomicWriteFile(path.join(dir, 'manuscripts/ms-door/01-one.md'), 'The door stood open.\n');
+  await put(dir, 'memory/notes/idea.md', '# Idea\n\nA first li'); // your own editor leaves it so
+  assert.deepEqual(await run(dir), []);
+  await put(dir, 'manuscripts/ms-door/02-two.md', 'The sea came in, and w');
+  const [item, ...rest] = await run(dir);
+  assert.deepEqual([rest.length, item.code, item.problem], [0, 'cut', 'The end of it is missing.']);
+  const left = await resolveCheck(dir, { id: item.id, leave: true });
+  assert.deepEqual(await run(dir, { full: true }), []);
+  await resolveCheck(dir, { undo: left.undo });
+  await resolveCheck(dir, { id: item.id });
+  assert.equal(await read(dir, 'manuscripts/ms-door/02-two.md'), FILES['manuscripts/ms-door/02-two.md']);
+  await close(dir);
+});
+
+await check('chapters of a draft that changed places are named; a new order of yours is not', async () => {
+  const dir = await archive('swapped');
+  const [one, two] = ['manuscripts/ms-door/01-one.md', 'manuscripts/ms-door/02-two.md'];
+  await put(dir, one, FILES[two]);
+  await put(dir, two, FILES[one]);
+  const items = await run(dir);
+  assert.deepEqual(items.map((i) => i.code), ['swapped', 'swapped']);
+  await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.deepEqual([await read(dir, one), await read(dir, two)], [FILES[one], FILES[two]]);
+  await put(dir, one, FILES[two]);
+  await put(dir, two, FILES[one]);
+  await put(dir, 'manuscripts/ms-door/manuscript.json', FILES['manuscripts/ms-door/manuscript.json'].replace('"One"', '"First"'));
+  assert.deepEqual(await run(dir), []);
+  await close(dir);
+});
+
+await check('a page you emptied in the app is not taken for damage, also after the app was closed', async () => {
+  const dir = await archive('mine');
+  await atomicWriteFile(path.join(dir, 'manuscripts/ms-door/02-two.md'), '');
+  assert.deepEqual(await run(dir), []);
+  await atomicWriteFile(path.join(dir, 'memory/yours/2026-03-04-rain.md'), '\n');
+  startCheckScheduler(dir);
+  await stopCheckScheduler(dir);
+  const { pagesLeftBare } = await import('../server/fs-atomic.mjs');
+  pagesLeftBare().clear();
+  assert.deepEqual(await run(dir, { full: true }), []);
+  await close(dir);
+});
+
+await check('a file that holds no record cannot be read, whatever else it holds', async () => {
+  const dir = await archive('shape');
+  const wrong = { 'state.json': '[]', 'books/w-sea/meta.json': 'null', 'manuscripts/ms-door/manuscript.json': '7', 'summons/s-1.json': '"s-1"', 'scholar/sources/x.json': '[{}]' };
+  for (const [rel, body] of Object.entries(wrong)) await put(dir, rel, body);
+  await put(dir, 'notes/w-sea.jsonl', mark(1, 'salt') + '7\n' + mark(2, 'foam') + mark(3, 'tide'));
+  const items = await run(dir);
+  assert.deepEqual(items.map((i) => i.file).sort(), [...Object.keys(wrong), 'notes/w-sea.jsonl'].sort());
+  await resolveCheck(dir, { ids: items.filter((i) => i.code === 'unreadable').map((i) => i.id) });
+  for (const rel of Object.keys(wrong)) assert.equal(await read(dir, rel), FILES[rel], rel);
+  await close(dir);
+});
+
+await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);

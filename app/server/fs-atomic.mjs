@@ -283,6 +283,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     }
     if (lastErr) throw lastErr;
 
+    await rememberBare(filePath, buf);
     await ops.syncDir(dir);
   } catch (err) {
     if (fh) {
@@ -295,6 +296,19 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     }
     throw translateWriteError(err);
   }
+}
+
+// Pages this app itself left with nothing in them, or without a line break at the end, and how they were on disk then.
+// To the archive's check, any other such page may be the work of a program that stopped while writing.
+const PAGE_RE = /\.(?:md|markdown|txt)$/i;
+const barePages = new Map();
+export const pagesLeftBare = () => barePages;
+async function rememberBare(filePath, buf) {
+  if (!PAGE_RE.test(filePath)) return;
+  const key = path.resolve(filePath);
+  if (buf.length && buf.at(-1) === 10 && buf.some((b) => b > 32)) { barePages.delete(key); return; }
+  const stat = await fs.lstat(key).catch(() => null);
+  if (stat) barePages.set(key, [stat.size, stat.mtimeMs]);
 }
 
 export async function atomicWriteJson(filePath, obj, opts = {}) {
