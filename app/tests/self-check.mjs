@@ -1,5 +1,6 @@
 // The archive checks itself: what it lists, what it leaves alone, and that it never deletes anybody's words.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,8 @@ import path from 'node:path';
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
-import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
+import { isOnlineOnly, isSyncedFolder, weighUnfinished } from '../server/check/files.mjs';
+import { mend } from '../server/check/mend.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
@@ -376,6 +378,128 @@ await check('the running app answers for the list, and resolves it', async () =>
     assert.equal((await call('POST', '/api/archive/check/resolve', {}))[0], 400);
   } finally {
     await srv.close();
+  }
+});
+
+await check('mend does not duplicate id-less log lines or split nested records into standalone lines', async () => {
+  const log1 = '{"at":"2026-12-22T10:00:00Z","tool":"search","q":"whale"}';
+  const log2 = '{"at":"2026-12-22T10:05:00Z","tool":"read","ref":"w-1"}';
+  const oldLog = Buffer.from(`${log1}\n${log2}\n`);
+  // When both older lines are already present, an early-cut id-less line must not duplicate log1.
+  const dup = mend(Buffer.from(`${log1}\n${log2}\n{"at":"2026-12-22T10\n`), oldLog);
+  assert.equal(dup.mended, 0);
+  assert.equal(dup.left, 1);
+  assert.equal(dup.text.toString('utf8').split('\n').filter((l) => l === log1).length, 1);
+  // When only log1 is present, it skips already-present log1 and restores missing log2.
+  const one = mend(Buffer.from(`${log1}\n{"at":"2026-12-22T10\n`), oldLog);
+  assert.equal(one.mended, 1);
+  assert.equal(one.left, 0);
+  assert.equal(one.text.toString('utf8'), `${log1}\n${log2}\n`);
+
+  // A line cut right after a nested object must not emit the nested object as its own record.
+  const nestedTorn = '{"id":"p-1","replies":[{"id":"r-1","text":"mine"}\n';
+  const nestedFull = '{"id":"p-1","replies":[{"id":"r-1","text":"mine"}],"status":"held"}\n';
+  const withOld = mend(Buffer.from(nestedTorn), Buffer.from(nestedFull));
+  assert.equal(withOld.mended, 1);
+  assert.equal(withOld.left, 0);
+  assert.equal(withOld.text.toString('utf8'), nestedFull);
+
+  const withoutOld = mend(Buffer.from(nestedTorn), Buffer.alloc(0));
+  assert.equal(withoutOld.mended, 0);
+  assert.equal(withoutOld.left, 1);
+  assert.equal(withoutOld.text.toString('utf8'), nestedTorn);
+
+  // Two complete records glued without a newline split cleanly without reverting the first to an older copy.
+  const glued = '{"id":"a-1","note":"new"}{"id":"a-2","note":"two"}\n';
+  const splitRes = mend(Buffer.from(glued), Buffer.from('{"id":"a-1","note":"old"}\n'));
+  assert.equal(splitRes.left, 0);
+  assert.equal(splitRes.text.toString('utf8'), '{"id":"a-1","note":"new"}\n{"id":"a-2","note":"two"}\n');
+});
+
+await check('unfinished saves under .alexandria/undo/ and history/ are listed and resolvable', async () => {
+  const dir = await archive('undo-and-history', {
+    'manuscripts/ms-sea/manuscript.json': '{"title":"The Sea"}',
+    'history/days/2026-03-04-a.json': '{"id":"2026-03-04-a","files":[]}',
+  });
+  const undoTmp = await put(dir, `.alexandria/undo/${tmp('ms-sea.json', 1)}`, '{"revs":{},"state":{}}', DAY);
+  const histTmp = await put(dir, `history/days/${tmp('2026-03-04-a.json', 2)}`, '{"id":"2026-03-04-a","files":[1]}', DAY);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const { items } = await getCheck(dir);
+  assert.deepEqual(listed(items), [
+    `alone .alexandria/undo/${tmp('ms-sea.json', 1)}`,
+    `differs history/days/${tmp('2026-03-04-a.json', 2)}`,
+  ]);
+  assert.equal(items[0].name, 'Undo history of The Sea');
+  assert.equal(items[1].name, 'An earlier day');
+  assert.equal(items[1].day, '2026-03-04');
+  assert.equal(items[1].fix.kind, 'keep');
+
+  const brought = await resolveCheck(dir, { id: items[0].id });
+  assert.equal(await fs.readFile(path.join(dir, '.alexandria/undo/ms-sea.json'), 'utf8'), '{"revs":{},"state":{}}');
+  assert.ok(!(await there(undoTmp)));
+  await resolveCheck(dir, { id: items[1].id });
+  assert.ok(!(await there(histTmp)));
+  assert.ok(await there(path.join(dir, 'unfinished/history/days/2026-03-04-a.json')));
+  await resolveCheck(dir, { undo: brought.undo });
+  assert.ok(await there(undoTmp));
+});
+
+await check('a same-size unfinished save in a synced folder is listed without opening online-only files', async () => {
+  const dir = await archive('synced-same-size', { 'memory/notes/x.md': 'BBBB' });
+  const save = await put(dir, `memory/notes/${tmp('x.md', 1)}`, 'AAAA', DAY);
+  if (process.platform !== 'win32') {
+    // Make a sparse zero-block file pair on POSIX so isOnlineOnly(stat, true) is true.
+    const spMain = path.join(dir, 'memory/notes/sparse.md');
+    const spTmp = path.join(dir, `memory/notes/${tmp('sparse.md', 2)}`);
+    for (const f of [spMain, spTmp]) {
+      const fh = await fs.open(f, 'w');
+      try { await fh.truncate(16); } finally { await fh.close(); }
+      await fs.utimes(f, DAY, DAY);
+    }
+    const weighed = await weighUnfinished(spTmp, { synced: true });
+    assert.equal(weighed?.kind, 'differs');
+    assert.equal(weighed?.uncompared, true);
+  } else {
+    const weighed = await weighUnfinished(save, { synced: true, platform: 'win32' });
+    assert.equal(weighed?.kind, 'differs');
+    assert.equal(weighed?.uncompared, true);
+  }
+  const { items } = await look(dir, { synced: true });
+  assert.ok(items.some((i) => i.code === 'differs' && i.target === 'memory/notes/x.md'), 'small same-size save must be listed');
+  if (process.platform !== 'win32') {
+    assert.ok(items.some((i) => i.code === 'differs' && i.target === 'memory/notes/sparse.md'), 'same-size online-only save must be listed without opening');
+  }
+});
+
+await check('a file the system refuses to open is listed as unreadable', async () => {
+  const dir = await archive('refused', {});
+  const locked = await put(dir, 'manuscripts/m/01-locked.md', 'Words.', DAY);
+  const deny = async () => {
+    if (process.platform === 'win32') {
+      execFileSync('icacls', [locked, '/deny', `${os.userInfo().username}:(R)`], { stdio: 'ignore' });
+    } else {
+      await fs.chmod(locked, 0o000);
+    }
+  };
+  const allow = async () => {
+    if (process.platform === 'win32') {
+      try { execFileSync('icacls', [locked, '/remove:d', os.userInfo().username], { stdio: 'ignore' }); } catch {}
+    } else {
+      await fs.chmod(locked, 0o644).catch(() => {});
+    }
+  };
+  await deny();
+  try {
+    const canStillRead = await fs.readFile(locked).then(() => true, () => false);
+    if (!canStillRead) {
+      const { items } = await look(dir, { full: true });
+      assert.deepEqual(listed(items), ['unreadable manuscripts/m/01-locked.md']);
+      assert.ok(items[0].detail, 'error detail is recorded');
+      await allow();
+      assert.deepEqual((await look(dir)).items, [], 'clears on incremental scan once readable again');
+    }
+  } finally {
+    await allow();
   }
 });
 

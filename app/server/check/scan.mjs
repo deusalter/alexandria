@@ -26,6 +26,7 @@ const TEXT = new Set(['.md', '.markdown', '.txt']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 const BLANK = Buffer.alloc(4);
 const CACHES = ['connections-cache.json', 'connections-notes-cache.json', 'discoveries-index.json'];
+const TRANSIENT_READ = new Set(['ENOENT', 'ENOTDIR', 'EBUSY', 'EAGAIN']);
 
 // Sorted so that what may be lost comes first.
 export const KINDS = {
@@ -184,7 +185,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const doubtful = [];
   const restoring = Boolean(await statOrNull(path.join(base, ...RESTORE_MARKER)));
 
-  async function walk(dir, prefix) {
+  async function walk(dir, prefix, onlyUnfinished = false) {
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
@@ -198,7 +199,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith('.') && !(!prefix && SKIP_TOP.has(entry.name))) await walk(abs, rel);
+        if (!entry.name.startsWith('.') && (onlyUnfinished || !(!prefix && SKIP_TOP.has(entry.name)))) {
+          await walk(abs, rel, onlyUnfinished);
+        }
         continue;
       }
       if (!entry.isFile()) continue;
@@ -212,11 +215,14 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
             const target = prefix ? `${prefix}/${unfinished[1]}` : unfinished[1];
             const item = makeItem(it.kind, rel, { target, stamp: [it.stat.size, it.stat.mtimeMs] });
             // A page of words can be read side by side (the two-versions page); anything else is kept beside its file.
-            if (it.kind === 'differs' && TEXT.has(path.extname(target).toLowerCase())) item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+            if (it.kind === 'differs' && !onlyUnfinished && TEXT.has(path.extname(target).toLowerCase())) {
+              item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+            }
             found.push(item);
           }
           continue;
         }
+        if (onlyUnfinished) continue;
         if (isSyncTempFile(entry.name) || parsePlaceholderFilename(entry.name) || !isRead(rel)) continue;
         const stat = await fs.lstat(abs);
         if (isOnlineOnly(stat, inCloud) || arriving(entry.name)) continue;
@@ -228,23 +234,38 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
         }
         if (await lookAt(abs, rel, stat)) doubtful.push({ abs, rel });
         else files[rel] = [...stamp, 0];
-      } catch {
-        // Busy, or gone while being read: the next reading sees it.
+      } catch (err) {
+        // Busy or gone while being read: the next reading sees it.
+        // Refused reads (EPERM, EACCES, disk I/O errors) are retried once and then listed.
+        if (!onlyUnfinished && err && !TRANSIENT_READ.has(err.code) && isRead(rel)) doubtful.push({ abs, rel });
       }
     }
   }
   await walk(base, '');
+  await walk(path.join(base, '.alexandria', 'undo'), '.alexandria/undo', true);
+  await walk(path.join(base, 'history'), 'history', true);
 
   // Somebody may have been saving it: what failed is read once more.
   if (doubtful.length && retryMs > 0) await new Promise((done) => setTimeout(done, retryMs));
   for (const { abs, rel } of doubtful) {
+    let stat = null;
     try {
-      const stat = await fs.lstat(abs);
-      const fault = await lookAt(abs, rel, stat);
-      if (fault && inCloud && now - stat.mtimeMs < ARRIVING_MS) continue; // still on its way; read again next time
-      files[rel] = [stat.size, stat.mtimeMs, fault ? 1 : 0];
-      if (fault) found.push(makeItem(fault[0], rel, { stamp: [stat.size, stat.mtimeMs], ...(fault[1] ? { detail: fault[1] } : {}) }));
-    } catch { /* gone */ }
+      stat = await fs.lstat(abs);
+    } catch (err) {
+      if (!err || TRANSIENT_READ.has(err.code)) continue;
+      found.push(makeItem('unreadable', rel, { detail: err.code ? `${err.code}: ${err.message}` : String(err.message || err) }));
+      continue;
+    }
+    let fault = null;
+    try {
+      fault = await lookAt(abs, rel, stat);
+    } catch (err) {
+      if (!err || TRANSIENT_READ.has(err.code)) continue;
+      fault = ['unreadable', err.code ? `${err.code}: ${err.message}` : String(err.message || err)];
+    }
+    if (fault && inCloud && now - stat.mtimeMs < ARRIVING_MS) continue; // still on its way; read again next time
+    files[rel] = [stat.size, stat.mtimeMs, fault ? 1 : 0];
+    if (fault) found.push(makeItem(fault[0], rel, { stamp: [stat.size, stat.mtimeMs], ...(fault[1] ? { detail: fault[1] } : {}) }));
   }
 
   if (restoring) found.push(makeItem('restore', RESTORE_MARKER.join('/'), { name: 'Your archive', href: '#settings/backup' }));

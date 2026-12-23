@@ -51,7 +51,7 @@ export async function statOrNull(file) {
  * 'young' (leave it), 'away' (not here to be read), 'spare' (empty or the same: it may go to the trash),
  * 'alone' (there is no file), 'differs' (it may hold words the file does not).
  */
-export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED_AGE_MS, now = Date.now() } = {}) {
+export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED_AGE_MS, now = Date.now(), platform = process.platform } = {}) {
   const name = path.basename(file);
   const match = UNFINISHED_RE.exec(name);
   const stat = match && (await statOrNull(file));
@@ -64,8 +64,12 @@ export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED
   if (!there) return { ...out, kind: 'alone' };
   if (!there.isFile()) return { ...out, kind: 'away' };
   // A size is known without opening; only two of the same size have to be read, and only if both are here.
+  // When either may be only in the cloud (including small MFT-resident files inside a synced folder on Windows),
+  // list it as differs rather than opening it or silently hiding it.
   if (there.size === stat.size) {
-    if (isOnlineOnly(stat, synced) || isOnlineOnly(there, synced)) return { ...out, kind: 'away' };
+    if (isOnlineOnly(stat, synced, platform) || isOnlineOnly(there, synced, platform)) {
+      return { ...out, kind: 'differs', targetStat: there, uncompared: true };
+    }
     const [a, b] = await Promise.all([fs.readFile(file), fs.readFile(target)]);
     if (a.equals(b)) return { ...out, kind: 'spare' };
   }

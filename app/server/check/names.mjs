@@ -65,6 +65,15 @@ export async function nameFor(base, item, inCloud) {
     const day = /"(?:createdAt|date|at)"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] || (stat && localDay(stat.mtime));
     return { name: 'A conversation', ...(day ? { day } : {}) };
   }
+  if (top === '.alexandria' && parts[1] === 'undo' && parts.length === 3) {
+    const meta = json((await read(path.join(base, 'manuscripts', stem, 'manuscript.json'), inCloud)).text);
+    const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(stem);
+    return { name: `Undo history of ${title}`, href: `#studio/${stem}` };
+  }
+  if (top === 'history') {
+    const day = parts[1] === 'days' ? /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0] : null;
+    return day ? { name: 'An earlier day', day, href: '#settings/backup' } : { name: 'History', href: '#settings/backup' };
+  }
   if (top === 'manuscripts' && parts.length === 3) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);
     const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(id);
