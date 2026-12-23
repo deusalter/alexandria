@@ -8,16 +8,6 @@ export const A = window.ALEXANDRIA;
 export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
 if (A) A.works.forEach(nameless);
 
-let read = 0; // how often the archive was read again
-/** Chapters on their way while the archive is read again would come into the list it had before: then they are fetched once more. */
-function fetchSurely() {
-  for (const name of ['loadText', 'loadWorkTexts']) {
-    const load = A[name]; if (!load) continue;
-    A[name] = async (...what) => { const at = read, got = await load(...what); return at === read ? got : A[name](...what); };
-  }
-}
-if (A) fetchSurely();
-
 export const AGENTS = ['claude', 'codex', 'antigravity'];
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 export const agentName = id => AGENT_NAMES[id] || id;
@@ -78,19 +68,20 @@ export const canOpen = id => !!id && (!!A.get(id) || isChapter(id));
 /** Whether a chapter's words are here. */
 export const hasWords = id => A.isTextLoaded(id) || !!(A.get(id) || {})._blocksLoaded;
 
-const coming = new Set(); // books whose list of chapters is on its way: reading the archive again brings it too
-/** Asks A for something. When the archive was read again meanwhile, the answer went to the old one: it is asked for again. */
-async function bring(how, ...of) {
-  for (;;) {
-    const ask = A[how], got = await ask(...of);
-    if (A[how] === ask) return got;
-  }
+const coming = new Map(); // chapters, and books whose list of chapters, that are on their way, with how each is asked for
+/** Asks A for something. When the archive was read again meanwhile, the answer went to the old one: it is asked for again.
+    Reading it again brings what is coming too, so the second time it is there, however often the archive is read. */
+async function bring(how, id, ...more) {
+  coming.set(id, how);
+  try {
+    for (;;) {
+      const ask = A[how], got = await ask(id, ...more);
+      if (A[how] === ask) return got;
+    }
+  } finally { coming.delete(id); }
 }
 /** Brings the list of a book's chapters. */
-export async function openBook(id) {
-  coming.add(id);
-  try { return await bring('loadWorkTexts', id); } finally { coming.delete(id); }
-}
+export const openBook = id => bring('loadWorkTexts', id);
 /** Brings a chapter's words, and the list of its book's chapters. */
 export async function openChapter(id, from = A) {
   let text;
@@ -156,7 +147,7 @@ async function readAgain(changes, unless) {
     missing.clear();
     // What is on screen keeps its words, also when you turn to another chapter meanwhile.
     const brought = new Set();
-    for (let id; (id = [...inUse, ...coming].find(x => !brought.has(x)));) { brought.add(id); await (inUse.has(id) ? openChapter(id, fresh) : fresh.loadWorkTexts(id)).catch(() => {}); }
+    for (let id; (id = [...inUse, ...coming.keys()].find(x => !brought.has(x)));) { brought.add(id); await (coming.get(id) === 'loadWorkTexts' ? fresh.loadWorkTexts(id) : openChapter(id, fresh)).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
   fresh.works.forEach(nameless);
@@ -167,7 +158,6 @@ async function readAgain(changes, unless) {
     if (have && have.configurable === false) { if (have.writable) A[key] = fresh[key]; }
     else Object.defineProperty(A, key, descs[key]);
   }
-  read++; fetchSurely();
   window.ALEXANDRIA = A;
   emit('archive:changed', { changes });
   return A;
