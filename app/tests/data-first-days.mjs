@@ -188,6 +188,97 @@ try {
     assert.deepEqual(only(await days(dir), 'note:Old.md', 'note:Third.md'), { 'note:Old.md': null, 'note:Third.md': dayOf(3) });
   });
 
+  await check('a copy you made yourself earlier on a day comes before the copy of that day', async () => {
+    const dir = await archive('same-day');
+    const id = 'ms-novel';
+    await put(dir, 'imports/obsidian.json', { version: 1, vaults: { v: { vaultPath: '', files: {}, manuscriptsByFolder: { Novel: id } } } });
+    await live(dir, 1, 4, {
+      3: async () => {
+        await put(dir, 'memory/notes/Plan.md', 'A plan.\n');
+        await put(dir, `manuscripts/${id}/01-one.md`, 'One.\n');
+      },
+    });
+    await captureArchiveSnapshot(dir, { name: 'Before the walk', now: Date.parse(`${dayOf(5)}T08:00:00Z`), machineTag: 'one' });
+    await put(dir, 'memory/notes/Plan.md', 'A plan, and more of it.\n');
+    await put(dir, 'memory/notes/Fresh.md', 'Fresh at nine.\n');
+    await put(dir, `manuscripts/${id}/02-two.md`, 'Two.\n');
+    await copy(dir, 5);
+    assert.ok((await copies(dir)).filter((name) => name.startsWith(dayOf(5))).length === 2, 'both are there');
+    await move(dir, 'memory/notes/Plan.md', 'memory/notes/Big plan.md');
+    await move(dir, 'memory/notes/Fresh.md', 'memory/notes/Nine.md');
+    const want = { 'note:Big plan.md': dayOf(3), 'note:Nine.md': dayOf(5), [formatChapterId(id, 2)]: dayOf(5) };
+    assert.deepEqual(only(await days(dir), ...Object.keys(want)), want);
+    await copy(dir, 6);
+    assert.deepEqual(only(await days(dir), ...Object.keys(want)), want, 'and after the next copy');
+  });
+
+  await check('two computers: chapters from Obsidian have the earliest day too', async () => {
+    const dir = await archive('two-novels');
+    const id = 'ms-novel', rel = `manuscripts/${id}/01-one.md`;
+    await put(dir, 'imports/obsidian.json', { version: 1, vaults: { v: { vaultPath: '', files: {}, manuscriptsByFolder: { Novel: id } } } });
+    await live(dir, 1, 6, { 3: () => put(dir, rel, 'One.\n') }, { keep: {} });
+    const aside = path.join(tmpRoot, 'aside-novels');
+    await fs.rename(copiesDir(dir), aside);
+    await fs.rm(abs(dir, rel));
+    await copy(dir, 8, { tag: 'two', keep: {} });
+    await put(dir, rel, 'One.\n');
+    await copy(dir, 9, { tag: 'two', keep: {} });
+    for (const name of await fs.readdir(aside)) await fs.rename(path.join(aside, name), path.join(copiesDir(dir), name));
+    assert.equal((await days(dir))[formatChapterId(id, 1)], dayOf(3));
+    await live(dir, 10, 30, {}, { tag: 'two' });
+    assert.equal((await days(dir))[formatChapterId(id, 1)], dayOf(3), 'and weeks later');
+  });
+
+  await check('a chapter file that begins with a year, a date, a nought or a number that is taken keeps its day too', async () => {
+    for (const name of ['1984.md', '2025-03-03-opening.md', '0-prologue.md', '1. Opening.md']) {
+      const dir = await archive(`named-${name}`);
+      const id = 'ms-coast';
+      await put(dir, `manuscripts/${id}/01-first.md`, 'First.\n');
+      await put(dir, `manuscripts/${id}/manuscript.json`, { id, title: 'Coast', chapters: [{ n: 1, title: 'First', file: '01-first.md' }], nextN: 2 });
+      await live(dir, 1, 8, {
+        3: () => put(dir, `manuscripts/${id}/${name}`, 'It began.\n'),
+        6: async () => {
+          const { manuscript, texts } = await getDraft(dir, id);
+          assert.deepEqual(manuscript.chapters.map((c) => c.n), [1, 2]);
+          await saveDraft(dir, id, { base: { '02': texts['02'].rev }, order: manuscript.chapters.map((c) => ({ n: c.n, title: c.title })), texts: { '02': 'It began, and went on.\n' } });
+          assert.ok(!(await fs.readdir(abs(dir, `manuscripts/${id}`))).includes(name), 'it has a number now');
+        },
+      });
+      assert.equal((await days(dir))[formatChapterId(id, 2)], dayOf(3), name);
+    }
+  });
+
+  await check('a linked text file that is moved and written in between two copies has no day', async () => {
+    const dir = await archive('txt');
+    await live(dir, 1, 5, {
+      2: () => put(dir, 'memory/notes/Plan.txt', 'A plan.\n'),
+      5: async () => {
+        await move(dir, 'memory/notes/Plan.txt', 'memory/notes/Done/Plan.txt');
+        await put(dir, 'memory/notes/Done/Plan.txt', 'A plan, and more of it.\n');
+      },
+    });
+    assert.deepEqual(only(await days(dir), 'note:Done/Plan.txt'), { 'note:Done/Plan.txt': null });
+  });
+
+  await check('a note whose name changes only in capitals keeps its day', async () => {
+    const dir = await archive('capitals');
+    await live(dir, 1, 4, { 3: async () => { for (const x of ['plan', 'walk']) await put(dir, `memory/notes/${x}.md`, `A ${x}.\n`); } });
+    await move(dir, 'memory/notes/plan.md', 'memory/notes/Plan.md');
+    assert.equal((await days(dir))['note:Plan.md'], dayOf(3), 'before the next copy');
+    await move(dir, 'memory/notes/walk.md', 'memory/notes/Walk.md');
+    await put(dir, 'memory/notes/Walk.md', 'A walk, and more of it.\n');
+    await copy(dir, 5);
+    assert.deepEqual(only(await days(dir), 'note:Plan.md', 'note:Walk.md'), { 'note:Plan.md': dayOf(3), 'note:Walk.md': null });
+  });
+
+  await check('a file of another kind among the copies is no copy', async () => {
+    const dir = await archive('stray');
+    await copy(dir, 1);
+    await fs.writeFile(path.join(copiesDir(dir), 'notes.json'), 'not a copy');
+    await live(dir, 2, 3, { 3: () => put(dir, 'memory/notes/Fresh.md', 'On the third day.\n') });
+    assert.equal((await days(dir))['note:Fresh.md'], dayOf(3));
+  });
+
   await check('a page that is forgotten takes its first day along', async () => {
     const dir = await archive('forgotten');
     const rel = 'memory/notes/Secret.md';

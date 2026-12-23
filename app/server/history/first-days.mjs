@@ -11,6 +11,30 @@ import { readManifest } from '../notes/obsidian-scan.mjs';
 export const COPY = /^\d{4}-\d{2}-\d{2}.*\.json$/;
 const SINCE = /^(?:before )?\d{4}-\d{2}-\d{2}$/;
 
+/** When a copy was made. One that cannot be read says it in its name, or is the copy of its day, which is its last. */
+function timeOf(name, rec) {
+  const day = name.slice(0, 10);
+  if (typeof rec?.at === 'string' && rec.at.startsWith(day)) return rec.at;
+  const at = /^T(\d{2})-(\d{2})-(\d{2})/.exec(name.slice(10));
+  return at ? `${day}T${at[1]}:${at[2]}:${at[3]}` : `${day}U`;
+}
+
+/**
+ * The copies among the files `names`, from the oldest to the newest, each as `[name, await read(name)]`: null for one that
+ * cannot be read. On one day their time counts, for the names put its own copy before those that you made earlier that day.
+ */
+export async function* copiesInOrder(names, read) {
+  for (const same of groupBy(names.filter((name) => COPY.test(name)).sort(), (name) => name.slice(0, 10)).values()) {
+    const copies = [];
+    for (const name of same) copies.push([name, await read(name)]);
+    copies.sort((a, b) => (timeOf(...a) < timeOf(...b) ? -1 : timeOf(...a) > timeOf(...b) ? 1 : 0));
+    for (const copy of copies) {
+      yield copy;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+}
+
 /** 'YYYY-MM-DD' when a value starts with a real calendar day that is not still to come, else null. */
 export function realDay(value, today = latestToday()) {
   if (typeof value !== 'string') return null;
@@ -120,9 +144,9 @@ export async function draftsFromObsidian(archiveDir) {
 /** The folder of the draft a chapter stands in, else null. */
 const folderOf = (rel) => (rel.startsWith('manuscripts/') && CHAPTER.exec(rel)?.[1]) || null;
 const dayOf = (since) => since.slice(-10);
-const baseName = (rel) => rel.replace(/^.*\//, '');
-const inMemory = (rel) => /^memory\/.*\.md$/i.test(rel);
-export const printOf = (f) => (f.size === 0 || (f.words === 0 && /\.md$/i.test(f.path)) ? null : f.sha256);
+const baseName = (rel) => rel.replace(/^.*\//, '').toLowerCase();
+const inMemory = (rel) => /^memory\/.*\.(?:md|txt)$/i.test(rel);
+export const printOf = (f) => (f.size === 0 || (f.words === 0 && /\.(?:md|txt)$/i.test(f.path)) ? null : f.sha256);
 /** What a file is known by under another name. Those without words are all alike. A chapter stays in its draft. */
 function wordsOf(rel, sha) {
   if (sha === null) return inMemory(rel) ? 'nothing' : null;
@@ -242,9 +266,12 @@ export function daysOfCopies(renumbered) {
       const seen = told.size === files.size ? told : follow(files, { fresh, unsure, isGone: (rel) => !files.has(rel) });
       const byDraft = new Map();
       for (const rel of files.keys()) {
-        const since = told.get(rel) || seen.get(rel);
+        let since = told.get(rel) || seen.get(rel);
         const dir = draftOf(rel);
         if (dir) {
+          // The same words under the same name as in the copy before: a copy of another computer that came late may know more.
+          const had = drafts.get(dir)?.last.get(rel) === files.get(rel) && files.get(rel) && drafts.get(dir).origin.get(rel);
+          if (had && dayOf(had) < dayOf(since)) since = had;
           if (!byDraft.has(dir)) byDraft.set(dir, new Map());
           byDraft.get(dir).set(rel, files.get(rel));
           if (!drafts.has(dir)) drafts.set(dir, { last: new Map(), origin: new Map() });
@@ -286,8 +313,8 @@ export function daysOfCopies(renumbered) {
 }
 
 /**
- * Chapters whose file had no number in its name until the app gave it one: Map(path -> its names from before), from the
- * `formerFiles` in manuscript.json. A name that two chapters had says nothing.
+ * Chapters whose file had no number in its name, or another one, until the app gave it its own: Map(path -> its names from
+ * before), from the `formerFiles` in manuscript.json. A name that two chapters had says nothing.
  */
 export async function namesWithoutNumber(archiveDir, rels) {
   const out = new Map();
@@ -301,7 +328,7 @@ export async function namesWithoutNumber(archiveDir, rels) {
     }
     const had = (Array.isArray(chapters) ? chapters : []).flatMap((c) =>
       (typeof c?.file === 'string' && Array.isArray(c.formerFiles) ? c.formerFiles : [])
-        .filter((name) => typeof name === 'string' && chapterNumber(name) === null)
+        .filter((name) => typeof name === 'string' && chapterNumber(name) !== Number(c.n))
         .map((name) => ({ rel: `${dir}/${c.file}`.normalize('NFC'), was: `${dir}/${name}`.normalize('NFC') })));
     for (const same of groupBy(had, (x) => x.was).values()) {
       if (same.length > 1 || rels.has(same[0].was)) continue;
