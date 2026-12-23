@@ -95,11 +95,73 @@ function parseSingleByteRange(rangeHeader, totalSize) {
   return { start, end };
 }
 
-function streamFileToResponse(res, filePath, options) {
+const activeSourceStreams = new Map(); // resolvedBookDir -> Set<{ close: () => Promise<void> }>
+const closingBookDirs = new Set();
+
+function trackSourceStream(bookDir, stream, res) {
+  const key = path.resolve(bookDir);
+  let set = activeSourceStreams.get(key);
+  if (!set) {
+    set = new Set();
+    activeSourceStreams.set(key, set);
+  }
+  const entry = {
+    close() {
+      return new Promise((resolve) => {
+        if (stream.closed || stream.destroyed) {
+          if (!res.destroyed && !res.writableEnded) res.destroy();
+          resolve();
+          return;
+        }
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 500);
+        if (typeof timer.unref === 'function') timer.unref();
+        stream.once('close', done);
+        stream.destroy();
+        if (!res.destroyed && !res.writableEnded) res.destroy();
+      });
+    },
+  };
+  set.add(entry);
+  return () => {
+    const cur = activeSourceStreams.get(key);
+    if (!cur) return;
+    cur.delete(entry);
+    if (cur.size === 0) activeSourceStreams.delete(key);
+  };
+}
+
+/**
+ * Destroy any open `/api/works/:id/source` read streams for `bookDir` and wait for their
+ * underlying file handles to close so Windows can rename/trash the book directory without EPERM.
+ * Returns a release callback to clear the temporary closing guard after the move finishes.
+ */
+export async function closeWorkSourceStreams(archiveDir, workId) {
+  const key = path.resolve(safeResolve(archiveDir, 'books', workId));
+  closingBookDirs.add(key);
+  const set = activeSourceStreams.get(key);
+  if (set && set.size > 0) {
+    await Promise.allSettled([...set].map((e) => e.close()));
+  }
+  return () => {
+    closingBookDirs.delete(key);
+  };
+}
+
+function streamFileToResponse(res, filePath, options, bookDir) {
   return new Promise((resolve, reject) => {
     const stream = fs.createReadStream(filePath, options);
+    const untrack = bookDir ? trackSourceStream(bookDir, stream, res) : () => {};
     const cleanup = () => {
+      untrack();
       stream.off('error', onError);
+      stream.off('close', onStreamClose);
       res.off('close', onClose);
       res.off('finish', onFinish);
     };
@@ -112,6 +174,10 @@ function streamFileToResponse(res, filePath, options) {
         resolve();
       }
     };
+    const onStreamClose = () => {
+      cleanup();
+      resolve();
+    };
     const onClose = () => {
       cleanup();
       if (!stream.destroyed) stream.destroy();
@@ -122,6 +188,7 @@ function streamFileToResponse(res, filePath, options) {
       resolve();
     };
     stream.once('error', onError);
+    stream.once('close', onStreamClose);
     res.once('close', onClose);
     res.once('finish', onFinish);
     stream.pipe(res);
@@ -135,6 +202,9 @@ export const routes = [
     paramLabels: { id: 'work id' },
     async handler(req, res, { archiveDir, params, method, httpError }) {
       const bookDir = safeResolve(archiveDir, 'books', params.id);
+      if (closingBookDirs.has(path.resolve(bookDir))) {
+        throw httpError(404, 'Source file not found.');
+      }
       const found = await findSourceFile(bookDir);
       if (!found) {
         throw httpError(404, 'Source file not found.');
@@ -173,7 +243,7 @@ export const routes = [
           res.end();
           return;
         }
-        await streamFileToResponse(res, filePath, { start, end });
+        await streamFileToResponse(res, filePath, { start, end }, bookDir);
         return;
       }
 
@@ -185,7 +255,7 @@ export const routes = [
         res.end();
         return;
       }
-      await streamFileToResponse(res, filePath, {});
+      await streamFileToResponse(res, filePath, {}, bookDir);
     },
   },
 ];
