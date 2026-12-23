@@ -40,8 +40,29 @@ test('a place in a text stays, as it tells two of them apart', () => {
   const [a, b] = [12, 13].map(n => fitName(`Rise O Days from Your Fathomless Deeps and Then Some · ¶${n}`, 40));
   assert.ok(a.endsWith(' · ¶12') && b.endsWith(' · ¶13'), a);
 });
+test('a chapter with its book is named with it, whatever stands in the title of the book', () => {
+  for (const book of [
+    'Frankenstein; or, The Modern Prometheus',
+    'Walden, and On the Duty of Civil Disobedience',
+    'A History of Western Philosophy: Its Connection with Political and Social Circumstances',
+    'The Strange Case of Dr. Jekyll and Mr. Hyde',
+  ])
+    for (const most of [38, 48, 60]) {
+      const said = fitName(`${book} · Letter the Second`, most);
+      assert.ok(said.endsWith(' · Letter the Second') && said.startsWith(book.slice(0, 6)), `${most}: ${said}`);
+    }
+  const said = fitName('The Strange Case of Dr. Jekyll and Mr. Hyde · Story of the Door', 60);
+  assert.ok(!/ Dr(?: ·|$)/.test(said), said);
+});
+test('two that begin alike are told apart', () => {
+  const [a, b] = ['First', 'Second'].map(n => fitName(`The Second Part: ${n} Chapter About the Weather on the Coast`, 38));
+  assert.notEqual(a, b);
+});
+test('a letter of two halves is not cut in half', () => {
+  for (let most = 24; most < 40; most++) assert.ok(fitName('🜁'.repeat(40), most).isWellFormed(), String(most));
+});
 test('none is longer than its room', () => {
-  const words = ['of', 'Nature,', 'the', 'CHAPTER', 'IX.', '—', 'fathomless', '·', '¶4', 'and:', 'supercalifragilisticexpialidocious'];
+  const words = ['of', 'Nature,', 'the', 'CHAPTER', 'IX.', '—', 'fathomless', '·', '·', '¶4', 'and:', 'supercalifragilisticexpialidocious'];
   let seed = 7;
   const some = n => (seed = (seed * 16807) % 2147483647) % n;
   for (let i = 0; i < 3000; i++) {

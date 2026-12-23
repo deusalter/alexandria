@@ -1186,7 +1186,8 @@ const shown = new Map(), pool = [];
 const meas = document.createElement('canvas').getContext('2d');
 const lw = new Float32Array(N);
 const labelText = (i) => fitName(G.nodes[i].label, 60);
-const besideIt = (i) => fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46); // in its own flock
+let inFull = false;   // while only some things are lit, nothing names the flocks: each has the name of its book with it
+const besideIt = (i) => (inFull ? fitName(G.nodes[i].label, linkEdge >= 0 ? 60 : 48) : fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46));
 function labelClass(i) {
   const t = TYPES[T.nodeType[i]], p = provOf(i);
   return 'lab t-' + t + ' p-' + p + (isReal(i) ? '' : ' gen') + (roostHubs.has(i) ? ' hub' : '');
@@ -1292,6 +1293,11 @@ function labelPass() {
       const tw = 9 * String(b.n).length + 64;
       if (reserve(x - tw / 2, y - 10, x + tw / 2, y + 10, -1)) bl.push([b, x, y]);
     }
+  }
+  const full = hasAlone() ? (linkEdge >= 0 ? 2 : 1) : 0;
+  if (full !== +inFull) {
+    inFull = full; lw.fill(0); lwDom.fill(0);
+    for (const [i, el] of shown) el.textContent = besideIt(i);
   }
   if (linkEdge >= 0) {
     tryPlace(T.edges[linkEdge * 2], true); tryPlace(T.edges[linkEdge * 2 + 1], true);

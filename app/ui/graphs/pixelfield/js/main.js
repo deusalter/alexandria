@@ -919,8 +919,8 @@ function drawOverlay(v, sem, now) {
         if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = toBuf(v, X[i], Y[i]);
         if (bx < -20 || by < -10 || bx > v.w + 10 || by > v.h + 10) continue;
-        const text = linkEdge >= 0 ? shortLabel(i) : nameThere(i);
-        const tk = `${comm[i]} ${text.trim().toLowerCase()}`;
+        const whole = g.nodes[i].label || g.nodes[i].id, text = hasAlone() ? fitName(whole, linkEdge >= 0 ? 54 : 44) : nameThere(i);   // the names of the islands are gone then
+        const tk = `${comm[i]} ${whole.trim().toLowerCase()}`;
         if (usedTexts.has(tk) && linkEdge < 0) continue;
         const nodePx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
         const rawB = makeBitmap(text, LABEL_FONT, nodePx, 'tab', (T.nodeType[i] === 9) ? pal().red : null);
