@@ -172,6 +172,7 @@
 
   Delete "$INSTDIR\resources\app.asar"
   Delete "$INSTDIR\resources\book.ico"
+  Delete "$INSTDIR\resources\THIRD-PARTY-LICENSES.txt"
   Delete "$INSTDIR\resources\elevate.exe"
   Delete "$INSTDIR\resources\app-update.yml"
   RMDir /r "$INSTDIR\resources\app.asar.unpacked"

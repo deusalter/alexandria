@@ -1,6 +1,8 @@
 // What stands at the desk, brought to the Studio as one object: citing as you write, the works at the end, the sources
 // beside the page, and what an agent would change.
 import { makeCiting, nameOfStyle } from './citing.js';
+import { makeNear } from './near.js';
+import { makePictures } from './pictures.js';
 import { makeQuoting } from './quoting.js';
 import { makeSources } from './sources.js';
 import { makeSuggesting } from './suggesting.js';
@@ -12,18 +14,20 @@ export function makeDesk(room) {
   let style = null; const { api } = room;
   const now = () => style ?? (room.meta().style || DEFAULT);
   const restyle = (id) => { style = id; room.store?.set?.('citation.style', id); citing.ask(0); room.patch({ style: id }).catch(() => room.say('The style could not be kept.')); };
-  const citing = makeCiting({ ...room, style: now, setStyle: restyle, openBook: (workId, end) => { if (!quoting.after(end)) room.readAt(workId); }, mend: (key) => room.open('sources', key), onPrinted: () => { room.printed(); sources.draw(); } });
+  const citing = makeCiting({ ...room, style: now, setStyle: restyle, openBook: (workId, end) => { if (!quoting.after(end)) room.readAt(workId); }, mend: (key) => room.open('sources', key), onPrinted: () => { room.printed(); near.again(); sources.draw(); } });
   const quoting = makeQuoting({ ...room, taken: () => citing.again() });
+  const pictures = makePictures(room);
   const sources = makeSources({
     host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: room.closed,
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
   const suggesting = makeSuggesting(room);
+  const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
-    extensions: [citing.extensions, quoting.extensions, suggesting.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, style: now, suggest: suggesting.strip, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
-    get open() { return citing.open || quoting.open || suggesting.strip.open; }, destroy() { sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
+    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions, near.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, style: now, suggest: suggesting.strip, pictures, near: { open: near.open, retune: near.retune, hush: (target) => !popped() && near.hush(target) }, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
+    get open() { return popped() || near.whole; }, destroy() { near.destroy(); pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
   };
 }
