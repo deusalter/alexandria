@@ -24,7 +24,7 @@ const checks = [
     const { p } = await open(); await ready(p, 'pdf'); let x = await press(p); equal(x.starts, ['Rain', 'Mill', 'Weir'], 'chapters'); equal(x.over, 0, 'nothing runs off a page'); equal(await p.textContent('.press-where'), 'Rain', 'where'); const was = x.at;
     await p.keyboard.press('ArrowRight'); equal((await press(p)).at, was + 1, 'on'); await p.keyboard.press('End'); equal((await press(p)).at, x.count, 'the end'); await p.keyboard.press('Home'); equal((await press(p)).at, 1, 'the start');
     const box = await p.locator('.press-hold').boundingBox(); await p.mouse.click(box.x + box.width * .8, box.y + 200); equal((await press(p)).at, 2, 'a page pressed'); const r = await p.locator('.press-track').boundingBox(); await p.mouse.click(r.x + r.width - 1, r.y + r.height / 2); equal((await press(p)).at, x.count, 'along it');
-    await p.keyboard.press('z'); equal(await p.textContent('.press-near'), 'Whole', 'closer'); await p.keyboard.press('Escape'); equal(await p.textContent('.press-near'), 'Enlarge', 'Esc steps back'); ok(await p.evaluate(() => location.hash.startsWith('#export')), 'and stays');
+    const seen = () => p.evaluate(() => document.querySelector('.press-frame').checkVisibility({ opacityProperty: true })); await p.keyboard.press('z'); equal([await p.textContent('.press-near'), await seen()], ['Whole', true], 'closer, and there to be seen'); await p.keyboard.press('Escape'); equal(await p.textContent('.press-near'), 'Enlarge', 'Esc steps back'); ok(await p.evaluate(() => location.hash.startsWith('#export')), 'and stays');
   }),
   () => check('another size sets the book again, at the same chapter, and is remembered', async () => {
     const { p } = await open(); await ready(p, 'pdf'); const a = await press(p); 
@@ -103,6 +103,10 @@ const checks = [
     const [d2] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('.press-do .primary')]);
     const keptMd = fs.readFileSync(await d2.path(), 'utf8');
     ok(keptMd.includes('<!-- ax-quote id="q-1"'), 'Quote links: Kept preserves ax-quote');
+  }),
+  () => check('Markdown by chapter shows each file on pages of its own', async () => {
+    const { p } = await open({ title: 'Two Files', chapters: [{ n: 1, title: 'One', text: 'The first words.\n' }, { n: 2, title: 'Two', text: 'The second words.\n' }] }); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=markdown]'); await ready(p, 'markdown'); equal((await press(p)).count, 1, 'one file'); await p.click('.press-ask:has-text("Files") button'); await p.click('.press-ask [role=menuitemradio]:has-text("By chapter")'); await ready(p, 'markdown');
+    equal((await press(p)).count, 3, 'three files'); const frame = () => p.frames().find((f) => /format=markdown/.test(f.url()) && /layout=chapters/.test(f.url())), names = await frame().evaluate(async () => { const s = await window.stage.ready; return s.starts.map((x) => x.title); }); ok(names[0] === 'README.md' && names.length === 3 && names.slice(1).every((x) => /\.md$/.test(x)), 'named: ' + names);
   }),
   () => check('a name that could not be kept is said, once, and nothing is saved without it', async () => {
     const { p } = await open(); await ready(p, 'pdf'); let asked = 0, made = 0; await p.route('**/api/manuscripts/**', (r) => r.request().method() === 'PATCH' ? (asked++, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })) : r.continue()); p.on('request', (r) => { if (r.url().includes('/api/export/manuscript/')) made++; });
