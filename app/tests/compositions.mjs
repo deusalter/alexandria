@@ -363,6 +363,17 @@ try {
     assert.ok(/graph\.compose/.test(able) && /graph\.wear/.test(able) && able.includes('harbour-in-fog'));
     assert.ok(!/graph\.(compose|wear)/.test(told({ supportedVerbs: ['theme.switch'] })), 'offered to a page that cannot');
     assert.ok(!/puts on one of/.test(told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures: [] })), 'nothing to put on');
+    const elsewhere = pictures =>
+      buildArrangePrompt({
+        agent: 'claude',
+        request: 'put the harbour on my graph',
+        place: 'library',
+        state: { supportedVerbs: ['graph.wear'], ...(pictures ? { pictures } : {}) },
+        vocab: shellVocab,
+        shellVocab,
+      });
+    assert.ok(elsewhere(pictures).includes('harbour-in-fog'), 'from the Library it is not told which are kept');
+    assert.ok(!/graph\.wear":/.test(elsewhere(null)), 'it is offered one where none is kept');
     const read = (verb, params) => validateDirectives([{ verb, target: {}, params }], { scope: 'shell', agent: 'claude' }).valid;
     assert.equal(read('graph.compose', { graph: 'planet', wish: 'the sea at night' }).length, 1);
     assert.equal(read('graph.compose', { graph: 'cartography' })[0]?.params.graph, undefined, 'a graph there is not');
