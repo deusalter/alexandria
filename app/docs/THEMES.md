@@ -104,7 +104,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `strand(g, ctx)` — a name through a manuscript, on the Studio’s People page | `g`: an SVG group whose zero is the middle of the line. `ctx.from`, `ctx.to`: where the name is first and last. `ctx.hits`: every place it stands. `ctx.half(x)`: how thick the line is there to either side, about 0 to 6 × `ctx.unit`. `ctx.seed`: a number of its own, for `kit.wander(seed)(x)`, which is the same every time. `ctx.unit`: one pixel, scaled. `ctx.kind`: `people`, `places` or `threads` | Draw it in your own material, in `currentColor`; thin where the name is not, thick where it is much on the page, never ending before `to`. Stay within 8 × `unit` of the middle. While the page is open `.writing-page` has the class `names`: a sheet that `furniture` draws for the column must then be as wide as the page |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
-A slot that throws, or is missing, falls back to the skeleton's plain version.
+A slot that throws, or is missing, falls back to the skeleton's plain version. One that is drawn only in a part you open now and then stands in a file of its own, so that the app starts without it: `strand: kit.later(() => import('./strand.js').then((m) => m.strand))`.
 
 ### A shelf of your own
 

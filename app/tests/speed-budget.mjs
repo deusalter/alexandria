@@ -91,6 +91,9 @@ try {
     // errands and two agents side by side. Lazy startup (#173)
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
+    // What you open now and then comes when you first do.
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
+    assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 248, `Open made ${requests.length} requests (limit 248)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 

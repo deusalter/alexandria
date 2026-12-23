@@ -6,12 +6,11 @@ import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
 import { indexAt, section, sectionOf, sections } from './text.js';
-import { makeSecond } from './second.js';
 
 // o: { host, root, ctx (the Reader's), store, get() -> { work } or { chapter } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from),
 // page: { of() its state, geo() its sizes, at() where you write, go(pos), name(section), over(section), set, lang, kept: a key for the store, essay: its title } }
 export function makeBeside(o) {
-  let open = false, reader = null, second = null, from = null, on = 0, rows = [], asked = 0;
+  let makeSecond = null, open = false, reader = null, second = null, from = null, on = 0, rows = [], asked = 0;
   const name = h('button', { type: 'button', class: 'beside-name', title: 'Choose another', onclick: () => choose() }), kinds = h('div', { class: 'beside-kinds', hidden: true }), here = h('button', { type: 'button', class: 'beside-here', hidden: true, ...keyed('Enter', 'Write here'), onclick: () => change() }, 'Write here'), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', ...keyed('Alt B', 'Close'), onclick: () => close() }, '×');
   const place = h('div', { class: 'beside-place' }), el = h('aside', { class: 'desk-beside even', 'aria-label': 'Beside the manuscript', hidden: true }, h('div', { class: 'beside-head' }, name, kinds, here, shut), place); o.host.append(el);
 
@@ -29,8 +28,12 @@ export function makeBeside(o) {
   // ---- another chapter of the same text, or another place in this one ----
   const P = o.page, chapters = () => sections(P.of()).filter((s) => s.kind === 'chapter'), called = (s) => (chapters().length < 2 && P.essay) || P.name(s), chapterAt = (pos) => { const s = section(P.of(), indexAt(P.of(), pos)); return s?.kind === 'chapter' ? s : sections(P.of()).find((x) => x.kind === 'chapter' && x.pos >= pos) || null; };
   const keep = () => { const pos = second.at(), s = chapterAt(pos); if (s) o.store.set(P.kept, { n: s.n, at: Math.max(0, pos - s.pos) }); };
-  function chapter(n, pos) {
-    leave(); const s = sectionOf(P.of(), 'chapter', n), was = o.store.get(P.kept, null); if (!s) return choose();
+  const prepare = () => makeSecond ? Promise.resolve() : import('./second.js').then((m) => { makeSecond = m.makeSecond; });   // the first time you open one
+  async function chapter(n, pos) {
+    leave(); let s = sectionOf(P.of(), 'chapter', n); const was = o.store.get(P.kept, null), mine = asked; if (!s) return choose(); if (!makeSecond) {
+      name.textContent = called(s); try { await prepare(); } catch { if (mine === asked && open) place.replaceChildren(o.ctx.stuck('The chapter could not be opened.', () => chapter(n, pos).then(focus))); return; }
+      if (mine !== asked || !open) return; s = sectionOf(P.of(), 'chapter', n); if (!s) return choose();
+    }
     second = makeSecond({ place, of: P.of, geo: P.geo, set: P.set, lang: P.lang, onPlace: (x, titled) => { name.textContent = titled ? P.within(x) : called(x); name.setAttribute('aria-label', called(x)); }, onRest: keep }); here.hidden = false; second.go(pos ?? (was?.n === n ? Math.min(s.end, s.pos + was.at) : s.body));
   }
   // While you see the title of the chapter, the line above says what it stands in; then its name.
@@ -51,12 +54,12 @@ export function makeBeside(o) {
     function start() { on = 0; if (kind === 'chapters' && !field.value) { const i = all.chapters.findIndex((x) => x.chapter === chapterAt(P.at())?.n); on = i > 0 ? i - 1 : Math.min(1, all.chapters.length - 1); } draw(); const row = list.children[on]; if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2; }
     place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); start(); if (to) field.focus({ preventScroll: true });
   }
-  function take(x) { if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter); focus(); } else { o.set({ work: x.work }); read(x.work).then(focus); } }
+  function take(x) { if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter).then(focus); } else { o.set({ work: x.work }); read(x.work).then(focus); } }
 
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
-  function show(by, to = true) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(); }; if (n || n === 0) { chapter(n); then(); } else if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(then); else choose(to); }
+  function show(by, to = true) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(then); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to) {
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id }); await read(id, to); focus(); if (!to?.end) return;
@@ -66,5 +69,5 @@ export function makeBeside(o) {
   function focus() { if (second) return second.focus(); reader ? Promise.resolve(reader.ready).then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
   function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (second && e.key === 'Enter' && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
-  return { el, show, at, close, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
+  return { el, show, at, close, prepare, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }
