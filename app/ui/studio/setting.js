@@ -2,7 +2,7 @@
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
 import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
-import { directionOf, languageOf } from '../js/script.js';
+import { directionOf, EAST, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
@@ -43,12 +43,19 @@ function begins(state, line) {
   for (n = line.number; n <= Math.min(doc.lines, line.number + FAR); n++) { const t = doc.line(n).text; found = DEF.test(t) ? null : directionOf(t); if (found) return found; }
   return 'ltr';
 }
-// all: what lines() gave. Fills in x.dir for each that shows.
+// Characters alone could be Chinese or Japanese: they are of the language of what stands above them, or else below.
+function around(state, line) {
+  const doc = state.doc, tell = (n) => { const lang = languageOf(doc.line(n).text); return EAST.test(lang) ? lang : null; }; let found = null;
+  for (let n = line.number - 1; !found && n >= Math.max(1, line.number - FAR); n--) found = tell(n);
+  for (let n = line.number + 1; !found && n <= Math.min(doc.lines, line.number + FAR); n++) found = tell(n);
+  return found || 'zh';
+}
+// all: what lines() gave. Fills in x.dir and x.lang for each that shows.
 export function directions(state, all) {
   if (!all.length) return all; const first = all[0].line, over = first.number > 1 && state.doc.line(first.number - 1); let was = begins(state, first);
   const whole = !!over && !all[0].e && !!over.text.trim() && !DEF.test(over.text) && !state.field(places).some((e) => e.pos === over.from);   // it goes on from the line above
   let own = whole ? was : null;                     // the way of the paragraph we are in, once a letter has told it
-  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; x.lang = languageOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); }
+  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; x.lang = languageOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); if (x.lang === 'zh') x.lang = around(state, x.line); }
   return all;
 }
 // The way the paragraph at a position runs.

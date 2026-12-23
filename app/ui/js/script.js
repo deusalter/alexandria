@@ -22,10 +22,12 @@ export function direct(els) {
     else if (was) el.dir = was;
     else el.removeAttribute('dir');
   }
-  // Characters alone could be of any of them: they are of the language of what stands around them.
-  const all = [...els], sure = all.find((el) => /^(ja|ko|zh-)/.test(el.lang))?.lang;
-  if (sure) for (const el of all) if (el.lang === 'zh') el.lang = sure;
+  // Characters alone could be of any of them: they are of the language of what stands before them, or else after.
+  const all = [...els]; let sure = all.find((el) => EAST.test(el.lang))?.lang;
+  if (sure) for (const el of all) if (EAST.test(el.lang)) sure = el.lang; else if (el.lang === 'zh') el.lang = sure;
 }
+/** A language that says which shapes the characters take; 'zh' alone does not. */
+export const EAST = /^(ja|ko|zh-)/;
 
 // The language of a paragraph, as far as its letters tell: enough for the browser to take a face that suits, to break
 // lines where that script allows, and to read it aloud. Latin letters tell nothing, and null is said.
