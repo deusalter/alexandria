@@ -243,7 +243,7 @@ await t.together([
     ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
-    ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+    ok(Math.abs(top - 180) < 60, 'after a narrower window, as far down as it was: ' + top);
    }
   }),
   () => check('a jump to a chapter already on the page, or within it, is not moved by what the wheel left either', async () => {
