@@ -22,6 +22,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
 import { takenEntryIds } from './memory/privacy.mjs';
+import { laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -1330,6 +1331,12 @@ export async function putState(archiveDir, body) {
     clientSeq = body.seq;
   }
 
+  // With a base it is a list, and only what was added to it or taken away counts: another window has its own part in it.
+  const isList = body.base !== undefined;
+  if (isList && !(Array.isArray(body.base) && Array.isArray(body.value))) {
+    throw httpError(400, 'A state base must be a list, and so must its value.');
+  }
+
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
     const { data: existing, corrupt } = await readStateJson(statePath);
@@ -1338,15 +1345,17 @@ export async function putState(archiveDir, body) {
     const prevEntry = rev[body.key] || null;
     const prevSeq = prevEntry ? prevEntry.seq : 0;
     const prevAt = prevEntry ? prevEntry.at : 0;
+    const value = isList ? laid(nextState[body.key], body.base, body.value) : body.value;
+    if (isList && clientSeq !== null) clientSeq = Math.max(clientSeq, prevSeq); // it is never too late for its part
 
     if (clientSeq !== null) {
       if (clientSeq < prevSeq) {
         return { state: Object.fromEntries(Object.entries(nextState)) };
       }
       const sameVal =
-        body.value === undefined
+        value === undefined
           ? !(body.key in nextState)
-          : body.key in nextState && jsonValueEqual(nextState[body.key], body.value);
+          : body.key in nextState && jsonValueEqual(nextState[body.key], value);
       if (clientSeq === prevSeq && sameVal) {
         return { state: Object.fromEntries(Object.entries(nextState)) };
       }
@@ -1356,11 +1365,11 @@ export async function putState(archiveDir, body) {
     const nextSeq = clientSeq !== null ? clientSeq : Math.max(nowMs * 1000, maxSeq + 1);
     const nextAt = Math.max(nowMs, prevAt);
 
-    if (body.value === undefined) {
+    if (value === undefined) {
       delete nextState[body.key];
       rev[body.key] = { seq: nextSeq, at: nextAt, deleted: true };
     } else {
-      nextState[body.key] = body.value;
+      nextState[body.key] = value;
       rev[body.key] = { seq: nextSeq, at: nextAt };
     }
 

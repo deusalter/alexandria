@@ -88,6 +88,29 @@ try {
     answer = r => r.continue(); const arrives = page.waitForResponse(r => /draft/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 8000 });
     await error.getByRole('button').click(); await arrives; await page.unroute(drafts);
   });
+  await runner.check('of a list that several windows change each saves its own part, also when a save was refused, after a reload, and as it closes', async () => {
+    const windows = await browser.newContext(); await authenticateContext(windows, srv);
+    // Refused inside the page, so that what a closing page sends is refused too.
+    await windows.addInitScript(() => { const real = window.fetch; window.fetch = (url, o) => (sessionStorage.getItem('refuse') && o?.method === 'PUT' && String(o.body).includes('"bookmarks.') ? Promise.reject(new TypeError('refused')) : real(url, o)); });
+    const refuse = (p, yes) => p.evaluate(y => (y ? sessionStorage.setItem('refuse', '1') : sessionStorage.removeItem('refuse')), yes);
+    const KEY = 'bookmarks.w-x', open = async () => {
+      const p = await windows.newPage(); p.on('pageerror', e => errors.push(e.message));
+      await p.goto(srv.baseUrl + '/ui/index.html#library'); await p.waitForSelector('.page.library'); return p;
+    };
+    const change = (p, add, take = null) => p.evaluate(async ([key, add, take]) => { const { store } = await import('/ui/js/store.js'); await store.change(key, l => [...l.filter(x => x.at !== take), ...(add ? [{ at: add }] : [])]); return store.get(key).map(x => x.at).join(''); }, [KEY, add, take]);
+    const there = async () => ((await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json()).state[KEY] || []).map(x => x.at).sort().join('');
+    const then = async (want, what) => { let got; try { await waitForCondition(async () => (got = await there()) === want, ''); } catch { throw new Error(`${what}: ${got} instead of ${want}`); } };
+    const a = await open(), b = await open();
+    await refuse(a, true); if (await change(a, 'a') !== 'a') throw new Error('Not on the page at once');
+    await change(b, 'b'); await then('b', 'one window is refused, the other not'); await refuse(a, false);
+    if (await change(a, 'c') !== 'bac') throw new Error('The page does not have what the other window did'); await then('abc', 'with its next change the first saves both of its own');
+    await refuse(a, true); await change(a, 'd', 'b'); const c = await open(); await then('acd', 'a window that opens meanwhile saves what was kept');
+    await change(c, 'e', 'a'); await change(b, 'f'); await then('cdef', 'and the others go on'); await refuse(a, false); await change(a, 'g'); await then('cdefg', 'nothing is undone by the one that comes late');
+    await refuse(a, true); await change(a, 'h', 'c'); await change(b, 'i'); await a.reload(); await a.waitForSelector('.page.library'); await then('cdefgi', 'still refused after a reload'); await refuse(a, false); await a.reload(); await then('defghi', 'and saved after another');
+    await refuse(a, true); await change(a, 'j', 'd'); await change(b, 'k'); await refuse(a, false); await a.goto('about:blank'); await then('efghijk', 'saved as it closes');
+    await windows.close();
+  });
+
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
   if (browser) await browser.close();
