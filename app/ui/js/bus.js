@@ -20,3 +20,16 @@ export function emit(name, detail = {}) {
     try { fn(detail); } catch (e) { console.error('[' + name + ']', e); }
   }
 }
+
+const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
+/** Calls fn once, when you next do something or go somewhere. For what must wait until you are done with something:
+    looking again every second whether you are would keep the computer busy while you do nothing. */
+export function whenYouDo(fn) {
+  const done = () => {
+    off();
+    for (const what of DOING) removeEventListener(what, done, true);
+    fn();
+  };
+  const off = on('route', done);
+  for (const what of DOING) addEventListener(what, done, true);
+}
