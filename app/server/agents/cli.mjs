@@ -375,8 +375,8 @@ export async function probeAllAgents(force = false) {
 
 /** What the CLI of an agent warned of at its last call, although it answered: it may be that a flag of ours does nothing any more. */
 const warned = new Map();
-const warningsIn = (stderr) => String(stderr || '').split(/\r?\n/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
-  .filter((line) => /^\W*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
+const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
+  .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
 export async function listAgents(archiveDir = null) {
   const [results, sensitivity] = await Promise.all([
@@ -522,13 +522,13 @@ let homeOfItsOwn = process.platform === 'win32';
 export function setAntigravityHome(own = process.platform === 'win32') { homeOfItsOwn = own; } // for the tests
 const withHome = (env, home) => ({
   ...Object.fromEntries(Object.entries(env).filter(([k]) => !/^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH)$/i.test(k))),
-  HOME: home, USERPROFILE: home, ...(process.platform === 'win32' ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+  HOME: home, USERPROFILE: home, ...(/^[a-z]:/i.test(home) ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
 });
 /** The model the person chose in it, which stands in the home folder it does not see. */
 async function modelOfAntigravity() {
   try {
     const { model } = JSON.parse(await fs.readFile(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json'), 'utf8'));
-    return typeof model === 'string' && /^\w[\w .()-]{0,79}$/.test(model) ? model : null;
+    return typeof model === 'string' && /^\w[\w .()/-]{0,79}$/.test(model) ? model : null;
   } catch {
     return null;
   }
@@ -861,44 +861,48 @@ export async function streamAgentReply({
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
   let mcpSession = null;
+  let invocation = null;
   let home = null;
 
   try {
     const picture = image ? { path: path.join(emptyWorkDir, 'graph.jpg'), data: image } : null;
     if (picture && agent !== 'claude') await fs.writeFile(picture.path, picture.data, { mode: 0o600 });
-    if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
-      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
-        workDir: emptyWorkDir,
-        useMcp: Boolean(useMcp && resolvedArchiveDir),
-        mayRead: picture?.path || null,
-      });
-    }
-
-    const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
-      useMcp: Boolean(mcpSession?.inlineSupported),
-      mcpArgs: mcpSession?.args || [],
-      model,
-      picture,
-    });
-
-    // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
-    if (resolvedArchiveDir) {
-      const isWin = process.platform === 'win32';
-      const normArch = isWin ? resolvedArchiveDir.toLowerCase() : resolvedArchiveDir;
-      const normArchFwd = normArch.replace(/\\/g, '/');
-      const normWork = isWin ? path.resolve(emptyWorkDir).toLowerCase() : path.resolve(emptyWorkDir);
-      if (normWork === normArch || normWork.startsWith(normArch + path.sep)) {
-        throw new Error('Refusing to start agent inside the archive directory.');
+    const prepare = async () => {
+      if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
+        mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
+          workDir: emptyWorkDir,
+          useMcp: Boolean(useMcp && resolvedArchiveDir),
+          mayRead: picture?.path || null,
+        });
       }
-      for (const arg of invocation.args) {
-        // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
-        if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
-        const cmp = isWin ? String(arg).toLowerCase() : String(arg);
-        if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
-          throw new Error('Refusing to pass the archive path in agent CLI arguments.');
+
+      invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
+        useMcp: Boolean(mcpSession?.inlineSupported),
+        mcpArgs: mcpSession?.args || [],
+        model,
+        picture,
+      });
+
+      // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
+      if (resolvedArchiveDir) {
+        const isWin = process.platform === 'win32';
+        const normArch = isWin ? resolvedArchiveDir.toLowerCase() : resolvedArchiveDir;
+        const normArchFwd = normArch.replace(/\\/g, '/');
+        const normWork = isWin ? path.resolve(emptyWorkDir).toLowerCase() : path.resolve(emptyWorkDir);
+        if (normWork === normArch || normWork.startsWith(normArch + path.sep)) {
+          throw new Error('Refusing to start agent inside the archive directory.');
+        }
+        for (const arg of invocation.args) {
+          // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
+          if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
+          const cmp = isWin ? String(arg).toLowerCase() : String(arg);
+          if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
+            throw new Error('Refusing to pass the archive path in agent CLI arguments.');
+          }
         }
       }
-    }
+    };
+    await prepare();
 
     const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
     if (isElectronExecPath(invocation.executable)) {
@@ -1067,6 +1071,9 @@ export async function streamAgentReply({
       return await call(withHome(childEnv, home), chosen ? [...invocation.args.slice(0, -1), '--model', chosen, invocation.args.at(-1)] : invocation.args);
     } catch (err) {
       if (err?.errorCode !== 'signed_out') throw err;
+      // Its tools open once: the token of the first call may be used up.
+      await mcpSession.cleanup();
+      await prepare();
       const out = await call(childEnv);
       homeOfItsOwn = false; // signed in after all, but only in the home folder
       return out;

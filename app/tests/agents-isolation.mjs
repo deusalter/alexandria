@@ -237,7 +237,7 @@ if (agent === 'claude') {
       const bin = { executable: process.execPath, prefixArgs: [] };
       for (const agent of ['claude', 'codex', 'antigravity']) {
         const { args } = buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
-        for (const pair of cancel) assert.ok(!pair.every((flag) => args.includes(flag)), `${agent}: ${pair.join(' beside ')}`);
+        for (const pair of cancel) assert.ok(!pair.every((flag) => args.some((arg) => arg === flag || arg.startsWith(flag + '='))), `${agent}: ${pair.join(' beside ')}`);
       }
       const { args } = buildAgentInvocation('antigravity', bin, '/tmp/empty-dir', '/help', { useMcp: false, mcpArgs: [] });
       assert.ok(args.includes('--sandbox') && args.includes('--disable-slash-commands'), 'a "/" at the start is only a letter');
@@ -256,6 +256,7 @@ if (agent === 'claude') {
         await say('warning: --mode plan has no effect here.\n');
         assert.deepEqual(logged, ['Antigravity: warning: --mode plan has no effect here.'], 'once, not at every call');
         assert.equal((await say('loading\n')).antigravity, null, 'gone when it no longer warns');
+        assert.equal((await say('Loading...\rWarning: old.\n[2026-01-02T03:04:05Z] WARN older.\nno warning here\n')).antigravity, 'Warning: old. [2026-01-02T03:04:05Z] WARN older.');
       } finally {
         console.warn = warn;
       }
@@ -289,6 +290,20 @@ if (agent === 'claude') {
         assert.deepEqual(await keeps(), [false, false, true]);
         await ask();
         assert.equal((await homes()).length, 3, 'it is not tried again at every call');
+
+        // Its tools open once: called again, it is given them anew.
+        setAntigravityHome(true);
+        const tokens = path.join(fakeCliDir, 'tokens.txt');
+        await fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+          const [{ args }] = Object.values(JSON.parse(fs.readFileSync('.agents/plugins/alexandria/mcp_config.json', 'utf8')).mcpServers);
+          const token = args[args.indexOf('--token') + 1], file = fs.readdirSync(os.tmpdir()).find((name) => name.includes(token));
+          fs.appendFileSync(${JSON.stringify(tokens)}, token + ' ' + Boolean(file) + '\\n');
+          if (file) fs.rmSync(path.join(os.tmpdir(), file));
+          if (path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+          console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', archiveDir, bin }), 'Yes.');
+        const [first, second] = (await fs.readFile(tokens, 'utf8')).trim().split('\n').map((line) => line.split(' '));
+        assert.deepEqual([first[1], second[1], first[0] === second[0]], ['true', 'true', false]);
       } finally {
         setAntigravityHome();
       }
