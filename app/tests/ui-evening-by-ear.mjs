@@ -49,7 +49,7 @@ function note(what, lines, says) {
 }
 async function press(key, says, more) {
   const kept = ear.kept.length, lines = await ear.press(key, QUIET);
-  if (more) lines.push(...await said(more));
+  if (more && !lines.some((l) => more.test(l))) lines.push(...await said(more));
   return note(`You press ${key}.${ear.kept.length > kept ? ' (Your screen reader keeps this key until you are in focus mode.)' : ''}`, lines, says);
 }
 // Waits for something that comes from the server, and then for quiet.
