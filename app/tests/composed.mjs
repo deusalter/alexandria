@@ -303,4 +303,5 @@ test('names get a firm halo where the ground alone would not let them be read, a
     assert.ok(against(l.ink, l.halo) > 7, `${colour}: ${against(l.ink, l.halo)}`);
   }
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
