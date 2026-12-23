@@ -943,7 +943,7 @@ try {
       window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 21 }, reason: 'Larger still.' }]);
     }, 'N'.repeat(90));
     const shown = () => page.evaluate(() => [...document.getElementById('stamp').childNodes].map(n => n.nodeType === 3 ? 'words: ' + n.data : n.className).filter(x => x !== 'words: '));
-    const is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}`); };
+    const wrong = [], is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
     is(await shown(), ['st-name', 'st-what', 'st-back', 'st-keep'], 'In the bar');
     await page.focus('#stamp .st-back');
     await page.keyboard.down('u');
@@ -960,6 +960,7 @@ try {
     const seen = await page.evaluate(() => { const el = document.getElementById('hand'), b = el.querySelector('.he.st-refused .mk-name'); return { wide: el.scrollWidth - el.clientWidth, name: b.textContent, agent: b.dataset.agent, said: b.closest('.hs').textContent.slice(0, 26) }; });
     is(seen, { wide: 0, name: 'somebody', said: 'somebody retuned the page:' }, 'In the hand');
     await page.keyboard.press('Escape');
+    if (wrong.length) throw new Error(wrong.join('; '));
   });
 
   // 9. Zero uncaught page errors
