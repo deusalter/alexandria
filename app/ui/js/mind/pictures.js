@@ -127,7 +127,7 @@ export function picturesPlace(main, flown) {
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
         h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent)),
-        c.reason ? h('p', null, c.reason) : null,
+        c.reason ? h('p', { dir: 'auto' }, c.reason) : null,
       ),
       h(
         'div',
