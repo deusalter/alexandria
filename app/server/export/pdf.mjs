@@ -2391,7 +2391,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
   const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
   const line = (text) => wayAttrs(lineWay(text, book), book); // what a title or a name is written with
 

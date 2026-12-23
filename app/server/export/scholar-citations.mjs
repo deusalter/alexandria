@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
+import { parseAuthorField } from './markdown-ast.mjs';
 import {
   orderClustersInReadingOrder,
   parseCitations,
@@ -98,46 +99,169 @@ async function readJsonBomSafe(filePath) {
   }
 }
 
-function addSourceRecord(map, record, fallbackId = '') {
+function addSourceRecord(map, record, fallbackId = '', { overwrite = true } = {}) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return;
-  const id = String(record.id || fallbackId || '').trim();
+  const id = String(record.id || record['citation-key'] || record.citationKey || record.key || fallbackId || '').trim();
   if (!id) return;
   const normalized = { ...record, id };
-  map.set(id, normalized);
-  if (typeof record['citation-key'] === 'string' && record['citation-key'].trim()) {
-    const ck = record['citation-key'].trim();
-    if (!map.has(ck)) map.set(ck, normalized);
+  if (overwrite || !map.has(id)) map.set(id, normalized);
+  for (const alias of [record['citation-key'], record.citationKey, record.key]) {
+    if (typeof alias === 'string' && alias.trim()) {
+      const ck = alias.trim();
+      if (overwrite || !map.has(ck)) map.set(ck, normalized);
+    }
+  }
+  if (id.startsWith('w-') && id.length > 2) {
+    const bare = id.slice(2);
+    if (overwrite || !map.has(bare)) map.set(bare, normalized);
   }
 }
 
+export class CaseInsensitiveSourceMap extends Map {
+  constructor(entries = null) {
+    super();
+    this._lower = new Map();
+    this.__axCanonicalMap = true;
+    if (entries) {
+      for (const [k, v] of entries) this.set(k, v);
+    }
+  }
+
+  set(key, value) {
+    super.set(key, value);
+    if (typeof key === 'string') this._lower.set(key.toLowerCase(), value);
+    return this;
+  }
+
+  has(key) {
+    if (super.has(key)) return true;
+    return typeof key === 'string' && this._lower.has(key.toLowerCase());
+  }
+
+  get(key) {
+    const exact = super.get(key);
+    if (exact !== undefined) return exact;
+    return typeof key === 'string' ? this._lower.get(key.toLowerCase()) : undefined;
+  }
+
+  delete(key) {
+    if (typeof key === 'string') this._lower.delete(key.toLowerCase());
+    return super.delete(key);
+  }
+
+  clear() {
+    this._lower.clear();
+    super.clear();
+  }
+}
+
+function buildBookCslRecord(meta, fallbackWorkId) {
+  const workId = String(meta.id || fallbackWorkId || '').trim();
+  if (!workId) return null;
+  const rec = {
+    id: workId,
+    type: 'book',
+    title: String(meta.title || fallbackWorkId || workId),
+  };
+  if (String(meta.author || '').trim()) {
+    rec.author = parseAuthorField(meta.author);
+  }
+  if (String(meta.translator || '').trim()) {
+    rec.translator = parseAuthorField(meta.translator);
+  }
+  if (meta.year != null && Number.isFinite(Number(meta.year))) {
+    rec.issued = { 'date-parts': [[Number(meta.year)]] };
+  } else if (typeof meta.yearLabel === 'string' && meta.yearLabel.trim()) {
+    const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(meta.yearLabel.trim());
+    rec.issued = bc ? { 'date-parts': [[-Number(bc[1])]] } : { raw: meta.yearLabel.trim() };
+  }
+  if (meta.publisher) rec.publisher = String(meta.publisher);
+  if (meta.edition) rec.edition = String(meta.edition);
+  return rec;
+}
+
 /**
- * Load CSL-JSON sources from both `<archive>/sources/` and `<archive>/scholar/sources/`,
- * plus any caller-supplied `extraSources` (Array or Map).
+ * Load shelf books (`<archive>/books/<id>/meta.json`) and legacy `<archive>/sources/*.json`
+ * (single object, top-level array, or `{ items: [...] }`) into a case-insensitive map.
+ * Used as fallback behind `<archive>/scholar/sources/` by both exports and Studio citations.
+ */
+export async function loadFallbackSourcesMap(archiveDir) {
+  const map = new CaseInsensitiveSourceMap();
+  if (!archiveDir) return map;
+
+  // 1. Shelf books (lowest precedence)
+  const booksDir = safeResolve(archiveDir, 'books');
+  let bookEntries = [];
+  try {
+    bookEntries = await fs.readdir(booksDir, { withFileTypes: true });
+  } catch {
+    bookEntries = [];
+  }
+  for (const d of bookEntries) {
+    if (!d.isDirectory()) continue;
+    try {
+      const meta = await readJsonBomSafe(safeResolve(booksDir, d.name, 'meta.json'));
+      if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+        const rec = buildBookCslRecord(meta, d.name);
+        if (rec) addSourceRecord(map, rec, d.name, { overwrite: false });
+      }
+    } catch {
+      // Ignore unreadable book metadata
+    }
+  }
+
+  // 2. Legacy `<archive>/sources/*.json` (single object, array, or `{ items: [...] }`)
+  const legacyDir = safeResolve(archiveDir, 'sources');
+  let legacyEntries = [];
+  try {
+    legacyEntries = await fs.readdir(legacyDir, { withFileTypes: true });
+  } catch {
+    legacyEntries = [];
+  }
+  for (const d of legacyEntries) {
+    if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
+    try {
+      const data = await readJsonBomSafe(safeResolve(legacyDir, d.name));
+      if (Array.isArray(data)) {
+        for (const item of data) addSourceRecord(map, item);
+      } else if (data && typeof data === 'object') {
+        if (Array.isArray(data.items)) {
+          for (const item of data.items) addSourceRecord(map, item);
+        } else {
+          addSourceRecord(map, data, path.basename(d.name, '.json'));
+        }
+      }
+    } catch {
+      // Ignore malformed JSON source files
+    }
+  }
+
+  return map;
+}
+
+/**
+ * Load CSL-JSON sources from shelf books, legacy `<archive>/sources/`, `<archive>/scholar/sources/`,
+ * plus any caller-supplied `extraSources` (Array or Map), with case-insensitive key fallback.
  */
 export async function loadScholarSourcesMap(archiveDir, extraSources = null) {
-  const map = new Map();
+  const map = await loadFallbackSourcesMap(archiveDir);
   if (archiveDir) {
-    const dirs = [
-      safeResolve(archiveDir, 'sources'),
-      safeResolve(archiveDir, 'scholar', 'sources'),
-    ];
-    for (const dir of dirs) {
-      let entries;
+    const dir = safeResolve(archiveDir, 'scholar', 'sources');
+    let entries = [];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    for (const d of entries) {
+      if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
       try {
-        entries = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const d of entries) {
-        if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
-        try {
-          const data = await readJsonBomSafe(safeResolve(dir, d.name));
-          if (data && typeof data === 'object' && !Array.isArray(data)) {
-            addSourceRecord(map, data, path.basename(d.name, '.json'));
-          }
-        } catch {
-          // Ignore malformed JSON source files
+        const data = await readJsonBomSafe(safeResolve(dir, d.name));
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          addSourceRecord(map, data, path.basename(d.name, '.json'));
         }
+      } catch {
+        // Ignore malformed JSON source files
       }
     }
   }
@@ -279,10 +403,26 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
  * all chapters, using built-in styles or any user-added `<archive>/scholar/styles/<id>.csl`.
  */
 export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
-  const styleId = normalizeCitationStyleId(options.citationStyle, ms?.style);
-  const { xml: styleXml } = await getStyleXml(archiveDir, styleId);
+  const requestedExplicit = typeof options.citationStyle === 'string' && options.citationStyle.trim().length > 0;
+  const msDefaultStyle = normalizeCitationStyleId('', ms?.style);
+  let styleId = normalizeCitationStyleId(options.citationStyle, ms?.style);
+  let styleXml;
+  const warnings = [];
+  try {
+    ({ xml: styleXml } = await getStyleXml(archiveDir, styleId));
+  } catch (err) {
+    const isManuscriptStyle = !requestedExplicit || styleId === msDefaultStyle;
+    if (isManuscriptStyle && err?.statusCode === 404 && styleId !== 'chicago-note-bibliography') {
+      warnings.push(
+        `Citation style "${styleId}" could not be found; fell back to Chicago (notes & bibliography).`
+      );
+      styleId = 'chicago-note-bibliography';
+      ({ xml: styleXml } = await getStyleXml(archiveDir, styleId));
+    } else {
+      throw err;
+    }
+  }
   const sources = await loadScholarSourcesMap(archiveDir, options.sources);
-  const knownKeys = new Set(sources.keys());
 
   const chaptersList = Array.isArray(ms?.chapters) ? ms.chapters : [];
 
@@ -291,7 +431,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
   for (const ch of chaptersList) {
     const raw = String(ch.rawText || '');
     if (!raw) continue;
-    const clusters = parseCitations(raw, { knownKeys });
+    const clusters = parseCitations(raw, { knownKeys: sources });
     for (const cl of clusters) {
       for (const it of cl.items) {
         const src = sources.get(it.key);
@@ -350,6 +490,12 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     works = proc.formatBibliography([...allManuscriptCitedIds]);
   }
 
+  const missing = [...missingSet];
+  if (missing.length > 0) {
+    const list = missing.map((k) => `@${k}`).join(', ');
+    warnings.push(`Unresolved citation key${missing.length === 1 ? '' : 's'} left as written: ${list}.`);
+  }
+
   const styleClass = styleMeta?.class || (styleMeta?.isNoteStyle ? 'note' : 'in-text');
   const isNoteStyle = Boolean(styleMeta?.isNoteStyle ?? styleClass === 'note');
 
@@ -360,7 +506,8 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     isNoteStyle,
     bibliographyHeading: bibliographyHeadingForStyle(styleId, styleClass),
     works,
-    missing: [...missingSet],
+    missing,
+    warnings,
     chapterPlans,
   };
 }

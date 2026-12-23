@@ -24,6 +24,7 @@ import {
   renderManuscriptCitationsForArchive,
 } from '../scholar/citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
+import { CaseInsensitiveSourceMap, loadFallbackSourcesMap } from '../export/scholar-citations.mjs';
 import {
   copyQuotationFromReader,
   deleteQuotation,
@@ -203,12 +204,18 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   const styleId = String(body.style || body.styleId || meta.style || 'chicago-note-bibliography').trim();
   const t0 = performance.now();
 
-  const [cachedSources, styleRecord, chapterSpecs] = await Promise.all([
+  const [cachedSources, fallbackSources, styleRecord, chapterSpecs] = await Promise.all([
     getCachedSourcesMap(archiveDir),
+    loadFallbackSourcesMap(archiveDir),
     getStyleXml(archiveDir, styleId),
     resolveManuscriptChapters(msDir, meta),
   ]);
-  const { sourceMap, version: sourcesVersion } = cachedSources;
+  const { sourceMap: scholarSourceMap, version: sourcesVersion } = cachedSources;
+  const sourceMap = new CaseInsensitiveSourceMap(fallbackSources);
+  for (const [k, v] of scholarSourceMap.entries()) sourceMap.set(k, v);
+  const effectiveSourcesVersion = fallbackSources.size > 0
+    ? `${sourcesVersion}:fb:${crypto.createHash('sha1').update(JSON.stringify([...fallbackSources.entries()])).digest('hex').slice(0, 12)}`
+    : sourcesVersion;
   const styleXml = styleRecord.xml;
 
   const reqKeys = textsInput ? Object.keys(textsInput) : null;
@@ -280,7 +287,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
           job,
           parsed: await parseChapterFileCached(job.filePath, {
             knownKeys: sourceMap,
-            keysVersion: sourcesVersion,
+            keysVersion: effectiveSourcesVersion,
           }),
         };
       }
@@ -377,7 +384,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   let works = [];
   if (allManuscriptCitedIds.length > 0) {
     const styleHash = crypto.createHash('sha1').update(styleXml).digest('hex').slice(0, 12);
-    const entryScope = `${path.resolve(archiveDir).toLowerCase()}\0${sourcesVersion}\0${styleId}\0${styleHash}`;
+    const entryScope = `${path.resolve(archiveDir).toLowerCase()}\0${effectiveSourcesVersion}\0${styleId}\0${styleHash}`;
     const bibKey = `${entryScope}\0${allManuscriptCitedIds.join('\u001f')}`;
     works = formatBibliographyCached(processor, allManuscriptCitedIds, bibKey, entryScope);
   }

@@ -838,7 +838,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
   const displayAuthor = ms.author ? (smartTypography ? smartenText(ms.author) : ms.author) : '';
 
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
   const manifest = [];
   const spine = [];
   const oebpsFiles = []; // { relPath, data }
