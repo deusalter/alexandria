@@ -20,5 +20,5 @@ export default async ({ page, base, headers, dir }) => {
     await new Promise((done) => setTimeout(done, 200));
   }
   await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => /is not there/.test(document.querySelector('.adding')?.innerText || ''), null, { timeout: 30000 });
+  await page.waitForFunction(() => /cannot be found/.test(document.querySelector('.adding')?.innerText || ''), null, { timeout: 30000 });
 };
