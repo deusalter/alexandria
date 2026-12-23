@@ -503,7 +503,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 @media (max-width: 1199px) {
   .join.choosing { grid-template-columns: minmax(0, 1fr) calc(260 * var(--u)) minmax(0, 1fr); }
   .choosing > .pick { --out: calc(20 * var(--u)); }
-  .pick button:not(.any) { margin: 0 calc(var(--to, 0) * .5 * var(--u)) 0 calc(var(--from, 0) * .5 * var(--u)); padding-inline: calc(16 * var(--u)); }
+  .pick :is(button, a):not(.any) { margin: 0 calc(var(--to, 0) * .5 * var(--u)) 0 calc(var(--from, 0) * .5 * var(--u)); padding-inline: calc(16 * var(--u)); }
   .pick .sp[data-by] { padding-inline-end: 0; }
   .pick .sp::before { inset-inline: calc(8 * var(--u)); }
 }
@@ -516,18 +516,19 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 }
 .pick { --out: calc(32 * var(--u)); align-self: end; justify-self: end; box-sizing: border-box; width: min(100%, calc(540 * var(--u))); max-height: 100%; margin-bottom: var(--s-5); padding: var(--s-5) var(--out) 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; border-bottom: 2px solid color-mix(in srgb, var(--ground-ink) 60%, transparent); }
 .pick.r { justify-self: start; --out-by: -1; }
-.pick button { position: relative; flex: none; display: flex; align-items: center; min-height: calc(var(--thick, 27) * var(--u)); margin: 0 calc(var(--to, 0) * var(--u)) 0 calc(var(--from, 0) * var(--u)); padding: calc(3 * var(--u)) calc(24 * var(--u)); font: var(--t-2)/1.25 var(--f-text); text-align: start; }
-.pick button.on:not(.any) { z-index: 1; transform: translateX(calc(var(--out) * var(--out-by, 1))); }
+.pick :is(button, a) { position: relative; flex: none; display: flex; align-items: center; min-height: calc(var(--thick, 27) * var(--u)); margin: 0 calc(var(--to, 0) * var(--u)) 0 calc(var(--from, 0) * var(--u)); padding: calc(3 * var(--u)) calc(24 * var(--u)); font: var(--t-2)/1.25 var(--f-text); text-align: start; }
+.pick :is(button, a).on:not(.any) { z-index: 1; transform: translateX(calc(var(--out) * var(--out-by, 1))); }
 .pick .sp[data-by] { padding-inline-end: 0; }
+.pick a { text-decoration: none; }
 .pick .sp { background: var(--cloth); color: var(--on); box-shadow: inset 0 -1px 0 rgb(0 0 0 / .4); }
 .pick .sp[data-by] > span { flex: none; white-space: nowrap; }
 .pick .sp::before { content: ""; position: absolute; inset: 0 calc(11 * var(--u)); border: solid currentColor; border-width: 0 1px; opacity: .5; }
-.pick .sp[data-by]::after { content: attr(data-by); margin-inline-start: auto; padding-inline: var(--s-5) calc(24 * var(--u)); font-size: var(--t-1); white-space: nowrap; opacity: .85; }
+.pick .sp[data-by]::after { content: attr(data-by); margin-inline-start: auto; padding-inline: var(--s-5) calc(24 * var(--u)); font-size: var(--t-1); white-space: nowrap; }
 .pick .mk-you { font-family: var(--f-you); color: var(--ink-you); background: var(--leaf); border-inline-start: calc(5 * var(--u)) solid var(--p-you); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
 .pick .any { margin: auto 0 var(--s-3); padding: 0; font: var(--title-weight, 400) var(--t-6)/1.2 var(--f-display); font-style: var(--title-style); color: var(--ground-ink); }
 .pick.one .any:not(:hover) { color: var(--ground-soft); }
 .pick.r .any { justify-content: flex-end; }
-@media (prefers-reduced-motion: no-preference) { .pick button { transition: transform var(--m-2) cubic-bezier(.3, .7, .2, 1); } }
+@media (prefers-reduced-motion: no-preference) { .pick :is(button, a) { transition: transform var(--m-2) cubic-bezier(.3, .7, .2, 1); } }
 .mind .th-working { font: var(--t-4)/1.4 var(--f-label); margin-bottom: var(--s-4); text-wrap: balance; }
 .ix { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
 .ix-find { justify-self: center; width: var(--list-w); text-align: center; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-display); font-style: var(--title-style); height: var(--action-h); margin: var(--s-3) 0; }

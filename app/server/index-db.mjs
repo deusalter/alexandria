@@ -9,11 +9,32 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 6;
+
+/** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
+function partingOf(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [];
+  const asked = turns.findLastIndex((t, i) => t?.by === 'you' && turns.slice(i + 1).some((x) => x?.status === 'done' && x.by !== 'you'));
+  for (const t of turns.slice(asked + 1)) {
+    const c = t?.by !== 'you' && Array.isArray(t?.claims) && t.claims.find((x) => x?.said?.stance === 'disagree');
+    if (c) return { by: safeToString(t.by), text: safeToString(c.text), against: safeToString(c.said.by) };
+  }
+  return null;
+}
+/** What was said after the first question, each paragraph under the name of the one who said it: never one's words as the word of both. */
+function saidByTwo(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [];
+  const line = (by, text) => (text ? `${by === 'you' ? 'You' : AGENT_DISPLAY_NAME[by] || by}: ${safeToString(text)}` : null);
+  const first = turns.findIndex((t) => t?.by === 'you');
+  return turns.slice(first + 1).flatMap((t) => (t?.by === 'you'
+    ? [line('you', t.text)]
+    : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), line(c?.said?.by, c?.said?.why)]))).filter(Boolean);
+}
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -4546,6 +4567,7 @@ export class ArchiveIndex extends EventEmitter {
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
+        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : {}),
         residue: {
           gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],
@@ -4569,7 +4591,7 @@ export class ArchiveIndex extends EventEmitter {
       const contentParts = [
         norm.prompt,
         norm.anchor.quote,
-        norm.residue.gloss,
+        norm.two ? '' : norm.residue.gloss,
         ...norm.response,
         ...norm.followups.map((f) => (f && f.text ? safeToString(f.text) : '')),
       ].filter(Boolean);
@@ -4581,8 +4603,8 @@ export class ArchiveIndex extends EventEmitter {
         null,
         null,
         sqlNullableStr(norm.anchor.ref),
-        sqlStr(norm.agent),
-        sqlStr(norm.residue.gloss || norm.prompt || norm.id),
+        norm.two ? '' : sqlStr(norm.agent),
+        sqlStr((!norm.two && norm.residue.gloss) || norm.prompt || norm.id),
         sqlStr(norm.surface),
         sqlStr(norm.date),
         sqlStr(contentParts.join('\n\n'))
