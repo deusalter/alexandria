@@ -783,7 +783,12 @@ const UNAMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:colophon|uncopyright|copyright-?pag
 const AMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:imprint|copyright|license|licence|credits)\b/;
 const LEGAL_OR_CREDIT_SAMPLE_RE = /©|\(c\)|copyright\s+(?:©|\(c\)|\d{4}|by\b)|all\s+rights\s+reserved|no\s+part\s+of\s+this\s+(?:book|publication|work)\s+may\s+be\s+reproduced|without\s+(?:prior\s+)?written\s+permission|photograph\s+courtesy\s+of|illustration\s+credits|creative\s+commons|project\s+gutenberg|\bisbn\b|published\s+by\b|first\s+published\b|printed\s+in\b|public\s+domain\b|trademark\b/i;
 
-const OTHER_EDITIONS_RE = /^there are several editions of this ebook in the project gutenberg collection/i; // the site's own notice, before the book
+const OTHER_EDITIONS_RE = /^there are several editions of this ebook in the project gutenberg collection/i; // the site's own notice, before the book or behind it
+/** Whether a section is that notice: it begins with it, whatever drawing stands above, and is not much more. */
+function tellsOtherEditions(sec) {
+  const said = sec.bodyItems.filter((it) => !['image', 'break', 'fn-inline'].includes(it.kind)), first = sec.leadingHeadings?.[0] || said[0]?.text;
+  return OTHER_EDITIONS_RE.test(String(first || '').trim()) && said.reduce((n, it) => n + countTextWords(it.text), 0) < 250;
+}
 
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
   const pathLower = (sec.fullPath || '').toLowerCase();
@@ -821,8 +826,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
-    OTHER_EDITIONS_RE.test(firstText) ||
-    OTHER_EDITIONS_RE.test(firstHeading) ||
+    tellsOtherEditions(sec) ||
     /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
     /\b(?:bookcover|cover|spine)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
     (isPgLicenseText(combinedSample) && totalWords < 4500)
@@ -1113,7 +1117,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
     label = '';
   }
 
-  if (OTHER_EDITIONS_RE.test(title)) title = 'Other editions';
+  if (tellsOtherEditions(sec)) title = 'Other editions';
   title = cleanHeadingTitle(title) || `Section ${fallbackIndex}`;
   return { title, label, explicitNumber };
 }
