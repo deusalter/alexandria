@@ -114,7 +114,8 @@ export function mount(main, route, ctx) {
     const made = await madeFor(day);
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
-  lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
+  const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
     const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, formOf(made.things[0]) === 'reading')));
