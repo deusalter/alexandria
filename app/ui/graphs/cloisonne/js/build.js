@@ -522,8 +522,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const yearF = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     let f = hash(i * 3 + 1) * 0.98;
-    const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const m = +d.slice(5, 7), dd = +d.slice(8, 10); f = ((m - 1) * 30.5 + dd) / 366; } }
-    yearF[i] = Math.min(year[i], LAST_YEAR) + 0.64 * f; // what has a date still to come lies with this year
+    const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const day = ((d.slice(5, 7) - 1) * 30.5 + +d.slice(8, 10)) / 366; if (day > 0) f = day; } }
+    yearF[i] = year[i] > LAST_YEAR ? LAST_YEAR + 0.64 : year[i] + 0.64 * f; // what has a date still to come lies at the end of this year
   }
   const world = {
     yearF, opal,

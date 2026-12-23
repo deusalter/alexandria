@@ -26,6 +26,7 @@ for (const n of [1, 2, 3])
   });
 put('memory/yours/2025-04-02-walk.md', '---\ntitle: A walk at low water\n---\n\nThe bar was dry.\n');
 put('memory/yours/2028-03-02-ice.md', '---\ntitle: Ice in the harbour\n---\n\nIt bore a man.\n');
+put('memory/yours/2028-12-30-lamps.md', '---\ntitle: Lamps on the quay\n---\n\nOne of them was out.\n');
 put('memory/yours/2030-05-01-regatta.md', '---\ntitle: The regatta\n---\n\nStill to come.\n');
 
 let srv = null,
@@ -91,13 +92,27 @@ try {
     const page = await open('cloisonne');
     const [from, to] = await page.evaluate(() => ['.from', '.to'].map(s => document.querySelector('#scrub ' + s).textContent));
     must(from === '2013' && to === '2028', `${from} to ${to}`);
-    const lit = await page.evaluate(() => [window.__cloisonne.state.year, Math.max(...window.__cloisonne.W.yearF)]);
-    must(lit[1] + 0.35 <= lit[0], `what is new, or has a date still to come, is not lit through: ${lit}`);
+    // A pane is lit through a third of a year after its thing came.
+    const lit = title =>
+      page.evaluate(t => {
+        const { W, view } = window.__cloisonne;
+        return [W.yearF[W.g.nodes.findIndex(n => n.label === t)] + 0.35, view().year];
+      }, title);
+    for (const title of ['Ice in the harbour', 'Lamps on the quay', 'The regatta']) {
+      const [from, year] = await lit(title);
+      must(from <= year, `“${title}” would be lit through in ${from}, and it is ${year}`);
+    }
     const said = await page.evaluate(async () => {
       await window.graph.direct([{ agent: 'claude-code', verb: 'time', target: null, params: { year: 2035 }, reason: '' }]);
       return window.graph.record().at(-1).said;
     });
     must(said === 'set the year scale to 2028', said);
+    await page.evaluate(() =>
+      window.graph.direct([{ agent: 'claude-code', verb: 'time', target: null, params: { year: 2025 }, reason: '' }]),
+    );
+    await page.waitForFunction(() => Math.floor(window.__cloisonne.view().year) === 2025);
+    const [from25, year25] = await lit('A walk at low water');
+    must(from25 <= year25, `what came in 2025 would be lit through in ${from25}, and 2025 is shown as ${year25}`);
     for (const [sweep, want] of [
       [[2020, 2026], 2026.999],
       [[2027, 2020], 2020.999],
