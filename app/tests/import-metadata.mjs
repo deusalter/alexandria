@@ -347,19 +347,113 @@ async function run() {
       assert.ok(A.annotations.some((a) => a.id === annotationId && a.workId === work1Id && a.textId === text1Id));
     });
 
-    // 6. Conflict restore assigns -restored-1 id and updates textIds cleanly
-    await check('POST /api/trash/:id/restore resolves id conflict without overwriting', async () => {
+    // 6. Trash + re-import exact same file + restore merges metadata instead of creating a duplicate
+    await check('Trash + re-import same file + restore merges note, tags, collections, and cover into one copy', async () => {
+      const tinyPng = Buffer.from(
+        '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000e49444154789c63604002300000001e00072a61448e0000000049454e44ae426082',
+        'hex'
+      );
+      const coverRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work1Id)}/cover`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png', 'X-Alexandria-Token': srv.token },
+        body: tinyPng,
+      });
+      assert.equal(coverRes.status, 200);
+
+      const patch = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(work1Id)}`, {
+        note: 'Original reading note before trash.',
+        tags: ['Maritime', 'Favorites'],
+        collections: ['Sea Shelf'],
+        series: 'Voyages',
+        quotable: false,
+        spineColor: '#2a4d69',
+      });
+      assert.equal(patch.status, 200);
+
+      // (a) Active copy has empty note after re-import -> restores original note & custom cover verbatim
+      const delEmpty = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
+      assert.equal(delEmpty.status, 200);
+      const reimpEmpty = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
+      assert.equal(reimpEmpty.work.id, work1Id);
+      assert.equal(reimpEmpty.work.coverCustom, undefined);
+
+      const resEmpty = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(delEmpty.json.id)}/restore`);
+      assert.equal(resEmpty.status, 200);
+      assert.equal(resEmpty.json?.merged, true);
+      assert.equal(resEmpty.json?.work?.id, work1Id);
+      assert.equal(resEmpty.json.work.note, 'Original reading note before trash.');
+      assert.equal(resEmpty.json.work.coverCustom, true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', work1Id, resEmpty.json.work.cover.file)), true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', `${work1Id}-restored-1`)), false);
+
+      // (b) Active copy also received a new note and tag -> both notes and union of tags survive
       const del = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
       assert.equal(del.status, 200);
+      const sameTrashId = del.json.id;
+
       const reimp = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
       assert.equal(reimp.work.id, work1Id);
+      await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(work1Id)}`, {
+        tags: ['NewTag'],
+        note: 'Second note added after re-import.',
+      });
+
+      const res = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(sameTrashId)}/restore`);
+      assert.equal(res.status, 200);
+      assert.equal(res.json?.ok, true);
+      assert.equal(res.json?.merged, true);
+      assert.equal(res.json?.work?.id, work1Id, 'Must merge into the active work instead of creating -restored-1');
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', `${work1Id}-restored-1`)), false);
+      assert.deepEqual(res.json.work.tags, ['Maritime', 'Favorites', 'NewTag']);
+      assert.deepEqual(res.json.work.collections, ['Sea Shelf']);
+      assert.equal(res.json.work.series, 'Voyages');
+      assert.equal(res.json.work.quotable, false);
+      assert.equal(res.json.work.spineColor, '#2a4d69');
+      assert.equal(res.json.work.coverCustom, true);
+      assert.ok(res.json.work.note.includes('Original reading note before trash.'));
+      assert.ok(res.json.work.note.includes('Second note added after re-import.'));
+
+      // Trash list no longer includes the merged item, and annotations remain attached to work1Id
+      const trashAfter = await apiJson(srv.baseUrl, 'GET', '/api/trash');
+      assert.equal(trashAfter.json.items.some((x) => x.id === sameTrashId), false);
+      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
+      assert.equal(A.works.filter((w) => w.id.startsWith(work1Id)).length, 1);
+      assert.ok(A.annotations.some((a) => a.id === annotationId && a.workId === work1Id));
+    });
+
+    // 6b. Conflict restore assigns -restored-1 id when a DIFFERENT book occupies originalId
+    await check('POST /api/trash/:id/restore resolves id conflict with different book without overwriting', async () => {
+      const conflictBuf = buildEpub({
+        title: 'Conflict Book',
+        author: 'Jane Writer',
+        bodyParagraph: 'Original text of the book that will be trashed before another occupies its slot.',
+      });
+      const imp = await importEpub(srv.baseUrl, conflictBuf, 'conflict-book.epub');
+      const cid = imp.work.id;
+      const del = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(cid)}`);
+      assert.equal(del.status, 200);
+
+      const occupantDir = path.join(tmpArchive, 'books', cid);
+      await fs.mkdir(path.join(occupantDir, 'text'), { recursive: true });
+      await fs.writeFile(
+        path.join(occupantDir, 'meta.json'),
+        JSON.stringify({
+          id: cid,
+          title: 'Different Occupant Book',
+          author: 'Other Author',
+          sourceHash: '11'.repeat(32),
+          textIds: [`t-${cid.replace(/^w-/, '')}-1`],
+        }) + '\n',
+        'utf8'
+      );
 
       const res = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(del.json.id)}/restore`);
       assert.equal(res.status, 200);
+      assert.equal(res.json?.merged, undefined);
       const restoredId = res.json?.work?.id;
-      assert.equal(restoredId, `${work1Id}-restored-1`);
+      assert.equal(restoredId, `${cid}-restored-1`);
       assert.ok(res.json.work.textIds[0].startsWith(`t-${restoredId.replace(/^w-/, '')}-`));
-      assert.equal(await pathExists(path.join(tmpArchive, 'books', work1Id, 'meta.json')), true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', cid, 'meta.json')), true);
       assert.equal(await pathExists(path.join(tmpArchive, 'books', restoredId, 'meta.json')), true);
     });
 

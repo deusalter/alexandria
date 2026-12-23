@@ -686,6 +686,136 @@ function rewriteTocTree(nodes, textIdMap) {
   });
 }
 
+function mergeUniqueStringLists(primary, secondary) {
+  const seen = new Set();
+  const out = [];
+  for (const list of [primary, secondary]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashedMeta, destDir, originalId) {
+  const destMetaPath = safeResolve(destDir, 'meta.json');
+  let activeMeta = null;
+  try {
+    activeMeta = await readJsonIfExists(destMetaPath, null);
+  } catch {
+    return null;
+  }
+  if (!activeMeta || typeof activeMeta !== 'object' || Array.isArray(activeMeta)) return null;
+  if (!trashedMeta || typeof trashedMeta !== 'object' || Array.isArray(trashedMeta)) return null;
+
+  const trashHash =
+    (typeof trashedMeta.sourceHash === 'string' && trashedMeta.sourceHash.trim().toLowerCase()) ||
+    (await computeSourceFileSha256(trashDir)) ||
+    '';
+  const activeHash =
+    (typeof activeMeta.sourceHash === 'string' && activeMeta.sourceHash.trim().toLowerCase()) ||
+    (await computeSourceFileSha256(destDir)) ||
+    '';
+  if (!trashHash || !activeHash || trashHash !== activeHash) return null;
+
+  const merged = { ...activeMeta, id: activeMeta.id || originalId };
+  merged.tags = mergeUniqueStringLists(trashedMeta.tags, activeMeta.tags);
+  merged.collections = mergeUniqueStringLists(trashedMeta.collections, activeMeta.collections);
+  merged.subjects = mergeUniqueStringLists(trashedMeta.subjects, activeMeta.subjects);
+
+  const tNote = typeof trashedMeta.note === 'string' ? trashedMeta.note : '';
+  const aNote = typeof activeMeta.note === 'string' ? activeMeta.note : '';
+  if (tNote.trim() && !aNote.trim()) {
+    merged.note = tNote;
+  } else if (tNote.trim() && aNote.trim() && tNote.trim() !== aNote.trim()) {
+    merged.note = `${aNote.trimEnd()}\n\n${tNote.trimStart()}`;
+  }
+
+  const optionalScalars = [
+    'subtitle',
+    'translator',
+    'translationYear',
+    'originalLanguage',
+    'edition',
+    'rights',
+    'series',
+    'seriesIndex',
+    'publisher',
+    'isbn',
+    'binding',
+    'year',
+    'yearLabel',
+  ];
+  for (const key of optionalScalars) {
+    const activeVal = activeMeta[key];
+    const trashVal = trashedMeta[key];
+    const activeEmpty = activeVal === undefined || activeVal === null || activeVal === '';
+    const trashPresent = trashVal !== undefined && trashVal !== null && trashVal !== '';
+    if (activeEmpty && trashPresent) merged[key] = trashVal;
+  }
+
+  if (trashedMeta.quotable === false && activeMeta.quotable !== false) {
+    merged.quotable = false;
+  }
+
+  if (trashedMeta.coverCustom === true && !activeMeta.coverCustom) {
+    const coverFile =
+      typeof trashedMeta.cover === 'string'
+        ? trashedMeta.cover
+        : trashedMeta.cover && typeof trashedMeta.cover.file === 'string'
+          ? trashedMeta.cover.file
+          : null;
+    if (coverFile && !coverFile.includes('/') && !coverFile.includes('\\')) {
+      const trashCoverPath = safeResolve(trashDir, coverFile);
+      if (await pathExists(trashCoverPath)) {
+        const buf = await fs.readFile(trashCoverPath);
+        const checked = inspectAndSanitizeImage(buf);
+        if (checked && ALLOWED_COVER_EXTS.has(checked.ext)) {
+          await moveExistingCoverToTrash(archiveDir, destDir, originalId, activeMeta.cover);
+          const nextCoverFile = `cover${checked.ext}`;
+          await atomicWriteFile(safeResolve(destDir, nextCoverFile), checked.buffer);
+          merged.cover = {
+            file: nextCoverFile,
+            width: checked.width ?? null,
+            height: checked.height ?? null,
+          };
+          merged.coverCustom = true;
+        }
+      }
+    }
+  }
+
+  if (
+    !activeMeta.coverCustom &&
+    typeof trashedMeta.spineColor === 'string' &&
+    HEX_COLOR_RE.test(trashedMeta.spineColor.trim())
+  ) {
+    merged.spineColor = trashedMeta.spineColor.trim().toLowerCase();
+  }
+
+  merged.fingerprint = computeWorkFingerprint(merged.title, merged.author);
+  await atomicWriteJson(destMetaPath, merged);
+
+  // Move the redundant trashed folder into internal `.trash/` instead of unlinking files.
+  const internalTrashDir = safeResolve(archiveDir, '.trash');
+  await ensureDir(internalTrashDir);
+  let archivedDir = safeResolve(internalTrashDir, `merged-restore-${safeTrashId}`);
+  if (await pathExists(archivedDir)) {
+    archivedDir = safeResolve(
+      internalTrashDir,
+      `merged-restore-${safeTrashId}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`
+    );
+  }
+  await renameWithRetry(trashDir, archivedDir);
+
+  return { ok: true, work: merged, merged: true };
+}
+
 /**
  * Restore a trashed work back into `<archive>/books/`.
  */
@@ -722,11 +852,28 @@ export async function restoreWork(archiveDir, trashId) {
   let destDir = safeResolve(booksDir, targetWorkId);
   let renamed = false;
   if (await pathExists(destDir)) {
-    renamed = true;
-    let n = 1;
-    while (await pathExists(safeResolve(booksDir, `${originalId}-restored-${n}`))) n += 1;
-    targetWorkId = `${originalId}-restored-${n}`;
-    destDir = safeResolve(booksDir, targetWorkId);
+    const mergedResult = await withWorkLock(path.resolve(destDir), async () => {
+      if (!(await pathExists(trashDir))) throw httpError(404, 'Trashed work not found.');
+      if (!(await pathExists(destDir))) return null;
+      const trashMetaForMerge = existingMeta && typeof existingMeta === 'object'
+        ? {
+            ...existingMeta,
+            ...(typeof trashMeta?.sourceHash === 'string' && !existingMeta.sourceHash
+              ? { sourceHash: trashMeta.sourceHash }
+              : {}),
+          }
+        : null;
+      return mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashMetaForMerge, destDir, originalId);
+    });
+    if (mergedResult) return mergedResult;
+
+    if (await pathExists(destDir)) {
+      renamed = true;
+      let n = 1;
+      while (await pathExists(safeResolve(booksDir, `${originalId}-restored-${n}`))) n += 1;
+      targetWorkId = `${originalId}-restored-${n}`;
+      destDir = safeResolve(booksDir, targetWorkId);
+    }
   }
 
   await renameWithRetry(trashDir, destDir);
