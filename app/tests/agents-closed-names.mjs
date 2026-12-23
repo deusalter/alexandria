@@ -254,7 +254,7 @@ await check('the words around a hidden address do not say its name either', asyn
 
 await check('a page with dots in its name can be closed, and a path that steps up is no page', async () => {
   await setExclusion(dir, 'note:vault/open/And then....md', true);
-  assert.equal(await hideClosedNames(dir, '[[And then...]] and obsidian://open?file=And%20then....'), '[[…]] and obsidian://…');
+  assert.equal(await hideClosedNames(dir, '[[And then...]] and obsidian://open?file=And%20then....'), '[[…]] and obsidian://….');
   for (const ref of ['note:../x.md', 'note:vault/../x.md', 'w-a/..', '..']) await assert.rejects(setExclusion(dir, ref, true), /Invalid ref/);
 });
 
