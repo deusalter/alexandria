@@ -76,6 +76,45 @@ await Promise.all([
     const scene = words(600, 'scene'), b = await book({ 1: 'Start.\n\n' + scene, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + scene }, at('09:01'), { came: [{ how: 'pasted', words: 600 }] });
     deepEqual((await b.days(at('10:00'))).days, []);
   }),
+  check('a passage cut in one sitting and pasted in the next of the same day counts as nothing', async () => {
+    const is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name);
+    const short = words(100, 'short'), long = words(400, 'long');
+    let b = await book({ 1: 'Start.\n\n' + short, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + short }, at('10:00'), { came: [{ how: 'pasted', words: 100 }] }); await is(b, [], 'short passage across sittings');
+    b = await book({ 1: 'Start.\n\n' + long, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); b.restart(); await b.write({ 2: 'Here.\n\n' + long }, at('10:00'), { came: [{ how: 'pasted', words: 400 }] }); await is(b, [], 'long passage across sittings after closing');
+    b = await book({ 1: 'Start.\n\n' + short, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); b.restart(); await b.write({ 2: 'Here.\n\n' + short }, at('10:00'), { came: [{ how: 'pasted', words: 100 }] }); await is(b, [], 'short passage across sittings after closing');
+    b = await book({ 1: 'Start.', 2: 'Here.' }); await b.write({ 1: 'Start.\n\n' + short }, at('09:00')); await b.write({ 1: 'Start.' }, at('10:00')); await b.write({ 2: 'Here.\n\n' + short }, at('11:00'), { came: [{ how: 'pasted', words: 100 }] }); await is(b, [[100, 0, undefined]], 'typed in one sitting, cut in the next, pasted in the third');
+  }),
+  check('replacing a name everywhere with one command is not writing or cutting', async () => {
+    const is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name);
+    const paras = Array.from({ length: 200 }, (_, i) => `Then Arthur walked ${words(12, 'p' + i + 'w')}`).join('\n\n');
+    const renamed = paras.replaceAll('Arthur', 'Thomas'), takenOut = paras.replaceAll('Arthur ', '');
+    let b = await book({ 1: paras }); await b.write({ 1: renamed }, at('09:00'), { came: [{ how: 'replaced', words: 200, out: 200 }] }); await is(b, [], 'replace all alone');
+    await b.write({ 1: paras }, at('09:01'), { came: [{ how: 'restored', words: 200 }] }); await is(b, [], 'undone replace all');
+    b = await book({ 1: paras }); await b.write({ 1: paras + '\n\n' + words(20, 'mine') }, at('09:00'));
+    await b.write({ 1: renamed + '\n\n' + words(20, 'mine') }, at('09:01'), { came: [{ how: 'replaced', words: 200, out: 200 }] }); await is(b, [[20, 0, undefined]], 'keeps what you typed before');
+    await b.write({ 1: renamed + '\n\n' + words(25, 'mine') }, at('09:02')); await is(b, [[25, 0, undefined]], 'and counts what you type after');
+    b = await book({ 1: paras }); await b.write({ 1: takenOut }, at('09:00'), { came: [{ how: 'replaced', words: 0, out: 200 }] }); await is(b, [], 'take out all');
+    b = await book({ 1: paras }); await b.write({ 1: renamed + '\n\n' + words(5, 'also') }, at('09:00'), { came: [{ how: 'replaced', words: 200, out: 200 }] }); await is(b, [[5, 0, undefined]], 'words typed in the same save still count');
+  }),
+  check('words cut and pasted back together with fewer than a page of new ones: the new ones are pasted, not typed', async () => {
+    const is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name);
+    const cut = words(300, 'cut'), extra = words(100, 'ext');
+    let b = await book({ 1: 'Start.\n\n' + cut, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + cut + '\n\n' + extra }, at('09:01'), { came: [{ how: 'pasted', words: 400 }] }); await is(b, [[0, 0, { pasted: 100 }]], 'cut old passage pasted back with new words');
+    b = await book({ 1: 'Start.', 2: 'Here.' }); await b.write({ 1: 'Start.\n\n' + cut }, at('09:00')); await b.write({ 1: 'Start.' }, at('09:01')); await b.write({ 2: 'Here.\n\n' + cut + '\n\n' + extra }, at('09:02'), { came: [{ how: 'pasted', words: 400 }] }); await is(b, [[300, 0, { pasted: 100 }]], 'cut today’s words pasted back with new words');
+    b = await book({ 1: 'Start.\n\n' + cut, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + cut + '\n\n' + extra + '\n\n' + words(5, 'typed') }, at('09:01'), { came: [{ how: 'pasted', words: 400 }] }); await is(b, [[5, 0, { pasted: 100 }]], 'with words typed in the same save');
+    const cut200 = words(200, 'two'); b = await book({ 1: 'Start.\n\n' + cut200, 2: 'Here.' }); await b.write({ 1: 'Start.' }, at('09:00')); await b.write({ 2: 'Here.\n\n' + cut200 + '\n\n' + extra }, at('09:01'), { came: [{ how: 'pasted', words: 300 }] }); await is(b, [[0, 0, { pasted: 100 }]], 'less than a page cut, more than a page pasted whole');
+  }),
+  check('words typed today, cut, and pasted after the app was closed stay yours and count as nothing new', async () => {
+    const is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name);
+    const mine = words(300, 'mine');
+    let b = await book({ 1: 'Start.', 2: 'Here.' }); await b.write({ 1: 'Start.\n\n' + mine }, at('09:00')); await b.write({ 1: 'Start.' }, at('09:01')); b.restart();
+    await b.write({ 2: 'Here.\n\n' + mine }, at('09:05'), { came: [{ how: 'pasted', words: 300 }] }); await is(b, [[300, 0, undefined]], 'same sitting before closing');
+    await b.write({ 1: 'Start.\n\n' + mine }, at('09:06'), { came: [{ how: 'pasted', words: 300 }] }); await is(b, [[300, 0, { pasted: 300 }]], 'a second copy is still pasted');
+    b = await book({ 1: 'Start.', 2: 'Here.' }); await b.write({ 1: 'Start.\n\n' + mine }, at('09:00')); await b.write({ 1: 'Start.' }, at('10:00')); b.restart();
+    await b.write({ 2: 'Here.\n\n' + mine }, at('11:00'), { came: [{ how: 'pasted', words: 300 }] }); await is(b, [[300, 0, undefined]], 'cut in a second sitting before closing');
+    b = await book(); await b.write({ 1: mine }, at('09:00')); await b.write({ 1: '' }, at('09:01')); b.restart();
+    await b.write({ 1: mine }, at('09:05'), { came: [{ how: 'pasted', words: 300 }] }); await is(b, [[300, 0, undefined]], 'on a new manuscript that began empty');
+  }),
   check('what you typed today stays yours when it goes in one save and comes back in another: carried, undone, or brought back', async () => {
     const mine = words(300, 'mine'), came = (how, n, more) => ({ came: [{ how, words: n, ...more }] }), is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name), open = async (first = 'Start.') => { const b = await book({ 1: first, 2: 'Here.' }); await b.write({ 1: first + '\n\n' + mine }, at('09:00')); return b; };
     let b = await open(); await b.write({ 1: 'Start.' }, at('09:01')); await is(b, []); await b.write({ 2: 'Here.\n\n' + mine }, at('09:02'), came('pasted', 300)); await is(b, [[300, 0, undefined]], 'carried to another chapter');
