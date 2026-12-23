@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import threads from 'node:worker_threads';
 
 import { DatabaseSync } from 'node:sqlite';
 import { startServer } from '../server/index.mjs';
@@ -193,6 +195,20 @@ async function once() {
     await srv?.close();
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+}
+
+/** From here on an archive is read slowly, and the book `last` only when `letGo()` is called. */
+function readSlowly(last) {
+  const Worker = threads.Worker;
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  threads.Worker = class extends Worker {
+    constructor(url, opts) {
+      if (!String(url).endsWith('/index-worker.mjs')) { super(url, opts); return; }
+      super(new URL('./helpers/slow-index-worker.mjs', import.meta.url), { ...opts, workerData: { ...opts.workerData, slow: { gate, last, pause: 40 } } });
+    }
+  };
+  syncBuiltinESMExports();
+  return () => { Atomics.store(gate, 0, 1); threads.Worker = Worker; syncBuiltinESMExports(); };
 }
 
 async function run() {
@@ -405,8 +421,7 @@ async function run() {
       oldDb.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '1');");
       oldDb.close();
 
-      // The browser is there before the server starts: the book is opened while the archive is being read
-      browser = await launchBrowser();
+      const letGo = readSlowly('w-b60');
       srv = await startServer({ archiveDir: tmpBig, port: 0, host: '127.0.0.1' });
       const idx = getActiveArchiveIndex(tmpBig);
       assert.ok(idx && idx.isColdIndexing(), 'Expected 60-book rebuild to run in background worker');
@@ -434,6 +449,7 @@ async function run() {
       // via /api/works/:id/texts and never get stuck on "No text on file."
       assert.equal(idx.isWorkFullyIndexed('w-b60'), false, 'Expected w-b60 to still be unindexed when browser opens it');
       try {
+        browser = await launchBrowser();
         const bCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await bCtx.newPage();
         const pageErrors = [];
@@ -455,7 +471,7 @@ async function run() {
         assert.equal(chapCount, 100, `Expected 100 chapters loaded in Reader for w-b60, got ${chapCount}`);
         assert.equal(pageErrors.length, 0, `Unexpected browser page errors: ${pageErrors.join('; ')}`);
       } finally {
-        await browser.close().catch(() => {});
+        await browser?.close().catch(() => {});
         browser = null;
       }
 
@@ -553,6 +569,14 @@ async function run() {
       assert.ok(saveMs3 < 2000, `Saving note right after import during cold index stalled: ${saveMs3} ms`);
       const onDisk3 = await fs.stat(path.join(tmpBig, 'notes', 'w-b57.jsonl')).then(() => true, () => false);
       assert.equal(onDisk3, true, 'Note saved after import must be on disk immediately');
+
+      assert.equal(idx.isColdIndexing(), true, 'Expected all this to happen while the archive is being read');
+      letGo();
+      await idx.waitForColdIndex();
+      const all = await (await fetch(`${base}/api/corpus.json`, { headers: auth })).json();
+      assert.equal(all.works.length, 61, `Expected the 60 books and the new one in the end, got ${all.works.length}`);
+      assert.equal(Boolean(all.meta.indexing && all.meta.indexing.active), false);
+      assert.ok(idx.isWorkFullyIndexed('w-b60'), 'Expected the last book to be read in the end');
 
       await srv.close();
       srv = null;
