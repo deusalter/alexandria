@@ -712,6 +712,30 @@ function cleanHeadingTitle(raw) {
     .trim();
 }
 
+const CONTENTS_RE = /^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/i;
+const isContentsHeading = (it) => it.kind === 'h' && CONTENTS_RE.test(cleanHeadingTitle(it.text));
+// Words to read, not a list that leads to them.
+const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker)$/.test(it.kind) && !it.isLinkOnly;
+const wordsIn = (items) => items.filter(readable).reduce((n, it) => n + countTextWords(it.text), 0);
+const SOME_WORDS = 20;
+
+// A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
+// are left out. What stands before their heading is kept when there is something to read, and what comes after them from
+// the heading that stands right above words to read.
+function besideContents(items) {
+  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [];
+  const listed = items.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
+  let at = -1;
+  for (let i = Math.max(from, 0) + 1; i < items.length && at < 0; i++) {
+    if (items[i].kind !== 'h' || isContentsHeading(items[i]) || (listed && items[i].isLinkOnly)) continue;
+    const below = items.slice(i + 1).filter((it) => it.kind !== 'break' && it.kind !== 'fn-inline');
+    if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
+  }
+  // "CHAPTER I" over its name belongs to it.
+  while (at > 0 && items[at - 1].kind === 'h' && !isContentsHeading(items[at - 1]) && (items[at - 1].level < items[at].level || (parseExplicitChapterInfo(items[at - 1].text) && !parseExplicitChapterInfo(items[at - 1].text).rest))) at--;
+  return [...(wordsIn(before) >= SOME_WORDS ? before : []), ...(at >= 0 ? items.slice(at) : [])];
+}
+
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
   const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
@@ -731,11 +755,12 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
     return true;
   }
 
-  // Skip pure Table of Contents or List of Illustrations pages
-  if (metaFlags.isToc && totalWords < 1500) return true;
+  // Skip pure Table of Contents or List of Illustrations pages. That a file has the contents in it says nothing about the
+  // rest of it.
   const headingItems = items.filter((it) => it.kind === 'h');
+  if (metaFlags.isToc && totalWords < 1500 && (CONTENTS_RE.test(labelLower) || headingItems.some(isContentsHeading) || wordsIn(items) < SOME_WORDS)) return true;
   const firstHeading = cleanHeadingTitle(headingItems[0]?.text || labelLower || '').toLowerCase();
-  if (/^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/.test(firstHeading)) {
+  if (CONTENTS_RE.test(firstHeading)) {
     if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
   }
   if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
@@ -788,7 +813,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
     (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
-    /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
+    /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
     /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
@@ -945,7 +970,12 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   const validSections = rawSections.filter((sec) => {
     const nonMeta = sec.items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
-    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) return false;
+    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) {
+      const kept = besideContents(sec.items);
+      if (!kept.length) return false;
+      sec.items = kept;
+      return true;
+    }
     return nonMeta.some((it) => it.kind !== 'h' && it.kind !== 'break');
   });
 
@@ -1033,7 +1063,10 @@ function deriveChapterHeading(sec, fallbackIndex) {
       // Name short quoted opening sections "Epigraph" instead of "Section 1"
       const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
       const totalW = bodyTextBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
-      if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
+      const [, itself] = /^\[?\s*(transcriber[’']?s?\s+notes?)\b/i.exec(bodyTextBlocks[0]?.text || '') || [];
+      if (itself) {
+        title = itself;
+      } else if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
         title = 'Epigraph';
       } else {
         title = `Section ${fallbackIndex}`;

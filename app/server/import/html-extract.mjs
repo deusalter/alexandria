@@ -1395,10 +1395,10 @@ function extractLetterBlock(node, opts) {
 
 // ---------- Check if an element is purely an internal TOC link ----------
 
-function isInternalLinkOnlyNode(node) {
+function isInternalLinkOnlyNode(node, longest = 140, share = 0.7) {
   if (!isElement(node)) return false;
   const full = collapseProseWhitespace(extractPlainTextSimple(node));
-  if (!full || full.length > 140) return false;
+  if (!full || full.length > longest) return false;
   const links = [];
   function gatherA(n) {
     if (!n || !isElement(n)) return;
@@ -1413,7 +1413,7 @@ function isInternalLinkOnlyNode(node) {
   });
   if (!hasInternalHref) return false;
   const linkText = collapseProseWhitespace(links.map(extractPlainTextSimple).join(' '));
-  return linkText.length >= full.length * 0.7;
+  return linkText.length >= full.length * share;
 }
 
 // ---------- Main HTML/XHTML Document Extractor ----------
@@ -1890,6 +1890,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
       }, node, curDir, curLang);
     }
 
@@ -2336,7 +2337,8 @@ export function extractHtmlDocument(html, {
       if (tbl.skip) return;
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
-        pushTextItem({ ...tbl.block, ids }, node, nextDir, nextLang);
+        const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children
