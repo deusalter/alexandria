@@ -1,67 +1,91 @@
-// Where the keyboard is: one of each kind of field and button of a place, with the keyboard on it, the faintest first.
-// For look-on-github.mjs, from app/:  library reader studio notes settings/look all day night do=tests/looks/focus.mjs
-// Under each stands how many pixels change by at least 3 to 1 when the keyboard comes to it, and how many of them there
-// would be in a line of two pixels along its shorter way round. Those with fewer are named in what the tool says.
-const STATES = {
-  library: [['', null], ['search', (p) => run(p, 'search', 'the')], ['menu', (p) => p.getByRole('button', { name: /^Order/ }).click()], ['ask', (p) => run(p, 'ask')]],
-  reader: [['', null], ['contents', (p) => p.keyboard.press('c')], ['find', async (p) => { await p.keyboard.press('f'); await p.keyboard.type('the'); }], ['type', (p) => p.keyboard.press('y')]],
-  studio: [['', null], ['contents', (p) => p.keyboard.press('Alt+c')], ['sources', (p) => p.keyboard.press('Alt+s')], ['versions', (p) => p.keyboard.press('Alt+v')], ['find', async (p) => { await p.locator('.cm-content').first().click(); await p.keyboard.press('Control+h'); }]],
-};
+// Where the keyboard is: one of each kind of field and button of a place, with the keyboard on it, in every theme by day and
+// by night. For look-on-github.mjs, from app/:   library reader studio notes full 1920x1200 do=tests/looks/focus.mjs
+// A row is a kind, a column a theme and a light. It counts the pixels that change by at least 3 to 1 when the keyboard
+// comes: a line of two pixels along the shorter way round is enough, for a field one pixel along its length. What has less
+// is framed in red, stands first, and is named in what the tool says.
 const run = async (page, name, words = '') => {
-  await page.evaluate(async (n) => { (await import('/ui/js/commands.js')).run(n); }, name); await page.waitForTimeout(300);
-  if (words) { await page.keyboard.type(words); await page.waitForTimeout(700); }
+  await page.evaluate(async (n) => { (await import('/ui/js/commands.js')).run(n); }, name); await page.waitForTimeout(400);
+  if (words) { await page.keyboard.type(words); await page.waitForTimeout(900); }
 };
-const CONTROLS = 'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable=false])';
+const press = (...keys) => async (p) => { for (const k of keys) { if (k.length > 1 && !/^(Alt|Control|Arrow|Enter|Tab)/.test(k)) await p.keyboard.type(k); else await p.keyboard.press(k); await p.waitForTimeout(250); } };
+const STATES = {
+  library: { '': null, search: (p) => run(p, 'search', 'the'), order: (p) => p.getByRole('button', { name: /^Order/ }).click(), 'add from': (p) => p.getByRole('button', { name: 'Add from' }).click() },
+  reader: { '': null, contents: press('c'), find: press('f', 'the'), type: press('y'), note: press('ArrowDown', 'n') },
+  studio: { '': null, contents: press('Alt+c'), sources: press('Alt+s'), find: async (p) => { await p.locator('.cm-content').first().click(); await p.keyboard.press('Control+h'); } },
+};
+const TEXT = 'textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button])';
 
 /** One of each kind that can be seen now, marked data-fx. */
-const collect = (page, sel) => page.evaluate((controls) => {
-  document.querySelectorAll('[data-fx]').forEach((e) => e.removeAttribute('data-fx'));
-  const kinds = (window.fxKinds ||= new Set()), out = [], name = (e) => e.tagName.toLowerCase() + [...e.classList].filter((c) => !/^(on|here|is-|cm-focused|open|old)/.test(c)).slice(0, 2).map((c) => '.' + c).join('');
-  for (const el of document.querySelectorAll(controls)) {
-    if (el.disabled || el.closest('[inert], [aria-hidden=true]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-    const r = el.getBoundingClientRect(); if (r.width < 4 || r.height < 4) continue;
+const collect = (page, known, bar) => page.evaluate(([known, bar, TEXT]) => {
+  const kinds = new Set(known), out = [], name = (e) => e.tagName.toLowerCase() + [...e.classList].filter((c) => !/^(on|here|is-|cm-focused|open|old)/.test(c)).slice(0, 2).map((c) => '.' + c).join('');
+  for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable=false])')) {
+    if (el.disabled || el.closest('[inert], [aria-hidden=true]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || (!bar && el.closest('#head')) || el.matches('#main, [type=file]')) continue;
+    const r = el.getBoundingClientRect(), text = el.matches(TEXT); if (r.width < 4 || r.height < 4 || r.right > innerWidth || r.left < 0) continue;
+    if (r.width * r.height > innerWidth * innerHeight * .3) continue; // a whole page or sheet: what you read, or the caret in it, says where you are
+    if (el.tabIndex < 0 && !el.matches('a, button, input, select, textarea, [role=option], [role=menuitem], [role=menuitemradio], [role=radio], [role=tab], [role=treeitem], [role=row], [role=gridcell]')) continue;
     let up = el.parentElement; while (up && !up.classList.length && !up.id) up = up.parentElement;
-    const kind = `${up ? (up.id ? '#' + up.id : name(up)) : ''} ${name(el)}${el.type && el.tagName === 'INPUT' ? `[${el.type}]` : ''}${el.getAttribute('role') ? `[${el.getAttribute('role')}]` : ''}`;
-    if (kinds.has(kind)) continue; kinds.add(kind); el.dataset.fx = out.length;
-    out.push({ kind, words: (el.getAttribute('aria-label') || el.placeholder || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 26) });
+    const kind = `${up ? (up.id ? '#' + up.id : name(up)) : ''} ${name(el)}${el.tagName === 'INPUT' ? `[${el.type}]` : ''}${el.getAttribute('role') ? `[${el.getAttribute('role')}]` : ''}`;
+    if (kinds.has(kind)) continue; kinds.add(kind); el.dataset.fx = out.length; if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: 'nearest' });
+    out.push({ kind, text, words: (el.getAttribute('aria-label') || el.placeholder || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 26) });
   }
   return out;
-}, sel);
+}, [[...known], bar, TEXT]);
 
-const differ = (page, a, b) => page.evaluate(async ([one, two]) => {
-  const read = async (src) => { const i = new Image(); i.src = 'data:image/png;base64,' + src; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
-  const [p, q] = [await read(one), await read(two)], lin = (v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4), light = (d, k) => .2126 * lin(d[k]) + .7152 * lin(d[k + 1]) + .0722 * lin(d[k + 2]) + .05;
-  let strong = 0, any = 0;
-  for (let k = 0; k < p.length; k += 4) { if (Math.abs(p[k] - q[k]) + Math.abs(p[k + 1] - q[k + 1]) + Math.abs(p[k + 2] - q[k + 2]) < 24) continue; any++; const l = light(p, k), m = light(q, k); if (Math.max(l, m) / Math.min(l, m) >= 3) strong++; }
-  return { strong, any };
-}, [a.toString('base64'), b.toString('base64')]);
+/** In the page: compares two pictures of the window at each marked control in view, and cuts the second out. */
+const compare = ([one, two, which]) => (async () => {
+  const read = async (src) => { const i = new Image(); i.src = 'data:image/png;base64,' + src; await i.decode(); const c = new OffscreenCanvas(i.width, i.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0); return x; };
+  const [a, b] = [await read(one), await read(two)], lin = (v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4), light = (d, k) => .2126 * lin(d[k]) + .7152 * lin(d[k + 1]) + .0722 * lin(d[k + 2]) + .05;
+  return which.map((n) => {
+    const el = document.querySelector(`[data-fx="${n}"]`), r = el?.getBoundingClientRect(); if (!r || r.bottom > innerHeight || r.top < 0 || !r.width) return null;
+    const x = Math.max(0, Math.floor(r.left) - 6), y = Math.max(0, Math.floor(r.top) - 6), w = Math.min(innerWidth, Math.ceil(r.right) + 6) - x, h = Math.min(innerHeight, Math.ceil(r.bottom) + 6) - y, p = a.getImageData(x, y, w, h).data, q = b.getImageData(x, y, w, h).data;
+    let strong = 0; for (let k = 0; k < p.length; k += 4) { const l = light(p, k), m = light(q, k); if (Math.max(l, m) / Math.min(l, m) >= 3) strong++; }
+    const c = document.createElement('canvas'), cw = Math.min(w, 170), ch = Math.min(h, 60); c.width = cw; c.height = ch; c.getContext('2d').drawImage(b.canvas, x, y, cw, ch, 0, 0, cw, ch);
+    return { n, strong, src: c.toDataURL(), need: Math.round(el.matches('textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox], [type=radio], [type=range])') ? r.width * .9 : 1.8 * Math.min(r.width, r.height > 60 ? r.width : 160)) };
+  });
+})();
 
-export default async ({ page, place, theme, light, size }) => {
-  const [W, H] = size.split('x').map(Number), found = [];
-  await page.addStyleTag({ content: '*, *::before, *::after { caret-color: transparent !important; transition: none !important; animation: none !important; }' });
-  for (const [state, open] of STATES[place.split('/')[0]] || [['', null]]) {
-    if (open) try { await open(page); await page.waitForTimeout(500); } catch (err) { found.push({ kind: `${state} did not open`, words: err.message.split('\n')[0].slice(0, 60), strong: 0, need: 1, any: 0, src: '' }); continue; }
-    for (const [i, it] of (await collect(page, CONTROLS)).entries()) {
-      const box = await page.evaluate((n) => { const el = document.querySelector(`[data-fx="${n}"]`); if (!el) return null; document.activeElement?.blur?.(); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }, i);
-      if (!box || box.x > W || box.y > H || box.x + box.w < 0 || box.y + box.h < 0) continue;
-      const x = Math.max(0, box.x - 10), y = Math.max(0, box.y - 10), clip = { x, y, width: Math.max(1, Math.min(W, box.x + box.w + 10) - x), height: Math.max(1, Math.min(H, box.y + box.h + 10) - y) };
-      const before = await page.screenshot({ clip });
-      const got = await page.evaluate((n) => { const el = document.querySelector(`[data-fx="${n}"]`); if (!el) return false; el.focus({ focusVisible: true, preventScroll: true }); return document.activeElement === el; }, i);
-      if (!got) continue; // it cannot be given the keyboard, or hands it on
-      await page.waitForTimeout(30);
-      const after = await page.screenshot({ clip }), d = await differ(page, before, after);
-      found.push({ ...it, state, ...d, need: Math.round(2 * Math.min(clip.width - 20, clip.height - 20 > 60 ? clip.width - 20 : 160)), src: after.toString('base64') });
+export default async ({ page, place, base, shot }) => {
+  const rows = [], known = new Set(), cdp = await page.context().newCDPSession(page), here = page.url(); await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
+  const looks = await page.evaluate(async () => { const { themeOrder } = await import('/ui/js/themes.js'); return themeOrder.flatMap((t) => [[t, 'day'], [t, 'night']]); }), photo = async () => (await page.screenshot({ animations: 'disabled' })).toString('base64');
+  for (const [state, open] of Object.entries(STATES[place.split('/')[0]] || { '': null })) {
+    try {
+      if (state) { await page.goto('about:blank'); await page.goto(here); await page.waitForFunction(() => document.getElementById('main')?.childElementCount); await page.waitForTimeout(1200); }
+      await page.addStyleTag({ content: '*, *::before, *::after { caret-color: transparent !important; transition: none !important; animation: none !important; } #ornament, .m-washes { display: none !important; }' });
+      if (open) { await open(page); await page.waitForTimeout(500); }
+    } catch (err) { rows.push({ kind: `${state} did not open: ${err.message.split('\n')[0].slice(0, 70)}`, words: '', cells: [] }); continue; }
+    const found = await collect(page, known, place === 'library' && !state); found.forEach((f) => known.add(f.kind)); if (!found.length) continue;
+    found.forEach((f) => { f.state = state; f.cells = []; });
+    const ids = async (list) => { const { root } = await cdp.send('DOM.getDocument', { depth: 0 }); return (await Promise.all(list.map(async (n) => (await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-fx="${n}"]` }).catch(() => ({}))).nodeId))).filter(Boolean); };
+    const plain = found.flatMap((f, n) => (f.text ? [] : [n])), fields = found.flatMap((f, n) => (f.text ? [n] : [])), groups = [0, 1].map((m) => plain.filter((_, i) => i % 2 === m)).filter((g) => g.length), nodes = await Promise.all(groups.map(ids));
+    for (const [col, [theme, light]] of looks.entries()) {
+      await page.evaluate(async ([t, l]) => { (await import('/ui/js/themes.js')).wear(t, l); document.activeElement?.blur?.(); await Promise.race([document.fonts.ready, new Promise((r) => { setTimeout(r, 1500); })]); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, [theme, light]);
+      const before = await photo(), put = (all) => all.forEach((c) => { if (c) found[c.n].cells[col] = c; });
+      for (const [i, group] of groups.entries()) {
+        for (const nodeId of nodes[i]) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus', 'focus-visible'] });
+        put(await page.evaluate(compare, [before, await photo(), group]));
+        for (const nodeId of nodes[i]) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+      }
+      for (const n of fields) { if (await page.evaluate((k) => { const el = document.querySelector(`[data-fx="${k}"]`); el?.focus({ focusVisible: true, preventScroll: true }); return !!el && document.activeElement === el; }, n)) put(await page.evaluate(compare, [before, await photo(), [n]])); }
     }
+    rows.push(...found);
   }
-  found.sort((a, b) => a.strong / a.need - b.strong / b.need);
-  await page.evaluate(([all, head]) => {
-    const sheet = document.createElement('div'); sheet.popover = 'manual';
-    sheet.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:10px;border:0;overflow:hidden;background:#6f7072;color:#fff;font:11px/14px sans-serif;display:flex;flex-flow:column wrap;align-content:flex-start;gap:6px 14px';
-    const add = (html) => { const d = document.createElement('div'); d.innerHTML = html; sheet.append(d); return d; };
-    add('<b></b>').firstChild.textContent = head;
-    for (const f of all) { const d = add('<span></span><br><img style="max-width:300px;max-height:90px;display:block">'); d.firstChild.textContent = `${f.strong < f.need ? '✕ ' : ''}${f.strong} of ${f.need} · ${f.state ? f.state + ' · ' : ''}${f.words || f.kind}`; if (f.src) d.lastChild.src = 'data:image/png;base64,' + f.src; else d.lastChild.remove(); }
-    document.body.append(sheet); sheet.showPopover();
-    for (const f of all.filter((x) => x.strong < x.need)) setTimeout(() => { throw new Error(`${f.strong}/${f.need} (${f.any}) ${f.state} ${f.kind} “${f.words}”`); });
-  }, [found, `${place} · ${theme} · ${light} · ${found.length} kinds`]);
+  const faint = (c) => c && c.strong < c.need, count = (r) => r.cells.filter(faint).length; rows.sort((a, b) => count(b) - count(a));
+  const lines = rows.filter((r) => count(r) || !r.cells.length).map((r) => `${count(r)} of ${r.cells.filter(Boolean).length}: ${r.state || ''} ${r.kind} “${r.words}” ` + r.cells.flatMap((c, i) => (faint(c) ? [`${looks[i][0].slice(0, 4)}${looks[i][1] === 'day' ? '' : ' n'} ${c.strong}/${c.need}`] : [])).join(', '));
+  for (let from = 0, part = 0; from < Math.max(1, rows.length); part++) {
+    if (part) await shot(String(part));
+    from = await page.evaluate(([all, looks, start, head]) => {
+      document.getElementById('fx')?.remove(); const sheet = document.createElement('div'); sheet.id = 'fx'; sheet.popover = 'manual'; const add = (to, tag, text, css) => { const e = document.createElement(tag); e.textContent = text; e.style.cssText = css; to.append(e); return e; };
+      sheet.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:8px;border:0;overflow:hidden;background:#6f7072;color:#fff;font:10px/12px sans-serif;box-sizing:border-box';
+      const table = add(sheet, 'div', '', `display:grid;grid-template-columns:110px repeat(${looks.length}, 1fr);gap:4px 3px;align-items:start`); add(table, 'b', head, ''); for (const [t, l] of looks) add(table, 'span', `${t.slice(0, 8)} ${l === 'day' ? '' : 'n'}`, 'overflow:hidden;white-space:nowrap');
+      document.body.append(sheet); sheet.showPopover(); let i = start;
+      for (; i < all.length; i++) {
+        const r = all[i], row = [add(table, 'div', `${r.state ? r.state + ': ' : ''}${r.words || r.kind}`, 'overflow:hidden;max-height:36px;overflow-wrap:anywhere')];
+        looks.forEach((_, k) => { const c = r.cells[k], cell = add(table, 'div', c ? '' : '–', `overflow:hidden;max-height:52px;${c && c.strong < c.need ? 'outline:2px solid #ff2020' : ''}`); if (c) { const img = document.createElement('img'); img.src = c.src; img.style.display = 'block'; cell.append(img); } row.push(cell); });
+        if (table.getBoundingClientRect().bottom > innerHeight - 8 && i > start) { row.forEach((e) => e.remove()); break; }
+      }
+      return i;
+    }, [rows, looks, from, `${place}: ${rows.length} kinds`]);
+  }
+  for (const t of [`${rows.length} kinds, ${lines.length} too faint somewhere`, ...lines]) await page.evaluate((x) => { setTimeout(() => { throw new Error(x); }); }, t.slice(0, 158));
   await page.waitForTimeout(200);
 };
