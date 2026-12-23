@@ -16,8 +16,10 @@ let path = null, // the one you are on
   at = 0, // the stop you were at last
   step = null; // goes along it, while its line is on the page
 
-// Contents, Type, what agents changed, Search and Ask lie over the page: a key pressed then is theirs, not the path's.
-const covered = () => searching() || askOpen() || !!document.querySelector('.page-panel:not([hidden]), .type-line:not([hidden]), #hand:not([hidden])');
+// Contents, Type, what agents changed, a menu, the Evidence picker, Search and Ask lie over the page: a key pressed
+// then is theirs, not the path's.
+const OVER = '.page-panel:not([hidden]), .type-line:not([hidden]), #hand:not([hidden]), .menu-list, .ev-pick';
+const covered = () => searching() || askOpen() || !!document.querySelector(OVER);
 
 // ] and [ go along the path, whatever else they do on a page that is on none (in the Reader, the next chapter).
 document.addEventListener(
@@ -44,9 +46,11 @@ export function walk(laid) {
   const on = !!laid && HERE.includes(state.route.surface);
   document.body.classList.toggle('on-path', on);
   if (!on) document.getElementById('main').style.removeProperty('--path-h');
-  // With the path out of sight for a while (you hold U, or it is stepped back) your place on it is kept.
-  if (laid && !same(path, laid)) at = 0;
-  if (laid) path = laid;
+  // While you hold U the path is only out of sight: your place on it is kept.
+  if (!document.body.classList.contains('holding')) {
+    if (!same(path, laid)) at = 0;
+    path = laid;
+  }
   step = null;
   if (!on) return;
   const { stops, title, by } = laid,
