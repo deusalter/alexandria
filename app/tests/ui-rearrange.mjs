@@ -116,7 +116,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
@@ -232,6 +233,18 @@ try {
       await page.evaluate(hash => (location.hash = hash), '#reader/' + book('The Salt Road').texts[1].id);
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
+      await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
       await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
