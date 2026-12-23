@@ -169,7 +169,7 @@ An empty archive opens on the Library with ten classics in outline. *Add your ow
 
 Its books stand on your shelf as they will once they are here, in the cloth or the colour each will have, before anything is copied. The same shelf, the same strip, the same keys as the Library.
 
-- *To bring in*, *Here already* and *Cannot be read* are the choice of the first picker, and only those with a book in them are offered. One that cannot be read says why in the strip.
+- *To bring in*, *On their way*, *Here already* and *Cannot be read* are the choice of the first picker, and only those with a book in them are offered. A book is on its way while it waits in the queue or is being read, and cannot be taken twice. One that cannot be read says why in the strip.
 - All are taken until you say otherwise, and *All* and *None* stand beside the pickers. *Leave it out*, Space or Enter makes a book an outline, and *Bring it in* fills it again; by series or by tag, a whole group at once.
 - *Bring in 43 books* is the only main act, and its number is the shelf's. Then you are in the Library, and they come as any others do: the line above the shelf counts down, *Stop* stops it, and it goes on by itself after a restart.
 - It stays as you left it until you ask for a Calibre library again. Calibre's own files are never touched.
@@ -179,9 +179,9 @@ Its books stand on your shelf as they will once they are here, in the cloth or t
 What you marked in another reader, in a book you do not have, waits on a page of its own: *Waiting for their book*, among the choices of the Library while any wait, and nowhere otherwise. At the left the books, in outline; at the right what you marked in the one in hand, in the book's face, with your own note under it in yours.
 
 - *Add the book* is the main act. When it comes, what waited for it is in its place, and you are in the Library with the book in hand.
-- *Match a book* is for one that has another name here; the likeliest come first. If none of the words are in it, nothing changes.
+- *Match a book* is for one that has another name here; the likeliest come first, then a line, then all the others by title. If none of the words are in it, nothing changes.
 - A book you have, but in another edition, is drawn as yours.
-- *Leave out* asks nothing and can be undone. The last one out takes you back to the Library.
+- *Leave out* asks nothing and can be undone. It shows under the pointer, and all of them show as soon as Tab comes to one. The last one out takes you back to the Library.
 - One that has its place looks like any mark of yours, and says *From Kindle* where its other words are: over the mark, or under your note.
 
 ## A book's details
