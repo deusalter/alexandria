@@ -1,6 +1,7 @@
 // The questions of a piece against its books. Each question is a thread hanging from the middle of its scale; a passage is a
 // slip upon it, to the left when it speaks for, to the right when it speaks against. Where nothing was found the thread is bare.
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
+import { altKey, keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
 import { match, rowsFrom } from './find-source.js';
@@ -59,7 +60,7 @@ export async function makeTable(o) {
     const s = sideOf(e), mine = !waits(e), said = e.title && e.title !== e.quote ? e.title : '';
     return h('div', { class: 'rt-one' + (mine ? '' : ' waits'), ...signed(e) }, e.quote ? h('blockquote', null, e.quote) : null, said ? h('p', { class: 'rt-said' }, said) : null,
       h('div', { class: 'rt-from' }, h('span', null, e.shortCitation || ''), e.proposedBy ? h('b', null, o.agentName(e.proposedBy)) : null),
-      h('div', { class: 'rt-acts' }, mine ? h('span', { class: 'rt-side' }, ['supports', 'contradicts'].map((rel) => act(SPOKEN[SIDE[rel]], () => turn(e, e.relation === rel ? 'answers' : rel), { 'aria-pressed': String(e.relation === rel) }))) : SPOKEN[s] ? h('span', null, SPOKEN[s]) : null, h('span', { class: 'rt-gap' }), i === all.length - 1 ? act('Add', (v) => { const w = v.target.closest('.rt-whole'), f = finder(rowOf(at.r), at.q); v.target.remove(); w.append(f); fit(w); f.querySelector('input').focus(); }) : null, e.textId ? act('Open', () => open(e)) : null, mine ? act('Remove', () => remove(e)) : [act('Take', () => take(e), { title: 'Alt T' }), act('Leave', () => remove(e), { title: 'Alt L' })]));
+      h('div', { class: 'rt-acts' }, mine ? h('span', { class: 'rt-side' }, ['supports', 'contradicts'].map((rel) => act(SPOKEN[SIDE[rel]], () => turn(e, e.relation === rel ? 'answers' : rel), { 'aria-pressed': String(e.relation === rel) }))) : SPOKEN[s] ? h('span', null, SPOKEN[s]) : null, h('span', { class: 'rt-gap' }), i === all.length - 1 ? act('Add', (v) => { const w = v.target.closest('.rt-whole'), f = finder(rowOf(at.r), at.q); v.target.remove(); w.append(f); fit(w); f.querySelector('input').focus(); }) : null, e.textId ? act('Open', () => open(e)) : null, mine ? act('Remove', () => remove(e)) : [act('Take', () => take(e), keyed('Alt T')), act('Leave', () => remove(e), keyed('Alt L'))]));
   }
   function unfold(td) {
     table.querySelector('.rt-whole')?.remove(); if (asking.on) return; const r = rowOf(td.dataset.r), q = td.dataset.q; if (!r || !q) return; const c = cellOf(r.rowKey, q), n = data.columns.findIndex((x) => x.questionId === q), all = c.entries, side = all.length ? sideOf(all.find((e) => !waits(e)) || all[0]) : 'on';
@@ -128,7 +129,7 @@ export async function makeTable(o) {
   const into = (r) => { if (r?.readable) { o.keep(at); o.go('#reader/' + r.workId); } };
   root.addEventListener('keydown', (e) => {
     const el = e.target.closest('[data-r]'), own = e.target === el, c = el && at.r && at.q ? cellOf(at.r, at.q) : null, waiting = c?.entries.find(waits), done = () => { e.preventDefault(); e.stopPropagation(); };
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.getModifierState?.('AltGraph')) { const k = e.key.toLowerCase(); if (k === 'n') { done(); next(e.shiftKey ? -1 : 1); } else if (waiting && (k === 't' || k === 'l')) { done(); (k === 't' ? take : remove)(waiting); } return; }
+    const k = altKey(e); if (k || (e.altKey && !e.ctrlKey && !e.metaKey)) { if (k === 'n') { done(); next(e.shiftKey ? -1 : 1); } else if (waiting && (k === 't' || k === 'l')) { done(); (k === 't' ? take : remove)(waiting); } return; }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches('input')) { done(); undo(); return; }
     if (e.key === 'Escape' && asking.stop()) return done(); if (!own) { if (e.key === 'Escape' && el) { done(); el.focus({ preventScroll: true }); } return; }
     const y = el.parentNode.rowIndex, x = el.cellIndex, step = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[e.key];
