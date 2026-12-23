@@ -5,7 +5,7 @@
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName } from '../archive.js';
 import { on as hear } from '../bus.js';
 import { h, picture } from '../dom.js';
@@ -261,7 +261,7 @@ function forwardKeys(win) {
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'Escape') {
-      if (askOpen()) { stop(e); closeAsk(); return; }
+      if (askOpen()) { stop(e); backOutOfAsk(); return; }
       if (closeGraphSelection()) { stop(e); return; }
       if (searching()) { stop(e); searchFor(false); return; }
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
