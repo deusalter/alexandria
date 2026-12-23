@@ -10,7 +10,7 @@ import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
-import { renderEmbed } from './embed.js';
+import { placeIn, renderEmbed } from './embed.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -79,7 +79,7 @@ export async function note(P, at) {
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : '') : '#',
+        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
         onclick: path
           ? null
           : e => {
@@ -90,15 +90,15 @@ export async function note(P, at) {
       shown,
     );
   };
-  async function follow(target, l) {
-    // a link typed a moment ago, or to a note that does not exist yet
+  async function follow(target, l, from = P.path) {
+    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
     await save();
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: P.path });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from });
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        folder = to.includes('/') ? parent(to) : P.folder;
+        folder = to.includes('/') ? parent(to) : from === P.path ? P.folder : parent(from);
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
       go(toNote(made.note.path));
@@ -108,6 +108,7 @@ export async function note(P, at) {
   }
   const ctx = {
     link,
+    follow,
     tag: t =>
       h(
         'button',
@@ -414,8 +415,13 @@ export async function note(P, at) {
   const aside = margin(P, n, scroll, body.el);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
-    const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
-    if (t) t.scrollIntoView();
+    const t = placeIn(body.el, body.text(), at);
+    for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
+    if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
+    if (t && at.startsWith('^')) {
+      t.classList.add('arrived'); // in the middle of the page nothing else says which it is
+      setTimeout(() => t.classList.remove('arrived'), 1400);
+    }
   }
   P.stop.push(async () => {
     clearTimeout(timer);
