@@ -17,6 +17,15 @@ const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at
 
 // Four at a time: each opens the whole app.
 const checks = [
+  () => check('undoing all of a new piece leaves its chapter, so that what you type next is kept', async () => {
+    const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'Ebb'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await p.keyboard.type('Name'); await p.keyboard.press('Enter'); await p.keyboard.type('One line.'); for (let i = 0; i < 12; i++) await p.keyboard.press('Control+z');
+    equal((await words(p)).length, 1, 'the chapter is still there'); await p.keyboard.press('Control+End'); await p.keyboard.type('Typed after it.');
+    const kept = () => { try { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).filter((f) => /\.(md|json)$/.test(f)).map((f) => fs.readFileSync(d + '/' + f, 'utf8')).join(); } catch { return ''; } };
+    await within(() => kept().includes('Typed after it.'), 'the words on disk'); await p.reload(); await here(p); equal(await p.evaluate(() => AX.state.page.view.state.doc.toString().includes('Typed after it.')), true, 'and after a reload');
+    await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length }, filter: false }); }); await p.waitForFunction(() => document.querySelector('.cm-content .unnamed, .cm-content .cm-line')); equal((await words(p)).length, 1, 'a chapter also when an older history takes it away');
+    await p.locator('.cm-content').focus(); await p.keyboard.press('Control+End'); await p.keyboard.type('Once more.'); await within(() => kept().includes('Once more.'), 'those words on disk too');
+  }),
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
     const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
