@@ -344,8 +344,8 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     for (const m of rendered.missing || []) missingSet.add(m);
 
     const { ordered } = orderClustersInReadingOrder(raw, rendered.citations);
-    for (const { cluster: c, inFootnote } of ordered) {
-      priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
+    for (const { cluster: c, inFootnote, unread } of ordered) {
+      if (!unread) priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
     }
 
     const isNoteStyle = Boolean(rendered.style?.isNoteStyle);
