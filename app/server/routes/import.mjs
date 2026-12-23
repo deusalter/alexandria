@@ -12,6 +12,12 @@ import {
   trashWaitingHighlight,
   restoreWaitingHighlight,
 } from '../import/highlights.mjs';
+import {
+  getOcrCapabilities,
+  getWorkOcrStatus,
+  startWorkOcr,
+  stopWorkOcr,
+} from '../import/ocr.mjs';
 import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
@@ -463,6 +469,49 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, httpError }) {
       const assetPath = safeResolve(archiveDir, 'books', params.id, 'assets', params.name);
       await sendImageFile(res, assetPath, httpError);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/ocr/capabilities',
+    async handler(_req, res, { sendJson }) {
+      const caps = await getOcrCapabilities();
+      sendJson(res, 200, caps);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/works/:id/ocr',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const status = await getWorkOcrStatus(archiveDir, params.id);
+      sendJson(res, 200, status);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/start',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      let body = {};
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        body = (await readJsonBody(req).catch(() => ({}))) || {};
+      }
+      const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
+      const force = Boolean(body.force);
+      const started = await startWorkOcr(archiveDir, params.id, { language, force });
+      const { _job, ...pub } = started;
+      sendJson(res, 202, pub);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/stop',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const stopped = await stopWorkOcr(archiveDir, params.id);
+      sendJson(res, 200, stopped);
     },
   },
 ];

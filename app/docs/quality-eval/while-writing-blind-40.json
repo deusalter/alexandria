@@ -1,0 +1,349 @@
+{
+  "description": "Blind 40-paragraph evaluation set (16 known-good across the 10 seeded books, 24 known-empty) written independently of the while-you-write engine.",
+  "items": [
+    {
+      "id": "b-01",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-phaedrus",
+      "targetTextId": "t-phaedrus-2",
+      "targetBlockId": "t-phaedrus-2:364",
+      "paragraph": "The trouble with our handbook is that it sounds so sure of itself until you have a follow-up. Ask it what it meant by \"reasonable notice\" and it says \"reasonable notice\" again, to the new hire and the lawyer alike, with nobody in the room to stick up for it when someone twists it.",
+      "rationale": "A text that repeats one answer, cannot choose its audience and cannot defend itself is Socrates' complaint about writing."
+    },
+    {
+      "id": "b-02",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-phaedrus",
+      "targetTextId": "t-phaedrus-2",
+      "targetBlockId": "t-phaedrus-2:358",
+      "paragraph": "People worry that keeping a notebook lets the mind go slack, but mine has done the opposite. Since I started jotting everything down I remember more, and remember it better, because the act of putting it on paper is what fixes it in me.",
+      "rationale": "Thamus argues that writing breeds forgetfulness, which this directly denies."
+    },
+    {
+      "id": "b-03",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-walden-and-on-the-duty-of-civil-disobedience",
+      "targetTextId": "t-walden-and-on-the-duty-of-civil-disobedience-3",
+      "targetBlockId": "t-walden-and-on-the-duty-of-civil-disobedience-3:22",
+      "paragraph": "I turned off every push alert in January and have missed nothing that mattered. Almost all of it was the same three or four stories with the names swapped, and the few things that would actually change my week found me anyway.",
+      "rationale": "Thoreau holds that he never read any memorable news and that one instance stands for all the rest."
+    },
+    {
+      "id": "b-04",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-walden-and-on-the-duty-of-civil-disobedience",
+      "targetTextId": "t-walden-and-on-the-duty-of-civil-disobedience-20",
+      "targetBlockId": "t-walden-and-on-the-duty-of-civil-disobedience-20:4",
+      "paragraph": "Whatever most of us vote for is, for all practical purposes, what is right. A person who puts their private sense of morality above the count is just asking to rule alone.",
+      "rationale": "Civil Disobedience argues that conscience, not the majority, should decide right and wrong."
+    },
+    {
+      "id": "b-05",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "echo",
+      "targetWorkId": "w-essays-by-ralph-waldo-emerson",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:46",
+      "paragraph": "I booked two weeks in Lisbon to get away from the flatness that had settled on me all winter. It cleared customs with me, unpacked beside me, and was sitting on the end of the bed by the second morning.",
+      "rationale": "Emerson says the traveller wakes abroad beside the same sad self he fled."
+    },
+    {
+      "id": "b-06",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-essays-by-ralph-waldo-emerson",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:18",
+      "paragraph": "If a councillor argued for the bike lanes in spring and against them by autumn, I stop listening. A serious person works out a position once and then stands by it, and every reversal is a small confession that there was never anything underneath.",
+      "rationale": "Emerson calls foolish consistency a hobgoblin and urges saying today's truth even if it contradicts yesterday's."
+    },
+    {
+      "id": "b-07",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-frankenstein",
+      "targetTextId": "t-frankenstein-28",
+      "targetBlockId": "t-frankenstein-28:12",
+      "paragraph": "My rule for side projects now is that if one has me skipping dinner with friends and unable to enjoy a free afternoon, something is wrong with it, however clever it is. Learning things is good, but not the kind that leaves you permanently wound up.",
+      "rationale": "Victor concludes that a study which destroys calm and affection is not one to pursue."
+    },
+    {
+      "id": "b-08",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-frankenstein",
+      "targetTextId": "t-frankenstein-17",
+      "targetBlockId": "t-frankenstein-17:7",
+      "paragraph": "The boy who keeps wrecking other children's block towers is very often the one nobody invites to build. Let one classmate be glad to see him and most of the sabotage stops on its own, because it was never about the towers.",
+      "rationale": "The creature says its violence comes from being shunned and that one being's kindness would make it peaceable."
+    },
+    {
+      "id": "b-09",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-moby-dick",
+      "targetTextId": "t-moby-dick-89",
+      "targetBlockId": "t-moby-dick-89:14",
+      "paragraph": "When my flatmate moved out and left the good armchair, the question of whose it was settled itself within a month. We can talk about receipts and fairness, but in most quarrels like this the person sitting in the chair owns the chair.",
+      "rationale": "Ishmael observes that possession is often the whole of the law."
+    },
+    {
+      "id": "b-10",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "echo",
+      "targetWorkId": "w-on-the-origin-of-species-by-means-of-natural-selection",
+      "targetTextId": "t-on-the-origin-of-species-by-means-of-natural-selection-14",
+      "targetBlockId": "t-on-the-origin-of-species-by-means-of-natural-selection-14:37",
+      "paragraph": "My father insists the coastline by his house is exactly as it was when he bought it. No single winter ever took enough for him to notice, and a mind that only checks year against year cannot feel what forty of them add up to.",
+      "rationale": "Darwin says we resist great change because we never see the intermediate steps, using coastal erosion."
+    },
+    {
+      "id": "b-11",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-on-the-origin-of-species-by-means-of-natural-selection",
+      "targetTextId": "t-on-the-origin-of-species-by-means-of-natural-selection-3",
+      "targetBlockId": "t-on-the-origin-of-species-by-means-of-natural-selection-3:23",
+      "paragraph": "A new hardware shop opening on the high street does nothing to the florist. It is the other hardware shop, selling the same screws to the same people at the same hours, that will not survive the year, because nothing hurts you like a rival who is nearly you.",
+      "rationale": "Darwin argues the struggle is most severe between the most closely allied forms."
+    },
+    {
+      "id": "b-12",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-religio-medici-hydriotaphia-and-the-letter-to-a-friend",
+      "targetTextId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10",
+      "targetBlockId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:13",
+      "paragraph": "For the first time in history nobody has to be forgotten. With every photo, voice note and message copied to servers on three continents, an ordinary life can now be kept for good, and the old fear of vanishing is one we have engineered away.",
+      "rationale": "Browne says it is vain to hope for any protection from oblivion by earthly means of preservation."
+    },
+    {
+      "id": "b-13",
+      "expected": "hit",
+      "expectedRelation": "agrees",
+      "category": "modern-paraphrase",
+      "targetWorkId": "w-religio-medici-hydriotaphia-and-the-letter-to-a-friend",
+      "targetTextId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-4",
+      "targetBlockId": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-4:7",
+      "paragraph": "A joke about one rude waiter is a joke; a joke about how \"those people\" are all rude insults millions who have never met you. It takes one lazy sentence to smear an entire country, and we should be as ashamed of it as of any other cruelty done at scale.",
+      "rationale": "Browne says that with a word one can wound thousands and assassinate the honour of a nation."
+    },
+    {
+      "id": "b-14",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-divine-comedy-longfellow-s-translation-complete",
+      "targetTextId": "t-divine-comedy-longfellow-s-translation-complete-5",
+      "targetBlockId": "t-divine-comedy-longfellow-s-translation-complete-5:41",
+      "paragraph": "What has carried me through this year in the hospital corridors is going back over the summer we had the allotment. Far from making things worse, recalling how happy we were is the one reliable comfort I have found.",
+      "rationale": "Francesca says there is no greater sorrow than remembering happiness in misery."
+    },
+    {
+      "id": "b-15",
+      "expected": "hit",
+      "expectedRelation": "contradicts",
+      "category": "counter-claim",
+      "targetWorkId": "w-leaves-of-grass",
+      "targetTextId": "t-leaves-of-grass-118",
+      "targetBlockId": "t-leaves-of-grass-118:3",
+      "paragraph": "People say that explaining a thing kills the wonder of it, yet the night the lecturer put the orbital equations on the board was the night I first really felt the size of the sky. Every chart he added made me want to look up longer.",
+      "rationale": "Whitman's speaker grows sick of the astronomer's charts and leaves to look at the stars in silence."
+    },
+    {
+      "id": "b-16",
+      "expected": "hit",
+      "expectedRelation": "earlier",
+      "category": "echo",
+      "targetWorkId": "w-heart-of-darkness",
+      "targetTextId": "t-heart-of-darkness-1",
+      "targetBlockId": "t-heart-of-darkness-1:17",
+      "paragraph": "As a child I loved the pale, unlabelled stretches in our old atlas, because anything at all could be in them. I have since read about most of those places, and each one stopped being somewhere to daydream about and became somewhere things had happened, not all of them good.",
+      "rationale": "Marlow describes a blank space of delightful mystery on the map that filled in and became a place of darkness."
+    },
+    {
+      "id": "b-17",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"You said Tuesday,\" came the answer from behind the till. \"I said probably Tuesday, and probably is doing a lot of work in that sentence, and you chose to ignore it.\"",
+      "rationale": "Ordinary spoken character talk with no idea the books take up."
+    },
+    {
+      "id": "b-18",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"Don't touch the thermostat.\" \"I wasn't touching it, I was looking at it.\" \"You were looking at it with your finger, Gran.\"",
+      "rationale": "Ordinary spoken character talk with no idea the books take up."
+    },
+    {
+      "id": "b-19",
+      "expected": "empty",
+      "category": "dialogue",
+      "paragraph": "\"If the ferry's cancelled we sleep in the car,\" said the driver. \"In the car with the dog, who had the sardines. Fine. Lovely. You've really thought about me.\"",
+      "rationale": "Ordinary spoken character talk with no idea the books take up."
+    },
+    {
+      "id": "b-20",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "Bus lanes fail politically when they are painted before the signals are retimed. Riders see no gain for a year, drivers see the lost lane on the first morning, and the council is left defending a diagram.",
+      "rationale": "The subject is one none of the ten books touches."
+    },
+    {
+      "id": "b-21",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "Hinting mattered when a lowercase e had only eleven pixels to stand on. On today's dense screens the rasterizer can mostly be trusted, and the hours once spent nudging stems to the grid are better spent on spacing.",
+      "rationale": "The subject is one none of the ten books touches."
+    },
+    {
+      "id": "b-22",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "A vaccine cold chain is only as good as its least glamorous link, which is usually a chest refrigerator in a clinic with four hours of power a day. Temperature loggers do not keep anything cold, but they do tell you which batch to stop trusting.",
+      "rationale": "The subject is one none of the ten books touches."
+    },
+    {
+      "id": "b-23",
+      "expected": "empty",
+      "category": "unrelated-essay",
+      "paragraph": "The tritone substitution works because the two dominant chords share the same third and seventh with their roles swapped. Once your ear hears that, the chromatic bass line stops sounding like a trick.",
+      "rationale": "The subject is one none of the ten books touches."
+    },
+    {
+      "id": "b-24",
+      "expected": "empty",
+      "category": "shopping-list",
+      "paragraph": "Saturday:\n- oat milk x2\n- AA batteries\n- limes, coriander\n- descaler\n- birthday candles (the thin ones)\n- bin liners, 50L",
+      "rationale": "A shopping list makes no claim."
+    },
+    {
+      "id": "b-25",
+      "expected": "empty",
+      "category": "errand-list",
+      "paragraph": "Before five: drop the grey suit at the cleaners, collect the prescription, post the parcel to the landlord (recorded), ask at the bike shop about a rear derailleur hanger.",
+      "rationale": "An errand list makes no claim."
+    },
+    {
+      "id": "b-26",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Sales calls any account over two hundred seats a whale, and this quarter the whale is a logistics firm in Rotterdam. Our captain on the deal wants the security questionnaire back by Friday, so the white paper waits.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-27",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "The listing says ivory walls and a kitchen island, but in person the walls are closer to oatmeal and the island blocks the oven door. Ask the agent whether the cabin in the garden has planning permission.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-28",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Run the migration on the staging database first; last time it leaked memory until the server fell over. The monitor on the second rack is already showing a species of error I have never seen in the logs.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-29",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "For the duck, score the skin, salt it, and leave it uncovered in the fridge overnight so the fat renders cleanly. Bury the thyme under the bird or it will burn to a black thread.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-30",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "The first officer logged a bird strike on the left engine at eight hundred feet and elected to return. Visibility over the river was poor, and the captain asked the tower for the longer runway.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-31",
+      "expected": "empty",
+      "category": "shared-words-unrelated",
+      "paragraph": "Your lower left molar has a crack running under the old filling, so we will take an impression today and fit the crown in two weeks. Until then chew on the other side and go easy on anything with a stone in it.",
+      "rationale": "It borrows surface words from the books to make an unrelated practical point."
+    },
+    {
+      "id": "b-32",
+      "expected": "empty",
+      "category": "transition",
+      "paragraph": "That covers the budget side of things. Before moving on to staffing, it is worth saying where the figures in the last section came from and which of them are still estimates.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-33",
+      "expected": "empty",
+      "category": "memo",
+      "paragraph": "Note to self: the radiator in the back room needs bleeding again. Find the little key before calling anyone, and check the drawer with the takeaway menus first.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-34",
+      "expected": "empty",
+      "category": "mundane-description",
+      "paragraph": "The waiting room had six blue chairs, a water dispenser with no cups and a television showing a cooking programme with the sound off. I sat by the window and filled in the form with a borrowed pen.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-35",
+      "expected": "empty",
+      "category": "book-review",
+      "paragraph": "The new cycling memoir is at its best in the chapters on the mountain stages, where the author writes about cadence and cramp without any fuss. The final third, mostly about sponsorship disputes, could have been a page.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-36",
+      "expected": "empty",
+      "category": "outline",
+      "paragraph": "Talk outline: 1) why the old booking form lost people at step three; 2) what we changed; 3) the numbers six weeks on; 4) what we would not do again. Keep it under twenty minutes.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-37",
+      "expected": "empty",
+      "category": "personal-memo",
+      "paragraph": "Ring the accountant about the second payment on account. If it can be reduced this year, move the difference into the roof fund before it gets spent on something else.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-38",
+      "expected": "empty",
+      "category": "transition",
+      "paragraph": "Having set out the three layouts, I will now walk through them in the order the volunteers would meet them on the day. The car park comes first, since everything else depends on it.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-39",
+      "expected": "empty",
+      "category": "mundane-description",
+      "paragraph": "It rained on and off all morning, so the match was moved to the indoor pitch. Parking was awkward and someone had forgotten the bibs.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    },
+    {
+      "id": "b-40",
+      "expected": "empty",
+      "category": "work-note",
+      "paragraph": "Minutes: the printer contract renews in March, two other quotes are being sought, and the kitchen rota starts again from Monday. No other business.",
+      "rationale": "Routine working prose with nothing a book passage could usefully answer."
+    }
+  ]
+}
