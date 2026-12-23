@@ -201,9 +201,18 @@ try {
   await runner.check(
     'a path: why you are on each page, its keys go along it, the page keeps its foot, and Step back leaves it',
     async () => {
+      const said = [], hear = m => m.type() === 'error' && /path|stops/.test(m.text()) && said.push(m.text());
+      page.on('console', hear);
+      await quiet();
+      await page.keyboard.down('u'); // laid while you look at the page without what agents changed
       const [r] = await direct('thread.follow', { title: 'What is written down', stops });
       must(r.status === 'applied', r.why);
       await is('#reader/' + book('The Salt Road').texts[0].id);
+      await page.waitForSelector('.reader-place [data-block]');
+      await quiet(); // the Reader has written where you are into the address
+      await page.keyboard.up('u');
+      page.off('console', hear);
+      must(!said.length, said.join(' | '));
       const why = words => page.waitForFunction(w => document.querySelector('.path .pa-why')?.textContent.includes(w), words);
       await why(stops[0].why);
       must((await page.locator('.pa-bead').count()) === 3, 'three pages, three beads');
@@ -407,12 +416,16 @@ try {
         await again();
         await page.waitForSelector('.dk', { state: 'attached' });
         must(!(await seen('.desk-beside')), 'the book stands there with the desk');
+        await page.focus('.cm-content');
         await page.evaluate(() => window.alexandria.stepBack());
         await page.waitForSelector('.dk', { state: 'detached' });
         if (width < 1000) must(!(await seen('.desk-beside')), 'the book lies over the draft');
         await page.setViewportSize({ width: 1280, height: 800 });
         if (width < 1000) await again();
         await page.waitForSelector('.desk-beside [data-block]');
+        if (width < 1000) continue;
+        await page.waitForTimeout(500); // the book is there, and has everything it fetches
+        must(await page.evaluate(() => !!document.activeElement.closest('.cm-content')), 'the book that came back took the keyboard from your draft');
       }
       // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
