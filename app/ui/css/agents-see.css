@@ -42,4 +42,4 @@
 .see-passage p { margin: var(--s-1) 0 0; max-width: 68ch; font: 400 var(--t-3)/var(--l-prose) var(--f-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1099px) { .see-what { flex-direction: column; gap: 0; } .see-sent { padding-left: 0; } }
 @media (max-width: 1099px) { .set-agents .set-line { grid-template-columns: calc(144 * var(--u)) minmax(0, 1fr); } }
-@media (max-width: 1099px) { .own-under .see-row { padding: var(--s-2) 0; } .own-row { flex-wrap: wrap; } }
+@media (max-width: 1099px) { .own-under .see-row { padding: var(--s-2) 0; } .own-under .see-what > * { max-width: 100%; } .own-row { flex-wrap: wrap; } }
