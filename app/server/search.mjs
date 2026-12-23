@@ -1535,7 +1535,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const partsOf = (body) => [
       ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
       ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
-    ].map((part) => ({ ...part, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    ].map((part) => ({ ...part, text: asSent(part.text), raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
     const bodies = new Map();
     const chapters = (await rowsAsSeen(asked, {
       most: mostChapters,
@@ -1548,8 +1548,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
             const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
             bodies.set(r.text_id, body);
             const parts = partsOf(body);
-            const all = (some) => [r.title, r.subtitle, r.author, ...some.map((p) => p.text)].join(' ');
-            if (parts.some((p) => p.shut)) text = { key: id, row: r, raw: all(parts), sent: all(parts.filter((p) => !p.shut)) };
+            const all = (some) => [r.title, r.subtitle, r.author, ...some].join(' ');
+            if (parts.some((p) => p.shut || p.text !== p.raw)) text = { key: id, row: r, raw: all(parts.map((p) => p.raw)), sent: all(parts.filter((p) => !p.shut).map((p) => p.text)) };
           }
           rows.set(id, text);
         }
@@ -1567,7 +1567,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
           else {
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(text) };
+            const sent = { ...r, title: asSent(r.title || '', text), subtitle: asSent(r.subtitle || '', text), content: asSent(text) };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }

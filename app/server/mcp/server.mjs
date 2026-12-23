@@ -458,7 +458,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const found = await findPassages(resolvedArchiveDir, {
         q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, keptBack,
         isPrivate: shutParts.size > 0 ? (id) => shutParts.has(id) : null,
-        asSent: (text) => withoutNames(names, text),
+        asSent: (text, beside) => withoutNames(names, text, { beside }),
       });
       for (const f of found) {
         if (hits.length >= limit) break;

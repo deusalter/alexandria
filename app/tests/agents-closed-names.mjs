@@ -257,9 +257,84 @@ await check('the words around a hidden address do not say its name either', asyn
     ['https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs', 'https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs'],
     ['file:/C:/Mine/vault/quiet/Mom.md, obsidian://open?vault=Mine;file=quiet&#x2F;Mom! and obsidian://open?file=M\u200bom', 'file:/…, obsidian://…! and obsidian://…'],
     ['[then](../quiet/tide\\_table.md) and obsidian://open?vault=Mine&file=tide\\_table', '[then](…) and obsidian://…'],
+    ['obsidian://open?vault=Mine&file=tide%5C_table and obsidian://open?file=Marigold%2Bledger', 'obsidian://… and obsidian://…'],
+    ['obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page’s%20secret', 'obsidian://…'],
+    ['See [Mom][z] and [Harbour][z]. [ME]: Mom called. [then](Mom said so)\n[ME]: Mom called.', 'See […][…] and [Harbour][z]. [ME]: Mom called. [then](Mom said so)\n[ME]: Mom called.'],
+    ['[Mom \\] then](Mom.md?raw), <object data="../quiet/Mom.md">Mom</object> and [Mom \\[1\\]][a]\n\n[a]: Mom.md', '[…](…), <object data="…">…</object> and […][a]\n\n[a]: …'],
+    ['\uFEFF[Mom]: Mom.md\n\n[Mom] and [about\n> Mom][mom]', '\uFEFF[…]: …\n\n[…] and […][…]'],
     ['A footnote.[^1]\n\n[^1]: Mom says so.', 'A footnote.[^1]\n\n[^1]: Mom says so.'],
     ['<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour', '<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour'],
   ]) assert.equal(await hideClosedNames(dir, text), sent);
+});
+
+await check('whatever way a link is written, neither its target nor its words say a closed name', async () => {
+  for (const name of ['Mom & Dad', 'Old ledger (new)', 'Eva']) await note(`vault/quiet/${name}.md`, 'Sums.\n');
+  await syncNoteIndex(dir);
+  const all = await closedNames(dir);
+  const enc = encodeURIComponent;
+  const amp = (t) => t.replace(/&/g, '&amp;');
+  const targets = [
+    (n) => `<../quiet/${n}.md>`,
+    (n) => `../quiet/${n.replace(/ /g, '%20')}.md`,
+    (n) => `../quiet/${amp(n).replace(/ /g, '%20')}.md`,
+    (n) => `..&#x2F;quiet&#47;${enc(n)}.md`,
+    (n) => `../quiet/${n.replace(/[^\p{L}\p{N} ]/gu, '\\$&').replace(/ /g, '%20')}.md`,
+    (n) => `../quiet/${n}.md`,
+    (n) => `obsidian://open?vault=Mine&file=quiet%2F${enc(n)}`,
+    (n) => `obsidian://open?vault=Mine&amp;file=${enc(n)}&amp;heading=Harbour`,
+    (n) => `obsidian://open?file=Harbour#vault=${enc(n)}`,
+    (n) => `obsidian://open?file=Marigold%20ledger&heading=${enc(n)}`,
+    (n) => `obsidian://open?file=${enc(n)}&heading=Marigold%20ledger`,
+    (n) => `obsidian://new?vault=Mine&content=Harbour+and+%5B%5B${enc(n)}%5D%5D`,
+    (n) => `obsidian://new?content=${'so%20'.repeat(60)}%5B%5B${enc(n)}%5D%5D%20and%20%5B%5BMarigold%20ledger%5D%5D`,
+    (n) => `obsidian://new?content=[[${enc(n)}]]`,
+    (n) => `file:///C:/Mine/vault/quiet/${enc(n)}.md`,
+  ];
+  const words = [(n) => n, (n) => `about ${n}, then`, (n) => amp(n), (n) => n.replace(/^(\w)(\w+)/, '$1**$2**'), (n) => n.replace(/ /g, '&nbsp;').replace(/^E/, '&#69;')];
+  const forms = [
+    (t, w) => `[${w}](${t})`, (t, w) => `![${w}](${t})`, (t, w) => `[then](${t} "${w}")`, (t, w) => `[then](${t}\n'${w}')`, (t, w) => `[then](${t} "so\n${w}")`, (t, w) => `[then](${t} "a \\"${w}\\"")`,
+    (t, w) => `[![${w}](Harbour.png)](${t})`, (t, w) => `[![then](${t} "${w}")](Harbour.md)`,
+    (t, w) => `See [${w}], [${w}][] and [${w}][a].\n\n[${w}]: ${t}\n[a]: ${t} "${w}"`,
+    (t, w) => `See [${w}][a] and ![${w}][a].\n\n[a]: ${t}\n  "so\n${w}"`,
+    (t, w) => `<a href="${t}">${w}</a>`, (t, w) => `<a title="${w}"href="${t}">${w}</a >`, (t, w) => `<A class='a > b' HREF = '${t}' title='${w}'>so <b>${w}</b></A>`,
+    (t, w) => `<a href="${t}"><img alt="${w}" src="Harbour.png"><span title="${w}">then</span></a>`, (t, w) => `<img alt="${w}" src="${t}">`, (t, w) => `<a href="${t}">${w}`,
+  ];
+  const places = [(x) => x, ...['> ', '> > ', '- ', '12. ', '- [ ] ', '    ', '> - '].map((mark) => (x) => `${mark}${x.split('\n').join(`\n${mark.replace(/[^\s>]/g, ' ')}`)}`), (x) => x.replace(/\n/g, '\r\n'), (x) => `[t-open-1:5] ${x}`.replace(/\n\n/g, '\n\n[t-open-1:6] '), (x) => JSON.stringify({ text: x })];
+  const plain = (t) => { for (let n = 0; n < 3; n += 1) t = t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replaceAll('%', ''), 'hex').toString()); return t.replace(/&nbsp;/g, ' ').replace(/&#69;/g, 'E').replace(/\*/g, ''); };
+  const wrong = [];
+  let tried = 0;
+  let turn = 0;
+  for (const [name, says] of [['Mom & Dad', /Mom|Dad/], ['Old ledger (new)', /Old|\(new/], ['Eva', /Eva/]]) {
+    for (const target of targets) {
+      for (const word of words) {
+        for (const form of forms) {
+          const t = target(name);
+          if (/^<.*[>"]/.test(form(t, '')) && /^</.test(t)) continue; // no address in HTML has these around it
+          // Each in its plain place, and in one of the others.
+          for (const place of [places[0], places[1 + (turn % (places.length - 1))]]) {
+            const text = place(form(t, word(name)));
+            const sent = withoutNames(all, text);
+            tried += 1;
+            if (says.test(plain(sent))) wrong.push(`${text}  →  ${sent}`);
+            else if (withoutNames(all, sent) !== sent) wrong.push(`twice: ${text}  →  ${sent}  →  ${withoutNames(all, sent)}`);
+          }
+          turn += 1;
+        }
+      }
+    }
+  }
+  // The same links to an open note stay as they are, whatever their words say.
+  for (const target of ['Harbour.md', '<../open/Lighthouse log.md>', 'obsidian://open?vault=Mine&file=Lighthouse%20log', 'https://example.org/Eva?file=Eva']) {
+    for (const form of forms) {
+      for (const place of places) {
+        if (/^</.test(target) && /^<.*[>"]/.test(form(target, ''))) continue;
+        const text = place(form(target, 'about Eva'));
+        tried += 1;
+        if (withoutNames(all, text) !== text) wrong.push(`open: ${text}  →  ${withoutNames(all, text)}`);
+      }
+    }
+  }
+  if (wrong.length) throw new Error(`${wrong.length} of ${tried}: ${wrong.slice(0, 14).join('  ||  ')}`);
 });
 
 await check('a page with dots in its name can be closed, and a path that steps up is no page', async () => {
