@@ -37,7 +37,7 @@ export function makeSources(given) {
   const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Export', () => out()), file), taking = foot.children[2];
   const lacking = h('button', { type: 'button', class: 'src-lacking', 'aria-pressed': 'false', hidden: true, onclick: () => { unfinished = !unfinished; chosen = null; draw(); } }), said = h('p', { class: 'src-said', role: 'status' });
   const el = o.page ? h('div', { class: 'page sources even' }, h('aside', { class: 'src-side', 'aria-label': 'Sources' }, h('h1', null, 'Sources'), top, lacking, foot, said), rows)
-    : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', hidden: true }, top, rows, foot);
+    : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', tabindex: '-1', hidden: true }, top, rows, foot);
   o.host.append(el);
   function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
@@ -80,7 +80,7 @@ export function makeSources(given) {
   }
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
-  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
   // What was missing and no longer is goes, also while you are writing in another one.
   function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
