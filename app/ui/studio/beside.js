@@ -25,7 +25,7 @@ export function makeBeside(o) {
     if (mine !== asked || !open) return;   // another book, or none, in the meantime
     const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.text || kept?.textId || work.id, query: new URLSearchParams(), state: to ? { block: to.block, at: to.start } : null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work }) });
   }
-  function leave() { asked++; CSS.highlights?.delete('quoted'); reader?.destroy(); reader = null; if (second) { keep(); second.destroy(); second = null; } if (leaf) { if (leaf.path) o.store.set(P.kept + '.note', { path: leaf.path, top: leaf.top }); leaf.destroy(); leaf = null; } name.hidden = false; kinds.hidden = here.hidden = true; place.replaceChildren(); }
+  function leave() { asked++; CSS.highlights?.delete('quoted'); reader?.destroy(); reader = null; if (second) { keep(); second.destroy(); second = null; } if (leaf) { if (leaf.path) o.store.set(P.kept + '.note', { path: leaf.path, top: leaf.top }); leaf.destroy(); leaf = null; } name.hidden = false; name.removeAttribute('aria-label'); kinds.hidden = here.hidden = true; place.replaceChildren(); }
 
   // ---- another chapter of the same text, or another place in this one ----
   const P = o.page, chapters = () => sections(P.of()).filter((s) => s.kind === 'chapter'), called = (s) => (chapters().length < 2 && P.essay) || P.name(s), chapterAt = (pos) => { const s = section(P.of(), indexAt(P.of(), pos)); return s?.kind === 'chapter' ? s : sections(P.of()).find((x) => x.kind === 'chapter' && x.pos >= pos) || null; };
@@ -41,8 +41,8 @@ export function makeBeside(o) {
   const notes = () => import('../js/mind/note-beside.js');
   async function note(path, more = {}) {
     leave(); const mine = ++asked, m = await notes(); if (mine !== asked || !open) return; const was = o.store.get(P.kept + '.note', null);
-    const named = (p) => { name.textContent = m.nameOf(p); if (o.get()?.note !== p) o.set({ note: p }); }; if (path) named(path); else name.textContent = more.called || 'New note';
-    leaf = m.open(place, { path, top: was?.path === path ? was.top : 0, ...more, named, to: (p, at) => note(p, { at }).then(focus), none: () => choose(), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
+    const named = (p) => { if (o.get()?.note !== p) o.set({ note: p }); }; if (path) named(path);
+    leaf = m.open(place, { path, top: was?.path === path ? was.top : 0, ...more, named, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), none: () => choose(), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
   }
 
   // ---- choosing it ----
@@ -65,7 +65,7 @@ export function makeBeside(o) {
   function take(x) { if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter); focus(); } else if (x.note || x.called != null) note(x.note || null, { called: x.called }).then(focus); else { o.set({ work: x.work }); read(x.work).then(focus); } }
 
   // ---- the room it takes ----
-  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
+  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
   function show(by, to = true) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(); }; if (n || n === 0) { chapter(n); then(); } else if (it?.note) note(it.note).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(then); else choose(to); }
   // At one line of one book, whatever stood here before.
