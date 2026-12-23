@@ -194,18 +194,76 @@ try {
     assert.deepEqual(await a.held(), ['My outline.\n', 'Something else of mine.\n', 'The quay.\n']);
   });
 
-  await check('a file of yours that has the former name of a chapter, gone too: to forget it leaves the chapter alone', async () => {
-    const a = await archive('own-gone');
+  await check('a file of yours that has the former name of a chapter, there or gone: only its own days are listed and forgotten', async () => {
+    for (const gone of [false, true]) {
+      const a = await archive('own-' + (gone ? 'gone' : 'there'));
+      await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+      await a.day(1);
+      await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+      await fs.writeFile(path.join(a.at, '02-toll.md'), 'Something else of mine.\n');
+      await a.day(2);
+      if (gone) await fs.unlink(path.join(a.at, '02-toll.md'));
+      if (gone) await a.day(3);
+      const days = gone ? DAYS.slice(0, 3) : DAYS.slice(0, 2);
+      assert.deepEqual([await a.listed('02-toll.md'), await a.listed('02-toll-house.md')], [DAYS.slice(1, 2), days]);
+      await a.forget('02-toll.md');
+      assert.deepEqual([await a.held(), await a.trashed()], [['First wording.\n', 'Second wording.\n', 'The quay.\n'], ['First wording.\n']]);
+      assert.deepEqual(await a.listed('02-toll-house.md'), days);
+      await a.forget('02-toll-house.md');
+      assert.deepEqual([await a.held(), await a.trashed()], [['The quay.\n'], []]);
+    }
+  });
+
+  await check('a chapter that is forgotten twice does not take a file of yours that had its name before', async () => {
+    const a = await archive('twice');
     await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
     await a.day(1);
+    await fs.unlink(path.join(a.at, '02-toll-house.md'));
     await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
-    await fs.writeFile(path.join(a.at, '02-toll.md'), 'Something else of mine.\n');
     await a.day(2);
-    await fs.unlink(path.join(a.at, '02-toll.md'));
+    await a.forget('02-toll-house.md');
+    assert.deepEqual([await a.listed('02-toll-house.md'), await a.held()], [[], ['My outline.\n', 'The quay.\n']]);
+    await a.forget('02-toll-house.md');
+    assert.deepEqual(await a.held(), ['My outline.\n', 'The quay.\n']);
+  });
+
+  await check('a file of yours that has a name of a removed chapter later: each keeps its own days', async () => {
+    for (const name of ['02-toll-house.md', '02-toll.md']) {
+      for (const gone of [false, true]) {
+        const a = await archive(`later-${name.slice(3, -3)}-${gone}`);
+        await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+        await a.day(1);
+        await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+        await a.day(2);
+        await a.save([[1, 'Quay']]);
+        await a.day(3);
+        await fs.writeFile(path.join(a.at, name), 'My notes.\n');
+        await a.day(4);
+        if (gone) await fs.unlink(path.join(a.at, name));
+        const other = name === '02-toll.md' ? '02-toll-house.md' : '02-toll.md';
+        assert.deepEqual([await a.listed(name), await a.listed(other)], [DAYS.slice(3), DAYS.slice(0, 2)]);
+        await a.forget(name);
+        assert.deepEqual([await a.held(), await a.trashed()], [['First wording.\n', 'Second wording.\n', 'The quay.\n'], ['First wording.\n', 'Second wording.\n']]);
+        await a.forget(other);
+        assert.deepEqual(await a.held(), ['The quay.\n']);
+      }
+    }
+  });
+
+  await check('a file of yours from before the chapter, under a name that the chapter had only later, is not its day', async () => {
+    const a = await archive('early');
+    await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+    await fs.writeFile(path.join(a.at, '02-toll-house.md'), 'My outline.\n');
+    await a.day(1);
+    await fs.unlink(path.join(a.at, '02-toll-house.md'));
+    await a.save([[1, 'Quay'], [2, 'Toll']], { 2: 'First wording.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
     await a.day(3);
-    await a.forget('02-toll.md');
-    const held = await a.held();
-    assert.ok(!held.includes('Something else of mine.\n') && held.includes('Second wording.\n'), held.join('|'));
+    assert.deepEqual(await a.listed('02-toll-house.md'), DAYS.slice(1, 3));
+    await a.forget('02-toll-house.md');
+    assert.deepEqual(await a.held(), ['My outline.\n', 'The quay.\n']);
   });
 
   await check('the versions of the draft list a removed chapter and the one that has its number now apart', async () => {
