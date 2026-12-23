@@ -103,7 +103,9 @@ function open(it, route, shell) {
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
   const x = A.get(id), work = x && A.get(x.workId), wait = x ? waiting(x.title, work ? work.title : x.author) : waiting(); it.host.append(wait);
-  (isChapter(id) ? openChapter(id) : A.loadWorkTexts(id)).then(() => {
+  const bring = () => (isChapter(id) ? openChapter(id) : A.loadWorkTexts(id));
+  bring().then(async () => {
+    for (let i = 0; i < 3 && now === it && toOpen(route.arg) === id && !listed(id); i++) await bring(); // the archive was read again meanwhile, and the list went with the old reading
     if (now !== it) return;
     if (toOpen(route.arg) === id && !listed(id)) throw new Error('The chapters of this book could not be loaded.');
     wait.remove(); open(it, route, shell); focusHere(it);

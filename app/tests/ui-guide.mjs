@@ -40,6 +40,12 @@ try {
     await p.waitForTimeout(800); await p.keyboard.press('2'); await at(p, /walden/, 'the Reader opens the guide'); await p.evaluate(() => { location.hash = '#morning'; }); await p.waitForSelector('.morning.is-set'); const text = await p.locator('.morning').innerText(); assert.match(text, /Walden/); assert.doesNotMatch(text, /The Guide/); await p.context().close();
   });
 
+  await runner.check('a book opens also when the archive is read again while its chapters are on their way', async () => {
+    const p = await open(srv, '#library'); await p.waitForSelector('.shelf [role=option]'); let asked = 0; await p.route('**/api/works/*/texts*', async (r) => { asked++; await new Promise((x) => setTimeout(x, 900)); await r.continue(); });
+    await p.evaluate(() => { location.hash = '#reader/w-walden-and-on-the-duty-of-civil-disobedience'; }); await waitForCondition(() => asked, 'the list of its chapters is not asked for'); await p.evaluate(() => window.AX.live.refreshCorpus());
+    await p.waitForSelector('.page.reader .blk'); assert.ok(asked > 1, 'the list came in time, and nothing was tried'); await p.context().close();
+  });
+
   await runner.check('a picture above has its room before it comes: the chapter you go to stays where it is', async () => {
     const p = await open(srv, '#reader/t-the-guide-13', { init: () => { window.tops = []; const look = () => { const x = [...document.querySelectorAll('.page.reader .text-head')].find((e) => /Where it is kept/.test(e.textContent)); if (x) window.tops.push(Math.round(x.getBoundingClientRect().top)); requestAnimationFrame(look); }; look(); } });
     await p.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth)); await p.waitForTimeout(500); const tops = await p.evaluate(() => window.tops); assert.ok(tops.length > 5 && Math.max(...tops) - Math.min(...tops) < 80, 'it moved: ' + [...new Set(tops)].join()); await p.context().close();
