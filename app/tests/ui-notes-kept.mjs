@@ -30,7 +30,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  // The app may change the address while we are on the way, and Playwright can take that for the arrival: the reload
+  // then comes back to where we were. So the address is the one asked for before the page is reloaded.
+  const at = async place => {
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    await page.goto(to);
+    await page.waitForURL(to);
+    await page.reload();
+  };
   const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
   const row = (kind, words) => page.locator(kind, { hasText: words }).first();
 
