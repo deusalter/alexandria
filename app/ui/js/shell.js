@@ -67,8 +67,10 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
-function render({ restore = null, keepScroll = false } = {}) {
+function render({ restore = null, keepScroll = false, soft = false } = {}) {
   const r = state.route, main = document.getElementById('main');
+  // Only the looks changed, and you are writing in a page that would have to be read again: it stays under your hands.
+  if (soft && state.place?.stays?.()) { drawHead(); drawOrnament(); decorate(main, { surface: r.surface, light: state.light }); hand.applyLayout(); return; }
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   const at = keepScroll && main.contains(document.activeElement) && document.activeElement;
   document.documentElement.dataset.surface = r.surface;
@@ -170,7 +172,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } render({ keepScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } render({ keepScroll: true, soft: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();

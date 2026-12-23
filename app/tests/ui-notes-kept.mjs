@@ -22,6 +22,7 @@ try {
   const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   put('Garden/dot.png', Buffer.from(dot, 'base64'));
   put('Garden/Seen.md', 'Once.\n');
+  put('Garden/Evening.md', 'The tide is low.\n');
 
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
@@ -289,6 +290,28 @@ try {
     must((await keep()) === 'failed' && tries <= 2, `tried ${tries} times`);
     await page.unroute('**/api/memory');
     must((await keep()) === 'kept', 'today was not kept');
+  });
+
+  await runner.check('an agent may change the page, and the light may turn, while you write: the caret stays between your words', async () => {
+    const caret = at => page.evaluate(n => document.activeElement.setSelectionRange(n, n), at);
+    const larger = size => page.evaluate(n => { window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: n }, reason: 'Larger letters.' }]); }, size);
+    const other = theme => page.evaluate(t => window.AX.userSetTheme(t), theme);
+    await at('/n/Garden/Evening.md');
+    await page.click('.sheet p');
+    await page.waitForSelector('.md-edit:focus');
+    await caret('The tide'.length);
+    await page.keyboard.type(' still');
+    await larger(21);
+    await page.keyboard.type(' at');
+    await other('glossa');
+    await page.keyboard.type(' six');
+    await waitForCondition(() => read('Garden/Evening.md') === 'The tide still at six is low.\n', 'the words are not in the file: ' + (await page.evaluate(() => document.activeElement.className + ' ' + (document.activeElement.value || ''))));
+    await at('');
+    await page.locator('.today .db-write').fill('One three.');
+    await caret('One'.length);
+    await larger(22);
+    await page.keyboard.type(' two');
+    must((await page.inputValue('.today .db-write')) === 'One two three.', 'on today’s page: ' + (await page.inputValue('.today .db-write')));
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

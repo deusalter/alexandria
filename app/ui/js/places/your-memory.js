@@ -34,6 +34,7 @@ export function mount(main, r, ctx) {
     ctx.onKey(['Escape'], () => back?.());
     return {};
   }
+  const order = () => JSON.stringify(hand.layout.lists['human-memory'] || null), drawn = order();
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
   column(P);
@@ -68,6 +69,8 @@ export function mount(main, r, ctx) {
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
   return {
+    // While you write, only another order of the days draws them again.
+    stays: () => leaf.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=checkbox]), [contenteditable=true]') && (!P.days || order() === drawn),
     destroy() {
       for (const f of P.stop) f();
       if (nowOpen() === P) setOpen(null);

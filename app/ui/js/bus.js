@@ -1,5 +1,5 @@
 /* How the parts tell each other what happened, without knowing each other.
-     route            the address changed, or the current place must be drawn again   { restore?, keepScroll? }
+     route            the address changed, or the current place must be drawn again   { restore?, keepScroll?, soft?: only its looks changed }
      theme            the theme or the light changed                                  { id, light, chosen?, draw? }
      archive:changed  something was written to the archive or read from it again       { changes: [{ kind, action, id, workId, textId }] }
      archive:named    a chapter only its id was known of is here now                   { id }

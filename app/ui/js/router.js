@@ -83,7 +83,7 @@ export function go(hash, opts = {}) {
 }
 
 /** Draws the open place again, where you are in it. */
-export const redraw = ({ keepScroll = true } = {}) => emit('route', { keepScroll });
+export const redraw = ({ keepScroll = true, soft = false } = {}) => emit('route', { keepScroll, soft });
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
