@@ -54,7 +54,7 @@ async function show() {
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
