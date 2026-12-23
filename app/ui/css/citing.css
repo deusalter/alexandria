@@ -20,7 +20,7 @@
 .writing-page .ed-from { position: absolute; left: calc(var(--write) * -.95); width: calc(var(--write) * .9); height: var(--line); font-family: var(--f-display); font-style: normal; font-size: calc(var(--write) * 1.7); line-height: calc(var(--line) * 1.35); text-indent: 0; text-align: center; color: var(--ink-soft); cursor: pointer; user-select: none; }
 .writing-page .ed-from:hover, .writing-page .ed-from.changed { color: var(--accent); } .writing-page .ed-from.gone { opacity: .5; cursor: default; }
 .writing-page .ed-unlike { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
-::highlight(quoted) { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+.book::highlight(quoted) { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .quote-offer { padding: var(--s-3) var(--s-4); } .quote-book { font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-prose); max-height: calc(var(--l-prose) * 7em); overflow: auto; } .quote-book mark { background: none; color: var(--accent); } .quote-offer .cite-acts { margin-top: var(--s-2); }
 
 /* The works, set as they will be printed. */
