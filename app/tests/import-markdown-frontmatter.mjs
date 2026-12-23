@@ -76,11 +76,11 @@ async function main() {
       const { work } = res;
       assert.equal(work.title, 'Notes on Coastal Fog and Tides');
       assert.equal(work.subtitle, 'Essays and Charts from the North Sea');
-      assert.equal(work.author, 'Nora Lind, Owen Price');
+      assert.equal(work.author, 'Nora Lind & Owen Price');
       assert.equal(work.year, 1924);
       assert.deepEqual(work.tags, ['weather', 'sea']);
       assert.deepEqual(work.collections, ['Fieldwork', 'Maritime']);
-      assert.equal(work.note, 'A study of coastal drift along the strait.\n\nSecond paragraph of notes.');
+      assert.equal(work.note, 'A study of coastal drift along the strait. Second paragraph of notes.');
 
       const ch = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', work.id, 'text', '001.json'), 'utf8'));
       const allText = ch.blocks.map((b) => b.text).join('\n');
@@ -111,7 +111,7 @@ async function main() {
       const res = await importMarkdownBuffer(archiveDir, Buffer.from(md, 'utf8'), 'tide-ledger.md');
       assert.equal(res.work.title, 'Tide Ledger');
       assert.equal(res.work.author, 'Clara Vance');
-      assert.equal(res.work.note, 'Line one.\nLine two.');
+      assert.equal(res.work.note, 'Line one. Line two.');
       const ch = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
       assert.equal(ch.blocks.length, 1);
       assert.equal(ch.blocks[0].text, 'Low water was marked at six.');

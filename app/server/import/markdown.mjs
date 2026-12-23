@@ -521,7 +521,7 @@ function extractAuthorString(val) {
         return '';
       })
       .filter(Boolean)
-      .join(', ');
+      .join(' & ');
   }
   if (typeof val === 'object' && typeof val.name === 'string') {
     return collapseProseWhitespace(val.name);
