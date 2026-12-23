@@ -21,3 +21,9 @@
 .pl-other { white-space: nowrap; font-family: var(--f-you); color: var(--ink); } .pl-other.maybe .yes { color: var(--ink-soft); font-family: var(--f-you); border-bottom: 1px dotted currentColor; } .pl-add { width: 7.5em; font-family: var(--f-you); }
 .pl-kinds { display: flex; gap: var(--s-1); } .pl-kinds [aria-checked=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
 .pl-none { position: absolute; left: 0; right: 0; top: 34%; text-align: center; color: var(--ink-soft); font-size: var(--t-3); }
+
+/* Two passages that do not agree: a mark on the line at each, and under the second who says so. */
+.pl-odd, .pl-who, .pl-ask button { --hand: var(--v-claude, var(--p-claude)); } :is(.pl-odd, .pl-who, .pl-ask button)[data-agent=codex] { --hand: var(--v-codex, var(--p-codex)); } :is(.pl-odd, .pl-who, .pl-ask button)[data-agent=antigravity] { --hand: var(--v-antigravity, var(--p-antigravity)); }
+.pl-odd { fill: none; stroke: var(--hand); stroke-width: calc(1.8 * var(--u)); stroke-linecap: round; }
+.pl-by, .pl-ask { display: flex; align-items: baseline; gap: var(--s-3); font-family: var(--f-label); font-size: var(--t-2); line-height: calc(24 * var(--u)); color: var(--ink-soft); white-space: nowrap; } .pl-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--hand); } .pl-who i { white-space: pre-wrap; }
+:is(.pl-by, .pl-ask) button { flex: none; font: inherit; font-size-adjust: inherit; color: inherit; padding: 0 var(--s-1); } :is(.pl-by, .pl-ask) button:hover { background: var(--wash-1); text-decoration: underline; text-underline-offset: .22em; } .pl-ask button[data-agent] { color: var(--hand); } .pl-by button:hover { color: var(--ink); }

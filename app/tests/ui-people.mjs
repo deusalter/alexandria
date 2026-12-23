@@ -2,6 +2,7 @@
 // stands, in one plain file beside the text, and the text itself is never touched. Every check has its own archive.
 import fs from 'node:fs';
 import path from 'node:path';
+import { anchor } from '../ui/desk/passage.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
@@ -12,15 +13,32 @@ const STORY = [
   'In Porto Vale the bells rang. Mrs. Hale stood in the door with Will. The Marigold came in without a light. Ines put the lantern on the table. “Where is he?” said Mrs. Hale. Ines laughed.',
 ];
 const book = (texts = STORY) => ({ title: 'Salt', kind: 'novel', chapters: texts.map((text, i) => ({ n: i + 1, title: ['The Quay', 'The Inn', 'Salt', 'Bells'][i], text })) });
-async function open(texts, how = {}, theme = 'mordant') {
-  const a = await t.archive(book(texts)), p = t.watch(await (await t.context(how)).newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => AX.state.page?.view); await p.evaluate(() => AX.state.page.view.focus());
+async function open(texts, how = {}, theme = 'mordant', before, first) {
+  const a = await t.archive(book(texts)), p = t.watch(await (await t.context(how)).newPage()); before?.(a.at); await first?.(p); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => AX.state.page?.view); await p.evaluate(() => AX.state.page.view.focus());
   a.said = () => { try { return JSON.parse(fs.readFileSync(path.join(a.at, 'people.json'), 'utf8')); } catch { return null; } }; return [a, p];
 }
 const people = async (p) => { await p.keyboard.press('Alt+p'); await p.waitForSelector('.pl-name'); }, names = (p, kind) => p.$$eval(`.pl-line.is-${kind} .pl-name`, (l) => l.map((x) => x.textContent)), spoken = (p) => p.evaluate(() => document.getElementById(document.querySelector('.pl-list').getAttribute('aria-activedescendant'))?.getAttribute('aria-label') || document.querySelector('.pl-small.here')?.textContent || null);
 const has = (p, name, yes = true) => p.waitForFunction(([name, yes]) => [...document.querySelectorAll('.pl-name')].some((x) => x.textContent === name) === yes, [name, yes]), within = async (what, name) => { for (let i = 0; i < 160; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
 const caret = (p) => p.evaluate(() => { const v = AX.state.page.view, s = v.state.selection.main; return [v.state.sliceDoc(s.from, s.to), v.state.sliceDoc(Math.max(0, s.from - 12), s.from)]; });
 
+// An agent on this computer that answers as it is told, and a file of what it said earlier.
+const agents = async (p, ids = ['claude', 'codex']) => p.route('**/api/agents', (r) => r.fulfill({ json: { agents: ['claude', 'codex', 'antigravity'].map((id) => ({ id, installed: ids.includes(id) })) } })), found = (first, second, more = {}) => { const side = ([n, words]) => ({ chapter: n, ...anchor(STORY[n - 1], STORY[n - 1].indexOf(words), STORY[n - 1].indexOf(words) + words.length) }); return { id: 'd-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', name: 'Will', about: 'whether he speaks', first: side(first), second: side(second), state: 'open', ...more }; };
+const SILENT = found([2, 'Will said nothing'], [2, 'Then Will said yes']), whom = (p) => p.$$eval('.pl-ask button', (l) => l.map((x) => x.textContent));
+
 const checks = [
+  () => check('two passages that do not agree hang from their line, signed; “This is meant” puts them away, one step back brings them back', async () => {
+    const [a, p] = await open(undefined, {}, 'mordant', (at) => fs.writeFileSync(path.join(at, 'disagreements.json'), JSON.stringify([SILENT]))), kept = () => JSON.parse(fs.readFileSync(path.join(a.at, 'disagreements.json'), 'utf8'))[0].state, text = JSON.stringify(a.files()); await people(p); await p.waitForSelector('.pl-odd', { state: 'attached' }); await p.keyboard.type('will');
+    await p.waitForSelector('.pl-by'); equal(await p.$$eval('.pl-words u', (l) => l.map((x) => x.textContent)), ['Will said nothing', 'Then Will said yes'], 'both, in your words'); equal(await p.textContent('.pl-who'), 'Claude Code · whether he speaks', 'who says so'); ok((await spoken(p)).endsWith(', one contradiction'), 'in words: ' + await spoken(p));
+    const box = await p.$$eval('.pl-passage', (l) => l.map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.right, b.bottom]; })), by = await p.$eval('.pl-by', (e) => e.getBoundingClientRect().top); ok(box[0][1] < box[1][0] && box[1][1] <= 1280 && by >= box[1][2] - 1, 'side by side, and the name under the second: ' + JSON.stringify([box, by]));
+    await p.keyboard.press('Delete'); await p.waitForFunction(() => !document.querySelector('.pl-odd')); await within(() => kept() === 'meant', 'put away'); equal(await p.locator('.pl-by').count(), 0, 'gone'); await p.keyboard.press('Control+z'); await p.waitForSelector('.pl-by'); await within(() => kept() === 'open', 'back');
+    await p.click('.pl-by button'); await p.waitForFunction(() => !document.querySelector('.pl-odd')); await p.click('.read-status button:text-is("Undo")'); await p.waitForSelector('.pl-by'); await p.click('.pl-passage >> nth=1'); await p.waitForFunction(() => document.querySelector('.people-page').hidden); equal((await caret(p))[0], 'Then Will said yes', 'the second opens at its place'); equal(JSON.stringify(a.files()), text, 'and nothing of yours has changed');
+    await p.keyboard.type('Then Will nodded'); await people(p); await has(p, 'Will'); await p.waitForFunction(() => !document.querySelector('.pl-odd')); await p.keyboard.type('will'); await p.waitForSelector('.pl-passage'); equal(await p.locator('.pl-by').count(), 0, 'what you have changed is no contradiction any more');
+  }),
+  () => check('an agent is asked about one name, what it finds opens at once, and without an agent nothing says so', async () => {
+    const [, p] = await open(undefined, {}, 'mordant', null, (p) => agents(p)); let body = null, free; const held = new Promise((d) => { free = d; }); await p.route('**/disagreements/ask', async (r) => { body = r.request().postDataJSON(); await held; await r.fulfill({ contentType: 'text/event-stream', body: `event: started\ndata: {"places":7,"calls":1,"held":0}\n\nevent: found\ndata: ${JSON.stringify({ disagreement: SILENT })}\n\nevent: done\ndata: {"added":1,"dropped":0}\n\n` }); });
+    await people(p); await has(p, 'Will'); await p.keyboard.type('will'); await p.waitForSelector('.pl-ask'); equal(await whom(p), ['Claude Code', 'Codex'], 'who is here'); await p.click('.pl-ask button:text-is("Codex")'); await p.waitForSelector('.pl-ask:has-text("Codex is reading.")'); equal(await whom(p), ['Stop'], 'and can be stopped'); free(); await p.waitForSelector('.pl-by'); equal(body, { agent: 'codex', name: 'Will' }, 'about him only'); await p.waitForSelector('.read-status:has-text("Codex found a contradiction.")');
+    const [, q] = await open(undefined, {}, 'mordant', null, (q) => agents(q, [])); await people(q); await has(q, 'Will'); await q.keyboard.type('will'); await q.waitForSelector('.pl-passage'); await q.waitForTimeout(300); equal(await q.locator('.pl-ask, .pl-by, .pl-odd').count(), 0, 'no word of it');
+  }),
   () => check('everybody named is a line from where they enter, in that order, with the places after them', async () => {
     const [a, p] = await open(), before = JSON.stringify(a.files()); await people(p); await has(p, 'Will'); equal(await names(p, 'people'), ['Reyes', 'Ines', 'Mrs. Hale', 'Will'], 'people'); equal((await names(p, 'places')).sort(), ['Porto Vale', 'The Marigold'], 'places');
     const at = await p.$$eval('.pl-line', (l) => l.map((e) => { const n = e.querySelector('.pl-name').getBoundingClientRect(), s = e.querySelector('.pl-strand').getBBox(); return { left: n.left, right: n.right, from: s.x, to: s.x + s.width, top: n.top }; }));

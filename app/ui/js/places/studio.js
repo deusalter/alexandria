@@ -63,6 +63,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
+  agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },

@@ -306,4 +306,5 @@ html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=antigravi
 
 /* People: the leaf is as wide as the lines on it */
 html[data-theme=zwischenraum] .writing-page.names .z-leaf { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(16 * var(--u)) !important; right: calc(16 * var(--u)); width: auto !important; } html[data-theme=zwischenraum] .writing-page.names .z-tack, html[data-theme=zwischenraum] .writing-page.names::before, html[data-theme=zwischenraum] .writing-page.names::after { display: none; } html[data-theme=zwischenraum] .desk-host > .writing-page.names { -webkit-mask-image: none; mask-image: none; }
+html[data-theme=zwischenraum]:not([data-light=night]) .people-page { --v-claude: var(--p-claude-ink); --v-codex: var(--p-codex-ink); --v-antigravity: var(--p-antigravity-ink); }
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }

@@ -1,0 +1,34 @@
+// Two passages that cannot both be true, found by an agent you ask about one name. What it found is kept in the archive and
+// looked up in the text as it stands: when you have changed one of the two, it is gone. “This is meant” puts it away for good.
+import { locate } from '../desk/passage.js';
+import { bodyOf, sectionOf } from './text.js';
+import { same } from './said.js';
+
+const many = (n) => (n === 1 ? 'a contradiction' : n + ' contradictions');
+
+// o: { id, api, view, draft, store, say(text, act, long), agents: { ids, nameOf(id), hear(url, body, on) } or none, drawn(), see(name) }
+export function makeDisagreements(o) {
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}/disagreements`; let list = [], who = [], run = null, dead = false, left = 0;
+  async function load() {
+    if (!o.agents) return; const [d, a] = await Promise.all([o.api('GET', url).catch(() => null), who.length ? null : o.api('GET', '/api/agents').catch(() => null)]); if (dead) return; if (d) list = d.disagreements;
+    if (a) { const all = Array.isArray(a) ? a : a.agents || [], last = o.store.get('lastAgent', null); who = o.agents.ids.filter((id) => all.find((x) => x.id === id)?.installed).sort((x, y) => (y === last) - (x === last)); }
+  }
+  // Those about this line whose two passages both stand in the text now: [{ d, first: { n, off, long }, second }].
+  function of(line) {
+    const state = o.view.state, find = (s) => { const own = sectionOf(state, 'chapter', s.chapter), i = own ? locate(bodyOf(state, own), s) : -1; return i < 0 ? null : { n: String(s.chapter).padStart(2, '0'), off: i, long: s.words.length }; };
+    return list.filter((d) => [line.name, ...line.also].some((n) => same(n, d.name))).map((d) => ({ d, first: find(d.first), second: find(d.second) })).filter((x) => x.first && x.second);
+  }
+  const settle = (d, state) => { if (state === 'meant') list = list.filter((x) => x !== d); else if (!list.includes(d)) list = [...list, d]; o.drawn(); o.api('PATCH', url, { states: { [d.id]: state } }).catch(() => o.say('It could not be kept.')); };
+  async function ask(name, agent) {
+    if (run || !who.includes(agent)) return; o.store.set('lastAgent', agent); const ctrl = new AbortController(), says = o.agents.nameOf(agent), it = run = { name, text: `${says} is reading.`, added: 0, stop() { ctrl.abort(); left = performance.now(); over('Stopped.'); } };
+    const over = (text) => { if (run !== it) return; run = null; if (dead) return; o.drawn(it.added ? name : null); o.say(text, it.added && !o.shown() ? { word: 'See', fn: () => o.see(name) } : null); }; o.drawn(); await o.draft.save(); if (run !== it || dead) return;
+    o.agents.hear(url + '/ask', { agent, name }, {
+      ctrl, otherwise: 'message', letGoBy: left && left + 5000, onFail: (m) => over(m), unfinished: () => over('The answer was broken off.'),
+      onEvent(kind, data) {
+        if (dead) return true; if (kind === 'started') { it.text = `${says} is reading ${data.places} places.`; o.drawn(); } else if (kind === 'found') { it.added++; list = [...list, data.disagreement]; }
+        else if (kind === 'done') { over(it.added ? `${says} found ${many(it.added)}.` : `${says} found no contradiction.`); return true; } return false;
+      },
+    });
+  }
+  return { load, of, ask, settle, get who() { return who; }, get run() { return run; }, destroy() { dead = true; run?.stop(); } };
+}
