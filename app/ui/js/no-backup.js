@@ -9,19 +9,23 @@ import { state } from './state.js';
 
 const TOLD = 'backup.told', DAY = 864e5, LATE = 3, AGAIN = 7;
 
-/** How many days it is since the last backup, when that is worth a word: more than three, and the last try failed. */
-export const late = ({ settings, failed }, now = Date.now()) => { const days = (now - (Date.parse(settings?.lastBackupAt) || 0)) / DAY; return settings?.enabled && failed && days > LATE ? days : 0; };
+/** Whether it is long enough since the last backup to be worth a word. */
+export const late = (last, now = Date.now()) => (now - (Date.parse(last) || 0)) / DAY > LATE;
 export const saysLate = (last, now = new Date()) => { const d = new Date(last || NaN); return isNaN(d) ? 'There is no backup yet.' : `No backup since ${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()}.`; };
 
-const afterwards = () => afterYou(2000, () => (writing() ? afterwards() : remind()));
-
-export async function remind() {
-  let told = 0; try { told = Number(localStorage.getItem(TOLD)) || 0; } catch { /* said again */ }
-  if (Date.now() - told < AGAIN * DAY) return;
-  let known; try { known = await api('GET', '/api/backup/settings'); } catch { return; }
-  if (!late(known)) return;
+/** Once you are no longer writing: one may have been made by then, so it is asked again. */
+let waits = false;
+const afterwards = () => afterYou(2000, async () => {
   if (writing()) { afterwards(); return; }
+  waits = false; const { settings, failed } = await api('GET', '/api/backup/settings').catch(() => ({})); if (failed) remind(settings.lastBackupAt);
+});
+
+/** last: when the last backup was made, or null. The server tells it, when the one of the day has failed. */
+export function remind(last) {
+  let told = 0; try { told = Number(localStorage.getItem(TOLD)) || 0; } catch { /* said again */ }
+  if (Date.now() - told < AGAIN * DAY || !late(last)) return;
+  if (writing()) { if (!waits) { waits = true; afterwards(); } return; }
   try { localStorage.setItem(TOLD, String(Date.now())); } catch { /* said again */ }
   if (state.route?.hash?.startsWith('#settings/backup')) return; // it is in front of you
-  toast(saysLate(known.settings.lastBackupAt), 8000, { label: 'See it', run: () => go('#settings/backup') });
+  toast(saysLate(last), 8000, { label: 'See it', run: () => go('#settings/backup') });
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,8 @@ import {
   startBackupScheduler,
 } from '../server/export/backup.mjs';
 import { loadArchive } from '../server/archive.mjs';
+import { closeEventStreams, subscribeArchiveEvents } from '../server/events.mjs';
+import { ensureBackupScheduler, stopBackupScheduler } from '../server/routes/export.mjs';
 import { putState, getState } from '../server/writes.mjs';
 
 let failed = 0;
@@ -1389,6 +1392,17 @@ try {
     } finally {
       handle.stop();
     }
+    // Every open window is told of it, with the time of the last one.
+    const last = new Date(Date.now() - 5 * 864e5).toISOString();
+    await updateBackupSettings(archive, { lastBackupAt: last });
+    const heard = await new Promise((resolve, reject) => {
+      const res = new EventEmitter();
+      Object.assign(res, { writeHead() {}, setHeader() {}, flushHeaders() {}, end() {}, write(frame) { if (/^event: change/.test(frame)) resolve(JSON.parse(/^data: (.*)$/m.exec(frame)[1]).changes); return true; } });
+      subscribeArchiveEvents(archive, new EventEmitter(), res);
+      ensureBackupScheduler(archive);
+      setTimeout(reject, 5000, new Error('nobody was told')).unref();
+    }).finally(() => { stopBackupScheduler(archive); closeEventStreams(archive); });
+    assert.deepEqual(heard, [{ kind: 'backup', action: 'failed', id: '', last }]);
   });
 
   await check('exFAT/FAT32 without hardlinks: restore falls back cleanly when fs.link throws ENOTSUP/EINVAL/EPERM/ENOSYS', async () => {
