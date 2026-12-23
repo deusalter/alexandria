@@ -293,14 +293,14 @@ async function bePatient(browser) {
   return browser;
 }
 
-export async function launchBrowser() {
+export async function launchBrowser({ args = [] } = {}) {
   const browser = await chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge', // there, the small browser ci.yml installs
     headless: true,
     args: [
       ...(process.platform === 'win32' && !process.env.ALEX_TEST_NO_GPU ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows', '--hide-scrollbars',
+      '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
   });
   return process.env.CI ? bePatient(browser) : browser;

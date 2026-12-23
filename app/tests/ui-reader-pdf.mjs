@@ -207,6 +207,99 @@ try {
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
   });
 
+  await runner.check('already-archived PDF with duplicate block-0 heading shows heading once in Reader and Discoveries without rewriting files or losing marks', async () => {
+    // Write a pre-existing legacy archived PDF chapter directly on disk whose blocks[0] repeats chapter.title
+    const legacyWorkId = 'w-legacy-pdf';
+    const legacyTextId = 't-legacy-pdf-1';
+    const legacyDir = path.join(srv.archiveDir, 'books', legacyWorkId, 'text');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyMeta = {
+      id: legacyWorkId,
+      title: 'Legacy Field Notes',
+      short: 'Legacy Field Notes',
+      author: 'A. Archivist',
+      sourceFormat: 'pdf',
+      texts: [legacyTextId],
+      toc: [{ label: '3 Conclusions on Oblivion', textId: legacyTextId }],
+    };
+    const legacyChapter = {
+      id: legacyTextId,
+      workId: legacyWorkId,
+      n: 1,
+      title: '3 Conclusions on Oblivion',
+      short: '3 Conclusions on Oblivion',
+      matter: 'body',
+      blocks: [
+        { id: `${legacyTextId}:1`, n: 1, type: 'heading', kind: 'h', level: 2, page: 1, pageLabel: '1', text: '3 Conclusions on Oblivion' },
+        { id: `${legacyTextId}:2`, n: 2, type: 'para', kind: 'p', page: 1, pageLabel: '1', text: 'Memory preserves what the tide would otherwise wash away across centuries.' },
+      ],
+      footnotes: [],
+    };
+    const chFile = path.join(legacyDir, '001.json');
+    const rawChapterBefore = JSON.stringify(legacyChapter, null, 2);
+    fs.writeFileSync(path.join(srv.archiveDir, 'books', legacyWorkId, 'meta.json'), JSON.stringify(legacyMeta, null, 2));
+    fs.writeFileSync(chFile, rawChapterBefore);
+    // Add a saved mark on block 2 (the prose paragraph) to prove marks stay anchored on their original block id.
+    fs.mkdirSync(path.join(srv.archiveDir, 'notes'), { recursive: true });
+    fs.writeFileSync(
+      path.join(srv.archiveDir, 'notes', `${legacyWorkId}.jsonl`),
+      JSON.stringify({
+        id: 'a-legacy-1',
+        kind: 'highlight',
+        workId: legacyWorkId,
+        textId: legacyTextId,
+        target: `${legacyTextId}:2`,
+        targetType: 'block',
+        start: 0,
+        end: 16,
+        quote: 'Memory preserves',
+        date: '2026-01-01',
+      }) + '\n'
+    );
+    await notifyArchiveChanged(srv.archiveDir, ['books', 'notes']);
+
+    // 1. In Reader: heading appears once (.text-head only), block 2 keeps its mark, archive file untouched.
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${legacyTextId}`);
+    await page.reload();
+    await page.waitForSelector(`.book[data-text="${legacyTextId}"] .blk[data-block="${legacyTextId}:2"] mark.hl`);
+    const headingHits = await page.evaluate((tid) => {
+      const col = document.querySelector(`.book[data-text="${tid}"] .column`);
+      const text = (col?.innerText || '').replace(/\s+/g, ' ');
+      return (text.match(/3 Conclusions on Oblivion/g) || []).length;
+    }, legacyTextId);
+    equal(headingHits, 1, `Expected chapter heading once in Reader, saw ${headingHits}`);
+    equal(fs.readFileSync(chFile, 'utf8'), rawChapterBefore, 'Archive file must not be rewritten');
+
+    // 2. In Discoveries (join.js leaf): duplicate leading heading block is not shown a 3rd time.
+    const leafHits = await page.evaluate(async (tid) => {
+      const { leaf } = await import('/ui/js/mind/join.js');
+      const el = leaf({ ref: `${tid}:2`, quote: 'Memory preserves', start: 0, end: 16 }, 'l');
+      const bodyHeads = [...el.querySelectorAll('.lf-text .lf-title, .lf-text .is-head')].map((n) => n.textContent.trim());
+      return bodyHeads;
+    }, legacyTextId);
+    equal(leafHits, ['3 Conclusions on Oblivion'], `Expected single chapter title in Discoveries leaf body, saw ${JSON.stringify(leafHits)}`);
+
+    // 3. If block 0 itself has a mark, keep block 0 visible so the user's mark is never hidden.
+    fs.appendFileSync(
+      path.join(srv.archiveDir, 'notes', `${legacyWorkId}.jsonl`),
+      JSON.stringify({
+        id: 'a-legacy-head',
+        kind: 'highlight',
+        workId: legacyWorkId,
+        textId: legacyTextId,
+        target: `${legacyTextId}:1`,
+        targetType: 'block',
+        start: 2,
+        end: 13,
+        quote: 'Conclusions',
+        date: '2026-01-02',
+      }) + '\n'
+    );
+    await notifyArchiveChanged(srv.archiveDir, ['notes']);
+    await page.reload();
+    await page.waitForSelector(`.book[data-text="${legacyTextId}"] .blk[data-block="${legacyTextId}:1"] mark.hl`);
+  });
+
   await runner.check('no page or console errors (including pdf.js WASM or cleanup)', async () => {
     if (errors.length) throw new Error('pageerror: ' + errors.join(' | '));
     const badConsole = consoleErrors.filter((m) => /wasm|jbig2|jpx|destroy|typeerror/i.test(m));

@@ -24,6 +24,9 @@ const works = (p) => p.evaluate(() => [...document.querySelectorAll('.works .wor
 const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); };
 
 const checks = [
+  () => check('with no sources and no books, @ is a sign like any other', async () => {
+    const { p, file } = await open('Write to me.', []); await put(p, 'to me'); await p.keyboard.type(' @home, now'); await within(() => file() === 'Write to me @home, now.', 'typed: ' + file()); equal(await p.locator('.cite-offer:not([hidden])').count(), 0, 'nothing is offered');
+  }),
   () => check('three letters and Enter put a citation in the line, and it is kept', async () => {
     const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
     await within(() => file() === 'Ishmael went to sea [@melville-moby-dick, 42].', 'the words in the file'); await p.keyboard.press('End'); await within(async () => /Melville, Moby-Dick.*42/.test((await beside(p)).join()), 'the note beside it'); equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'the offer has gone');

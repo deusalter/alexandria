@@ -11,6 +11,7 @@
 //   POST /api/discoveries/:id/verdict           ({ verdict: kept|contested|dismissed|new, reason?, answer?, agent? })
 //   POST /api/discoveries/:id/answer            ({ agent?, reason? })
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
+//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs? })
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
@@ -47,6 +48,12 @@ import {
   lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
+import {
+  abortActiveWhileWriting,
+  findWhileWriting,
+  forgetWhileWritingTrouble,
+  whileWritingTrouble,
+} from '../connections/while-writing.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -78,6 +85,12 @@ async function readOptionalJsonBody(req, readRawBody, httpError) {
 }
 
 async function buildSettingsPayload(archiveDir) {
+  const payload = await discoverySettingsPayload(archiveDir);
+  payload.whileWriting = { ...payload.whileWriting, trouble: whileWritingTrouble(archiveDir) };
+  return payload;
+}
+
+async function discoverySettingsPayload(archiveDir) {
   const sched = getDiscoveryScheduler(archiveDir);
   if (sched && !testPowerProbe) {
     const st = await sched.getStatus();
@@ -153,6 +166,8 @@ export const routes = [
         const sched = getDiscoveryScheduler(archiveDir);
         if (sched && typeof sched.abortActive === 'function') sched.abortActive();
       }
+      if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
+      else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
       const payload = await buildSettingsPayload(archiveDir);
       sendJson(res, 200, payload);
     },
@@ -549,6 +564,44 @@ export const routes = [
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'remove', id: params.id }], { clientId });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/connections/while-writing',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (typeof body.paragraph !== 'string') {
+        throw httpError(400, 'paragraph must be a string.');
+      }
+      if (body.manuscriptId !== undefined && body.manuscriptId !== null && typeof body.manuscriptId !== 'string') {
+        throw httpError(400, 'manuscriptId must be a string.');
+      }
+      if (body.chapterId !== undefined && body.chapterId !== null && typeof body.chapterId !== 'string') {
+        throw httpError(400, 'chapterId must be a string.');
+      }
+      if (body.dismissedRefs !== undefined && (!Array.isArray(body.dismissedRefs) || body.dismissedRefs.some((x) => typeof x !== 'string'))) {
+        throw httpError(400, 'dismissedRefs must be an array of strings.');
+      }
+
+      const ac = new AbortController();
+      const onClose = () => {
+        if (!res.writableFinished) ac.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const result = await findWhileWriting(archiveDir, {
+          paragraph: body.paragraph,
+          manuscriptId: body.manuscriptId || null,
+          chapterId: body.chapterId || null,
+          dismissedRefs: body.dismissedRefs || [],
+          runner: testRunner,
+          signal: ac.signal,
+        });
+        if (!res.writableEnded) sendJson(res, 200, result);
+      } finally {
+        res.off('close', onClose);
+      }
     },
   },
 ];

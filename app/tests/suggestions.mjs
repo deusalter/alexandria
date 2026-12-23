@@ -39,6 +39,10 @@ await check('a proposal keeps to words that stand there once, in your own signs'
   equal([p("didn't go", "didn't leave")?.instead, p('He went.', 'He left.'), p('not in it', 'x'), p('tired.\n\nHe', 'tired. He'), p("didn't", 'didn’t')], ['leave', null, null, null, null], 'which'); const v = p('very, very tired', 'exhausted'); equal([v.words, v.before.endsWith('She was '), t.slice(v.at, v.at + v.words.length)], ['very, very tired', true, 'very, very tired'], 'where');
   equal(p('was very', 'was "quite" very')?.instead.includes('“quite”'), true, 'curled like yours');
 });
+await check('a picture stays where it is; only its caption can be changed', () => {
+  const t = 'One.\n\n![A very old lamp](pictures/old-lamp.png)\n\nTwo.', p = (words, instead) => proposal({ words, instead }, t, 0, t.length);
+  ok(p('A very old lamp', 'An old lamp'), 'the caption'); equal([p('pictures/old-lamp.png', 'pictures/new-lamp.png'), p('![A very old lamp](pictures/old-lamp.png)', ''), p('lamp](pictures', 'lamp] (pictures')], [null, null, null], 'the rest');
+});
 await check('quotations, sources, footnotes and notes to self are not touched', () => {
   const t = 'He wrote “the sea is cold” [@melville, 12] and left[^1]. <!-- check this --> It is so.\n\n> A cold sea.\n\n[^1]: Or so they say.', p = (words, instead) => proposal({ words, instead }, t, 0, t.length);
   equal([p('sea is cold', 'sea is wet'), p('[@melville, 12]', '[@melville, 13]'), p('left[^1]', 'left'), p('A cold sea', 'A wet sea'), p('check this', 'check'), p('Or so they say', 'So they say'), p('It is so', 'It is so [@plato]')], Array(7).fill(null), 'none'); equal(p('and left[^1]. ', 'and went[^1]. ')?.instead, 'went', 'the words beside them can be');

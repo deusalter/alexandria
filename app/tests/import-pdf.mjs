@@ -554,10 +554,17 @@ try {
     assert.equal(p2Block.pageLabel, '2', `Expected page 2 label '2', got ${p2Block.pageLabel}`);
     assert.equal(p3Block.pageLabel, '3', `Expected page 3 label '3', got ${p3Block.pageLabel}`);
 
-    // Headings detected
+    // Headings detected: leading title matching chapter title is flagged duplicateTitle (keeping block IDs stable),
+    // while genuine subheadings ("1 Introduction", "2 Conclusion") stay visible heading blocks.
     const headings = allBlocks.filter((b) => b.kind === 'h');
-    assert.ok(headings.length >= 2, `Expected >=2 headings, got ${headings.length}`);
-    assert.ok(headings.some((h) => h.text.includes('1 Introduction')), 'Missing section heading');
+    assert.ok(headings.length >= 2, `Expected >=2 heading blocks, got ${headings.length}`);
+    assert.ok(headings.some((h) => h.text.includes('1 Introduction')), 'Missing section subheading');
+    for (const ch of chapters) {
+      const first = ch.blocks[0];
+      if (first && first.kind === 'h' && first.text.trim().toLowerCase() === String(ch.title || '').trim().toLowerCase()) {
+        assert.equal(first.duplicateTitle, true, `Chapter "${ch.title}" leading duplicate heading must carry duplicateTitle: true`);
+      }
+    }
 
     // Hyphenation joined & compounds preserved & soft hyphens stripped
     assert.ok(!combinedText.includes('\u00AD'), 'Soft hyphen leaked into output text');
@@ -684,6 +691,34 @@ try {
 
     assert.equal(w.toc[2].label, 'Part II: Reflection');
     assert.ok(w.toc[2].textId && w.toc[2].chars > 0);
+
+    // Outlined chapters whose block 0 repeats their title flag duplicateTitle: true while keeping block IDs stable.
+    for (let i = 0; i < res.texts.length; i++) {
+      const ch = JSON.parse(
+        await fs.readFile(path.join(tmpDir, 'books', w.id, 'text', `${String(i + 1).padStart(3, '0')}.json`), 'utf8')
+      );
+      if (ch.blocks[0]?.kind === 'h' && ch.blocks[0].text.trim().toLowerCase() === String(ch.title || '').trim().toLowerCase()) {
+        assert.equal(ch.blocks[0].duplicateTitle, true, `Outlined chapter "${ch.title}" must flag duplicateTitle: true`);
+      }
+    }
+
+    // Block IDs stay 100% stable across 1st Replace, 2nd Replace, and remove+re-import (zero drift for marks/bookmarks!).
+    const ch1Path = path.join(tmpDir, 'books', w.id, 'text', '001.json');
+    const ch1Orig = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    const origIds = ch1Orig.blocks.map((b) => `${b.id}:${b.text}`);
+
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Rep1 = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.deepEqual(ch1Rep1.blocks.map((b) => `${b.id}:${b.text}`), origIds, '1st Replace must keep exact block IDs');
+
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Rep2 = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.deepEqual(ch1Rep2.blocks.map((b) => `${b.id}:${b.text}`), origIds, '2nd Replace must keep exact block IDs');
+
+    await fs.rm(path.join(tmpDir, 'books', w.id), { recursive: true, force: true });
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Reimp = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.deepEqual(ch1Reimp.blocks.map((b) => `${b.id}:${b.text}`), origIds, 'Remove + re-import must keep exact block IDs');
   });
 
   // 5. Scanned / image-only PDF
