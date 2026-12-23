@@ -25,6 +25,9 @@ const GIT_ORIG_RE = /^(.+)\.orig$/;
 // Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
 // Essay-winter, or Intro-Machine-Learning never match!).
 const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(\.[^.]+)?$/;
+// What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
+// so any other is ambiguous.
+const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
 // The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
 const ONEDRIVE_MAC_CONFLICT_RE =
   /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
@@ -277,9 +280,9 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`; a Mac's `<stem>-MacBook-Pro<ext>`
-  // in structured archive directories only
-  m = ONEDRIVE_HOST_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
+  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXXXXX<ext>`; any other computer's name, and a Mac's
+  // `<stem>-MacBook-Pro<ext>`, in structured archive directories only
+  m = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
@@ -290,7 +293,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: ONEDRIVE_HOST_CONFLICT_RE.test(base),
+        unambiguous: ONEDRIVE_WINDOWS_CONFLICT_RE.test(base),
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
