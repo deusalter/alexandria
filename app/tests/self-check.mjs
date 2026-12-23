@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
+import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
@@ -59,6 +61,7 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
   const dir = await archive('broken', {
     'state.json': '',
     'notes/w-one.jsonl': '{"id":"a"}\n{"id":\n',
+    'books/w-one/meta.json': '{"title":"One Book; or, The Long Name of It","short":"One Book"}',
     'manuscripts/m/01-door.md': Buffer.concat([Buffer.from('Words'), Buffer.alloc(64)]),
     'manuscripts/m/02-sea.md': Buffer.from([0x63, 0x61, 0x66, 0xe9]),
     'summons/s.json': '{"half',
@@ -74,7 +77,8 @@ await check('what cannot be read is listed, in plain words, what may be lost fir
     'empty state.json',
     'unreadable summons/s.json',
   ]);
-  assert.equal(items[0].name, '03-lost');
+  assert.equal(items[0].name, 'Chapter 3 of M');
+  assert.equal(items[3].name, 'Marks in One Book');
   assert.equal(items[1].href, '#studio/m/01');
   for (const item of items) {
     assert.doesNotMatch(item.problem, /json|tmp|index|marker|utf/i);
@@ -148,10 +152,10 @@ await check('a file only in the cloud is not fetched, and a small file on Window
 });
 
 await check('bring it back and set aside write over nothing, can be taken back, and refuse what has changed', async () => {
-  const dir = await archive('resolve', { 'manuscripts/m/01-door.md': 'saved words' });
+  const dir = await archive('resolve', { 'notes/w.jsonl': '{"id":"a"}' });
   const lost = await put(dir, `manuscripts/m/${tmp('02-sea.md', 1)}`, 'the only copy', DAY);
-  const other = await put(dir, `manuscripts/m/${tmp('01-door.md', 2)}`, 'other words!', DAY);
-  const taken = await put(dir, 'unfinished/manuscripts/m/01-door.md', 'an earlier one');
+  const other = await put(dir, `notes/${tmp('w.jsonl', 2)}`, '{"id":"other"}', DAY);
+  const taken = await put(dir, 'unfinished/notes/w.jsonl', '{}');
   await runCheck(dir, { retryMs: 0, synced: false });
   const [alone, differs] = (await getCheck(dir)).items;
   assert.equal(alone.stamp, undefined);
@@ -164,14 +168,45 @@ await check('bring it back and set aside write over nothing, can be taken back, 
   assert.equal(await fs.readFile(lost, 'utf8'), 'the only copy');
 
   await resolveCheck(dir, { id: differs.id });
-  assert.equal(await fs.readFile(path.join(dir, 'unfinished/manuscripts/m/01-door 2.md'), 'utf8'), 'other words!');
-  assert.equal(await fs.readFile(taken, 'utf8'), 'an earlier one');
+  assert.equal(await fs.readFile(path.join(dir, 'unfinished/notes/w 2.jsonl'), 'utf8'), '{"id":"other"}');
+  assert.equal(await fs.readFile(taken, 'utf8'), '{}');
   assert.ok(!(await there(other)));
 
   const meanwhile = await put(dir, 'manuscripts/m/02-sea.md', 'written meanwhile');
   await assert.rejects(resolveCheck(dir, { id: alone.id }), (e) => e.statusCode === 409 && Array.isArray(e.items), 'there is a file there now');
   assert.equal(await fs.readFile(meanwhile, 'utf8'), 'written meanwhile');
   assert.equal(await fs.readFile(lost, 'utf8'), 'the only copy');
+});
+
+await check('a page and its unfinished save are read side by side, and settled like any two versions', async () => {
+  const dir = await archive('both', { 'memory/notes/a.md': 'Saved words.\n', 'memory/notes/b.md': 'B.\n' });
+  await put(dir, `memory/notes/${tmp('a.md', 1)}`, 'Saved words.\nAnd more that never landed.\n', DAY);
+  const data = await put(dir, `notes/${tmp('w.jsonl', 2)}`, '{"id":"x"}\n', DAY);
+  await put(dir, 'notes/w.jsonl', '{"id":"a"}\n');
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  try {
+    const call = async (method, url, body) => {
+      const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { method, headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      return [res.status, await res.json()];
+    };
+    const [, { items }] = await call('POST', '/api/archive/check', {});
+    const page = items.find((i) => i.target === 'memory/notes/a.md');
+    assert.deepEqual(page.fix, { kind: 'open', label: 'See both', href: '#versions/' + page.id });
+    assert.equal(items.find((i) => i.target === 'notes/w.jsonl').fix.kind, 'keep');
+    assert.ok(await there(data));
+    const [, { conflict }] = await call('GET', `/api/sync/conflicts/${page.id}`);
+    assert.equal(conflict.current.by, 'Saved file');
+    assert.equal(conflict.other.by, 'Unfinished save');
+    assert.equal(conflict.other.text, 'Saved words.\nAnd more that never landed.\n');
+    const [status] = await call('POST', `/api/sync/conflicts/${page.id}/resolve`, { choice: 'keep-both', rev: conflict.rev });
+    assert.equal(status, 200);
+    assert.equal(await fs.readFile(path.join(dir, 'memory/notes/a.md'), 'utf8'), 'Saved words.\n');
+    assert.equal(await fs.readFile(path.join(dir, 'memory/notes/a-other.md'), 'utf8'), 'Saved words.\nAnd more that never landed.\n');
+    assert.equal((await call('GET', `/api/sync/conflicts/${page.id}`))[0], 404);
+    assert.ok(!(await call('GET', '/api/archive/check'))[1].items.some((i) => i.id === page.id));
+  } finally {
+    await srv.close();
+  }
 });
 
 await check('setting an unfinished save aside brings nothing back into your marks', async () => {
@@ -190,6 +225,116 @@ await check('setting an unfinished save aside brings nothing back into your mark
   await resolveCheck(dir, { undo: done.undo });
   assert.equal(await fs.readFile(save, 'utf8'), old);
   closeArchiveIndex(dir);
+});
+
+await check('a broken file is called what you call it, and brought back from the last day it was whole', async () => {
+  const good = {
+    'manuscripts/m/manuscript.json': '{"title":"The Harbour","chapters":[{"n":1,"title":"Tides"}]}',
+    'manuscripts/m/01-tides.md': 'The tide came in.',
+    'memory/yours/2026-03-04.json': '{"a":1}',
+    'summons/s-01.json': '{"id":"s-01","turns":[]}',
+    'summons/s-02.json': '{"id":"s-02"}',
+  };
+  const dir = await archive('earlier', good);
+  const then = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const yesterday = [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-');
+  await captureArchiveSnapshot(dir, { auto: true, day: yesterday });
+  const broken = {
+    'manuscripts/m/01-tides.md': '\0'.repeat(64),
+    'memory/yours/2026-03-04.json': '',
+    'summons/s-01.json': '{"id":"s-01","turns":[{"by":"you","text":"Why does the whale matter so much to him","at"',
+    'summons/s-02.json': '{"id":"s-02","createdAt":"2026-01-12T10:00:00.000Z",',
+  };
+  for (const [rel, body] of Object.entries(broken)) await put(dir, rel, body);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const { items } = await getCheck(dir);
+  assert.deepEqual(items.map((i) => [i.name, i.day].filter(Boolean).join(' · ')).sort(), ['A conversation · 2026-01-12', 'Tides, in The Harbour', 'Your notes · 2026-03-04', '“Why does the whale matter so…”'].sort());
+  assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
+  const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.equal(back.done, '4 files are back. The broken ones are in the trash.');
+  assert.deepEqual(back.items, []);
+  for (const rel of Object.keys(broken)) assert.equal(await fs.readFile(path.join(dir, rel), 'utf8'), good[rel], rel);
+  assert.ok((await fs.readdir(path.join(dir, '.trash'))).length >= 4, 'the broken ones are kept');
+  const undone = await resolveCheck(dir, { undo: back.undo });
+  assert.equal(undone.items.length, 4);
+  for (const [rel, body] of Object.entries(broken)) assert.equal(await fs.readFile(path.join(dir, rel), 'utf8'), body, rel);
+  assert.equal((await getCheck(dir)).items.length, 4, 'listed again, as before');
+  closeArchiveIndex(dir);
+});
+
+await check('setting aside works with a file of your own in the way, and is taken back though its folder has gone', async () => {
+  const dir = await archive('in-the-way', { unfinished: 'a file of yours', 'summons/s-1.json': '{"id":"s-1"}' });
+  const save = await put(dir, `summons/${tmp('s-1.json')}`, '{"id":"s-1","more":true}', DAY);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const [item] = (await getCheck(dir)).items;
+  const done = await resolveCheck(dir, { id: item.id });
+  assert.equal(done.done, 'It is in the unfinished saves folder of your archive.');
+  assert.equal(await fs.readFile(path.join(dir, 'unfinished'), 'utf8'), 'a file of yours');
+  assert.ok(await there(path.join(dir, 'unfinished saves/summons/s-1.json')));
+  assert.deepEqual((await look(dir, { full: true })).items, []);
+  await fs.rm(path.join(dir, 'summons'), { recursive: true });
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await fs.readFile(save, 'utf8'), '{"id":"s-1","more":true}');
+});
+
+await check('bringing back never takes away what can still be read', async () => {
+  const mark = (id, note) => JSON.stringify({ id, workId: 'w', note }) + '\n';
+  const dir = await archive('torn', { 'notes/w.jsonl': mark('a-1', 'first') + mark('a-2', 'second'), 'manuscripts/m/01-a.md': 'Yesterday.' });
+  const then = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await captureArchiveSnapshot(dir, { auto: true, day: [then.getFullYear(), String(then.getMonth() + 1).padStart(2, '0'), String(then.getDate()).padStart(2, '0')].join('-') });
+  // A torn line with a whole mark written straight after it, another torn line no day has, and a page that gained words.
+  const torn = mark('a-1', 'first') + '{"id":"a-2","workId":"w","no' + mark('a-3', 'third') + '{"id":"a-4","no\n' + mark('a-5', 'fifth');
+  const page = 'Yesterday. And today.' + '\0'.repeat(64);
+  await put(dir, 'notes/w.jsonl', torn);
+  await put(dir, 'manuscripts/m/01-a.md', page);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const at = async () => Object.fromEntries((await getCheck(dir)).items.map((i) => [i.file, i]));
+  let items = await at();
+  assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
+  assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
+  const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
+  assert.equal(done.done, 'Part of it is mended; the rest is still listed. The old file is in the trash.');
+  assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), mark('a-1', 'first') + mark('a-2', 'second') + mark('a-3', 'third') + '{"id":"a-4","no\n' + mark('a-5', 'fifth'));
+  await runCheck(dir, { retryMs: 0, synced: false });
+  items = await at();
+  assert.equal(items['notes/w.jsonl'].fix.kind, 'open', 'no day has the other line');
+  assert.equal(await fs.readFile(path.join(dir, 'manuscripts/m/01-a.md'), 'utf8'), page);
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), torn);
+  closeArchiveIndex(dir);
+});
+
+await check('a mend waits its turn, and keeps a mark saved while it waited', async () => {
+  const mark = (id, note) => JSON.stringify({ id, workId: 'w', note }) + '\n';
+  const dir = await archive('turn', { 'notes/w.jsonl': mark('a-1', 'first') + mark('a-2', 'second') });
+  await captureArchiveSnapshot(dir, { auto: true, day: '2026-01-02' });
+  const notes = await put(dir, 'notes/w.jsonl', mark('a-1', 'first') + '{"id":"a-2","no\n');
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const [item] = (await getCheck(dir)).items;
+  let release;
+  const saving = enqueueWrite(archiveQueueKey(dir, 'notes'), () => new Promise((done) => { release = done; }));
+  let finished = false;
+  const mending = resolveCheck(dir, { id: item.id }).finally(() => { finished = true; });
+  await new Promise((done) => setTimeout(done, 500));
+  assert.equal(finished, false, 'it did not wait');
+  await fs.appendFile(notes, mark('a-3', 'just now'));
+  release();
+  await Promise.all([saving, mending]);
+  assert.equal(await fs.readFile(notes, 'utf8'), mark('a-1', 'first') + mark('a-2', 'second') + mark('a-3', 'just now'));
+  closeArchiveIndex(dir);
+});
+
+await check('when one of several cannot be done, the others are, and can be taken back', async () => {
+  const dir = await archive('stuck', { 'summons/s-1.json': '{"id":"s-1"}', 'notes/w.jsonl': '{"id":"a"}\n', 'unfinished/summons': 'in the way of the folder' });
+  const stuck = await put(dir, `summons/${tmp('s-1.json')}`, '{"id":"s-1","more":true}', DAY);
+  const goes = await put(dir, `notes/${tmp('w.jsonl')}`, '{"id":"b"}\n', DAY);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const { items } = await getCheck(dir);
+  const done = await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  assert.deepEqual(done.items.map((i) => i.file), [`summons/${tmp('s-1.json')}`]);
+  assert.ok(await there(stuck) && !(await there(goes)));
+  await resolveCheck(dir, { undo: done.undo });
+  assert.ok(await there(goes));
 });
 
 await check('a broken cache is set aside, built again, and only then let go', async () => {

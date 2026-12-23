@@ -516,6 +516,7 @@ export const CODEX_DISABLED_FEATURES = [
   'hooks',
   'computer_use',
   'browser_use',
+  'image_generation',
 ];
 
 export function buildAgentInvocation(
@@ -581,6 +582,8 @@ export function buildAgentInvocation(
       '--no-subagents',
       ...disableArgs,
       '-c', 'approval_policy="never"',
+      // Codex searches the web unless told not to, with words it takes from what it was sent.
+      '-c', 'web_search="disabled"',
       ...effectiveMcpArgs,
       '-C', workDir,
       ...(picture ? ['-i', picture.path] : []),

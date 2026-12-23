@@ -30,7 +30,8 @@ import {
   parseLinkedNoteContent,
   resolveLinkedNoteRefSync,
 } from '../server/connections/linked-notes.mjs';
-import { judgeCandidate, verifyDiscoveryNodesInArchive } from '../server/connections/judge.mjs';
+import { discoveryPrivacyCheckItems, judgeCandidate, verifyDiscoveryNodesInArchive } from '../server/connections/judge.mjs';
+import { prepareLinkedNotePromptText } from '../server/connections/linked-notes.mjs';
 import {
   applyDiscoveryVerdict,
   lookForDiscovery,
@@ -54,6 +55,38 @@ async function test(name, fn) {
     console.error(`FAIL: ${name} — ${err?.stack || err?.message || err}`);
   }
 }
+
+await test('a comment after an unfinished code block in a list or quote is not sent', async () => {
+  for (const [opened, closed] of [['- ```\n  code', '```'], ['> ```\n> code', '```'], ['- item\n\n  ~~~\ncode', '~~~']]) {
+    const note = `${opened}\n\nProse <!-- NEVER-SEND --> here %% NOR-THIS %% too.\n\n${closed}\nlater\n${closed}\n`;
+    const sent = prepareLinkedNotePromptText(note, 'a.md').text;
+    assert.ok(sent.includes('Prose') && !sent.includes('NEVER-SEND') && !sent.includes('NOR-THIS'), sent);
+  }
+  assert.ok(!prepareLinkedNotePromptText('```js <!-- NEVER-SEND -->\nx\n```\n', 'a.md').text.includes('NEVER-SEND'));
+  // A finished block in a list keeps its code as written.
+  assert.ok(prepareLinkedNotePromptText('- ```\n  <!-- an example -->\n  ```\n', 'a.md').text.includes('<!-- an example -->'));
+});
+
+await test('a finished block, however it is indented, keeps its comments out and the prose in', async () => {
+  const blocks = [
+    '- ```js\n\tcode %% a heading\n\t```', '-\t```js\n\tcode\n\t```', '1. ```\n\tcode\n\t```',
+    '  ```\ncode\n```', '   ```\ncode\n ```',
+    // Not finished: the list it opened in ends first.
+    '- item\n\t```js\n\tcode',
+  ];
+  for (const block of blocks) {
+    const fence = "```";
+    const note = `${block}\n\nProse <!-- NEVER-SEND --> here.\n\n${fence}\nmore\n${fence}\n`;
+    const sent = prepareLinkedNotePromptText(note, 'a.md').text;
+    assert.ok(sent.includes('Prose') && !sent.includes('NEVER-SEND'), JSON.stringify([note, sent]));
+  }
+});
+
+await test('a passage of one book does not stand for the privacy of a book with a shorter name', async () => {
+  const discovery = { nodes: [{ ref: 't-foo-2-1:3' }], sourceWorks: ['w-foo', 'w-foo-2'] };
+  const archive = { texts: [{ id: 't-foo-2-1', workId: 'w-foo-2' }] };
+  assert.deepEqual(discoveryPrivacyCheckItems(discovery, { archive }).map((x) => x.ref), ['t-foo-2-1:3', 'w-foo']);
+});
 
 async function makeTempArchive(prefix) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `alexandria-${prefix}-`));

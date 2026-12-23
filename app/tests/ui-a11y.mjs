@@ -22,14 +22,12 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['studio', 'human-memory', 'human-memory/notes', 'agent-memory', 'settings', 'settings/keys', 'graph']),
+  NO_H1: new Set(['studio', 'graph']),
   MULTI_H1: new Set(['reader']),
   TRAPS: new Set(['graph']),
-  SAID: new Set(['library', 'library/classics', 'library/details', 'sources', 'reader']),
+  SAID: new Set(['reader']),
   INVISIBLE_FOCUS: {
     studio: ['.cm-content'],
-    'human-memory': ['.nc-find', '.db-write'],
-    'human-memory/notes': ['.nc-find'],
     graph: ['.graph-frame'],
   },
 };
@@ -74,7 +72,8 @@ async function tabAudit(page, placeKey, maxTabs = 20) {
       if (!el || el === document.body || el === document.documentElement) return { lost: true };
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      const hasRing = (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none');
+      const line = el.matches('input') && getComputedStyle(el.parentElement).boxShadow; // a field may show it on the line it stands on
+      const hasRing = (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
       const inView = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
       const allowed = allow.some(sel => el.matches(sel));
       const sig = `${el.tagName}#${el.id}.${String(el.className || '').split(/\s+/).slice(0, 2).join('.')}[${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24)}]`;

@@ -113,6 +113,18 @@ test('how often it can go up and down in a second is found before it is drawn', 
   assert.ok(beat('mix(#203040, #e0e8f0, 0.5 * hump(fract(age + time * 0.01) - 0.5, 0, 0.02) + 0.4 * clouds(one * 9, time * 0.05))') < 2.5);
 });
 const FLASHES = [
+  // colours that are held, black and white in turn
+  'ramp(wave(time), #000000, #000000, #ffffff, #ffffff, #000000, #000000, #ffffff, #ffffff, #000000, #000000, #ffffff, #ffffff, #000000)',
+  // divided by what is true of a thing: small for some of them
+  'abs((time * 2.9) % (0.2 + 0.8 * age) - 0.5)',
+  '(abs((time * 10) % (0.2 + 9.8 * age) - 5) - 4.8) * 5',
+  // eight greys further at once
+  'pick(step(0.5, wave(time * 6)) * 8, #171717, #1f1f1f, #282828, #323232, #3c3c3c, #474747, #525252, #5d5d5d, #696969, #5d5d5d, #525252)',
+  // edges that change places
+  'smoothstep(0.5, wave(time * 3), 0.7)',
+  // two that go the same way, one of them in steps
+  '(smoothstep(0, 0.2, wave(time)) + smoothstep(0.4, 0.6, wave(time)) + smoothstep(0.8, 1, wave(time)) - wave(time) * 3) * 0.8',
+  '(lightness(ramp(wave(time), #000000, #000000, #303030, #303030, #777777, #777777, #bbbbbb, #bbbbbb, #ffffff)) - wave(time)) * 4',
   'wave(time * 4)',
   'wave(wave(time * 0.5) * 9)',
   'wave(smoothstep(0.5, 0.52, wave(time * 0.1)) * 10)',
@@ -279,6 +291,8 @@ test('formulas nobody thought of do not flash more than is found either', () => 
     'abs(fract(A) - 0.5)|dist(fract(A) - 0.5, B)|lightness(ramp(A, #000000, ember, #ffffff, #304060))|lightness(ember * (A) + #203040)',
     'lightness(mix(light(ember, A), ember, B))|lightness(pick(A, ember, #ffffff, #102030))|lightness(A > 0.5 ? ember : light(ember, B))',
     'noise(A, B)|clouds(A, 0.5)|sin(A)|angle(A - 0.5, B - 0.5)|dist(A - 0.5, B - 0.3)|random(floor(A))|line(A, 8)|(A) ^ -2',
+    'smoothstep(A, B, C)|hump(A, B, C)|(A) % (0.2 + 0.8 * age)|step(A, B)|clamp(A, B, C)|smoothstep(0, 0.2, A) + smoothstep(0.8, 1, A) - B',
+    'lightness(ramp(A, #000000, #000000, #808080, #808080, #ffffff, #000000, #000000))|lightness(pick((A) * 8, #171717, #282828, #3c3c3c, #525252, #696969))',
   ].flatMap(row => row.split('|'));
   const make = deep => (deep ? one(forms).replace(/\b[ABC]\b/g, () => make(deep - 1)) : plain());
   let allowed = 0;
@@ -294,7 +308,7 @@ test('formulas nobody thought of do not flash more than is found either', () => 
     if (!text.includes('time') || found > 3) continue;
     allowed++;
     const at = [],
-      truths = { age: next(), one: next(), ember: [0.6, 0.1, 0.1] },
+      truths = { age: one([0, 1, next()]), one: one([0, 1, next()]), ember: [0.6, 0.1, 0.1] },
       from = next() * 200;
     let low = Infinity,
       high = -Infinity,
