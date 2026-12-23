@@ -88,11 +88,11 @@ await t.together([
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
     const p = await t.page(M + '45'), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet); await settle(p);
     for (const y of [20, 775]) { const was = await top(); await p.mouse.move(520, y); await p.mouse.wheel(0, 200); await p.waitForFunction((was) => document.querySelector('.page-run').scrollTop > was + 150, was); }
-    const [was, is] = await p.evaluate(async () => {   // also in the moment after a jump, when a wheel still turning is held off
-      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), at = () => Math.round(document.querySelector('.book[data-text="t-moby-dick-54"]').getBoundingClientRect().top); run.dispatchEvent(new WheelEvent('wheel')); await AX.state.page.flow.go('t-moby-dick-54'); const was = at();   // where the chapter stands: another may still be set above it
-      document.getElementById('head').dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true })); await frame(); await frame(); return [was, at()];
-    });
-    ok(Math.abs(was - is - 200) < 3, `after a jump: ${was}, then ${is}`);
+    for (const face of [false, true]) { const [was, is] = await p.evaluate(async (face) => {   // also in the moment after a jump, when a wheel still turning is held off, and when a face arrives before the browser has said that it moved
+      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), at = () => Math.round(document.querySelector('.book[data-text="t-moby-dick-54"]').getBoundingClientRect().top); await AX.state.page.flow.go('t-moby-dick-45'); run.dispatchEvent(new WheelEvent('wheel')); await AX.state.page.flow.go('t-moby-dick-54'); const was = at();   // where the chapter stands: another may still be set above it
+      document.getElementById('head').dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true })); if (face) document.fonts.dispatchEvent(new Event('loadingdone')); await frame(); await frame(); return [was, at()];
+    }, face);
+    ok(Math.abs(was - is - 200) < 3, `after a jump${face ? ', with a late face' : ''}: ${was}, then ${is}`); }
     await p.evaluate(async () => { const { flow } = AX.state.page; flow.setType({ turned: true }); await flow.go('t-moby-dick-45'); }); await settle(p); equal(await sheet(), 1, 'the first'); await p.mouse.move(520, 20); await p.mouse.wheel(0, 120); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await p.close();
   }),
   () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
