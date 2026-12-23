@@ -9,7 +9,7 @@ import {
   parseMarkdown,
   smartenText,
 } from './markdown-ast.mjs';
-import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
+import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -294,7 +294,8 @@ h3 + p,
 h4 + p,
 blockquote + p,
 .scene-break + p,
-.verse + p {
+.verse + p,
+table + p {
   text-indent: 0;
 }
 
@@ -353,6 +354,28 @@ div.verse p {
   hyphens: none;
   -webkit-hyphens: none;
 }
+
+table {
+  margin: 1.4em auto;
+  border-collapse: collapse;
+  border-top: 1px solid;
+  border-bottom: 1px solid;
+  font-size: 0.9em;
+  line-height: 1.35;
+}
+
+th, td {
+  padding: 0.3em 0.7em;
+  vertical-align: top;
+  text-align: start;
+  font-weight: normal;
+}
+
+th { border-bottom: 1px solid; vertical-align: bottom; }
+th.right, td.right { text-align: end; }
+th.center, td.center { text-align: center; }
+tr { break-inside: avoid; }
+th p, td p { margin: 0; text-indent: 0; text-align: inherit; overflow-wrap: break-word; }
 
 ul, ol {
   margin: 0.9em 0 0.9em 1.6em;
@@ -708,6 +731,9 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
     } else if (block.type === 'verse') {
       const lines = (block.lines || []).map((ln, i) => `<p${way(block.ways?.[i])}${verseIndent(block.indents?.[i], block.ways?.[i]?.dir || block.dir || ctx.book?.dir)}>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
       parts.push(`<div class="verse"${way({ dir: block.dir })}>\n${lines}\n</div>`);
+      afterBreak = true;
+    } else if (block.type === 'table') {
+      parts.push(tableHtml(block, { way, cell: (inlines) => renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes) }));
       afterBreak = true;
     } else if (block.type === 'codeBlock') {
       parts.push(`<pre${way({ dir: 'ltr' })}><code>${escapeXml(block.text || '')}</code></pre>`);

@@ -17,7 +17,7 @@ import {
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
-import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
+import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -304,6 +304,9 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
           .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}${block.indents?.[i] ? ` style="margin-inline-start:${block.indents[i] * 0.5}em"` : ''}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
           .join('');
         out.push(`<div class="flow-block verse"${way({ dir: block.dir })}>${lines}</div>`);
+        afterBreak = true;
+      } else if (block.type === 'table') {
+        out.push(tableHtml(block, { way, cls: 'flow-block', cell: (inlines, head) => renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), !head) }));
         afterBreak = true;
       } else if (block.type === 'codeBlock') {
         out.push(`<pre class="flow-block"${way({ dir: 'ltr' })}><code>${escapeXml(block.text || '')}</code></pre>`);
@@ -677,6 +680,41 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       restVerse.className = 'flow-block verse verse-cont';
       for (let i = fitCount; i < lines.length; i++) restVerse.appendChild(lines[i]);
       return { action: 'split', restEl: restVerse };
+    }
+
+    // Table: whole when it is short, else between rows, under the same head
+    if (node.tagName === 'TABLE') {
+      const rows = Array.from(node.tBodies[0].rows), bottom = (el) => el.getBoundingClientRect().bottom;
+      if (!rows.length) return { action: 'moveAll' };
+      const box = node.closest('.page-body');
+      if (!forceSplit && box && node.getBoundingClientRect().height < (maxBottom - box.getBoundingClientRect().top) / 2) return { action: 'moveAll' };
+      const rest = (list) => {
+        const t = node.cloneNode(false);
+        t.classList.add('table-cont');
+        if (node.tHead) { const h = node.tHead.cloneNode(true); h.dataset.again = ''; t.appendChild(h); }
+        const tb = document.createElement('tbody');
+        for (const r of list) tb.appendChild(r);
+        t.appendChild(tb);
+        return { action: 'split', restEl: t };
+      };
+      let fit = 0;
+      while (fit < rows.length && bottom(rows[fit]) <= maxBottom + 0.5) fit++;
+      if (fit >= rows.length) return { action: 'none' };
+      if (!forceSplit && fit < 2) return { action: 'moveAll' };
+      if (rows.length - fit === 1 && fit > 2) fit--;
+      if (fit > 0) return rest(rows.slice(fit));
+      // One row longer than a page goes on in a row of its own.
+      const more = rows[0].cloneNode(false);
+      let cut = false;
+      for (const cell of Array.from(rows[0].cells)) {
+        const next = cell.cloneNode(false), p = cell.firstElementChild;
+        more.appendChild(next);
+        if (!p || bottom(p) <= maxBottom + 0.5) continue;
+        const s = splitParagraphToFit(p, maxBottom - 6, 1, 1, 'cont-para');
+        if (s.action === 'split') { next.appendChild(s.restEl); cut = true; }
+      }
+      if (cut) return rest([more, ...rows.slice(1)]);
+      return rows.length > 1 ? rest(rows.slice(1)) : { action: 'moveAll' };
     }
 
     // 3. Blockquote (<blockquote class="flow-block"><p>...</p>...</blockquote>)
@@ -1320,7 +1358,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
       let tn;
       while ((tn = walker.nextNode())) {
-        if (tn.nodeValue && tn.nodeValue.trim()) placedChunks.push(tn.nodeValue);
+        if (tn.nodeValue && tn.nodeValue.trim() && !tn.parentElement.closest('[data-again]')) placedChunks.push(tn.nodeValue);
       }
       const last = b.lastElementChild;
       let sheetOverflowed = false;
@@ -1845,6 +1883,36 @@ p.verse-line {
   text-indent: 0;
   text-align: start;
 }
+
+table {
+  margin: ${(fontSizePt * 1.2).toFixed(1)}pt auto;
+  max-width: 100%;
+  border-collapse: collapse;
+  border-top: 0.7pt solid;
+  border-bottom: 0.7pt solid;
+  font-size: ${(fontSizePt * 0.9).toFixed(2)}pt;
+  line-height: 1.3;
+}
+th, td {
+  padding: 2.4pt 6pt;
+  vertical-align: top;
+  text-align: start;
+  font-weight: 400;
+}
+th {
+  border-bottom: 0.4pt solid;
+  vertical-align: bottom;
+}
+th.right, td.right { text-align: end; }
+th.center, td.center { text-align: center; }
+th p, td p, .fn-item th p, .fn-item td p {
+  margin: 0;
+  text-indent: 0;
+  text-align: inherit;
+  text-align-last: auto;
+  overflow-wrap: break-word;
+}
+table.table-cont { margin-top: 0; }
 
 ul.flow-block, ol.flow-block {
   margin: ${(fontSizePt * 0.7).toFixed(1)}pt 0;

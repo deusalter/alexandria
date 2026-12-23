@@ -1281,6 +1281,38 @@ function parseDocxNotes(zip, styles, numbering) {
   return map;
 }
 
+/** A Word table with two columns or more, every cell in its place. Null for one that only holds a layout. */
+function readDocxTable(node, styles, numbering, rels, warnings) {
+  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [];
+  for (const tr of findChildren(nodeChildren(node), 'tr')) {
+    const cells = [];
+    for (const tc of findChildren(nodeChildren(tr), 'tc')) {
+      if (hasDescendant(nodeChildren(tc), new Set(['tbl', 'txbxContent']))) return null;
+      const paras = [], tokens = [];
+      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, null);
+      for (const p of paras) {
+        if (p.headingLevel !== null || p.listInfo || p.leadingPageBreak || p.trailingPageBreak) return null;
+        if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) continue;
+        if (tokens.length) tokens.push(space(' '));
+        tokens.push(...p.tokens);
+      }
+      if (paras[0]?.jc) sides[cells.length] = paras[0].jc;
+      cells.push(tokens);
+      const span = findChild(nodeChildren(findChild(nodeChildren(tc), 'tcPr')), 'gridSpan');
+      for (let n = Math.min(62, Number(getAttr(span, 'val')) || 1); n > 1; n--) cells.push([]);
+    }
+    if (cells.some((c) => c.length)) rows.push(cells);
+  }
+  const wide = Math.max(0, ...rows.map((r) => r.length));
+  if (wide < 2) return null;
+  for (const r of rows) while (r.length < wide) r.push([]);
+  const tokens = rows.flatMap((r, i) => [...(i ? [{ type: 'br' }] : []), ...r.filter((c) => c.length).flatMap((c, k) => [...(k ? [space(' | ')] : []), ...c])]);
+  return {
+    styleId: '', headingLevel: null, isTitle: false, isSubtitle: false, isSceneBreak: false, isQuote: false, listInfo: null, jc: null, isAllBold: false,
+    leadingPageBreak: false, trailingPageBreak: false, tokens, plainText: tokensPlainText(tokens).trim(), textBoxNodes: [], table: rows, sides,
+  };
+}
+
 function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warnings) {
   for (const node of bodyNodes) {
     const tag = nodeTag(node);
@@ -1300,6 +1332,8 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
     } else if (lname === 'ins' || lname === 'moveTo' || lname === 'customXml') {
       collectDocxBodyParagraphs(nodeChildren(node), styles, numbering, rels, out, warnings);
     } else if (lname === 'tbl') {
+      const table = readDocxTable(node, styles, numbering, rels, warnings);
+      if (table) { out.push(table); continue; }
       let addedRow = false;
       for (const tr of findChildren(nodeChildren(node), 'tr')) {
         const cellTokenGroups = [];
@@ -1419,6 +1453,14 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
         i++;
       }
       if (listLines.length) chunks.push(listLines.join('\n'));
+      continue;
+    }
+
+    if (p.table) {
+      const row = (cells) => `| ${cells.join(' | ')} |`;
+      const [head, ...rows] = p.table.map((r) => r.map((c) => renderInlineTokens(c, footnoteHandler, { escapeInline: true }).trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')));
+      chunks.push([row(head), row(head.map((_, c) => (/right|end/.test(p.sides[c]) ? '---:' : p.sides[c] === 'center' ? ':---:' : '---'))), ...rows.map(row)].join('\n'));
+      i++;
       continue;
     }
 

@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// A table leaves as a table, in Word, EPUB and print, and comes back from Word and Markdown with every cell.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
+import { exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { parseDraftBuffer } from '../server/export/draft-import.mjs';
+import { parseMarkdown } from '../server/export/markdown-ast.mjs';
+
+let failed = 0;
+const check = async (name, fn) => { try { await fn(); console.log('PASS ' + name); } catch (e) { failed++; console.log(`FAIL ${name} — ${String(e.message).replace(/\s+/g, ' ').slice(0, 600)}`); } };
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-tables-')), dir = path.join(root, 'archive');
+const plain = (x) => String(x).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const kinds = (md) => parseMarkdown(md).blocks.map((b) => b.type);
+const TABLE = ['| Writer | Year | On *reading* |', '| :--- | ---: | :---: |', '| Thoreau | 1854 | a \\| b |', '| Bacon[^n] |  | **weigh** & consider |'];
+
+try {
+  await ensureArchiveLayout(dir);
+  const write = async (title, text) => { const { manuscript } = await createManuscript(dir, { title, kind: 'essay' }); await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text }); return manuscript.id; };
+  const id = await write('Of Tables', ['Before.', '', ...TABLE, '', 'After.', '', '| A poem has', '|   lines', '', '[^n]: Francis.', ''].join('\n'));
+  const docx = (await exportManuscriptDocx(dir, id)).buffer, word = new AdmZip(docx).getEntry('word/document.xml').getData().toString('utf8');
+
+  await check('a table is told from a poem, a scene break and words with a bar', () => {
+    assert.deepEqual(kinds(TABLE.join('\n')), ['table']);
+    assert.deepEqual(kinds('Writer | Year\n--- | ---\nBacon | 1625'), ['table'], 'without bars at the ends');
+    assert.deepEqual(kinds('Words before\n| a | b |\n|---|---|\n| c | d |\n\nafter'), ['paragraph', 'table', 'paragraph']);
+    assert.deepEqual(kinds('| A line\n| ---\n| another'), ['verse'], 'a line of dashes in a poem');
+    assert.deepEqual(kinds('| A line | with a bar\n| another'), ['verse']);
+    assert.deepEqual(kinds('this | that\n\n---\n\nmore'), ['paragraph', 'sceneBreak', 'paragraph']);
+    assert.deepEqual(kinds('one | two\n---\nmore').includes('table'), false);
+    const [t] = parseMarkdown('| a | b |\n|---|---|\n| c | d | e |').blocks; assert.equal(plain(JSON.stringify(t.rows)).includes('"e"'), true, 'a cell too many is kept');
+  });
+  await check('Word has a table with its head, its sides and its notes', () => {
+    assert.equal(word.match(/<w:tbl>/g).length, 1); assert.equal(word.match(/<w:tc>/g).length, 9); assert.equal(word.match(/<w:tblHeader\/>/g).length, 1);
+    const cells = word.match(/<w:tc>[\s\S]*?<\/w:tc>/g); assert.deepEqual(cells.map(plain), ['Writer', 'Year', 'On reading', 'Thoreau', '1854', 'a | b', 'Bacon', '', 'weigh & consider']);
+    assert.match(cells[4], /<w:jc w:val="right"\/>/); assert.match(cells[5], /<w:jc w:val="center"\/>/); assert.match(cells[6], /<w:footnoteReference /);
+    assert.match(word, /<\/w:tbl>\s*<w:p>/); assert.ok(!plain(word).includes('---'));
+  });
+  await check('EPUB has a table, and the poem after it is still a poem', async () => {
+    const zip = new AdmZip((await exportManuscriptEpub(dir, id)).buffer), x = zip.getEntries().find((e) => /ch001\.xhtml$/.test(e.entryName)).getData().toString('utf8');
+    assert.equal(x.match(/<th scope="col"/g).length, 3); assert.equal(x.match(/<td/g).length, 6); assert.match(x, /<td class="right"[^>]*><p>1854<\/p>/); assert.match(x, /<div class="verse"/); assert.match(x, /Bacon<sup/);
+  });
+  await check('from Word and from Markdown it comes back with every cell in its place', async () => {
+    const want = ['| Writer | Year | On *reading* |', '| --- | ---: | :---: |', '| Thoreau | 1854 | a \\| b |', '| Bacon[^1] |  | **weigh** & consider |'].join('\n');
+    const back = (await parseDraftBuffer(docx, 'a.docx')).chapters[0].text;
+    assert.ok(back.includes(want), 'Word: ' + back);
+    const md = Buffer.from((await exportManuscriptMarkdown(dir, id)).content), same = (await parseDraftBuffer(md, 'a.md')).chapters[0].text; assert.ok(same.includes(TABLE.slice(0, 3).join('\n')), 'Markdown: ' + same);
+  });
+  await check('in print a long table goes on over pages under the same head, and no word is lost', async () => {
+    const rows = Array.from({ length: 90 }, (_, i) => `| name${i} | ${1500 + i} | what they said of it, number ${i} |`), long = 'word '.repeat(1500).trim();
+    const res = await exportManuscriptPdf(dir, await write('Long Tables', ['Before.', '', '| Writer | Year | Said |', '|---|---:|---|', ...rows, '', 'Between.', '', '| One | Two |', '|---|---|', `| ${long} | short |`, '| last | row |', '', 'After.', ''].join('\n')));
+    assert.equal(res.overflowSheets, 0, 'words below the page'); const words = 90 * 9 + 3 + 1500 + 2 + 3 + 3; assert.ok(res.placedWords >= words && res.placedWords < words + 40, `placed ${res.placedWords} of ${words}`);
+    await fs.writeFile(path.join(process.env.TABLES_OUT || root, 'tables.pdf'), res.buffer);
+  });
+} finally { await fs.rm(root, { recursive: true, force: true }); }
+console.log('failed: ' + failed);
+process.exit(failed ? 1 : 0);

@@ -573,6 +573,28 @@ function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
 }
 
+/** The cells of a line of a table. `\|` is a bar inside a cell. */
+function cellsOf(line) {
+  const cells = String(line).trim().replace(/^\|/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
+  return cells;
+}
+/** The table that begins on line i: how many lines it has, where its columns stand, and the cells of each row; or null. */
+function tableAt(lines, i) {
+  const head = lines[i], under = lines[i + 1];
+  if (!head?.includes('|') || !under || !/^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(under) || !under.includes('|')) return null;
+  const marks = cellsOf(under), rows = [cellsOf(head)];
+  if (rows[0].length !== marks.length) return null;
+  // A poem may have a line of dashes: a table of one column is closed on both sides.
+  if (marks.length === 1 && !/^\s*\|.*\|\s*$/.test(under)) return null;
+  let end = i + 2;
+  while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !isFenceLine(lines[end]) && !isBlockquoteLine(lines[end])) rows.push(cellsOf(lines[end++]));
+  // A row with more cells than the first keeps them all.
+  const wide = Math.max(...rows.map((r) => r.length));
+  const aligns = Array.from({ length: wide }, (_, c) => (/^:-+:$/.test(marks[c]) ? 'center' : /-:$/.test(marks[c] || '') ? 'right' : 'left'));
+  return { lines: end - i, aligns, rows: rows.map((r) => Array.from({ length: wide }, (_, c) => r[c] || '')) };
+}
+
 function isFootnoteDefLine(line) {
   return /^\[\^([^\s\]]+)\]:\s*(.*)$/.exec(line);
 }
@@ -743,12 +765,21 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
+    // Table; its first row is the head, when there is anything in it
+    const table = tableAt(lines, i);
+    if (table) {
+      const [head, ...rows] = table.rows.map((r) => r.map((c) => ({ inlines: parseInlines(c, options) })));
+      blocks.push({ type: 'table', aligns: table.aligns, head: table.rows[0].some(Boolean) ? head : null, rows });
+      i += table.lines;
+      continue;
+    }
+
     // Pandoc line-block / verse (`| line`)
     if (isVerseLine(line)) {
       const verseLines = [], indents = []; // the spaces before a line are its place in the poem
       while (i < lines.length) {
         const vm = isVerseLine(lines[i]);
-        if (!vm) break;
+        if (!vm || (verseLines.length && tableAt(lines, i))) break;
         indents.push(/^ */.exec(vm[1] || '')[0].length);
         verseLines.push(parseInlines((vm[1] || '').trimEnd(), options));
         i++;
@@ -830,7 +861,8 @@ function parseBlocksFromLines(lines, options) {
           isUnorderedListLine(cur) ||
           (omCur && parseInt(omCur[2], 10) === 1) ||
           pictureAt(cur) ||
-          isVerseLine(cur))
+          isVerseLine(cur) ||
+          tableAt(lines, i))
       ) {
         break;
       }
