@@ -7,9 +7,9 @@ import path from 'node:path';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, patient, waitForCondition } from './ui-harness.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-marks-')), runner = createRunner(), browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-const start = async (day, hash = '#morning', theme = 'mordant') => {
-  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.install({ time: new Date(day) });
-  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { waitUntil: 'load' }); return p;
+const start = async (day, hash = '#morning', none = false) => { // none: no mark comes back that day
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.install({ time: new Date(day) }); if (none) await c.route('**/api/scholar/returns?*', (r) => r.fulfill({ json: { items: [] } }));
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`, { waitUntil: 'load' }); return p;
 };
 const quote = 'to keep a chair that nobody sat in', BOOK = [
   { title: 'Chapter I. On Benchmarks', body: ['Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line.', 'The first of them came in a wet spring. It was the custom of that house to keep a chair that nobody sat in, and to set a cup before it. He asked once whose it was, and was given the salt.', 'When fog settled over the outer skerries, the chart held nothing but white paper and a date in pencil.'] },
@@ -51,7 +51,8 @@ try {
   });
 
   await runner.check('on a day with nothing new what you marked leads; let go it is gone, Undo brings it back, and Keep keeps it', async () => {
-    const p = await start('2027-03-03T08:00:00Z'); await stands(p); assert.equal(await p.getAttribute('.page.morning', 'data-lead'), 'marked'); const said = await text(p, '.mn-lead mark.hl'); assert.ok([quote, other.text.trim()].includes(said));
+    { const p = await start('2027-03-03T08:00:00Z', '#morning', true); await stands(p); assert.equal(await p.locator('.mn-leaf').count(), 0); assert.equal(await p.getAttribute('.page.morning', 'data-lead'), 'reading', 'you were in the book yesterday'); await kept((s) => s.morning.page.day === '2027-03-03', 'the page was not kept'); await p.context().close(); }
+    const p = await start('2027-03-04T08:00:00Z'); await stands(p); assert.equal(await p.getAttribute('.page.morning', 'data-lead'), 'marked'); const said = await text(p, '.mn-lead mark.hl'); assert.ok([quote, other.text.trim()].includes(said));
     await act(p, 'Let it go').click(); await p.waitForFunction(() => document.querySelector('.morning.is-set') && !document.querySelector('.mn-leaf')); assert.ok(await onKeys(p, '.mn-it'), 'the keyboard is left nowhere'); assert.ok(log().some((e) => e.type === 'let-go'));
     await p.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); assert.equal(await text(p, '.mn-lead mark.hl'), said); assert.ok(log().some((e) => e.type === 'restore'));
     await act(p, 'Keep').click(); await p.waitForFunction(() => /Kept/.test(document.querySelector('.mn-acts').textContent)); assert.ok(await onKeys(p, '.mn-it')); assert.ok(log().some((e) => e.type === 'keep')); await kept((s) => s.morning.page.marked[0].done === 'keep', 'not kept'); await p.reload(); await stands(p); assert.equal(await text(p, '.mn-acts'), 'Kept'); await p.context().close();
@@ -60,10 +61,10 @@ try {
 
   await runner.check('a very long mark with a very long note is read without scrolling, whatever leads', async () => {
     const long = all.toSorted((a, b) => b.text.length - a.text.length)[0], notes = 'This is the sentence I would give to somebody who has never been near a ship. ' + 'It goes on because he cannot stop himself, and he cannot stop because he is afraid. '.repeat(9);
-    fs.appendFileSync(file, mark('a-902', long, 0, long.text.length, '2026-10-06', notes)); const p = await start('2027-03-04T08:00:00Z', '#library'); await waitForCondition(() => p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.refresh(); return a.A.annotations.length === 3; }), 'the long mark did not come');
+    fs.appendFileSync(file, mark('a-902', long, 0, long.text.length, '2026-10-06', notes)); const p = await start('2027-03-05T08:00:00Z', '#library'); await waitForCondition(() => p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.refresh(); return a.A.annotations.length === 3; }), 'the long mark did not come');
     for (const theme of ['mordant', 'proof', 'glossa', 'tacet']) for (const [i, lead] of ['marked', 'reading'].entries()) {
       const r = await p.evaluate(async ([theme, lead, side, work]) => { const { store } = await import('/ui/js/store.js'), { setTheme } = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'); go('#library'); setTheme(theme, { quiet: true });
-        store.set('morning', { page: { day: '2027-03-04', lead, side, order: ['marked', 'reading'].filter((x) => x !== lead), marked: [{ id: 'a-902', work, seen: true }] }, past: [] }); go('#morning'); for (let i = 0; i < 300 && !document.querySelector('.morning.is-set'); i++) await new Promise((r) => requestAnimationFrame(r)); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        store.set('morning', { page: { day: '2027-03-05', lead, side, order: ['marked', 'reading'].filter((x) => x !== lead), marked: [{ id: 'a-902', work, seen: true }] }, past: [] }); go('#morning'); for (let i = 0; i < 300 && !document.querySelector('.morning.is-set'); i++) await new Promise((r) => requestAnimationFrame(r)); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const s = document.querySelector('.mn-sheet'), box = s.getBoundingClientRect(); return { lead: document.querySelector('.morning').dataset.lead, scrolls: s.scrollHeight - s.clientHeight, out: [...s.querySelectorAll('.mn-words, .mn-note, .mn-acts, .mn-of')].filter((el) => { const q = el.getBoundingClientRect(); return q.right > box.right + 1 || q.bottom > box.bottom + 1; }).map((el) => el.className), note: document.querySelector('.mn-note').textContent.trim() }; }, [theme, lead, i ? 'l' : 'r', work.id]);
       assert.ok(/[.,;]$/.test(r.note) && notes.startsWith(r.note), 'your note is cut in the middle: ' + r.note); delete r.note; assert.deepEqual(r, { lead, scrolls: 0, out: [] }, `${theme}, ${lead}`);
     }
