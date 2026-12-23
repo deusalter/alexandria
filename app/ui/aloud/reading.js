@@ -16,7 +16,7 @@ export function makeReading(o) {
   if (marks) { marks['aloud-word'].priority = 2; marks.aloud.priority = 1; for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v); }
   const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: fn }, name);
   const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), usual = [...near.children, listen], mine = [pause, act('Slower', '', () => pace(-1)), act('Faster', '', () => pace(1))]; listen.hidden = true; near.append(listen);
-  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null; const free = () => { moved = false; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
+  let dead = false, held = false, moved = false, bringing = false, shown = null, going = 0, lang = null, stirred = -1e4; const free = () => { moved = false; stirred = -1e4; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
   const here = () => (voice.now?.text.key === text.key ? voice.now : null);
 
   // ---- the light ----
@@ -39,7 +39,7 @@ export function makeReading(o) {
   // The page goes with the voice, unless you have gone somewhere else on it yourself.
   async function draw(put) {
     const now = here(); if (dead || !now?.on || !now.place || !now.sentence) return dark(); const is = page.show(now);
-    if (is?.seen) moved = false; if (is?.said && !is.yours && !moved) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
+    if (is?.seen && performance.now() - stirred > 500) moved = false; if (is?.said && !is.yours && !moved) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
     if (is?.seen || !put || moved || bringing) return;
     bringing = true; try { await page.follow(now); } catch { /* the voice goes on; the page stays */ } finally { bringing = false; } draw(false);
   }
@@ -52,8 +52,9 @@ export function makeReading(o) {
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
   function press() { free(); if (here()?.on) voice.pause(); else page.begin(); }
-  const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
-  for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true });
+  const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) { moved = true; stirred = performance.now(); } }, KINDS = ['wheel', 'pointerdown', 'keydown'];
+  const rolls = () => { if (moved && !bringing) stirred = performance.now(); };   // on your way, the words are still in sight for a while: that is not coming back to them
+  for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true }); root.addEventListener('scroll', rolls, { capture: true, passive: true });
   voice.mouth = o.say;
 
   // The language it is reading, or would begin with.
@@ -69,6 +70,6 @@ export function makeReading(o) {
   return {
     press, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); dark(); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; off(); dark(); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }
