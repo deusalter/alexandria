@@ -192,15 +192,16 @@ await t.together([
     });
     await p.waitForFunction(() => window.__release70);
     // The wheel is still turning when the chapter arrives; the browser says the jump's scroll has ended, and only then moves.
+    // The chapter above may come in between: the page is then put back to within a pixel, which is as fine as it scrolls.
     const [was, is] = await p.evaluate(async () => {
       const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), block = () => document.querySelector('[data-block="t-moby-dick-70:3"]');
-      const y = () => Math.round(block().getBoundingClientRect().top - run.getBoundingClientRect().top);
+      const y = () => block().getBoundingClientRect().top - run.getBoundingClientRect().top;
       run.dispatchEvent(new WheelEvent('wheel')); window.__release70();
       while (!block()) await frame();
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
     });
-    equal(is, was, 'after a late scroll');
+    ok(Math.abs(is - was) < 1, `after a late scroll: ${is} instead of ${was}`);
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
     ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
