@@ -127,7 +127,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { font-style: italic; margin-inline-end: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
 .reading-host.away .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
