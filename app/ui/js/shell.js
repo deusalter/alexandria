@@ -5,6 +5,7 @@ import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
 import { h, twin } from './dom.js';
+import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
@@ -92,13 +93,15 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   document.documentElement.dataset.surface = r.surface;
   if (!stays) {
     askOnRedraw();
+    const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays where it is, with the keyboard in it
     if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
     state.place = null;
     state.about = null;
     clearPlaceKeys();
-    main.innerHTML = '';
+    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
     try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
+    if (asking) move(main, asking);
   }
   drawHead();
   drawOrnament();

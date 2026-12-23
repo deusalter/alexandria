@@ -70,6 +70,13 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
     await p.keyboard.press('Enter'); await p.waitForFunction(() => window.AX?.state.page?.view); await p.context().close();
   });
 
+  within('in a question beside a place, by an agent and by a change of light', async ({ open, light, field }) => {
+    const p = await open('#human-memory'); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] })); await p.click('#ask'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); let want = '';
+    for (const theme of ['fairsheet', 'legenda', 'mordant']) { await p.evaluate(() => { document.querySelector('#main .page').old = true; }); const going = p.evaluate((x) => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: x }, reason: 'You asked for it.' }]); }, theme); await p.keyboard.type('abcdefghijklmnop ', { delay: 6 }); await going; want += 'abcdefghijklmnop '; ok(await p.evaluate(() => !document.querySelector('#main .page').old), 'the place is not in the new theme'); }
+    const dark = p.emulateMedia({ colorScheme: 'dark' }); await p.keyboard.type('and here', { delay: 6 }); await dark; await waitForCondition(async () => await light(p) === 'night', 'not dark'); ok(await field(p) === want + 'and here', JSON.stringify(await field(p)));
+    await p.keyboard.press('Escape'); await waitForCondition(() => p.evaluate(() => !document.querySelector('.dlg')), 'it does not close'); await p.context().close();
+  });
+
   within('in a field of any other place, by an agent', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
     for (const [hash, at, surface] of [['#human-memory', '.db-write', 'human-memory'], [`#library/${work.id}/details`, '#det-note', 'library']]) {
       const p = await open(hash); await p.locator(at).click(); await p.evaluate(() => { document.querySelector('#main .page').old = true; }); const was = await field(p);
