@@ -1,6 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
+import { direct, directionOf } from '../script.js';
 import { blocksOf, draw, sourceOffset } from './markdown.js';
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
@@ -73,6 +74,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       d.dataset.i = i;
       return d;
     });
+    direct(want);
     want.push(end);
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
@@ -110,6 +112,14 @@ export function sheet({ text, ctx, onChange, complete }) {
     hide();
   };
 
+  const CODE = new Set(['code', 'math', 'front']);
+  /** The way what stands above it runs. */
+  const over = box => {
+    let x = box.previousElementSibling;
+    while (x && (!x.dir || x.tagName === 'PRE')) x = x.previousElementSibling;
+    return x ? x.dir : 'auto';
+  };
+
   /* Opens a stretch of the source for editing in place of `at`. */
   function edit(b, caret, at) {
     const box = h('textarea', {
@@ -125,10 +135,16 @@ export function sheet({ text, ctx, onChange, complete }) {
     remember();
     if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
+    const runs = () => {
+      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
+      box.dir = ways[0] || over(box);
+      box.classList.toggle('both', new Set(ways).size > 1);
+    };
     const fit = () => {
       box.style.height = '0';
       box.style.height = box.scrollHeight + 'px';
     };
+    runs();
     fit();
     box.focus({ preventScroll: true });
     box.setSelectionRange(caret, caret);
@@ -137,6 +153,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (!open || open.box !== box) return;
       src = src.slice(0, open.start) + box.value + src.slice(open.end);
       open.end = open.start + box.value.length;
+      runs();
       fit();
       change();
       suggest(box);

@@ -172,7 +172,7 @@ export function mountDetails(page, app, w) {
     if (shelf._update) shelf._update(ctx);
     // The buttons stay the same ones: one you are pressing must still be there when you let go.
     const [book, ways] = inHand({ ...w, note: '' }, ctx.open).filter(Boolean), way = strip.querySelector('.primary'); // your note stands in its field
-    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
+    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); way.ariaLabel = ways.querySelector('.primary').ariaLabel; if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
     fitTitle(strip);
   }
   fit(); draw();
