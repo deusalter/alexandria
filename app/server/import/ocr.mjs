@@ -86,6 +86,15 @@ async function dirExists(p) {
   }
 }
 
+async function fileExists(p) {
+  try {
+    const st = await fs.stat(p);
+    return st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function writeStateIfBookExists(bookDir, statePath, stateObj) {
   if (!(await dirExists(bookDir))) return false;
   try {
@@ -939,68 +948,68 @@ async function preserveMarksForRecognisedPage(archiveDir, workId, oldPageBlocks,
   if (oldIds.size === 0) return;
 
   const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-  let raw;
-  try {
-    raw = await fs.readFile(notesPath, 'utf8');
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return;
-    throw err;
-  }
-
-  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return;
-
-  let changed = false;
-  const updatedLines = [];
-  for (const line of lines) {
-    let obj;
+  await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    let raw;
     try {
-      obj = JSON.parse(line);
-    } catch {
-      updatedLines.push(line);
-      continue;
-    }
-    const target = obj.target || obj.block;
-    if (!target || !oldIds.has(target)) {
-      updatedLines.push(line);
-      continue;
-    }
-    // Check if the exact same block ID still has the same quote at [start, end]
-    const sameBlock = newPageBlocks.find((b) => b.id === target);
-    if (
-      sameBlock &&
-      typeof obj.start === 'number' &&
-      typeof obj.end === 'number' &&
-      obj.quote &&
-      sameBlock.text.slice(obj.start, obj.end) === obj.quote
-    ) {
-      updatedLines.push(line);
-      continue;
+      raw = await fs.readFile(notesPath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return;
+      throw err;
     }
 
-    // Re-anchor mark/note by its exact words onto the newly recognised page blocks
-    const found = findQuoteSpanInNewBlocks(newPageBlocks, obj.quote || '');
-    if (found) {
-      const next = {
-        ...obj,
-        target: found.blockId,
-        ...(obj.block ? { block: found.blockId } : {}),
-        start: found.start,
-        end: found.end,
-      };
-      updatedLines.push(JSON.stringify(next));
-      changed = true;
-    } else {
-      // Never delete or drop a mark/note even if re-OCR could not re-find its words
-      updatedLines.push(line);
-    }
-  }
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return;
 
-  if (changed) {
-    await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    let changed = false;
+    const updatedLines = [];
+    for (const line of lines) {
+      let obj;
+      try {
+        obj = JSON.parse(line);
+      } catch {
+        updatedLines.push(line);
+        continue;
+      }
+      const target = obj.target || obj.block;
+      if (!target || !oldIds.has(target)) {
+        updatedLines.push(line);
+        continue;
+      }
+      // Check if the exact same block ID still has the same quote at [start, end]
+      const sameBlock = newPageBlocks.find((b) => b.id === target);
+      if (
+        sameBlock &&
+        typeof obj.start === 'number' &&
+        typeof obj.end === 'number' &&
+        obj.quote &&
+        sameBlock.text.slice(obj.start, obj.end) === obj.quote
+      ) {
+        updatedLines.push(line);
+        continue;
+      }
+
+      // Re-anchor mark/note by its exact words onto the newly recognised page blocks
+      const found = findQuoteSpanInNewBlocks(newPageBlocks, obj.quote || '');
+      if (found) {
+        const next = {
+          ...obj,
+          target: found.blockId,
+          ...(obj.block ? { block: found.blockId } : {}),
+          start: found.start,
+          end: found.end,
+        };
+        updatedLines.push(JSON.stringify(next));
+        changed = true;
+      } else {
+        // Never delete or drop a mark/note even if re-OCR could not re-find its words
+        updatedLines.push(line);
+      }
+    }
+
+    if (changed) {
       await atomicWriteFile(notesPath, updatedLines.join('\n') + '\n', 'utf8');
-    });
-  }
+    }
+  });
 }
 
 // ---------- Page-by-Page Resumable OCR Job Manager ----------
@@ -1039,20 +1048,23 @@ async function applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, st
   let oldPageBlocks = [];
 
   await enqueueWrite(archiveQueueKey(archiveDir, `book:${workId}`), async () => {
-    // If the book was deleted or trashed mid-OCR, abort cleanly without ever recreating its folder!
-    if (!(await dirExists(bookDir))) {
+    // If the book folder or meta.json is gone, the book was deleted/trashed mid-OCR:
+    // abort cleanly without ever recreating its folder.
+    if (!(await dirExists(bookDir)) || !(await fileExists(metaPath))) {
       throw new BookDeletedError();
     }
-    try {
-      const pdfStat = await fs.stat(pdfPath);
-      if (!pdfStat.isFile()) throw new BookDeletedError();
-    } catch {
-      throw new BookDeletedError();
+    if (!(await fileExists(pdfPath))) {
+      throw new Error('The original PDF file could not be found in this book folder.');
     }
     const meta = await readJsonIfExists(metaPath, null);
-    const ch = await readJsonIfExists(chPath, null);
+    let ch = null;
+    try {
+      ch = await readJsonIfExists(chPath, null);
+    } catch {
+      throw new Error('Book files could not be read.');
+    }
     if (!meta || !ch || !Array.isArray(ch.blocks)) {
-      throw new BookDeletedError();
+      throw new Error('Book files could not be found.');
     }
 
     const existingBlocks = ch.blocks;
@@ -1215,7 +1227,15 @@ export function startWorkOcr(
     }
 
     const textId = (Array.isArray(meta.textIds) && meta.textIds[0]) || meta.startTextId || `t-${workId.replace(/^w-/, '')}-1`;
-    const chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
+    let chExisting = null;
+    try {
+      chExisting = await readJsonIfExists(safeResolve(bookDir, 'text', '001.json'), null);
+    } catch {
+      throw httpError(422, 'Book files could not be read.');
+    }
+    if (!chExisting || !Array.isArray(chExisting.blocks)) {
+      throw httpError(404, 'Book files could not be found.');
+    }
     const pageLabels = new Map();
     if (chExisting && Array.isArray(chExisting.blocks)) {
       for (const b of chExisting.blocks) {
@@ -1309,12 +1329,17 @@ export function startWorkOcr(
             language: langMatch.tag,
           });
 
-          job.completedSet.add(pageNum);
-          if (job.completedSet.size >= totalPages) {
-            job.status = 'done';
-          }
-          const snap = job.snapshot();
+          const nextCompleted = [...job.completedSet, pageNum].sort((a, b) => a - b);
+          const nextStatus = nextCompleted.length >= totalPages ? 'done' : job.status;
+          const snap = {
+            ...job.snapshot(),
+            status: nextStatus,
+            done: nextCompleted.length,
+            completedPages: nextCompleted,
+          };
           await applyPageBlocksToBook(archiveDir, workId, pageNum, pageBlocks, snap);
+          job.completedSet.add(pageNum);
+          job.status = nextStatus;
           emitter.emit('progress', snap);
         }
 

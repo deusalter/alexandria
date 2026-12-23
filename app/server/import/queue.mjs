@@ -26,8 +26,10 @@ import {
   urlDisplayName,
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
+import { isSavedPageAssetsDir } from './folder.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
+const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
 const SKIP_FILES = new Set(['thumbs.db', '.ds_store', 'desktop.ini']);
 const QUEUE_REL = path.join('.alexandria', 'import-queue.json');
@@ -136,6 +138,8 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
+    const resolved = [];
+    const siblingHtmlStems = new Set();
     for (const entry of entries) {
       const name = entry.name;
       if (!name || name.startsWith('.')) continue;
@@ -157,8 +161,19 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
         }
       }
 
+      if (isFile) {
+        const ext = path.extname(lower);
+        if (HTML_SAVED_PAGE_EXTS.has(ext)) {
+          siblingHtmlStems.add(lower.slice(0, -ext.length));
+        }
+      }
+      resolved.push({ name, lower, fullPath, relPath, isDir, isFile });
+    }
+
+    for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
+        if (isSavedPageAssetsDir(name, siblingHtmlStems)) continue;
         if (recursive) await walk(fullPath, relPath);
         continue;
       }

@@ -133,6 +133,52 @@ function looksLikeVerseChunk(rawLines) {
   const pairs = trimmed.length - 1;
   if (wrappedCount / pairs >= 0.35) return false;
 
+  // Narrow hard-wrapped prose (e.g. 24–58 column emails, pocket editions, narrow text files):
+  // In greedy word-wrapping at column W ≈ maxLen, almost every non-final line could not fit
+  // the first word of the following line within W, and non-sentence-initial continuation lines
+  // mostly begin with a lowercase letter (unlike capitalized verse lines).
+  if (maxLen >= 24) {
+    let narrowWrapCount = 0;
+    let lowerContCount = 0;
+    let upperContCount = 0;
+    let nonFinalPunctEndCount = 0;
+    for (let i = 0; i < pairs; i++) {
+      const cur = trimmed[i];
+      const next = trimmed[i + 1];
+      const firstNextWord = (next.match(/^\S+/) || [''])[0];
+      if (cur.length + 1 + firstNextWord.length > maxLen) {
+        narrowWrapCount++;
+      }
+      if (/[,;:—–.!?]["”’)\]]*$/.test(cur)) {
+        nonFinalPunctEndCount++;
+      }
+      const prevEndedSentence = /[.!?]["”’)\]]*$/.test(cur);
+      const nextLead = next.replace(/^["'“‘(\[—–-]+/, '');
+      if (/^\p{Ll}/u.test(nextLead)) {
+        lowerContCount++;
+      } else if (!prevEndedSentence && /^\p{Lu}/u.test(nextLead)) {
+        upperContCount++;
+      }
+    }
+
+    const nonFinalAvg = lengths.slice(0, -1).reduce((s, n) => s + n, 0) / pairs;
+    const tightRightMargin = narrowWrapCount / pairs >= 0.75 && nonFinalAvg >= maxLen * 0.72;
+    const proseCasing = lowerContCount > upperContCount && lowerContCount / pairs >= 0.5;
+    if (tightRightMargin && proseCasing) {
+      return false;
+    }
+    if (
+      pairs >= 2 &&
+      narrowWrapCount === pairs &&
+      nonFinalAvg >= maxLen * 0.78 &&
+      lowerContCount >= 1 &&
+      nonFinalPunctEndCount / pairs < 0.5 &&
+      trimmed.some((l) => /[.!?]["”’)]*\s+\p{Lu}/u.test(l))
+    ) {
+      return false;
+    }
+  }
+
   if (trimmed.length >= 3) {
     return shortBreakCount / pairs >= 0.7;
   }
