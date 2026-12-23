@@ -14,6 +14,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getPowerStatus, setPowerSource } from '../server/connections/power.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
+import { startSyncMonitor, stopSyncMonitor } from '../server/sync/engine.mjs';
 
 const APP = path.resolve(import.meta.dirname, '..');
 let failed = 0;
@@ -108,18 +109,23 @@ await check('on battery it is asked four times an hour whether you plugged in, a
   }
 });
 await check('nothing is looked for within the time you asked it to wait', async () => {
+  await updateDiscoverySettings(looks, { mode: 'daily', perDay: 1, ceiling: 5, idleSeconds: 180 });
   asked = 0;
-  discoveries.settingsChanged();
-  const d = await pass(1 / 60);
-  assert.equal(d.times, 1);
   discoveries.recordActivity();
   discoveries.settingsChanged();
-  await pass(1 / 120);
-  assert.equal(asked, 1);
+  let d = await pass(2 / 60); // it looks after a minute, and you have been still for one of three
+  assert.deepEqual([d.times, asked], [1, 0]);
+  d = await pass(1.5 / 60);
+  assert.deepEqual([d.times, asked], [1, 1]);
   discoveries.stop();
   assert.equal((await pass(24)).times, 0, 'stopped');
 });
-
+await check('a server that stops at once leaves no word that it is there', async () => {
+  startSyncMonitor(looks);
+  await stopSyncMonitor(looks);
+  await pass(1 / 60);
+  assert.deepEqual(fs.readdirSync(path.join(looks, '.alexandria', 'peers')), []);
+});
 await check('in the desktop app no program is started to ask about the battery', async () => {
   let plugged = false;
   setPowerSource(() => !plugged);

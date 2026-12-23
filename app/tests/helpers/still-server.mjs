@@ -45,12 +45,18 @@ for (const name of ['spawn', 'execFile', 'exec', 'fork']) {
 }
 syncBuiltinESMExports();
 
-/** Until no file is being read or written and no program runs. */
+const moment = (ms) => new Promise((r) => { real.setTimeout(r, ms); });
+/** Until no file is being read or written, no program runs and nothing is about to go on. */
 async function finished() {
   for (let calm = 0; calm < 3;) {
-    await new Promise((r) => real.setTimeout(r, 2));
-    calm = process.getActiveResourcesInfo().some((r) => /^(FSReq|FileHandle|ProcessWrap)/.test(r)) ? 0 : calm + 1;
+    await moment(2);
+    calm = process.getActiveResourcesInfo().some((r) => /^(FSReq|FileHandle|ProcessWrap|Immediate)/.test(r)) ? 0 : calm + 1;
   }
+}
+/** The timer that is due first. When none is set, what ran last may not be over: only after half a second is there none. */
+async function first() {
+  for (let i = 0; !armed.size && i < 100; i++) await moment(5);
+  return [...armed].sort((a, b) => a[1].due - b[1].due)[0] || [];
 }
 
 /** Lets hours go by. Says which timers ran and how often, at most `most` in all, and which programs were started. */
@@ -61,7 +67,7 @@ export async function pass(hours, { most = 2000 } = {}) {
   spawned.length = 0;
   await finished();
   while (times < most) {
-    const [timer, t] = [...armed].sort((a, b) => a[1].due - b[1].due)[0] || [];
+    const [timer, t] = await first();
     if (!timer || t.due > until) break;
     ahead += Math.max(0, t.due - now());
     if (t.every) t.due = now() + t.ms;
