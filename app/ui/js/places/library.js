@@ -24,9 +24,18 @@ const letter = s => (/\p{L}/u.exec(s.normalize('NFD')) || ['–'])[0].toUpperCas
 const author = w => (isManuscript(w) ? '' : w.authorSort || w.author || '');
 const last = (w, known) => (isManuscript(w) ? 2 : known ? 0 : 1); // those without an author or a year, then yours
 const came = w => String(w.acquired || w.started || '');
+/** When you last had it open: its place is written down as you read and write. */
+const opened = w => Math.max(store.when('place.' + w.id), store.when('last.' + w.id));
+/** You have not been in it, as far as anything here tells: a book can come with its progress and without a day. */
+const fresh = w => !opened(w) && !w.lastOpened && !w.progress && !w.timesRead && !/read/i.test(String(w.status || '').replace('unread', ''));
+function lately(w) {
+  const at = opened(w), today = new Date().setHours(0, 0, 0, 0), days = Math.ceil((today - at) / 864e5);
+  return fresh(w) ? 'Not opened yet' : days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier';
+}
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
+  opened: ['last opened first', (a, b) => opened(b) - opened(a) || fresh(a) - fresh(b) || came(b).localeCompare(came(a)) || byTitle(a, b), lately],
   acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
@@ -41,7 +50,7 @@ function narrowings() {
     ['all', 'All books', () => true],
     ['reading', 'Being read', w => /reading/i.test(w.status || '')],
     ['marked', 'Marked', w => w.annotationCount > 0],
-    ['unread', 'Not opened yet', w => !isManuscript(w) && !w.lastOpened && !/read/i.test(String(w.status || '').replace('unread', ''))],
+    ['unread', 'Not opened yet', w => !isManuscript(w) && fresh(w)],
     ['mine', 'Manuscripts', isManuscript],
     ...named.map(name => ['in:' + name, name, w => (w.collections || []).includes(name)]),
   ].filter(([id, , has], i) => i === 0 || (A.works.length && everything().some(has) && !everything().every(has)));
@@ -69,7 +78,7 @@ function linesOf(w) {
   const mine = isManuscript(w);
   const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
   const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
-    : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '']);
+    : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '', w.scanned && !w.machineReading ? 'Pictures only' : '']);
   return { by, of };
 }
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
@@ -162,7 +171,7 @@ export function mount(main, r, app) {
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull, laid: { shelves } } = hand.layout; // how an agent set the shelf, if one did
-  const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired', [, compare, groupOf] = ORDERS[sort];
+  const orders = Object.keys(ORDERS).filter(k => k !== 'opened' || everything().some(opened)), sort = [libraryOrder, store.get('libSort', null), ...orders].find(k => orders.includes(k)), [, compare, groupOf] = ORDERS[sort];
   const shows = narrowings(), named = A.get(about) && about;
   let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
   if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
@@ -175,8 +184,8 @@ export function mount(main, r, app) {
     ? [{ name: libraryPull.label || 'Pulled forward', ids: all.filter(w => pulled.has(w.id)).map(w => w.id) }, { name: 'The rest', ids: all.filter(w => !pulled.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)
     : groupsOf(all, groupOf);
   if (shelves) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
-  const first = groups[0].ids[0];
-  let selected = [named, pulled ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  const first = groups[0].ids[0], since = sort === 'opened' && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
+  let selected = [named, pulled || since ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
   if (selected === named) store.set('libSel', named); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
@@ -188,7 +197,7 @@ export function mount(main, r, app) {
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
   const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },
-    h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...Object.entries(ORDERS).map(([id, [name]]) => [id, name])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
+    h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...orders.map(id => [id, ORDERS[id][0]])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
     h('div', { class: 'lib-do' }, adding.el, addFrom(web.open), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, web.el, shelf, strip);

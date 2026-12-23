@@ -9,7 +9,8 @@ import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { atomicWriteFile, atomicWriteJson, copyToTrash, ensureDir } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson, copyToTrash, ensureDir, moveToTrash } from '../server/fs-atomic.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { createVersionSnapshot } from '../server/manuscripts/versions.mjs';
 import {
   captureArchiveSnapshot,
@@ -384,6 +385,102 @@ try {
       assert.equal(second.json.removedCopies, 1);
       assert.deepEqual(await copies(), []);
       assert.equal(await fs.readFile(abs, 'utf8'), 'Known words.\n');
+    });
+
+    await check('forgetting `Fold/a.md` leaves the copies of a page named `Fold__a.md`, also when nothing else knows that page', async () => {
+      const [page, other] = ['memory/notes/Fold/a.md', 'memory/notes/Fold__a.md'].map((rel) => path.join(archiveDir, ...rel.split('/')));
+      const trash = path.join(archiveDir, '.trash');
+      const words = async () => Promise.all((await fs.readdir(trash)).filter((f) => /a\.md$/.test(f)).map((f) => fs.readFile(path.join(trash, f), 'utf8')));
+      for (const [abs, text] of [[page, 'Mine to forget.\n'], [other, 'Of the other page.\n']]) {
+        await ensureDir(path.dirname(abs));
+        await atomicWriteFile(abs, text, 'utf8');
+        await moveToTrash(archiveDir, abs);
+      }
+      await atomicWriteFile(page, 'Now.\n', 'utf8');
+      assert.equal((await apiJson(srv, 'GET', '/api/history/page?path=memory/notes/Fold/a.md')).json.versions.length, 1);
+      const res = await apiJson(srv, 'POST', '/api/history/forget', { path: 'memory/notes/Fold/a.md' });
+      assert.equal(res.json.removedCopies, 1);
+      const left = await words();
+      assert.ok(left.includes('Of the other page.\n') && !left.includes('Mine to forget.\n'), JSON.stringify(left));
+      await atomicWriteFile(other, 'Again.\n', 'utf8');
+      assert.equal((await apiJson(srv, 'GET', '/api/history/page?path=memory/notes/Fold__a.md')).json.versions.length, 1, 'It is among the days of its own page');
+      await fs.unlink(other);
+    });
+
+    await check('the days of a chapter opened by a name it no longer has are those of the chapter, under its name now', async () => {
+      const { manuscript } = await createManuscript(archiveDir, { title: 'Renamed', kind: 'novel' });
+      const list = async () => (await fs.readdir(path.join(archiveDir, 'manuscripts', manuscript.id))).filter((f) => f.endsWith('.md'));
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Quay', text: 'By the water.' });
+      const [first] = await list();
+      await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'Under the first name' });
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Pier', text: 'By the water, later.' });
+      const [between] = await list(); // no day knows this name
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Harbour', text: 'By the water, last.' });
+      const [now] = await list();
+      assert.equal(new Set([first, between, now]).size, 3);
+      for (const was of [first, between]) {
+        const { json } = await apiJson(srv, 'GET', `/api/history/page?path=manuscripts/${manuscript.id}/${was}`);
+        assert.deepEqual([json.path, json.title, json.currentExists], [`manuscripts/${manuscript.id}/${now}`, `${manuscript.id} · ${now.replace('.md', '')}`, true]);
+        assert.ok(json.versions.some((v) => v.name === 'Under the first name'), 'The day under the first name is among them');
+      }
+      // Your own file has the name now: its copies are its own.
+      const own = path.join(archiveDir, 'manuscripts', manuscript.id, between);
+      const texts = async (name) => (await apiJson(srv, 'GET', `/api/history/page?path=manuscripts/${manuscript.id}/${name}`)).json.versions.length;
+      const before = await texts(now);
+      await atomicWriteFile(own, 'My own.\n', 'utf8');
+      assert.equal(await texts(now), before - 1);
+      await fs.unlink(own);
+      const copy = `${now.replace('.md', '')} (Other's conflicted copy 2026-01-02).md`;
+      const { json } = await apiJson(srv, 'GET', `/api/history/page?path=${encodeURIComponent(`manuscripts/${manuscript.id}/${copy}`)}`);
+      assert.equal(json.path, `manuscripts/${manuscript.id}/${copy}`, 'A copy from a sync is no name of the chapter');
+    });
+
+    await check('and the other way round, only its own copies go, also while both pages are there', async () => {
+      const [page, other] = ['memory/notes/Loft/b.md', 'memory/notes/Loft__b.md'].map((rel) => path.join(archiveDir, ...rel.split('/')));
+      const trash = path.join(archiveDir, '.trash');
+      const words = async () => (await Promise.all((await fs.readdir(trash)).filter((f) => /b\.md$/.test(f)).map((f) => fs.readFile(path.join(trash, f), 'utf8')))).sort();
+      const throwAway = async (abs, text) => {
+        await ensureDir(path.dirname(abs));
+        await atomicWriteFile(abs, text, 'utf8');
+        await moveToTrash(archiveDir, abs);
+      };
+      const forget = async () => (await apiJson(srv, 'POST', '/api/history/forget', { path: 'memory/notes/Loft__b.md' })).json.removedCopies;
+      await throwAway(page, 'The only copy of the page in the folder.\n');
+      await throwAway(other, 'Mine to forget.\n');
+      await atomicWriteFile(other, 'Now.\n', 'utf8');
+      assert.equal(await forget(), 1);
+      assert.deepEqual(await words(), ['The only copy of the page in the folder.\n']);
+      await throwAway(other, 'Mine again.\n');
+      await atomicWriteFile(other, 'Now.\n', 'utf8');
+      await atomicWriteFile(page, 'Both are here.\n', 'utf8');
+      assert.equal(await forget(), 1);
+      assert.deepEqual(await words(), ['The only copy of the page in the folder.\n']);
+      await fs.unlink(other);
+    });
+
+    await check('a file of yours beside the chapters is not taken for the chapter with its number', async () => {
+      const { manuscript } = await createManuscript(archiveDir, { title: 'Beside', kind: 'novel' });
+      const at = `manuscripts/${manuscript.id}`;
+      const file = (name) => path.join(archiveDir, 'manuscripts', manuscript.id, name);
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Quay', text: 'By the water.' });
+      await atomicWriteFile(file('01-research.md'), 'What I found out.\n', 'utf8');
+      await atomicWriteFile(file('01-lists.md'), 'In no day, only thrown away.\n', 'utf8');
+      await moveToTrash(archiveDir, file('01-lists.md'));
+      await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'With the research' });
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Harbour', text: 'By the water, last.' });
+      await fs.unlink(file('01-research.md'));
+      const now = (await fs.readdir(path.dirname(file('x')))).find((f) => f.endsWith('.md'));
+      const days = async (name) => (await apiJson(srv, 'GET', `/api/history/page?path=${at}/${name}`)).json;
+      const before = (await days(now)).versions.length;
+      assert.ok(before > 0);
+      for (const name of ['01-research.md', '01-lists.md']) {
+        const page = await days(name);
+        assert.deepEqual([page.path, page.currentExists, page.versions.length], [`${at}/${name}`, false, 1]);
+        await apiJson(srv, 'POST', '/api/history/forget', { path: `${at}/${name}` });
+      }
+      // Nor is a name that nothing knows.
+      await apiJson(srv, 'POST', '/api/history/forget', { path: `${at}/01-never.md` });
+      assert.equal((await days(now)).versions.length, before);
     });
 
     await check('forgetting a page removes it from every snapshot manifest and purges its objects', async () => {
