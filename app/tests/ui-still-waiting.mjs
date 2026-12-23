@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// UI test: what waits for you does not look again and again whether you are back. You leave something open or half done, and
+// the app is still until you go on. Then it does what it waited for.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
+import { makeArchive, openWatched } from './helpers/still.mjs';
+
+const runner = createRunner();
+let srv = null, browser = null, dir = null;
+const within = async (what, name, ms = 15000) => { for (const until = performance.now() + ms; performance.now() < until;) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+
+/** The Studio with the caret at the end of the draft. answer(n) is what is found beside the nth paragraph asked about. */
+async function writing(answer) {
+  const app = await openWatched(browser, srv), { page } = app, asked = [];
+  const ms = fs.readdirSync(path.join(dir, 'manuscripts')).filter((f) => f.startsWith('ms-')).sort()[0];
+  await page.route('**/api/connections/while-writing', async (r) => {
+    asked.push(r.request().postDataJSON().paragraph);
+    const said = await answer(asked.length);
+    await r.fulfill({ json: { items: said.items || [], ...(said.asks ? { asks: true } : {}), silent: !said.items, judged: false, tookMs: 1 } }).catch(() => {});
+  });
+  await app.go(`#studio/${ms}`);
+  await page.waitForFunction(() => window.AX?.state.page?.view);
+  await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }); v.focus(); });
+  return { app, page, asked, paragraph: async (text) => { await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type(text); } };
+}
+const slip = (n) => ({ ref: 'a-' + n, kind: 'note', provenance: 'human', quote: `Read number ${n} again in winter, slowly.`, start: 0, end: 38, title: 'On Ink', author: 'You', open: '#human-memory', relation: null, judged: false, agent: null });
+
+const checks = [
+  ['a question beside your paragraph, while another window is in front', async () => {
+    const { app, page, paragraph } = await writing(() => ({ asks: true }));
+    const counted = () => page.evaluate(async () => (await import('/ui/js/store.js')).store.get('near.asked', {}));
+    await page.evaluate(() => { document.hasFocus = () => false; }); // as if you had gone to another program
+    await paragraph('Everyone who owns more books than they have read believes that the shelf remembers for them.');
+    await page.waitForSelector('.near.there.asks');
+    await app.quiet('A question you have not seen');
+    assert.deepEqual(await counted(), {}, 'it does not count as asked');
+    await page.evaluate(() => { delete document.hasFocus; window.dispatchEvent(new Event('focus')); });
+    await within(async () => Object.values(await counted())[0] === 1, 'counted once you are back');
+    await app.quiet('A question you have seen');
+    return app;
+  }],
+  ['a passage you have opened, when the next is found meanwhile', async () => {
+    let free; const held = new Promise((r) => { free = r; });
+    const { app, page, asked, paragraph } = await writing(async (n) => { if (n === 2) await held; return { items: [slip(n)] }; });
+    await paragraph('Everyone who owns more books than they have read believes that the shelf remembers for them.');
+    await page.waitForSelector('.near.there >> text=Read number 1');
+    await paragraph('A second paragraph has quite enough different words to be asked about on its own.');
+    await within(() => asked.length === 2, 'the second is asked about');
+    await page.keyboard.press('Alt+w');
+    await page.waitForSelector('.near.whole');
+    free();
+    await app.quiet('An open passage');
+    assert.equal(await page.locator('.near.whole', { hasText: 'Read number 1' }).count(), 1, 'the one you opened stands');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.near.there >> text=Read number 2');
+    return app;
+  }],
+  ['a note that was written elsewhere while words in it are selected', async () => {
+    const app = await openWatched(browser, srv, { address: '#human-memory/n/Harbours/Tides.md' }), { page } = app;
+    await page.waitForFunction(() => document.getElementById('main').textContent.includes('Twice a day'));
+    await app.quiet('A note');
+    await page.evaluate(() => {
+      const all = document.createTreeWalker(document.getElementById('main'), NodeFilter.SHOW_TEXT);
+      while (all.nextNode()) { const at = all.currentNode.data.indexOf('Twice a day'); if (at >= 0) return getSelection().setBaseAndExtent(all.currentNode, at, all.currentNode, at + 5); }
+      throw new Error('no such words');
+    });
+    const file = path.join(dir, 'memory', 'notes', 'Harbours', 'Tides.md'), before = await page.evaluate(() => window.__told || 0);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8') + '\nThe third one is a rumour.\n');
+    await page.waitForFunction((n) => (window.__told || 0) > n, before);
+    await app.quiet('A note with words selected');
+    assert.deepEqual(await page.evaluate(() => [String(getSelection()), document.getElementById('main').textContent.includes('a rumour')]), ['Twice', false], 'your words stay selected');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.waitForFunction(() => document.getElementById('main').textContent.includes('a rumour'));
+    return app;
+  }],
+  ['an open menu, when a book you are adding has come', async () => {
+    const app = await openWatched(browser, srv), { page } = app, order = page.getByRole('button', { name: /^Order/ });
+    let go; const held = new Promise((r) => { go = r; });
+    await page.route('**/api/import*', async (r) => { if (r.request().method() === 'POST') await held; await r.continue().catch(() => {}); });
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'Slack Water.md', mimeType: 'text/markdown', buffer: Buffer.from('# Slack Water\n\n' + 'The tide stood still for an hour, and so did we. '.repeat(30)) });
+    await order.click();
+    go();
+    await page.waitForFunction(() => window.ALEXANDRIA.works.some((w) => w.title === 'Slack Water'));
+    await app.quiet('An open menu', { within: 20000 });
+    assert.equal(await order.getAttribute('aria-expanded'), 'true', 'the menu is open');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => /slack water/i.test(document.getElementById('main').textContent));
+    return app;
+  }],
+];
+
+try {
+  dir = await makeArchive();
+  srv = await startRealServer({ archiveDir: dir });
+  browser = await launchBrowser();
+  await Promise.all(checks.map(([name, run]) => runner.check(name, async () => {
+    const app = await run();
+    assert.deepEqual(app.errors, [], 'no errors');
+    await app.context.close();
+  })));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop(false);
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+process.exit(runner.finish() ? 1 : 0);

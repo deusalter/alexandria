@@ -1,6 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { api } from '../archive.js';
-import { emit } from '../bus.js';
+import { afterYou, emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -244,9 +244,8 @@ export async function note(P, at) {
   }
   /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
      meets it in write(). */
-  let later = null;
+  let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
-    clearTimeout(later);
     if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
     let now;
     try {
@@ -257,7 +256,11 @@ export async function note(P, at) {
     if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
-    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));
+    if (now.content !== saved && (chosen || !body.follow(now.content))) {
+      if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
+      later = true;
+      return;
+    }
     mtime = now.mtimeMs;
     rev = now.rev || null;
     saved = body.text();
@@ -265,7 +268,6 @@ export async function note(P, at) {
     aside.say(now);
   }
   P.follow = () => inTurn(catchUp);
-  P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');
