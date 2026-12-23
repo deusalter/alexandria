@@ -147,11 +147,11 @@ function stand(o) {
 }
 /** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
 function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller');
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
@@ -286,12 +286,14 @@ function errand(o, yes) {
 
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
-  const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
-  if (open && !chosen) { uncover(open.about); open.view.focus(); return; }
+  const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId; // these words are asked about already
+  const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
+  if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
   const o = begin(about);
   findWho(o);
   o.view.focus(draft);
+  requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
 }
 
 /** What you wrote is on its way: true if it could be sent. */

@@ -1,6 +1,7 @@
 /* What you can do from every place, in the order it is shown. The keys of a single place are listed at the
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { openAsk } from './ask.js';
+import { emit } from './bus.js';
 import { command } from './commands.js';
 import { searchFor } from './search.js';
 import { guideHere } from './guide.js';
@@ -21,6 +22,7 @@ export function addEverywhere() {
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
+    { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page .cm-content'), run: () => emit('studio:only') },
     { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
@@ -47,7 +49,7 @@ export const HELD = { key: 'U', name: 'Without the agents’ changes' };
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
   reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
-  studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move the paragraph'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt G', 'Edits'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
+  studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move the paragraph'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt J', 'Days'], ['Alt G', 'Edits'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note'], ['Alt ↑ ↓', 'Move a section']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
