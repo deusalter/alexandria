@@ -26,9 +26,11 @@ import {
   urlDisplayName,
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
+import { isSavedPageAssetsDir } from './folder.mjs';
 import { belongsInFolder, orderInFolder } from './readers.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
+const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
 const SKIP_FILES = new Set(['thumbs.db', '.ds_store', 'desktop.ini']);
 const QUEUE_REL = path.join('.alexandria', 'import-queue.json');
@@ -118,7 +120,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   const discovered = [];
   const visitedDirs = new Set();
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -137,6 +139,8 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
+    const resolved = [];
+    const siblingHtmlStems = new Set();
     for (const entry of entries) {
       const name = entry.name;
       if (!name || name.startsWith('.')) continue;
@@ -158,15 +162,27 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
         }
       }
 
+      if (isFile) {
+        const ext = path.extname(lower);
+        if (HTML_SAVED_PAGE_EXTS.has(ext)) {
+          siblingHtmlStems.add(lower.slice(0, -ext.length));
+        }
+      }
+      resolved.push({ name, lower, fullPath, relPath, isDir, isFile });
+    }
+
+    for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
       if (!isFile) continue;
       if (SKIP_FILES.has(lower)) continue;
 
       const ext = path.extname(lower);
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
       if (!SUPPORTED_EXT_SET.has(ext) || !(await belongsInFolder(fullPath))) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
