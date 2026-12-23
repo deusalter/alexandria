@@ -87,6 +87,14 @@ await Promise.all([
     ]) { const r = await go(p, text, at); equal(r, { title, body: body + rest, n: was.n, caret: body, undone: true, back: true }, at + ': ' + text.slice(0, 30)); }
     equal((await go(p, 'Low Water\n', 'empty')).title, 'Low Water', 'a name copied with its line break');
   }),
+  t.runner.check('what you type or paste over a selection that begins at the very end of a chapter stands there, and one undo gives all of it back', async () => {
+    const p = await open(), over = (to, words) => p.evaluate(([to, words]) => { const s = (n) => M.sectionOf(v.state, 'chapter', n), d = v.state.doc.toString(); v.dispatch({ selection: { anchor: s(4).end, head: to === 'body' ? s(1).body : to === 'all' ? s(2).end : d.indexOf(to) + to.length } }); v.focus(); if (words) v.dispatch(v.state.replaceSelection(words), { userEvent: 'input.paste' }); }, [to, words]), undone = async (what) => { await p.evaluate(() => K.undo(v)); equal(await all(p), WAS, what + ', undone'); }, rest = WAS[2][2];
+    await over('First'); await p.keyboard.type('N'); equal(await all(p), [['c4', 'Before', 'One line.N'], ['p1', 'The Bench', ''], ['c1', 'Salt', rest.slice(5)], WAS[3]], 'typed'); equal(await p.evaluate(() => v.state.selection.main.head === M.sectionOf(v.state, 'chapter', 4).end), true, 'the caret after it'); await undone('typed');
+    await over('First', ' New.\n\nMore.'); equal((await all(p)).map((x) => x[2]), ['One line. New.\n\nMore.', '', rest.slice(5), ''], 'pasted'); await undone('pasted'); await over('body', '!'); equal(await all(p), [['c4', 'Before', 'One line.!'], ...WAS.slice(1)], 'over the name alone, which stays'); await undone('over the name');
+    await over('all', '!'); equal(await all(p), [['c4', 'Before', 'One line.!'], ['p1', 'The Bench', ''], ['c1', 'Salt', ''], WAS[3]], 'over whole chapters'); await undone('over whole chapters');
+    const q = await open({ manuscript: { chapters: [1, 2, 3].map((n) => ({ n, title: 'T' + n })) }, texts: { '01': 'one', '02': 'two', '03': 'three' } }), whole = (from) => q.evaluate((from) => { const s = (n) => M.sectionOf(v.state, 'chapter', n); v.dispatch({ selection: { anchor: from === 'head' ? s(2).head : s(1).end, head: s(2).end } }); v.dispatch(v.state.replaceSelection('new'), { userEvent: 'input.paste' }); const out = all().map((x) => x.slice(1).join(': ')); K.undo(v); return out; }, from);
+    equal([await whole('end'), await whole('head')], [['T1: onenew', 'T2: ', 'T3: three'], ['T1: one', 'T2: new', 'T3: three']], 'to the end of a chapter with another after it');
+  }),
   t.runner.check('what you put in place of a selection that begins where a name ends stands there, whole, and nothing is left behind it', async () => {
     const TWO_P = 'The tide was out, and nobody had said so.\n\nInes counted them twice.';
     const go = (p, n, a, b, text, event = 'input.paste') => p.evaluate(([n, a, b, text, event]) => {
