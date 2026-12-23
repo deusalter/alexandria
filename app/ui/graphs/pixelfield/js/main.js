@@ -887,9 +887,9 @@ function drawOverlay(v, sem, now) {
       if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
       const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
-      let roads = true, loose = false, beside = Infinity;   // whether it keeps off the roads, and whether it may stand about as near to the edge of another shape as to its own, and how far from its own then
+      let roads = true, loose = false, beside = Infinity;   // whether it keeps off the roads, and whether it may stand about as near to the edge of another shape as to its own: close to its middle, or that far from its edge
       const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && edge(c.k, own) <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
+      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && (own <= 120 || edge(c.k, own) <= beside) && edge(k, d) * 1.3 > edge(c.k, own)); }); };
       const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > ROAD || covered(o) > BARE)) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
