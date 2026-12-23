@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../server/memory/privacy.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 import {
   addMemoryEntry,
@@ -393,6 +394,11 @@ async function main() {
 
       const notesRes = await client.request('tools/call', { name: 'list_notes', arguments: {} });
       assert.ok(!notesRes.result.content[0].text.includes('harbor mist rose at dawn'), 'Notes targeting an excluded block must be hidden');
+
+      // Asked by the note's own id too, as a follow-up question does.
+      const note = (await loadArchive(archiveDir)).annotations.find((a) => a.textId === 't-sea-log-1');
+      const hit = matchExclusion(await getExclusions(archiveDir), note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(hit?.ref, 't-sea-log-1:1', 'a margin note on a closed passage is closed with it');
     });
 
     await check('MCP privacy: excluded memory entries cannot be leaked by revise_own_memory and memory reads are logged', async () => {

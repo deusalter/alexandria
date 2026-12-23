@@ -147,6 +147,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
+            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
           });
         }
       } catch {}
@@ -218,6 +219,10 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
 
   const cleanRef = normalizeRef(ref);
   if (cleanRef) push(cleanRef);
+
+  // A margin note -> the passage it stands beside, so closing the passage closes what you wrote there.
+  const beside = archiveMap?.annotationToWork?.get(cleanRef)?.target;
+  if (beside) push(beside);
 
   // Linked notes & folders: note:A/B/C.md -> note-folder:A/B -> note-folder:A -> note-folder:.
   if (cleanRef.startsWith('note:')) {
