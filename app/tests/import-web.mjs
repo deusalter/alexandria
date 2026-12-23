@@ -1143,6 +1143,217 @@ async function main() {
         }),
         /too long/i
       );
+
+      // 17. ASP.NET <form id="aspnetForm"> and full-page <form> wrappers save cleanly while real forms stay pruned
+      const aspnetHtml = `<!doctype html><html><head><title>ASP.NET Essay</title></head><body>
+        <form method="post" action="./essay.aspx" id="aspnetForm">
+          <input type="hidden" name="__VIEWSTATE" value="abc123" />
+          <header><a href="/">Home</a> <a href="/archive">Archive</a> <input type="text" name="q" /><button>Search</button></header>
+          <div class="content-column">
+            <h1>Notes on Rivers</h1>
+            ${repeatP(10)}
+            <p>ASPNET_ARTICLE_SURVIVED</p>
+          </div>
+          <div class="sidebar"><p>ASPNET_SIDEBAR_DROPPED ${p30}</p></div>
+          <footer><p>ASPNET_FOOTER_DROPPED Copyright 2014.</p></footer>
+        </form>
+      </body></html>`;
+      const rAsp = await importWebPage(dir, 'https://example.org/aspnet-essay.aspx', {
+        _prefetchedHtmlBuffer: Buffer.from(aspnetHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/aspnet-essay.aspx',
+      });
+      const chAsp = JSON.parse(await fs.readFile(path.join(dir, 'books', rAsp.work.id, 'text', '001.json'), 'utf8'));
+      const txtAsp = chAsp.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtAsp.includes('ASPNET_ARTICLE_SURVIVED'), 'Article inside <form id="aspnetForm"> must be saved');
+      assert.ok(!txtAsp.includes('ASPNET_SIDEBAR_DROPPED'), 'Sidebar inside aspnetForm must still be stripped');
+      assert.ok(!txtAsp.includes('ASPNET_FOOTER_DROPPED'), 'Footer inside aspnetForm must still be stripped');
+
+      const aspnetDirectHtml = `<!doctype html><html><head><title>Direct Form Essay</title></head><body>
+        <form id="aspnetForm" method="post">
+          <input type="hidden" name="__VIEWSTATE" value="xyz" />
+          ${repeatP(10)}<p>ASPNET_DIRECT_SURVIVED</p>
+        </form>
+      </body></html>`;
+      const rAspDirect = await importWebPage(dir, 'https://example.org/aspnet-direct.aspx', {
+        _prefetchedHtmlBuffer: Buffer.from(aspnetDirectHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/aspnet-direct.aspx',
+      });
+      const chAspDirect = JSON.parse(await fs.readFile(path.join(dir, 'books', rAspDirect.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chAspDirect.blocks.map((b) => b.text || '').join('\n').includes('ASPNET_DIRECT_SURVIVED'), 'Direct paragraphs inside aspnetForm must save');
+
+      const genericPageFormHtml = `<!doctype html><html><head><title>Generic Form Wrapper</title></head><body>
+        <form method="post" action="/read"><main><article>${repeatP(10)}<p>GENERIC_FORM_SURVIVED</p></article></main></form>
+      </body></html>`;
+      const rGenForm = await importWebPage(dir, 'https://example.org/generic-form', {
+        _prefetchedHtmlBuffer: Buffer.from(genericPageFormHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/generic-form',
+      });
+      const chGenForm = JSON.parse(await fs.readFile(path.join(dir, 'books', rGenForm.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chGenForm.blocks.map((b) => b.text || '').join('\n').includes('GENERIC_FORM_SURVIVED'), 'Generic full-page <form> wrapping <main><article> must save');
+
+      // Non-page forms (comment form, newsletter form, survey form, login form) must still be pruned/refused
+      const embeddedFormsHtml = `<!doctype html><html><head><title>Embedded Forms</title></head><body><article>
+        ${repeatP(10)}<p>STORY_CLEAN_OK</p>
+        <form id="commentform">${repeatP(9)}<p>COMMENT_FORM_JUNK</p><textarea name="comment"></textarea><button>Post</button></form>
+        <form class="newsletter-form">${repeatP(9)}<p>NEWSLETTER_FORM_JUNK</p><input type="email" /><button>Join</button></form>
+      </article></body></html>`;
+      const rEmbForm = await importWebPage(dir, 'https://example.org/embedded-forms', {
+        _prefetchedHtmlBuffer: Buffer.from(embeddedFormsHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/embedded-forms',
+      });
+      const chEmbForm = JSON.parse(await fs.readFile(path.join(dir, 'books', rEmbForm.work.id, 'text', '001.json'), 'utf8'));
+      const txtEmbForm = chEmbForm.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtEmbForm.includes('STORY_CLEAN_OK'), 'Main story must survive alongside embedded forms');
+      assert.ok(!txtEmbForm.includes('COMMENT_FORM_JUNK') && !txtEmbForm.includes('NEWSLETTER_FORM_JUNK'), 'Embedded comment/newsletter forms must stay pruned');
+
+      const surveyFormHtml = `<!doctype html><html><head><title>Survey</title></head><body>
+        <form action="/submit">${repeatP(9)}
+          <input type="text" name="a" /><input type="text" name="b" /><input type="text" name="c" /><input type="text" name="d" />
+          <select name="e"><option>One</option></select><textarea name="f"></textarea>
+        </form>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/survey-form', {
+          _prefetchedHtmlBuffer: Buffer.from(surveyFormHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/survey-form',
+        }),
+        /readable text/i
+      );
+
+      const aspnetLoginHtml = `<!doctype html><html><head><title>Sign In</title></head><body>
+        <form id="aspnetForm"><input type="hidden" name="__VIEWSTATE" value="1" /><p>Please sign in to your account.</p><input type="text" /><input type="password" /></form>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/aspnet-login', {
+          _prefetchedHtmlBuffer: Buffer.from(aspnetLoginHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/aspnet-login',
+        }),
+        /signing in/i
+      );
+
+      // 18. 80+ word clutter inside <article> / .post-content / <main> (non-WordPress comment threads in .post-content,
+      //     80+ word sidebar widgets & author-bio boxes inside <main> or <article>) must be stripped cleanly
+      const clutterCases = [
+        [
+          'comments-post-content-in-article',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p><div id="comments"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></article>`,
+        ],
+        [
+          'comments-post-content-in-post-content',
+          `<div class="post-content">${repeatP(10)}<p>STORY_KEEP</p><div class="comments-section"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></div>`,
+        ],
+        [
+          'comments-post-content-sibling-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div id="comments"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'comments-post-content-no-article-tag',
+          `<main><div class="post-content">${repeatP(10)}<p>STORY_KEEP</p></div><div class="comment-thread"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'widget-80w-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></main>`,
+        ],
+        [
+          'sidebar-widget-post-content-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="sidebar-widget"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'author-bio-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="author-bio">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></main>`,
+        ],
+        [
+          'sidebar-widget-in-article',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p><div class="sidebar-widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></article>`,
+        ],
+        [
+          'compound-suffix-chrome-wrappers',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p>
+            <div class="related-posts-wrapper"><p>CLUTTER_MUST_DROP related</p></div>
+            <div class="comments-area-wrapper"><p>CLUTTER_MUST_DROP comments</p></div>
+            <div class="cookie-consent-banner"><p>CLUTTER_MUST_DROP consent</p></div>
+            <div class="ad-slot-1"><p>CLUTTER_MUST_DROP ad</p></div>
+            <div class="cookie-banner-visible"><p>CLUTTER_MUST_DROP banner</p></div>
+          </article>`,
+        ],
+        [
+          'layout-inside-main-content',
+          `<div class="main-content"><div class="row right-sidebar"><div class="col-md-8">${repeatP(10)}<p>STORY_KEEP</p></div><div class="sidebar">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></div>`,
+        ],
+      ];
+      for (const [slug, bodyHtml] of clutterCases) {
+        const html = `<!doctype html><html><head><title>Clutter ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const r = await importWebPage(dir, `https://example.org/clutter-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/clutter-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        assert.ok(txt.includes('STORY_KEEP'), `Clutter case ${slug} dropped main story`);
+        assert.ok(!txt.includes('CLUTTER_MUST_DROP'), `Clutter case ${slug} kept 80+ word clutter`);
+      }
+
+      // 19. Page-builder widget containers (Blogger, Elementor, SiteOrigin) and state-modifier classes
+      //     (e.g. comments-section-enabled) must NEVER drop or truncate the article
+      const builderCases = [
+        [
+          'blogger-widget-blog',
+          `<div class="widget Blog"><div class="post hentry"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-standalone',
+          `<div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-in-article',
+          `<article><div class="entry-content">${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></div></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'siteorigin-in-article',
+          `<article><div class="entry-content"><p>Short lead paragraph.</p><div class="so-panel widget widget_sow-editor">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></article>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'article-with-plain-widget-body',
+          `<article>${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="widget">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'comments-section-enabled-wrapper',
+          `<div class="post-wrapper comments-section-enabled"><div class="post-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'blogger-vs-long-column-sidebar',
+          `<div class="widget Blog"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div><div class="column">${repeatP(9)}<p>SIDEBAR_COLUMN_TEXT</p></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+      ];
+      for (const [slug, bodyHtml, mustKeep, mustNotOnly] of builderCases) {
+        const html = `<!doctype html><html><head><title>Builder ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const r = await importWebPage(dir, `https://example.org/builder-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/builder-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        for (const needle of mustKeep) {
+          assert.ok(txt.includes(needle), `Builder case ${slug} dropped expected text ${needle}`);
+        }
+        for (const forbidden of mustNotOnly) {
+          assert.ok(!txt.includes(forbidden), `Builder case ${slug} picked sidebar instead of main post`);
+        }
+      }
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));

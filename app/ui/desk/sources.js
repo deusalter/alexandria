@@ -42,7 +42,9 @@ export function makeSources(given) {
   function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
   const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
-  const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; if (draft) list.push(draft); };
+  // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
+  // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
+  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
 
@@ -129,8 +131,8 @@ export function makeSources(given) {
     if (!tally() && unfinished && !chosen) { draw(); return; } if (!it) return; // the last one is finished: all of them again
     if (chosen === it.id) { chosen = source.id; if (entry) { entry.id = source.id; entry.now(source); } } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
   }
-  const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
-  const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
+  const add = once(async (what) => { try { const { source } = await keep(() => o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true })); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
+  const take = once(async (workId) => { try { const { source } = await keep(() => o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {})); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
   // Without a title there is nothing to keep yet: it stands open in the list until it has one.
   function fresh(what = {}) { turn++; if (what.title) return add(what); if (draft?.touched) { field.value = ''; draw(draft.id); entry?.open('title'); return; } if (draft) list = list.filter((x) => x !== draft); const { id: wanted } = what; draft = { id: 'new ' + ++news, type: 'book', wanted }; list.push(draft); field.value = ''; unfinished = false; draw(draft.id); entry?.open('author'); }
   const remove = once(async (id) => {
@@ -140,7 +142,7 @@ export function makeSources(given) {
     try { if (!never) await keep(async () => { if (draft?.id === id) never = drop(); else await o.api('DELETE', STORE + '/' + encodeURIComponent(renamed.get(id) || id)); }); } catch (e) { return o.say('It could not be removed. ' + e.message); }
     unsent.delete(id); entry = null; if (never) { chosen = null; draw(); field.focus({ preventScroll: true }); return; }
     const s = list.find((x) => x.id === (renamed.get(id) || id)); list = list.filter((x) => x !== s); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
-    const undo = { word: 'Undo', fn: once(async () => { const mine = ++turn; try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); if (dead) return; if (turn === mine) draw(s.id); else if (!chosen) draw(); else tally(); }) }; o.say('Removed.', undo);
+    const undo = { word: 'Undo', fn: once(async () => { const mine = ++turn; try { await keep(() => o.api('POST', STORE, s)); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); if (dead) return; if (turn === mine) draw(s.id); else if (!chosen) draw(); else tally(); }) }; o.say('Removed.', undo);
   });
 
   // ---- bringing them in ----
