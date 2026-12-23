@@ -333,7 +333,6 @@ try {
     assert.equal(pMdIn.chapters.length, partNames.length);
     assert.deepEqual(pMdIn.chapters.map((c) => c.part), [1, 2, 3, 4, 5]);
   });
-
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
