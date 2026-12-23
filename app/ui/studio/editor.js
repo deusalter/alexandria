@@ -2,17 +2,18 @@
 import { Compartment, EditorSelection, EditorState, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, manuscript } from './text.js';
+import { copied, fresh, manuscript } from './text.js';
+import { standing } from './caret.js';
 import { setting } from './setting.js';
 import { curl, keys } from './keys.js';
 
 const LIMIT = 3.5e6;                                 // what is kept of the undo history, in characters
 
-// o: { parent, doc (from join), undo (from packUndo) or null, label, unnamed, refs, cite, curl, lang, onChange(update), extensions }
+// o: { parent, doc (from join), undo (from packUndo) or null, newN (the number of a new chapter), label, unnamed, refs, cite, curl, lang, onChange(update), extensions }
 export function makeEditor(o) {
   const quotes = new Compartment();
   const make = (was) => EditorState.create({ doc: o.doc, selection: was?.selection && EditorSelection.fromJSON(was.selection), extensions: [
-    manuscript, history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, quotes.of(curl.of(o.curl ?? true)), setting(o),
+    standing, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700 }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, quotes.of(curl.of(o.curl ?? true)), setting(o),
     EditorView.lineWrapping, EditorView.perLineTextDirection.of(true), EditorView.contentAttributes.of({ class: 'ed', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'The manuscript', ...(o.lang ? { lang: o.lang } : {}) }),
     EditorView.clipboardOutputFilter.of(copied), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
   ] });

@@ -9,17 +9,23 @@ import { pictureIn } from './picture.js';
 // ---- what each line is ----
 const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/;
 // Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
-// words of footnotes, which stand in the margin.
+// words of footnotes, which stand in the margin. An empty one shows while the caret stands in it (own): you have just
+// broken it off, and your next letter makes it a line like any other.
 //   picture (its caption stands in the line)
 //   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  break  blank (an empty paragraph)  gap  def
-export function lines(state, from, to) {
+export function lines(state, from, to, own = state.selection.main.empty ? state.selection.main.head : -1) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
   let line = doc.lineAt(from); while (line.number > 1 && !isOpening(line)) { line = doc.line(line.number - 1); if (line.text.trim() && !DEF.test(line.text)) break; }
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
+  const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
     if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
-    else if (!t.trim()) { run++; hidden = run % 2 === 1 && !(prev && (prev.kind === 'opening' || prev.kind === 'part') && run === 1); kind = hidden ? 'gap' : 'blank'; if (prev?.kind === 'opening' && run === 1) run = 0; }
+    else if (!t.trim()) {
+      const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || !more(line.number + 1)); run++;
+      hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
+      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
+    }
     else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
     else {
       const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind), p = pictureIn(t); run = 0;

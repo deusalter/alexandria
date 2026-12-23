@@ -3,6 +3,7 @@ import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
 import { indexAt, places, section } from './text.js';
+import { opened } from './caret.js';
 import { LEAD, lines, pieces } from './setting.js';
 
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
@@ -15,7 +16,10 @@ const start = (x) => x.line.from + (x.e?.len || 0);
 
 function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from);
-  if (here.e) { const s = section(st, indexAt(st, r.from)); const l = st.field(places)[s.i + 1]; dispatch(st.update(caret(s.kind === 'chapter' ? s.body : l ? l.pos + l.len : s.head))); return true; }
+  if (here.e) {
+    const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
+    dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
+  }
   if (r.empty && here.kind === 'q' && !here.line.text.slice(lead).trim()) { dispatch(st.update({ changes: { from: here.line.from, to: here.line.to }, userEvent: 'delete', scrollIntoView: true })); return true; }
   let from = r.from, to = r.to; const ch = (p) => st.doc.sliceString(p, p + 1);
   while (from > here.line.from + lead && ch(from - 1) === ' ') from--; while (ch(to) === ' ') to++;
