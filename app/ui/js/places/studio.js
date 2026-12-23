@@ -12,7 +12,7 @@ import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
-import { slot } from '../themes.js';
+import { coming, slot } from '../themes.js';
 import { store } from '../store.js';
 import { voice } from '../aloud.js';
 import { askServer } from '../stream.js';
@@ -66,7 +66,7 @@ const context = shell => ({
   A, store, local: window.localStorage, api, voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
-  scale: () => scale * textZoom(), slot,
+  scale: () => scale * textZoom(), slot, coming,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },

@@ -1,15 +1,16 @@
 // Who and what a manuscript names, each a line through the whole of it: from where it enters to where it is last seen, thick
 // where it is much on the page. Found in the text; what you say of it stands. Choosing one opens it and shows the place.
+import { shape } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { bodyOf, section, sectionOf, sections } from './text.js';
-import { shape, stops, thickness, yarn } from './strand.js';
+import { stops, thickness, yarn } from './strand.js';
 import { makeDisagreements } from './disagree.js';
 import { alsoCalled, areOne, areTwo, isA, noName, same } from './said.js';
 
 const KINDS = ['people', 'places', 'threads'], ONE = { people: 'Person', places: 'Place', threads: 'Thread' }, PITCH = 27, ROOM = 194, TOP = 88, FOOT = 18, ASK = 28;
 const bare = (s) => s.replace(/^The (?=\p{Lu})/u, ''), clean = (t) => t.replace(/<!--[\s\S]*?(?:-->|$)|\[\^[^\]]*\]|\[[^[\]\n]*@[^[\]\n]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ');
 
-// o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), go(pos, how), nameOf(section), num(n), say(text, act), hush(), agents, open(), onClose(from) }
+// o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), coming(name) when a slot will be here, go(pos, how), nameOf(section), num(n), say(text, act), hush(), agents, open(), onClose(from) }
 export function makePeople(o) {
   const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0, lettered = false, told = false; const before = [];
   const odd = makeDisagreements({ id: o.id, api: o.api, view: o.view, draft: o.draft, store: o.store, agents: o.agents, say: o.say, shown: () => open, drawn: (name) => { if (open && data) { if (name && on === name) { stop = null; small = null; } draw(); } }, see: (name) => { o.open(); odd.load().then(() => { if (open && data) openOne(name); }); } });
@@ -66,8 +67,9 @@ export function makePeople(o) {
   const hitsOf = (l) => Object.keys(l.at).filter((n) => geo.start.has(n)).sort((a, b) => geo.start.get(a).from - geo.start.get(b).from).flatMap((n) => l.at[n].map((off) => ({ n, off, f: place(n, off) })));
 
   // ---- drawing it ----
-  function draw() {
-    if (!open || !data || !o.page.clientWidth) return; const was = document.activeElement, field = el.contains(was) && was.matches('input') && [was.className, was.value], held = more.contains(was); measure(); const u = geo.u, { by, pick, runs, small, across } = choose(), name = wideIn('pl-name'); rows = []; const lines = [];
+  function draw(plain) {
+    if (!open || !data || !o.page.clientWidth) return; const coming = !plain && o.coming?.('strand'); if (coming) { coming.then(() => draw(), () => draw(true)); return; }   // a theme you have just changed to: its own line first
+    const was = document.activeElement, field = el.contains(was) && was.matches('input') && [was.className, was.value], held = more.contains(was); measure(); const u = geo.u, { by, pick, runs, small, across } = choose(), name = wideIn('pl-name'); rows = []; const lines = [];
     for (const k of KINDS) { const mine = by[k].filter((l) => pick.has(l)).map((l) => ({ l, kind: k, hits: hitsOf(l) })).sort((a, b) => a.hits[0].f - b.hits[0].f); lines.push(...mine); rows.push(...mine); const rest = by[k].filter((l) => !pick.has(l)), offers = k === 'threads' ? data.offered : []; if (rest.length || offers.length || (k === 'threads' && data.lines.length)) rows.push({ run: k, rest, offers }); }
     // The names stand before their lines, so the lines begin where the longest of them leaves room.
     let left = Math.min(geo.W * .17, 210 * u); for (const r of lines) { const f = r.hits[0].f, wants = Math.min(name(r.l.name), geo.W * .3) + 14 * u + geo.edge; if (f < .6) left = Math.max(left, (wants - f * geo.right) / (1 - f)); } geo.left = Math.min(left, geo.W * .36);

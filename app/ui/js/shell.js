@@ -73,7 +73,7 @@ const ctx = {
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
-let landing = null, booted = false; // where the last drawing was to be scrolled to
+let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -127,7 +127,10 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
-  if (!keepScroll) {
+  // A place that is still being fetched is said, and takes the keyboard, when it is there.
+  if (state.place.late) coming = true;
+  else if (!keepScroll || coming) {
+    coming = false;
     if (booted) {
       const at = document.activeElement;
       // A place that has put you into a part of it that goes by its own name has said where you are.
