@@ -67,13 +67,14 @@ function named(ref, label, vaults) {
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
   return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
 }
-const LIMIT = 12;
+const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
 export function mayRead(host) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => draw() });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
-  let rules = null, vaults = new Set(), files = null, all = false;
+  let rules = null, vaults = new Set(), files = null;
+  const upTo = { all: LIMIT, found: LIMIT };
   const turned = new Set(); // what you changed here stays in the list, to be changed back
 
   const take = async () => { rules = await api('GET', '/api/privacy/exclusions'); };
@@ -105,7 +106,7 @@ export function mayRead(host) {
     const chosen = choice(x.name, [['no', 'Private'], ['yes', 'Agents may read']], may ? 'yes' : 'no', id => {
       if ((id === 'yes') === !!chosen._may) return;
       chosen._may = id === 'yes'; markChoice(chosen, id); set(x, id === 'yes');
-    });
+    }, () => {}); // arrows only move along it: what agents may read is pressed, never passed over
     chosen._may = may;
     return h('div', { class: 'see-row', 'data-ref': x.ref }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, x.name), x.under ? h('span', { class: 'see-under' }, x.under) : null), chosen);
   }
@@ -130,11 +131,13 @@ export function mayRead(host) {
       refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
     }
     for (const x of refs) known.set(low(x.ref), x.ref);
-    const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.dataset.id];
-    const some = all && !words.length ? refs : refs.slice(0, LIMIT);
+    const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.matches('.see-row')];
+    // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
+    const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
+    const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
     list.replaceChildren(...some.map(x => row(x, is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
-      ...(!words.length && refs.length > some.length ? [word(`All ${refs.length}`, () => { all = true; draw(); })] : []));
-    if (held) [...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0])?.querySelector('[aria-checked=true]')?.focus({ preventScroll: true });
+      ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
+    if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
@@ -178,10 +181,11 @@ export function sent(host) {
   const list = h('div', { class: 'see-list' }); host.append(list);
   const open = new Set();
   let ask = 50;
-  const load = () => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
+  const load = (from = -1) => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
     if (!records.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
-    list.replaceChildren(...records.map(entry), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(); })] : []));
-  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', load)); });
+    list.replaceChildren(...records.map(entry), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(records.length); })] : []));
+    if (from >= 0) (list.querySelectorAll('.see-open')[from] || [...list.querySelectorAll('.see-open')].at(-1)).focus(); // the first of those that came
+  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
 
   function entry(r) {
     const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
