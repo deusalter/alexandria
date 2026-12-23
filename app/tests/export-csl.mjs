@@ -301,10 +301,10 @@ try {
       }
 
       if (st.isNote) {
-        // Unified per-chapter numbering: ch1 has 1 (user), 2 (plato), 3 (melville); ch2 restarts at 1 (user), 2 (plato)
+        // An essay's notes are numbered through: ch1 has 1 (user), 2 (plato), 3 (melville); ch2 goes on with 4 (user), 5 (plato)
         assert.ok(epubCh1Xml.includes('themselves.<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-2" href="#fn-2">2</a></sup>'), `EPUB (${st.id}) ch1 Pandoc placement / unified #2 failed: ${epubCh1Xml}`);
         assert.ok(epubCh1Xml.includes('id="fnref-3"'), `EPUB (${st.id}) ch1 missing unified #3`);
-        assert.ok(epubCh2Xml.includes('id="fnref-1"') && epubCh2Xml.includes('id="fnref-2"') && !epubCh2Xml.includes('id="fnref-3"'), `EPUB (${st.id}) ch2 did not restart at 1..2`);
+        assert.ok(epubCh2Xml.includes('id="fnref-4"') && epubCh2Xml.includes('id="fnref-5"') && !epubCh2Xml.includes('id="fnref-1"'), `EPUB (${st.id}) ch2 did not go on with 4 and 5`);
       } else {
         assert.ok(xmlToText(epubCh1Xml).includes(`themselves ${studioCh1Cites[0].text}.`), `EPUB (${st.id}) in-text placement mismatch`);
       }
@@ -426,33 +426,48 @@ try {
   await check('A footnote referred to twice is one note with one number in Word, EPUB and PDF, and comes back from Word as one', async () => {
     await saveCustomStyle(archiveDir, { id: 'house-back', xml: BACK_CSL });
     const { manuscript } = await createManuscript(archiveDir, { title: 'Said Twice', kind: 'essay' });
-    const one = 'First[^a] and again.[^a] Then [@melville-moby-dick, 5]. *Once more,[^a]* and [@melville-moby-dick, 7].\n\n[^a]: Mine alone.';
+    const one = 'First[^a] and again.[^a] Then [@melville-moby-dick, 5]. *Once more,[^a]* and [@melville-moby-dick, 7].\n\n[^a]: Mine alone.', two = 'Other[^a] words.[^b] And these.[^a] Last [@melville-moby-dick, 9].\n\n[^a]: Another one.\n\n[^b]: And one more.';
     await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'One', text: one });
-    await saveManuscriptChapter(archiveDir, manuscript.id, 2, { title: 'Two', text: 'Other[^a] words.[^b] And these.[^a]\n\n[^a]: Another one.\n\n[^b]: And one more.' });
+    await saveManuscriptChapter(archiveDir, manuscript.id, 2, { title: 'Two', text: two });
     const how = { preset: 'essay', citationStyle: 'house-back' };
 
     const docx = await exportManuscriptDocx(archiveDir, manuscript.id, how);
     const zip = new AdmZip(docx.buffer), doc = zip.readAsText('word/document.xml'), notes = zip.readAsText('word/footnotes.xml');
-    assert.equal(docx.footnoteCount, 5);
+    assert.equal(docx.footnoteCount, 6);
     assert.equal(notes.split('Mine alone.').length, 2, 'printed once');
-    assert.match(notes.replace(/<[^>]+>/g, ''), /Melville \(n 2\) 7/);
-    // Every later place is a cross-reference to a mark around the first, with the number of its chapter
+    assert.match(notes.replace(/<[^>]+>/g, ''), /Melville \(n 2\) 7[\s\S]*Melville \(n 2\) 9/, 'an essay points back over its parts');
+    // Every later place is a cross-reference to a mark around the first, with its number
     const marks = [...doc.matchAll(/<w:bookmarkStart w:id="\d+" w:name="(\w+)"\/><w:r>(?:(?!<\/w:r>).)*<w:footnoteReference w:id="(\d+)"\/><\/w:r><w:bookmarkEnd/g)].map((m) => [m[1], m[2]]);
     assert.deepEqual(marks, [['_RefNote1', '1'], ['_RefNote4', '4']]);
     const again = [...doc.matchAll(/ NOTEREF (\w+) .*?<w:t>(\d+)<\/w:t>/g)].map((m) => [m[1], m[2]]);
-    assert.deepEqual(again, [['_RefNote1', '1'], ['_RefNote1', '1'], ['_RefNote4', '1']]);
+    assert.deepEqual(again, [['_RefNote1', '1'], ['_RefNote1', '1'], ['_RefNote4', '4']]);
     assert.match((await previewExport(archiveDir, manuscript.id, 'docx', how)).html.replace(/<[^>]+>/g, ''), /First1 and again\.1 Then/);
 
     const epub = new AdmZip((await exportManuscriptEpub(archiveDir, manuscript.id, how)).buffer);
-    const page = epub.getEntries().filter((e) => /ch\d+\.xhtml$/.test(e.entryName)).map((e) => e.getData().toString('utf8')).find((x) => x.includes('Mine alone.'));
+    const pagesOf = (zip) => zip.getEntries().filter((e) => /ch\d+\.xhtml$/.test(e.entryName)).map((e) => e.getData().toString('utf8')), pages = pagesOf(epub), page = pages.find((x) => x.includes('Mine alone.')), refs = (x) => [...x.matchAll(/class="noteref"[^>]*href="#fn-(\d+)">(\d+)</g)].map((m) => m[1] + m[2]);
     assert.equal(page.split('Mine alone.').length, 2);
-    assert.deepEqual([...page.matchAll(/class="noteref"[^>]*href="#fn-(\d+)">(\d+)</g)].map((m) => m[1] + m[2]), ['11', '11', '22', '11', '33']);
+    assert.deepEqual(refs(page), ['11', '11', '22', '11', '33']);
+    assert.deepEqual(refs(pages.find((x) => x.includes('Another one.'))), ['44', '55', '44', '66']);
+    assert.match(pages.join(' ').replace(/<[^>]+>/g, ''), /Melville \(n 2\) 9/);
     const ids = [...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
     assert.equal(new Set(ids).size, ids.length, 'no id twice');
 
-    const print = (await buildBook(archiveDir, manuscript.id, { ...how, hyphenate: false, includeHalfTitle: false, smallCapsLeadIn: false })).html;
+    const setIn = { ...how, hyphenate: false, includeHalfTitle: false, smallCapsLeadIn: false }, printed = (html) => [...html.matchAll(/<sup class="fn-ref"([^>]*)>(\d+)</g)].map((m) => m[2] + (m[1] ? '' : ' again'));
+    const print = (await buildBook(archiveDir, manuscript.id, setIn)).html;
     assert.equal(print.split('Mine alone.').length, 2);
-    assert.deepEqual([...print.matchAll(/<sup class="fn-ref"([^>]*)>(\d+)</g)].map((m) => m[2] + (m[1] ? '' : ' again')), ['1', '1 again', '2', '1 again', '3', '1', '2', '1 again']);
+    assert.deepEqual(printed(print), ['1', '1 again', '2', '1 again', '3', '4', '5', '4 again', '6']);
+    assert.match(print.replace(/<[^>]+>/g, ''), /Melville \(n 2\) 9/);
+
+    // A book begins again in each chapter, and there a work is given in full again
+    const { manuscript: book } = await createManuscript(archiveDir, { title: 'Said Twice, at Length', kind: 'novel' });
+    for (const [n, text] of [[1, one], [2, two]]) await saveManuscriptChapter(archiveDir, book.id, n, { title: 'Chapter ' + n, text });
+    const word = new AdmZip((await exportManuscriptDocx(archiveDir, book.id, { ...how, preset: 'manuscript' })).buffer);
+    assert.deepEqual([...word.readAsText('word/document.xml').matchAll(/ NOTEREF (\w+) .*?<w:t>(\d+)<\/w:t>/g)].map((m) => [m[1], m[2]]), [['_RefNote1', '1'], ['_RefNote1', '1'], ['_RefNote4', '1']]);
+    const second = pagesOf(new AdmZip((await exportManuscriptEpub(archiveDir, book.id, how)).buffer)).find((x) => x.includes('Another one.'));
+    assert.deepEqual(refs(second), ['11', '22', '11', '33']);
+    const asBook = (await buildBook(archiveDir, book.id, setIn)).html;
+    assert.deepEqual(printed(asBook), ['1', '1 again', '2', '1 again', '3', '1', '2', '1 again', '3']);
+    for (const x of [word.readAsText('word/footnotes.xml'), second, asBook]) assert.ok(!/\(n \d+\) 9/.test(x.replace(/<[^>]+>/g, '')), 'no number of another chapter');
 
     // Brought back in, also as another program writes the same: in one field, and with quotation marks
     const simple = doc.replace(/<w:r>(?:(?!<\/w:r>).)*fldCharType="begin"\/><\/w:r>.*?NOTEREF (\w+) .*?fldCharType="end"\/><\/w:r>/g, '<w:fldSimple w:instr=" NOTEREF &quot;$1&quot; \\h \\f "><w:r><w:t>1</w:t></w:r></w:fldSimple>');

@@ -3,6 +3,7 @@ import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -604,13 +605,13 @@ ${bodyHtml}
 `;
 }
 
-function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {} }) {
+function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {}, notesBefore = 0 }) {
   const footnotes = []; // { num, blocks }
   const usedFootnoteLabels = new Set();
   const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks) => {
-    const num = footnotes.length + 1;
+    const num = notesBefore + footnotes.length + 1;
     footnotes.push({ num, blocks });
     return num;
   };
@@ -866,7 +867,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const includeTitlePage = options.includeTitlePage !== false;
   const includeTocPage = options.includeTocPage !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const notesThrough = isShortEssay(ms), citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough });
   const citationStyle = citePlan.styleId;
   const coverStyle = options.coverStyle || 'classic';
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
@@ -1009,6 +1010,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       chapterCitations: chPlan ? chPlan.citationMap : null,
       pictures: shown,
       book,
+      notesBefore: notesThrough ? totalFootnotes : 0,
     });
     const h1Html = headingInlines
       ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)

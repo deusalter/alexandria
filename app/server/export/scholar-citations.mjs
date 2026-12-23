@@ -322,6 +322,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
   // Pass 2: render chapters sequentially carrying priorClusters for Ibid. / subsequent-note state,
   // while resetting note numbers to 1 at the start of each chapter, unless the notes are numbered through.
   const priorClusters = [];
+  let notesBefore = 0;
   const chapterPlans = new Map();
   let styleMeta = null;
   let works = [];
@@ -333,7 +334,8 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
       sources,
       styleId,
       styleXml,
-      firstNote: options.notesThrough ? 1 + priorClusters.filter((c) => !c.inFootnote).length : 1,
+      firstNote: notesBefore + 1,
+      notesBefore: options.notesThrough ? notesBefore : null,
       priorClusters,
       allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
     });
@@ -343,10 +345,11 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     }
     for (const m of rendered.missing || []) missingSet.add(m);
 
-    const { ordered } = orderClustersInReadingOrder(raw, rendered.citations);
-    for (const { cluster: c, inFootnote, unread } of ordered) {
-      if (!unread) priorClusters.push({ items: c.items, inText: c.inText, inFootnote });
+    const { ordered, noteCount } = orderClustersInReadingOrder(raw, rendered.citations);
+    for (const { cluster: c, inFootnote, unread, noteInChapter } of ordered) {
+      if (!unread) priorClusters.push({ items: c.items, inText: c.inText, inFootnote, noteNumber: notesBefore + noteInChapter });
     }
+    if (options.notesThrough) notesBefore += noteCount;
 
     const isNoteStyle = Boolean(rendered.style?.isNoteStyle);
     const { splicedMarkdown, citationMap } = spliceChapterCitations(raw, rendered.citations, {

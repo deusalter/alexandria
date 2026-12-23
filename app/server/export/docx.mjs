@@ -128,7 +128,7 @@ function renderPageBreak() {
   return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 }
 
-function createDocxContext({ preset, font, citationStyle, smartTypography, space }) {
+function createDocxContext({ preset, font, citationStyle, smartTypography, space, notesThrough = false }) {
   const pictures = new Map(); // name -> { data, ext, mime, rId, file }
   let drawn = 0;
   const footnotes = []; // { id, blocks }
@@ -197,7 +197,7 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
     hyperlinks,
     footnoteHyperlinks,
     orderedLists,
-    setChapterCitations(map) { chapterCitations = map; ofChapter = new Map(); before = footnotes.length; },
+    setChapterCitations(map) { chapterCitations = map; ofChapter = new Map(); if (!notesThrough) before = footnotes.length; },
     getChapterCitation(index) { return chapterCitations ? chapterCitations.get(index) : null; },
     addFootnote,
     refer,
@@ -1182,6 +1182,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
   const ctx = createDocxContext({
+    notesThrough: runsOn,
     preset,
     font,
     citationStyle,
