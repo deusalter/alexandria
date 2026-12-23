@@ -11,7 +11,8 @@ import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent, writing } from './agents-see.js';
+import { ownReads, ownWindows } from './agents-own.js';
+import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -33,10 +34,12 @@ function skin(id, light) {
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+// Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
+const FIRST = 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.';
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
 async function sample() {
-  const here = lastText('reader'); if (!isChapter(here)) return '';
+  const here = lastText('reader'); if (!isChapter(here)) return FIRST;
   await openChapter(here);
   const open = A.get(here), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
   for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
@@ -48,7 +51,7 @@ async function sample() {
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
     return out.trim();
   }
-  return '';
+  return FIRST;
 }
 function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
@@ -71,21 +74,21 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
+  const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
-    return { id, said, what };
+    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
+    list.append(at); return { id, said, at };
   });
-  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
   wide('While you write', writing);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
-    const a = found.find(x => x.id === id);
-    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
-    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
-  })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  api('GET', '/api/agents').then(found => {
+    const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
+    rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
+    if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
+  }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
 
 // ---------- archive ----------
@@ -235,6 +238,7 @@ function newVersions(desktop) {
     if (now.phase === 'available' && !now.canTake) return void window.open(now.releaseUrl, '_blank', 'noopener');
     show(await { idle: desktop.checkForUpdates, available: desktop.downloadUpdate, ready: desktop.openDownloadedUpdate }[now.phase]());
   });
+  const enough = word('Stop', async () => { go.focus(); show(await desktop.stopUpdate()); });
   function show(next) {
     if (!next) return;
     const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
@@ -242,6 +246,12 @@ function newVersions(desktop) {
     go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
     said.setAttribute('aria-live', coming ? 'off' : 'polite');
     said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');
+    if (phase === 'ready' && !message) said.append(h('span', { class: 'sr-only' }, ' downloaded')); // the button that changed is not read out
+    if (coming && !enough.isConnected) said.after(enough); // once: put there again it would lose the keyboard, and a press half done
+    else if (!coming) {
+      if (enough === document.activeElement) go.focus();
+      enough.remove();
+    }
   }
   const stop = desktop.onUpdateState(show); desktop.getUpdateState().then((s) => show(s && s.phase === 'idle' ? { ...s, message: '' } : s)); // "Up to date" was true when you asked
   return { row: line('Updates', go, said), stop };

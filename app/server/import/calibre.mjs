@@ -14,6 +14,8 @@ import {
   normalizeLanguage,
   computeFingerprint,
   withWorkLock,
+  deterministicShelfStyle,
+  extractDominantSpineColor,
 } from './common.mjs';
 import {
   computeWorkFingerprint,
@@ -838,9 +840,29 @@ function findExistingWorkForCalibreBook(existing, book) {
   return null;
 }
 
+/** The cloth and the height a book of this name is given when it comes. How thick it will be is not known yet. */
+function clothOf(title) {
+  const { spineColor, heightMm } = deterministicShelfStyle('', title, 0);
+  return { spineColor, heightMm };
+}
+
+/** The cover of a book in Calibre, and its best format that can be read and is there. */
+async function locateBookFiles(folder, b) {
+  const readable = b.formats
+    .filter((f) => FORMAT_RANK.has(f.format))
+    .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+  const coverPath = await locateCoverFile(folder, b.relPath);
+  for (const candidate of readable) {
+    const chosenFile = await locateFormatFile(folder, b.relPath, candidate);
+    if (chosenFile) return { readable, coverPath, chosenFormat: candidate.format, chosenFile };
+  }
+  return { readable, coverPath, chosenFormat: null, chosenFile: null };
+}
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
+  const coming = await getImportQueue(archiveDir).comingFromCalibre(); // asked before what is here, so that a book that arrives meanwhile is one or the other
   const existing = await indexExistingWorks(archiveDir);
 
   const seriesCounts = new Map();
@@ -850,10 +872,15 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 
   let readyCount = 0;
   let alreadyInArchiveCount = 0;
+  let comingCount = 0;
   let unsupportedCount = 0;
   let missingFileCount = 0;
 
-  for (const b of rawBooks) {
+  // Where each book's files are: many are looked for at a time, for a library can hold thousands.
+  const located = [];
+  for (let i = 0; i < rawBooks.length; i += 32) located.push(...await Promise.all(rawBooks.slice(i, i + 32).map((b) => locateBookFiles(folder, b))));
+
+  for (const [i, b] of rawBooks.entries()) {
     if (b.series) seriesCounts.set(b.series, (seriesCounts.get(b.series) || 0) + 1);
     for (const t of b.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
 
@@ -862,16 +889,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       formatCounts[fmt] = (formatCounts[fmt] || 0) + 1;
     }
 
-    // Choose best readable format by priority rank
-    const readable = b.formats
-      .filter((f) => FORMAT_RANK.has(f.format))
-      .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
-
     const existingWorkId = findExistingWorkForCalibreBook(existing, b);
 
-    const coverPath = await locateCoverFile(folder, b.relPath);
-    let chosenFormat = null;
-    let chosenFile = null;
+    const { readable, coverPath, chosenFormat, chosenFile } = located[i];
     let state = 'unsupported';
     let reason = null;
 
@@ -882,14 +902,6 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
         : 'No book file listed in Calibre.';
       unsupportedCount++;
     } else {
-      for (const candidate of readable) {
-        const located = await locateFormatFile(folder, b.relPath, candidate);
-        if (located) {
-          chosenFormat = candidate.format;
-          chosenFile = located;
-          break;
-        }
-      }
       if (!chosenFile) {
         state = 'missing';
         reason = 'The book file listed in Calibre is missing from its folder.';
@@ -897,6 +909,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       } else if (existingWorkId) {
         state = 'here';
         alreadyInArchiveCount++;
+      } else if (coming.has(b.calibreKey)) {
+        state = 'coming';
+        comingCount++;
       } else {
         state = 'ready';
         readyCount++;
@@ -922,6 +937,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       description: b.description,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
+      ...clothOf(b.title),
       format: chosenFormat,
       chosenFormat,
       availableFormats,
@@ -960,6 +976,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     totalBooks: books.length,
     readyCount,
     alreadyInArchiveCount,
+    comingCount,
     unsupportedCount,
     missingFileCount,
     series,
@@ -1006,7 +1023,7 @@ export async function runCalibreImport(
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
-    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
+    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
     }
@@ -1093,6 +1110,24 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
     throw httpError(404, 'Cover not found.');
   }
   return { data, mime };
+}
+
+const COLOURS_AT_ONCE = 60;
+/** The spine colours that so many books will take from their covers: { colours: { <id>: '#rrggbb' } }. A cover without one is left out. */
+export async function readCalibreColours(archiveDir, { folder, ids } = {}) {
+  if (!Array.isArray(ids) || ids.length > COLOURS_AT_ONCE) throw httpError(400, `Ask for ${COLOURS_AT_ONCE} books at most.`);
+  const colours = {};
+  for (const id of ids) {
+    try {
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      const colour = extractDominantSpineColor(data, Object.keys(COVER_MIME).find((ext) => COVER_MIME[ext] === mime));
+      if (colour) colours[id] = colour;
+    } catch (err) {
+      if (err?.status !== 404 && err?.statusCode !== 404) throw err;
+    }
+    await new Promise((next) => setImmediate(next)); // others are answered in between
+  }
+  return { colours };
 }
 
 /**
