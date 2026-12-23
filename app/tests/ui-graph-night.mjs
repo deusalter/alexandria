@@ -131,8 +131,29 @@ try {
     await turn();
     await rests();
     must((await graph().evaluate(() => window.MURM.sun())) > -2, 'the light took the agent’s sky away');
+    const { light } = await seen();
+    must(light > night.light * 2, `the sun is up and it is dark: ${light}, by night ${night.light}`);
     await page.evaluate(() => window.alexandria.stepBack());
     await graph().waitForFunction(() => window.MURM.sun() < -6);
+  });
+  await runner.check('the light changes while the graph is still being drawn, with an agent’s hand on it', async () => {
+    const held = () => page.evaluate(() => import('/ui/js/hand.js').then(m => m.hand.graphHeld('murmuration')));
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=tacet&light=night#graph`); // its own graph is Murmuration
+    await rests();
+    await page.evaluate(() => {
+      const list = [{ agent: 'codex', verb: 'tempo', target: null, params: { rate: 0.5 }, reason: 'Slower.' }];
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'graph.direct', target: { graph: 'murmuration' }, params: { list }, reason: 'Slower.' },
+      ]);
+    });
+    must(await held(), 'the agent’s hand is not on it');
+    await page.reload();
+    await page.waitForSelector('#graph-host[data-state=loading][data-graph=murmuration]', { state: 'attached' });
+    must(await held(), 'the agent’s hand is gone');
+    await turn();
+    must((await page.getAttribute('#graph-host', 'data-state')) === 'loading', 'it was drawn before the light changed');
+    await rests();
+    await graph().waitForFunction(() => window.MURM.sun() > -3);
   });
   await runner.check('no errors in the page', () => must(!errors.length, errors.join(' | ')));
 } finally {

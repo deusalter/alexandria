@@ -60,12 +60,16 @@ G.win = (gid) => { const fr = gid ? (G.frames[gid] || {}).frame : G.frame; try {
 G.gidOf = (win) => Object.keys(G.frames).find(id => { try { return G.frames[id].frame.contentWindow === win; } catch (e) { return false; } }) || null;
 G.api = () => { try { const w = G.win(); return w && w.graph; } catch (e) { return null; } };
 G.spec = () => GRAPHS[G.gid];
+function tellLight(gid) {
+  GRAPHS[gid].told(gid);
+  G.frames[gid].url = GRAPHS[gid].url();
+}
 function load(gid) {
   ensureHost();
   // A graph whose address follows the light is drawn again when the light changes,
   // unless an agent's arrangement is on it, or it can be told.
-  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url(), told = other && drawn.ready && GRAPHS[gid].told;
-  if (told) { told(gid); drawn.url = GRAPHS[gid].url(); }
+  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url();
+  if (other && drawn.ready && GRAPHS[gid].told) tellLight(gid);
   else if (other && !hand.graphHeld(gid)) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
   if (G.gid === gid && G.frame) return;
   const old = G.gid;
@@ -155,6 +159,7 @@ window.addEventListener('message', ev => {
 function markReady(gid) {
   G.frames[gid].ready = true;
   room(gid);
+  if (GRAPHS[gid].told && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
