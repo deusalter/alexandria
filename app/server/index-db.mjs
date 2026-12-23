@@ -8,6 +8,8 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 6;
@@ -114,10 +116,6 @@ export function fnv1a(str) {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-export function naturalSort(a, b) {
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export function computeAuthorSort(author) {
@@ -792,8 +790,8 @@ async function walkLinkedNoteFiles(notesRoot) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
     for (const ent of entries) {
-      if (ent.name.startsWith('.') || isSyncTempFile(ent.name)) continue;
-      if (ent.isFile() && (detectCloudPlaceholder(ent.name) || parseConflictFilename(ent.name, siblingNames) !== null)) {
+      if (ent.name.startsWith('.')) continue;
+      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || copyOfNote(ent.name, siblingNames))) {
         continue;
       }
       const abs = path.join(absDir, ent.name);
@@ -1146,19 +1144,12 @@ CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
 /** The person's entries with the ids the page knows them by: [{ rel_path, m }]. Two files may ask for the same id. */
 export function memoryEntries(db) {
   const rows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
-  rows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
-  const seen = new Set();
-  return rows.map((r) => {
-    const m = parseCachedJson(r.data_json);
-    let id = r.raw_id || m.id;
-    if (seen.has(id)) {
-      id = `h-${r.date}-${r.slug || 'entry'}`;
-      let suffix = 2;
-      while (seen.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
-    }
-    seen.add(id);
+  const byRel = new Map(rows.map((r) => [r.rel_path, { r, m: parseCachedJson(r.data_json) }]));
+  const ids = giveIds([...byRel].map(([rel, { r, m }]) => ({ rel, raw: r.raw_id || m.id, long: `h-${r.date}-${r.slug || 'entry'}` })));
+  return [...ids].map(([id, { rel }]) => {
+    const { m } = byRel.get(rel);
     m.id = id;
-    return { rel_path: r.rel_path, m };
+    return { rel_path: rel, m };
   });
 }
 
@@ -2242,7 +2233,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       // The marks are matched with their books once, after the last book, also when an earlier sweep was cut short.
       await inQueue(() => {
-        if (!this.closed && this.db && this.getMeta('marks_due')) this._reconcileAnnotationsIfNeeded();
+        if (!this.closed && this.db && this.getMeta('marks_due')) found.changes.push(...this._reconcileAnnotationsIfNeeded());
       });
       this._tellOfSweep(found);
     } catch (err) {
@@ -2260,7 +2251,6 @@ export class ArchiveIndex extends EventEmitter {
     if (this.closed || !this.db) return;
     const { scanned, updated, removed, changes } = await this._syncSingleBook(dirName, this._rowsOfBook(dirName));
     if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
-    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
     found.changes.push(...changes);
     found.filesScanned += scanned;
     found.filesUpdated += updated;
@@ -2807,7 +2797,8 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
       changes.push(...st.changes);
     } else {
-      for (const relPath of touchedMemPaths) {
+      const alone = await copiesLeftAlone(this.archiveDir, [...touchedMemPaths]);
+      for (const relPath of entriesInOrder(new Set([...touchedMemPaths, ...alone]))) {
         const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
         filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
         changes.push(...stats.changes);
@@ -2820,7 +2811,8 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     } else if (touchedLinkedNoteRels.size > 0) {
-      const stats = await this._syncLinkedNotes(existingFiles, [...touchedLinkedNoteRels]);
+      const alone = await copiesLeftAlone(path.join(this.archiveDir, 'memory', 'notes'), [...touchedLinkedNoteRels]);
+      const stats = await this._syncLinkedNotes(existingFiles, [...new Set([...touchedLinkedNoteRels, ...alone])]);
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     }
@@ -2936,11 +2928,12 @@ export class ArchiveIndex extends EventEmitter {
       const rawNames = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
         .map((d) => d.name);
+      const copies = new Set();
+      for (const name of rawNames) if (await copyOfEntry(memDir, name, rawNames)) copies.add(name);
       const entries = rawNames
-        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawNames, { allowAmbiguous: true }) === null)
-        .map((name) => `${memRelDir}/${name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && !copies.has(name))
+        .map((name) => `${memRelDir}/${name}`);
+      diskMemRels.push(...entriesInOrder(entries));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3114,9 +3107,8 @@ export class ArchiveIndex extends EventEmitter {
       const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
       const entries = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-        .map((d) => `${memRelDir}/${d.name}`)
-        .sort(naturalSort);
-      diskMemRels.push(...entries);
+        .map((d) => `${memRelDir}/${d.name}`);
+      diskMemRels.push(...entriesInOrder(entries));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3719,6 +3711,8 @@ export class ArchiveIndex extends EventEmitter {
     if (this.closed || !this.db || !prep.hasChanges) {
       return { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
     }
+    // Written before the book is, so that marks still find their chapters if the app closes between the two.
+    if (!this.getMeta('marks_due')) this.setMeta('marks_due', '1');
     const applied = await this._applyPreparedBookSliced(prep);
     return { scanned: prep.scanned, ...applied };
   }
@@ -3796,7 +3790,9 @@ export class ArchiveIndex extends EventEmitter {
     };
   }
 
+  /** Matches every mark with its chapter again, and gives the changes: the marks that had to be written. */
   _reconcileAnnotationsIfNeeded() {
+    const changes = [];
     const countRow = this._stmts.countAnnotations.get();
     const nfc = (text) => sqlStr(text).normalize('NFC');
 
@@ -3832,11 +3828,13 @@ export class ArchiveIndex extends EventEmitter {
           r.raw_json,
           data
         );
+        const id = sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`);
+        changes.push({ kind: 'annotation', action: 'updated', id, workId: norm.workId, textId: norm.textId });
         const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
         this._stmts.upsertSearch.run(
           `note-row:${r.file_name}:${r.seq}`,
           'note',
-          sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`),
+          id,
           sqlStr(norm.workId),
           sqlNullableStr(norm.textId),
           sqlStr(norm.target),
@@ -3848,6 +3846,7 @@ export class ArchiveIndex extends EventEmitter {
         );
       }
     });
+    return changes;
   }
 
   async _syncSingleNoteFile(fileName, existingFiles) {
@@ -3979,7 +3978,7 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
       .map((d) => d.name);
     const mdEntries = allMdNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allMdNames, { allowAmbiguous: true }) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && copyOfChapter(name, allMdNames) === null)
       .sort(naturalSort);
 
     let scanned = 1;
@@ -4285,7 +4284,7 @@ export class ArchiveIndex extends EventEmitter {
     const absPath = path.join(this.archiveDir, ...relPath.split('/'));
     const memBase = path.posix.basename(relPath);
     const siblingNames = (await safeReadDir(path.dirname(absPath))).filter((d) => d.isFile()).map((d) => d.name);
-    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || parseConflictFilename(memBase, siblingNames, { allowAmbiguous: true }) !== null) {
+    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || (await copyOfEntry(path.dirname(absPath), memBase, siblingNames))) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
     const st = await safeStat(absPath);
@@ -4312,10 +4311,10 @@ export class ArchiveIndex extends EventEmitter {
 
     const raw = (await safeReadText(absPath)) || '';
     const fileName = path.posix.basename(relPath);
-    const { fm, body } = parseFrontMatter(raw);
+    const { fm, body } = parseFrontMatter(raw.replace(/^\uFEFF/, ''));
     const baseName = path.basename(fileName, '.md');
     const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName);
-    const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso());
+    const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso(st.mtime));
     const slug = (dateMatch && dateMatch[2]) ? dateMatch[2] : slugify(typeof fm.title === 'string' ? fm.title : baseName, 'entry');
 
     const paragraphs = splitParagraphs(body);
@@ -4754,7 +4753,7 @@ export class ArchiveIndex extends EventEmitter {
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
         const sibs = (await safeReadDir(path.dirname(c.abs))).filter((d) => d.isFile()).map((d) => d.name);
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || parseConflictFilename(baseName, sibs) !== null) {
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
       }

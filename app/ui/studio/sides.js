@@ -5,7 +5,7 @@ import { pattern } from '../reader/book.js';
 import { layoutMargins } from '../reader/margin.js';
 import { undo, redo } from '../vendor/codemirror/commands.js';
 import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
-import { directionOf } from '../js/script.js';
+import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 
 const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
@@ -52,7 +52,7 @@ export function makeSides(o) {
   // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
   const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
   // It runs the way of its own words, and an empty one the way of the paragraph it belongs to.
-  const runs = (it) => { it.el.dir = directionOf(it.what === 'cite' ? it.words.textContent || '' : it.text) || directionAt(view.state, Math.min(it.from, view.state.doc.length)); };
+  const runs = (it) => { it.el.dir = directionOf(it.what === 'cite' ? it.words.textContent || '' : it.text) || directionAt(view.state, Math.min(it.from, view.state.doc.length)); speak(it.el, languageOf(it.what === 'cite' ? it.words.textContent : it.text)); };
   function make(x) {
     if (x.kind === 'cite') { const words = h('div', { class: 'nt' }), el = h('div', { class: 'fnote cited', role: 'button', onclick: () => o.press?.(it.from) }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words), it = { ...x, el, words, block: x.key, kind: 'book', what: 'cite', order: 1 }; it.anchor = at(it); show(it, true); return it; }
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
