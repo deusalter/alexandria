@@ -508,7 +508,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'calibreKey',
 ];
 
-const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs'];
+const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs', 'calibreTags'];
 
 export function mergePreservedUserMeta(existingMeta, freshMeta) {
   if (!existingMeta || typeof existingMeta !== 'object' || Array.isArray(existingMeta)) {
