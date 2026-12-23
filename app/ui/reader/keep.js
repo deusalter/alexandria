@@ -65,19 +65,20 @@ export function makeKeep(ctx) {
       const still = () => rawOf(local, key) === raw;
       const taken = !still() && [key, mine(w.id)].map((k) => ({ k, r: rawOf(local, k) })).find(({ r }) => { const x = parsed(r); return x?.conflict && x.note === w.note; }); if (taken) { key = taken.k; raw = taken.r; w = parsed(raw); }
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
-      if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
-      const was = now.get(w.id) || same(there), theirs = w.from !== me;
+      const theirs = w.from !== me, whose = { theirs, was: w.id };   // was: the name it had here before the archive gave it one
+      if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push({ ...a, ...whose }); continue; }   // it arrived while we waited
+      const was = now.get(w.id) || same(there);
       // It waits for your choice. So it is never sent, only shown beside what the archive has now.
       if (w.conflict && was && was.note !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
       try {
         let a = was;
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
         if (a.note !== w.note) {
-          const patchRev = was ? w.rev : a.rev, patch = (rev) => ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(rev ? { rev } : {}) });
+          const patchRev = (was && w.rev) || a.rev, patch = (rev) => ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(rev ? { rev } : {}) });
           const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && w.from === me && !w.conflict && own(cur) && still()) return patch(cur.rev); throw e; });   // its own later words; those of another window wait for you
           a = res.annotation || { ...a, note: w.note, kind: 'note' };
         }
-        if (!theirs) arrived(a); now.set(a.id, a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push({ ...a, theirs });
+        if (!theirs) arrived(a); now.set(a.id, a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push({ ...a, ...whose });
         if (still() && dropEntry(local, key)) ctx.unsaved?.();
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) {

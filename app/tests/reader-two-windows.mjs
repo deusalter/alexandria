@@ -48,7 +48,7 @@ async function openWindow(archive) {
   const keep = makeKeep(ctx);
   browser.opening = null;
   await new Promise((r) => setTimeout(r)); // it has looked which windows are open
-  return Object.assign(w, { keep, local, close() { browser.windows.delete(w); for (const name of w.locks) browser.locks.delete(name); } });
+  return Object.assign(w, { keep, local, ctx, close() { browser.windows.delete(w); for (const name of w.locks) browser.locks.delete(name); } });
 }
 
 /** An archive with one note, that refuses a change of a note which is not the one it has. */
@@ -213,6 +213,26 @@ await check('words sent for a window that is gone are another’s: what this one
   assert.equal(b.keep.own({ ...archive.notes[0] }), false);
   assert.deepEqual(done.filter((x) => x.conflict).map((x) => [x.note, x.current.note]), [['Of the one that stays', 'Of the one that is closed']]);
   holds('Of the one that stays');
+});
+
+await check('a new note is found again by its words: what was written there since is not gone over', async () => {
+  newBrowser();
+  const archive = newArchive(), a = await openWindow(archive), b = await openWindow(archive), whole = 'The tide had turned.';
+  a.keep.put('draft-1', { ...archive.at, note: whole });
+  news();
+  a.close();
+  const { api } = archive;
+  // The beginning of these words is in the archive, and grows between the look and the change.
+  await api('POST', '/api/annotations', { ...archive.at, note: 'The tide' });
+  const ctxApi = async (method, url, body) => {
+    if (method === 'PATCH') await api('PATCH', '/api/annotations/a-2', { note: 'The tide went out.' });
+    return api(method, url, body);
+  };
+  b.ctx.api = ctxApi;
+  const { done } = await b.keep.recover();
+  assert.equal(archive.notes[1].note, 'The tide went out.');
+  assert.deepEqual(done.map((x) => [x.conflict, x.note, x.current?.note]), [[true, whole, 'The tide went out.']]);
+  holds(whole);
 });
 
 await check('a tab from before that is still open: its newer words count, and without room nothing leaves its record', async () => {

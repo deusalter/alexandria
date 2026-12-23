@@ -388,7 +388,7 @@ export function makeNotes(o) {
         showConflict(page, m, a.current, { mine: a.note });
         continue;
       }
-      const here = page.chapter.marks || [], m = here.find((x) => x.id === a.id) || here.find((x) => x.draft && x.block === a.target && x.start === a.start && x.end === a.end);
+      const here = page.chapter.marks || [], m = here.find((x) => x.id === a.id) || !a.theirs && here.find((x) => x.draft && x.id === a.was);   // a new one of yours at the same words is another note
       if (m?.draft) { rename(page, m, a.id); Object.assign(m, { draft: false, date: a.date }); }
       if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
       else if (m.conflict) { if (a.note === written(m)) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); save(page, m, a.note, true); } }   // the archive has the same words now
