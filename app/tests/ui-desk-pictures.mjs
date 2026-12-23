@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { placeIn, spotFor } from '../ui/desk/late.js';
 import { turned } from '../ui/studio/picture.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
@@ -46,6 +47,15 @@ const checks = [
   () => check('it stands where you dropped it, also when you go on writing somewhere else while it is being kept', async () => {
     const { p, file } = await open('One.\n\nTwo.', false); await put(p, 'One.'); let free; const held = new Promise((d) => { free = d; }); await p.route('**/pictures?name=*', async (r) => { await held; await r.continue(); });
     await p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: LAMP }); await p.waitForTimeout(100); await put(p, 'Two.'); await p.keyboard.type(' Three'); free(); await shown(p); await p.keyboard.type(' and four.'); await within(() => file() === `One.\n\n${L()}\n\nTwo. Three and four.`, () => file());
+  }),
+  () => check('its place is found again by its words, also in a text that has moved', () => {
+    const into = (was, at, now) => { const { at: i, insert } = spotFor(now, placeIn(was, at), 'x'); return now.slice(0, i) + insert + now.slice(i); };
+    equal(into('One.\n\nTwo.', 2, 'One.\n\nTwo.'), 'One.\n\n![](x)\n\nTwo.', 'after its paragraph'); equal(into('One.\n\nTwo.', 8, 'One.\n\nTwo.\n'), 'One.\n\nTwo.\n\n![](x)\n', 'at the end'); equal(into('One.\n\nTwo.', 2, 'New.\n\nOne. And more.\n\nTwo.'), 'New.\n\nOne. And more.\n\n![](x)\n\nTwo.', 'moved, and written on'); equal(into('One.', 2, 'Other.'), 'Other.\n\n![](x)', 'its words are gone'); equal(into('', 0, ''), '![](x)', 'nothing yet'); equal(into('A.\nB.\n\nC.', 1, 'A.\nB.\n\nC.'), 'A.\nB.\n\n![](x)\n\nC.', 'a paragraph of two lines');
+  }),
+  () => check('left while it is being kept, the draft has it all the same; back again, it comes in beside what you write', async () => {
+    const choose = (p) => p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: LAMP }), slow = async (p) => { let free; const held = new Promise((d) => { free = d; }); await p.route('**/pictures?name=*', async (r) => { await held; await r.continue(); }); return free; }, on = 'One.\n\n' + L() + '\n\nTwo.';
+    const one = await open('One.\n\nTwo.', false), free = await slow(one.p); await put(one.p, 'One.'); await choose(one.p); await put(one.p, 'Two.'); await one.p.keyboard.type(' Three'); await one.p.evaluate(() => { location.hash = '#library'; }); await within(() => one.file() === 'One.\n\nTwo. Three', () => one.file()); free(); await within(() => one.file() === on + ' Three', () => one.file());
+    const two = await open('One.\n\nTwo.', false), let2 = await slow(two.p); await put(two.p, 'One.'); await choose(two.p); await two.p.waitForTimeout(100); await two.p.evaluate(() => { location.hash = '#library'; }); await two.p.waitForFunction(() => !document.querySelector('.desk-host')); await two.p.evaluate((ms) => { location.hash = '#studio/' + ms + '/01'; }, t.MS); await two.p.waitForFunction(() => window.AX?.state.page?.view); await put(two.p, 'Two.'); await two.p.keyboard.type(' Three'); let2(); await shown(two.p); await two.p.keyboard.type(' and four.'); await within(() => two.file() === on + ' Three and four.', () => two.file());
   }),
   () => check('what cannot be read is said, and nothing changes', async () => {
     const { p, file } = await open('One.', false); await put(p, 'One.'); await p.setInputFiles('.desk-host input[type=file]', { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('no') }); await p.waitForSelector('.read-status:has-text("broken.png could not be brought in")'); equal(file(), 'One.', 'as it was');
