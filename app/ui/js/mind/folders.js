@@ -8,7 +8,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
 import { announce, toast } from '../pieces.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
@@ -232,7 +232,7 @@ export function column(P) {
                 : h(
                     'button',
                     { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
-                    '▾',
+                    arrow(),
                   ),
             )
           : null,
