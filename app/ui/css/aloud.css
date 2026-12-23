@@ -15,6 +15,7 @@ html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-title, .
   html[data-theme] .lamp :is(.book .blk, .book .text-title, .cm-content.ed) { color: var(--ink-soft); }
   html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
   html[data-theme] .lamp .book .fnref { color: inherit; }
+  html[data-theme] .lamp .book mark.hl { color: var(--ink); }   /* on its wash the paler shade could not be read */
   ::highlight(aloud) { color: var(--lit); text-shadow: 0 0 .7em var(--glow); }
   ::highlight(aloud-out) { color: var(--out); }
   ::highlight(aloud-word) { color: var(--said); }
