@@ -240,7 +240,8 @@ kit.registerTheme({
       const rightR = P.right.getBoundingClientRect();
 
       const top = Math.max(24, bodyR.top - pageR.top + 8);
-      const hgt = Math.max(320, Math.round(bodyR.height - 20));
+      // Turned, the text begins lower than its page and ends lower too: the rules go as far as it does.
+      const hgt = Math.max(320, Math.round(P.page.classList.contains('turned') ? colR.bottom + 8 - pageR.top - top : bodyR.height - 20));
       const leftMarginL = leftR.left - pageR.left;
       const leftMarginR = leftR.right - pageR.left;
       const colL = colR.left - pageR.left;
