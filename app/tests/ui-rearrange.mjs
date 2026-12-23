@@ -116,7 +116,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
