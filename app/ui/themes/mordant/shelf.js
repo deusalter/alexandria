@@ -95,6 +95,12 @@ function plant(w, b, room, u, small) {
   return { strokes, blobs };
 }
 
+/** How far above the shelf a plant reaches. */
+function highest({ strokes, blobs }) {
+  let y = 0; for (const { p } of strokes) for (let i = 1; i < p.length; i += 3) y = Math.min(y, p[i]);
+  for (const b of blobs) y = Math.min(y, b[1] - b[3] - b[4]); return -y;
+}
+
 /** A manuscript is not bound yet: loose leaves, tied with a red cord. */
 function bundle(w, b, u) {
   const r = G.rng(w.id), out = [];
@@ -105,7 +111,7 @@ function bundle(w, b, u) {
 
 /** Everything painted for one book, with its lower left corner at 0, 0. */
 function drawing(w, b, p, { u, night, small }) {
-  const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
+  let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
   if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
@@ -115,8 +121,8 @@ function drawing(w, b, p, { u, night, small }) {
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
-  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); }
-  return { strokes, blobs, bare, dark, cover, cloth };
+  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
+  return { strokes, blobs, bare, dark, cover, cloth, over };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
 const hasPicture = (w) => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered && (w.filled ?? 1) === 1;
@@ -206,6 +212,7 @@ export function shelf(el, ctx) {
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
+        if (now.plate) it.dataset.over = Math.ceil(d.over); // alone on a page, the book is measured with its plant
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
         s = { key, it, cv, side, head };

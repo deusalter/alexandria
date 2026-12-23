@@ -34,8 +34,7 @@ export function openBook(ctx, id) {
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
-  async function load(textId) {
-    const t = await ctx.chapter(textId);
+  function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
     const own = new Map();
@@ -45,7 +44,25 @@ export function openBook(ctx, id) {
       if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
     }
     const language = t.lang || work.lang || lang(work.language), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
-    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !work.machineReading, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    const machineReading = Boolean(t.machineReading || work.machineReading);
+    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+  }
+
+  async function load(textId, { fresh = false } = {}) {
+    let t;
+    if (fresh) {
+      t = await ctx.api('GET', `/api/texts/${encodeURIComponent(textId)}`);
+      const cached = A.get(textId);
+      if (cached && t && typeof t === 'object') {
+        Object.assign(cached, { blocks: t.blocks || [], words: t.words, chars: t.chars, machineReading: t.machineReading, ocr: t.ocr, _blocksLoaded: true });
+      }
+      const ch = chapters.find((c) => c.id === textId);
+      if (ch) ch.chars = t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6;
+      whole = null; coming = null;
+    } else {
+      t = await ctx.chapter(textId);
+    }
+    return shapeChapter(textId, t);
   }
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
