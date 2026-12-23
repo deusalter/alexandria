@@ -476,6 +476,9 @@ export function classifyArchiveFile(relPath) {
   if (top === 'manuscripts' && parts.length >= 3) {
     const msId = parts[1];
     const file = parts[2];
+    if (file.toLowerCase() === 'days' && rel.toLowerCase().endsWith('.jsonl')) {
+      return { domain: 'writing-days', isAppendOnlyJsonl: true, openRoute: `#studio/${msId}` };
+    }
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
