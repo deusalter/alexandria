@@ -366,12 +366,20 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
-      // From elsewhere, too.
+      // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
-      await direct('desk.set', { chapter: two, beside: [road.id] });
+      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
+      must(own.status === 'applied', own.why);
       await is('#studio/' + two);
-      await page.waitForSelector('.dk-pile .leaf');
+      await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
+      const [other, same] = await page.evaluate(() =>
+        [...document.querySelectorAll('.dk-pile .leaf')].map(l => {
+          const { top, bottom } = l.getBoundingClientRect();
+          return { top, bottom, near: l.classList.contains('near'), seen: l.checkVisibility({ opacityProperty: true }) };
+        }),
+      );
+      must(same.near && same.seen && other.seen && same.top >= other.bottom, JSON.stringify([other, same]));
       must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
       await page.evaluate(() => window.alexandria.stepBack());
       await is(start);
