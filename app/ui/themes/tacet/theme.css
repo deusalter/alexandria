@@ -212,6 +212,10 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 html[data-theme=tacet] .page.studio .desk-sides .column {
   box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
 
 html[data-theme=tacet] .column {
   background: var(--leaf);
