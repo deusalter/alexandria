@@ -10,6 +10,7 @@ import {
 } from './sources.mjs';
 import {
   createResearchNote,
+  isReworded,
   getProject,
   getResearchNote,
   listResearchNotes,
@@ -19,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId } from './util.mjs';
+import { assertSafeId, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -128,9 +129,10 @@ function syntheticCslFromWorkMeta(workId, meta) {
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  if (meta?.short && meta.short !== meta.title) item['title-short'] = meta.short;
   const authors = parsePerson(meta?.author);
   if (authors.length) item.author = authors;
+  const short = shortTitleAlone(meta?.short, meta?.title, authors);
+  if (short && short !== meta.title) item['title-short'] = short;
   const editors = parsePerson(meta?.editor);
   if (editors.length) item.editor = editors;
   const translators = parsePerson(meta?.translator);
@@ -171,7 +173,7 @@ async function resolveProjectStyle(archiveDir, project, requestedStyle) {
 
 function shortTitleForTable(cslItem) {
   const explicit = cslItem?.['title-short'];
-  if (explicit && String(explicit).trim()) return String(explicit).trim();
+  if (explicit && String(explicit).trim()) return shortTitleAlone(explicit, cslItem.title, cslItem.author);
   const raw = String(cslItem?.title || cslItem?.id || '').trim();
   if (!raw) return '';
   const beforeColon = raw.split(/[:;]/)[0].trim() || raw;
@@ -375,6 +377,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       body: note.body || '',
       status: note.status || 'verified',
       proposedBy: note.proposedBy || null,
+      ...(isReworded(note) ? { reworded: true } : {}),
       claimId,
       relation: primaryLink.relation || 'context',
       quote: primaryLink.quote || '',
@@ -1372,6 +1375,7 @@ export async function runTableProposals(
           const out = await streamAgentReply({
             agent: plan.agent,
             prompt: cell.prompt,
+            typed: cell.questionTitle,
             archiveDir,
             signal: controller.signal,
             useMcp: false,
@@ -1572,7 +1576,7 @@ function provenanceTag(entry) {
 function entryNoteLabel(entry) {
   if (!entry?.title || entry.title.trim() === String(entry.quote || '').trim()) return '';
   const noteText = entry.title.trim();
-  if (!entry.proposedBy) return noteText;
+  if (!entry.proposedBy || entry.reworded) return noteText;
   const who = AGENT_DISPLAY_NAME[entry.proposedBy] || entry.proposedBy;
   return `${who}: ${noteText}`;
 }

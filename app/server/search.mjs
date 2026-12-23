@@ -1369,7 +1369,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
     }
 
-    const row = idx.db.prepare(`SELECT doc_id, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
+    const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
     const chapters = [];
     const entries = [];

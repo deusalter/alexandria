@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../server/memory/privacy.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 import {
   addMemoryEntry,
@@ -157,6 +158,8 @@ async function seedTestArchive(archiveDir) {
     text: 'Drafting a paragraph about harbor soundings.<!-- SELF-NOTE-CANARY one\n\nSELF-NOTE-CANARY two about soundings --> The lead line is wet.',
   });
 
+  await createMemoryEntry(archiveDir, { title: 'Signs', body: 'Παλιὰ χαρτιά. '.repeat(40) + 'Ἐν ἀρχῇ ἦν ὁ λόγος. هٰذَا كِتَابٌ قَدِيمٌ.', date: '2026-12-19' });
+
   await createMemoryEntry(archiveDir, {
     title: 'Private Journal',
     body: 'PRIVATE-JOURNAL-CANARY never send to agents.',
@@ -237,6 +240,13 @@ async function main() {
         assert.equal(/ms-soundings-draft\/01/.test(found), query !== 'SELF-NOTE-CANARY', found);
       }
       assert.ok(!JSON.stringify((await listOutbound(archiveDir, { agent: 'claude' })).map((r) => r.items)).includes('SELF-NOTE-CANARY'), 'What is on record');
+    });
+
+    await check('MCP stdio: search_archive finds words without their accents and vowel signs, and quotes them as written', async () => {
+      for (const [query, said] of [['ην ο λογος', 'ἦν ὁ λόγος'], ['ΛΟΓΟΣ', 'λόγος'], ['كتاب قديم', 'كِتَابٌ قَدِيمٌ'], ['ἀρχῇ', 'ἀρχῇ']]) {
+        const res = await client.request('tools/call', { name: 'search_archive', arguments: { query, kind: 'memory' } });
+        assert.ok(res.result.content[0].text.includes(said), query);
+      }
     });
 
     await check('MCP stdio: read_passage wraps hostile book text as untrusted material and blocks excluded refs', async () => {
@@ -406,6 +416,15 @@ async function main() {
 
       const notesRes = await client.request('tools/call', { name: 'list_notes', arguments: {} });
       assert.ok(!notesRes.result.content[0].text.includes('harbor mist rose at dawn'), 'Notes targeting an excluded block must be hidden');
+
+      // Asked by the note's own id too, as a follow-up question does.
+      const note = (await loadArchive(archiveDir)).annotations.find((a) => a.textId === 't-sea-log-1');
+      const hit = matchExclusion(await getExclusions(archiveDir), note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(hit?.ref, 't-sea-log-1:1', 'a margin note on a closed passage is closed with it');
+
+      // All notes closed and one passage opened: the note beside it stays closed.
+      const opened = matchExclusion({ items: [{ ref: 'all:notes' }], allow: [{ ref: 't-sea-log-1:1' }] }, note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(opened?.ref, 'all:notes', 'opening a passage does not open what you wrote beside it');
     });
 
     await check('MCP privacy: excluded memory entries cannot be leaked by revise_own_memory and memory reads are logged', async () => {

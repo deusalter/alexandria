@@ -1,3 +1,4 @@
+import { realQuote } from './quotes.mjs';
 import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import {
@@ -82,7 +83,7 @@ function computeEvidenceYours(ev, { annotationById, memoryById } = {}) {
     if (!noteText) return false; // Plain highlight or mark: only book words exist here.
     const evQuote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
     if (!evQuote) return true;
-    if (noteText.includes(evQuote)) return true;
+    if (realQuote(noteText, evQuote) !== null) return true;
     const bookQuote = typeof ann.quote === 'string' ? ann.quote.trim() : '';
     if (bookQuote && bookQuote.includes(evQuote)) return false;
     return false;
@@ -439,8 +440,9 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
         const src = sourceByRef.get(ref);
         if (!src) continue;
-        const quote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
-        if (quote.length < 4 || !src.rawText.includes(quote)) continue;
+        const said = typeof ev.quote === 'string' ? ev.quote.trim() : '';
+        const quote = said.length < 4 ? null : realQuote(src.rawText, said);
+        if (quote === null) continue;
         validEvidence.push({
           ref: src.ref,
           ...(src.workId ? { workId: src.workId } : {}),
