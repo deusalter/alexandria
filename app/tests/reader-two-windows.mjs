@@ -210,7 +210,7 @@ await check('words sent for a window that is gone are another’s: what this one
   type(b, archive, 'Of the one that stays');
   const { done } = await b.keep.recover(), first = done.find((x) => x.note === 'Of the one that is closed');
   assert.equal(first.theirs, true);
-  assert.equal(b.keep.own({ ...archive.notes[0] }), false);
+  assert.equal(await b.keep.own({ ...archive.notes[0] }), false);
   assert.deepEqual(done.filter((x) => x.conflict).map((x) => [x.note, x.current.note]), [['Of the one that stays', 'Of the one that is closed']]);
   holds('Of the one that stays');
 });
