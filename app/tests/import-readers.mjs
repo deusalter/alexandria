@@ -180,6 +180,17 @@ await check('Apple Books: the marks that wait are named by its other file, and f
   const again = await importHighlightsBuffer(dir, notes, 'AEAnnotation_v1.sqlite');
   assert.deepEqual([again.placed, again.waiting, again.duplicates], [0, 0, 3]);
   assert.deepEqual(await fs.readFile(path.join(there, 'AEAnnotation_v1.sqlite')), notes);
+
+  // The names first: they are kept for the marks that come after them.
+  const other = await shelf();
+  const names = await importHighlightsBuffer(other.dir, library, 'BKLibrary-1.sqlite');
+  assert.deepEqual([names.names, names.named, names.placed, names.waiting], [2, 0, 0, 0]);
+  const then = await importHighlightsBuffer(other.dir, notes, 'AEAnnotation_v1.sqlite');
+  assert.deepEqual([then.placed, then.waiting], [2, 1]);
+  assert.deepEqual((await listWaitingHighlights(other.dir)).books.map((b) => [b.title, b.author]), [['Another Shore', 'Ben Tester']]);
+  const once = await importHighlightsBuffer(other.dir, library, 'BKLibrary-1.sqlite');
+  assert.deepEqual([once.named, once.placed], [0, 0]);
+  assert.equal((await importHighlightsBuffer(other.dir, notes, 'AEAnnotation_v1.sqlite')).duplicates, 3);
 });
 
 await check('a whole folder of them at once: what holds highlights is taken, and another program’s own files are not', async () => {
@@ -189,7 +200,7 @@ await check('a whole folder of them at once: what holds highlights is taken, and
   await put('Harbour Light.sdr/metadata.epub.lua', KOREADER.replace(/\["doc_props"\] = \{[\s\S]*?\n {4}\},\n/, ''));
   await put('Harbour Light.sdr/custom_metadata.lua', 'return { ["custom_props"] = {} }');
   await put('exports/hypothesis.json', JSON.stringify(HYPOTHESIS, null, 2));
-  await put('exports/koreader.json', JSON.stringify(KOREADER_JSON));
+  await put('exports/koreader.json', JSON.stringify(KOREADER_JSON).replace(/"entries":\[\{/, '"entries":[{"note":"Set {a, b} = \\"1\\"",'));
   await put('exports/package.json', '{"name":"something","version":"1.0.0"}');
   await put('exports/broken.json', '{"entries": [');
   await put('exports/Harbour Light.mrexpt', MOON);
@@ -220,6 +231,11 @@ await check('a file that is damaged is said to be, and nothing is written', asyn
   const bytes = await fs.readFile(torn);
   await assert.rejects(importHighlightsBuffer(dir, bytes.subarray(0, 5000), 'AEAnnotation.sqlite'), { statusCode: 400 });
   assert.deepEqual(await marks(dir, id), []);
+  const damaged = { statusCode: 400, message: 'Could not read this file. Check that it is not damaged.' };
+  for (const [name, body] of [['broken.calibre_highlights', '{"version":1,"type":"calibre_highlights","highlights":[{'], ['metadata.epub.lua', '-- comment\nreturn {\n["percent_finished"] = 0.5'], ['mine.json', JSON.stringify(KOREADER_JSON).slice(0, -20)]]) {
+    await assert.rejects(importBuffer(dir, Buffer.from(body), name), damaged, name);
+  }
+  await assert.rejects(importBuffer(dir, Buffer.from('{"name":'), 'package.json'), /Unsupported/);
 });
 
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});

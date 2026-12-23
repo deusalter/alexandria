@@ -13,7 +13,7 @@ import { hearServer } from './stream.js';
 const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 /** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
-const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{[^{}]*"(?:drawer|chapter|page)"/;
+const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;
 async function belongs({ file }) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.lua')) return /^metadata\.[a-z0-9]+\.lua$/.test(name);
@@ -58,7 +58,7 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
-const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, noted: 0, removed: 0, works: new Set() });
+const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
 let line = null;          // draws the line above the shelf, while there is one
@@ -78,10 +78,10 @@ function hear(item) {
         hlSummary.placed += Number(item.highlights.placed) || 0;
         hlSummary.waiting = Math.max(0, hlSummary.waiting + (Number(item.highlights.waiting) || 0) - (Number(item.highlights.fromWaiting) || 0));
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
-        for (const k of ['named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
+        for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
-        if (item.highlights.waiting > 0) emit('highlights:wait');
+        if (item.highlights.waiting > 0 || item.highlights.named > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
       }
@@ -131,6 +131,7 @@ function highlightsLine(h) {
   }
   if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
   if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
+  if (!parts.length && h.names > 0) return `The ${h.names === 1 ? 'name of 1 book is' : `names of ${h.names.toLocaleString()} books are`} kept for your highlights.`;
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
   return parts.join(' ');
 }
