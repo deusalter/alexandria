@@ -146,16 +146,18 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
-/* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries' or 'notes'.
+/* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
+   'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it. */
 export function daybook(P, { entry = null, book = null, only = null, order = null } = {}) {
   const today = iso();
   const days = [];
-  if (!book && only !== 'notes')
+  const beside = book || only === 'notes' || only === 'marks';
+  if (!beside)
     for (const m of A.memories) if (m.turns || (m.text || []).length || kept.has(m.id)) days.push({ date: m.date || today, id: m.id, m });
   if (only !== 'entries')
     for (const a of A.annotations)
-      if (a.date && (book ? a.workId === book && (a.note || a.quote) : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
+      if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
   days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id < y.id ? 1 : -1));
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
@@ -189,7 +191,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const address = location.hash,
     held = cursor === address,
     mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : fresh.making || held || fresh.text.trim()) ? fresh : null;
-  const writing = !book && only !== 'notes',
+  const writing = !beside,
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
   if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
   // Your words on their way: what the server may already have of them is not set beside them.
@@ -205,7 +207,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       h(
         'div',
         { class: 'mind-empty' },
-        h('h1', null, 'No notes yet'),
+        h('h1', null, only === 'marks' ? 'No marks yet' : 'No notes yet'),
         h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
       ),
     );
@@ -219,7 +221,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
-  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }

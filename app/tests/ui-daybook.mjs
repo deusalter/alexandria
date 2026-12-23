@@ -256,6 +256,24 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
 
+  await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
+    const text = await page.evaluate(() => ALEXANDRIA.works[0].anchorTexts[0]),
+      words = await page.evaluate(async id => (await ALEXANDRIA.loadText(id)).blocks.findLast(b => b.kind !== 'head' && b.text.length > 40), text),
+      marked = words.text.slice(5, 38);
+    const made = await call('POST', '/api/annotations', { textId: text, target: words.id, quote: marked, kind: 'highlight' });
+    must(made.status < 300, JSON.stringify(made));
+    await at('/notes');
+    must((await page.locator('.db-day').count()) === 1, 'a mark without a note stands among the notes');
+    await page.click('.nc-list >> text=Marks');
+    await page.waitForFunction(() => location.hash === '#human-memory/marks' && document.querySelectorAll('.db-note').length === 2);
+    must((await page.getAttribute('.nc-list >> text=Marks', 'aria-current')) === 'page' && !(await page.locator('.nc-day.on', { hasText: 'Daybook' }).count()), 'the column does not say where you are');
+    must((await page.locator('.db-write').count()) === 0, 'a box to write in stands among the marks');
+    const row = page.locator('.db-note', { hasText: marked });
+    must((await row.locator('.mk-you').count()) === 0 && (await row.locator('.db-from').innerText()).length > 3, 'it does not say which book it is from');
+    await row.locator('.db-quote').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+  });
+
   await runner.check('an agent can put the days in another order', async () => {
     await at();
     await page.evaluate(() => {

@@ -3,6 +3,7 @@
      #human-memory/h-…             your days, at that entry
      #human-memory/notes           what you wrote beside your books
      #human-memory/notes/w-…       what you wrote in that book
+     #human-memory/marks           every place you marked in your books, the newest first
      #human-memory/f/<folder>      a folder
      #human-memory/n/<path>        a note (mind/note.js)
      #human-memory/new/<folder>    a new one in that folder
@@ -43,13 +44,13 @@ export function mount(main, r, ctx) {
   else if (kind === 'f') contents(P);
   else {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
-      beside = kind === 'notes';
+      beside = kind === 'notes' || kind === 'marks';
     P.days = true;
     page.classList.add('days');
     daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,
-      only: beside ? 'notes' : (kind ? null : asked.list || null),
+      only: beside ? kind : (kind ? null : asked.list || null),
       order: asked.order,
     });
   }
