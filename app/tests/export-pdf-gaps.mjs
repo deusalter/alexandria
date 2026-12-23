@@ -5,10 +5,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import {
+  TRIM_SIZES,
   buildBook,
   closePdfWorkers,
   exportManuscriptPdf,
@@ -64,14 +66,14 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-export-pdf-gaps-'));
 const archiveDir = path.join(root, 'archive');
 await ensureArchiveLayout(archiveDir);
 
-async function makeMs(id, title, bodyMd, kind = 'novel') {
+async function makeMs(id, title, bodyMd, kind = 'novel', chapterTitle = 'Opening') {
   const dir = safeResolve(archiveDir, 'manuscripts', id);
   await fs.mkdir(dir, { recursive: true });
   await atomicWriteJson(safeResolve(dir, 'manuscript.json'), {
     id,
     title,
     kind,
-    chapters: [{ n: 1, title: 'Opening', file: '01-opening.md' }],
+    chapters: [{ n: 1, title: chapterTitle, file: '01-opening.md' }],
   });
   await fs.writeFile(safeResolve(dir, '01-opening.md'), bodyMd, 'utf8');
   return id;
@@ -82,6 +84,7 @@ async function withPage(html, fn) {
   if (!sharedBrowser) sharedBrowser = await launchBrowser();
   const page = await sharedBrowser.newPage({ viewport: { width: 1200, height: 1600 } });
   try {
+    await page.emulateMedia({ media: 'print' });
     await page.setContent(html, { waitUntil: 'load' });
     return await page.evaluate(fn);
   } finally {
@@ -205,7 +208,7 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     assert.ok(firstPageInfo.firstPageTextLen > 120, `Too little list text on first page: ${firstPageInfo.firstPageTextLen}`);
   });
 
-  await check('List with many footnotes packs multiple items per page, and 6x9 long multi-block quotations stay inside the bottom margin', async () => {
+  await check('List with many short footnotes packs multiple items per page without leaving blank holes on lists with a long footnote', async () => {
     const items = [];
     const defs = [];
     for (let i = 1; i <= 14; i++) {
@@ -226,39 +229,153 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     assert.equal(listStats.footnoteOverlaps, 0, `List footnote overlaps: ${listStats.footnoteOverlaps}`);
     assert.ok(listStats.bodyPages <= 4, `14 short footnoted list items took too many body pages (${listStats.bodyPages})`);
 
-    const qPara = 'The lighthouse keeper wrote each watch in a bound ledger, noting the barometer, the wind direction, and the height of the swell against the granite steps. '.repeat(5).trim();
-    const quoteBody = [
-      'Opening narrative paragraph introducing the long archival quotation that spans multiple pages.',
-      '',
-      Array.from({ length: 12 }, (_, i) => `> Block ${i + 1}. ${qPara}`).join('\n>\n'),
-      '',
-      'Closing narrative paragraph after the long quotation.',
-    ].join('\n');
-    const quoteMs = await makeMs('ms-long-quote-6x9', 'Long Quote', quoteBody);
-    const quoteBuilt = await buildBook(archiveDir, quoteMs, {
+    // List where item 3 has a 450-word footnote must not leave a near-empty page before item 3
+    const S = 'The northern charts were revised each autumn after the gales shifted the outer sandbars along the approaches. ';
+    const words = (n) => Array.from({ length: n }, (_, i) => ['tide', 'harbour', 'ledger', 'granite', 'lantern', 'keeper'][i % 6]).join(' ') + '.';
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+    const longNoteMd = [
+      ...Array(3).fill(S.repeat(3).trim()),
+      ids.map((i) => `${i}. Item ${i} of the survey records the soundings taken off the pier.[^a${i}]`).join('\n'),
+      ...Array(5).fill(S.repeat(3).trim()),
+      ...ids.map((i) => `[^a${i}]: ` + (i === 3 ? words(450) : `Short note ${i}.`)),
+    ].join('\n\n');
+    const longNoteMs = await makeMs('ms-list-long-fn', 'Long Note In List', longNoteMd, 'essay');
+    const longNoteBuilt = await buildBook(archiveDir, longNoteMs, {
+      trimSize: '5x8',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+    const longNoteCheck = await withPage(longNoteBuilt.html, async () => {
+      await document.fonts.ready;
+      const stats = window.__ALEX_PAGINATE__();
+      const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet:not(.is-blank)'));
+      const blankFractions = sheets.map((sh) => {
+        const r = sh.getBoundingClientRect();
+        const cs = getComputedStyle(sh);
+        const top = r.top + (parseFloat(cs.paddingTop) || 72);
+        const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 72);
+        const h = bottom - top;
+        const bodyLast = sh.querySelector('.page-body')?.lastElementChild;
+        const fnBox = sh.querySelector('.page-footnotes');
+        const fnVisible = fnBox && fnBox.style.display !== 'none';
+        const usedBody = bodyLast ? Math.max(0, bodyLast.getBoundingClientRect().bottom - top) : 0;
+        const usedFn = fnVisible ? fnBox.getBoundingClientRect().height : 0;
+        return Math.max(0, 1 - (usedBody + usedFn) / h);
+      });
+      return { stats, blankFractions };
+    });
+    assert.equal(longNoteCheck.stats.overflowSheets, 0);
+    assert.equal(longNoteCheck.stats.footnoteOverlaps, 0);
+    assert.ok(longNoteCheck.stats.bodyPages <= 4, `Expected <= 4 body pages with long list footnote, got ${longNoteCheck.stats.bodyPages}`);
+    const nonFinalMaxBlank = Math.max(...longNoteCheck.blankFractions.slice(0, -1));
+    assert.ok(nonFinalMaxBlank < 0.5, `Non-final page left ${(nonFinalMaxBlank * 100).toFixed(0)}% blank: ${JSON.stringify(longNoteCheck.blankFractions)}`);
+  });
+
+  await check('6x9 long nested multi-block quotation prints every word inside the real PDF bottom margin', async () => {
+    const lines = [];
+    for (let i = 0; i < 70; i++) {
+      const base = i * 6;
+      lines.push(`> > | q130x${base}z q130x${base + 1}z q130x${base + 2}z q130x${base + 3}z q130x${base + 4}z q130x${base + 5}z`);
+    }
+    const msId = await makeMs('ms-nested-quote-6x9', 'Nested Quote', lines.join('\n'), 'novel', '');
+    const res = await exportManuscriptPdf(archiveDir, msId, {
       trimSize: '6x9',
       includeHalfTitle: false,
       rectoChapters: false,
     });
-    const quoteCheck = await withPage(quoteBuilt.html, async () => {
-      await document.fonts.ready;
-      const stats = window.__ALEX_PAGINATE__();
-      let maxOverBottom = 0;
-      for (const sh of document.querySelectorAll('#book-pages .book-sheet')) {
-        const area = sh.querySelector('.type-area');
-        const body = sh.querySelector('.page-body');
-        if (!area || !body?.lastElementChild) continue;
-        const areaBottom = area.getBoundingClientRect().bottom;
-        const over = body.lastElementChild.getBoundingClientRect().bottom - areaBottom;
-        if (over > maxOverBottom) maxOverBottom = over;
+    assert.equal(res.overflowSheets, 0, `Overflow sheets: ${res.overflowSheets}`);
+
+    const minBodyY = TRIM_SIZES['6x9'].margin.bottom * 72; // 67.68pt from bottom of 6x9 sheet
+    const pdfDoc = await getDocument({ data: new Uint8Array(res.buffer), disableWorker: true }).promise;
+    let foundTokens = 0;
+    const belowMargin = [];
+    for (let p = 1; p <= pdfDoc.numPages; p++) {
+      const page = await pdfDoc.getPage(p);
+      const tc = await page.getTextContent();
+      for (const item of tc.items) {
+        const str = String(item.str || '').trim();
+        if (!str) continue;
+        const y = item.transform?.[5];
+        if (str.includes('q130x')) {
+          foundTokens += (str.match(/q130x\d+z/g) || []).length;
+          if (typeof y === 'number' && y < minBodyY - 4) {
+            belowMargin.push({ page: p, y: Number(y.toFixed(1)), minBodyY: Number(minBodyY.toFixed(1)), str });
+          }
+        }
       }
-      return { stats, maxOverBottom };
-    });
-    assert.equal(quoteCheck.stats.overflowSheets, 0, `6x9 multi-block quotation overflowed ${quoteCheck.stats.overflowSheets} sheet(s)`);
-    assert.ok(quoteCheck.maxOverBottom <= 2, `6x9 quotation sat ${quoteCheck.maxOverBottom.toFixed(1)}px past bottom margin`);
+    }
+    await pdfDoc.destroy();
+    assert.equal(foundTokens, 70 * 6, `Lost tokens in 6x9 nested quotation PDF: got ${foundTokens} of ${70 * 6}`);
+    assert.equal(belowMargin.length, 0, `Lines printed below 6x9 bottom margin: ${JSON.stringify(belowMargin.slice(0, 5))}`);
   });
 
-  await check('Single-line quoted paragraph is not orphaned, justified split lines avoid wide rivers, and facing spreads stay balanced', async () => {
+  await check('Facing verso/recto spreads balance when verso ends one line short, without adding a sparse extra last page', async () => {
+    // 1. Real spread balancing check using actual sheet padding bounds (not a nonexistent class)
+    const p3 = 'Along the northern headland the lantern burned steadily through the salt mist while the boatmen tallied the winter soundings by hand. '.repeat(2).trim();
+    const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(3).trim();
+    const spreadMd = Array.from({ length: 18 }, (_, i) => (i % 3 === 0 ? p3 : pLong)).join('\n\n');
+    const spreadMs = await makeMs('ms-spread-balance', 'Spread Balance', spreadMd);
+    const spreadBuilt = await buildBook(archiveDir, spreadMs, {
+      trimSize: '5x8',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+    const spreadCheck = await withPage(spreadBuilt.html, async () => {
+      await document.fonts.ready;
+      const stats = window.__ALEX_PAGINATE__();
+      const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet:not(.is-blank)'));
+      const gapOf = (sh) => {
+        const r = sh.getBoundingClientRect();
+        const cs = getComputedStyle(sh);
+        const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 72);
+        const last = sh.querySelector('.page-body')?.lastElementChild;
+        if (!last || last.tagName !== 'P') return null;
+        return { gap: bottom - last.getBoundingClientRect().bottom, lineH: parseFloat(getComputedStyle(last).lineHeight) || 18 };
+      };
+      let checkedSpreads = 0;
+      let maxDiff = 0;
+      for (let i = 0; i < sheets.length - 2; i++) {
+        const v = sheets[i];
+        const r = sheets[i + 1];
+        if (v.dataset.side !== 'verso' || r.dataset.side !== 'recto') continue;
+        if (v.querySelector('.chapter-opener') || r.querySelector('.chapter-opener')) continue;
+        const gv = gapOf(v);
+        const gr = gapOf(r);
+        if (!gv || !gr) continue;
+        if (gv.gap >= gv.lineH * 0.6 && gv.gap <= gv.lineH * 1.45) {
+          checkedSpreads++;
+          const diff = Math.abs(gv.gap - gr.gap);
+          if (diff > maxDiff) maxDiff = diff;
+        }
+      }
+      return { stats, checkedSpreads, maxDiff };
+    });
+    assert.equal(spreadCheck.stats.overflowSheets, 0);
+    assert.ok(spreadCheck.checkedSpreads >= 1, 'Test fixture must exercise at least one one-line-short verso spread');
+    assert.ok(spreadCheck.maxDiff <= 8, `Facing verso/recto spread differed by ${spreadCheck.maxDiff.toFixed(1)}px`);
+
+    // 2. Generated book that fits cleanly in 5 full pages must NOT gain a sparse 6th page from facing-page balance
+    let seed = 78 * 101 + 7;
+    const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const V = 'the harbour keeper wrote of tide and weather in a ledger while gulls circled above granite steps where boats waited for morning light and an extraordinarily incomprehensible internationalisation'.split(' ');
+    const sent = (n) => Array.from({ length: n }, () => V[rnd(V.length)]).join(' ') + '.';
+    const para = () => sent(6 + rnd(90));
+    const seedMd = Array.from({ length: 6 + rnd(20) }, () => (rnd(5) === 0 ? '> ' + para() : para())).join('\n\n');
+    const seedMs = await makeMs('ms-spread-no-tail', 'No Sparse Tail', seedMd);
+    const seedBuilt = await buildBook(archiveDir, seedMs, {
+      trimSize: '5x8',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+    const seedStats = await withPage(seedBuilt.html, async () => {
+      await document.fonts.ready;
+      return window.__ALEX_PAGINATE__();
+    });
+    assert.equal(seedStats.overflowSheets, 0);
+    assert.ok(seedStats.bodyPages <= 5, `Facing-page balance added an extra trailing page (got ${seedStats.bodyPages} pages, expected <= 5)`);
+  });
+
+  await check('Single-line quoted paragraph is not orphaned at the foot of a page, and justified splits avoid stretched last lines', async () => {
     const filler = 'Along the outer harbour the bell buoy rang steadily through the rising fog while the watchmen checked the moorings. '.repeat(4).trim();
     const longWord = 'Supercalifragilisticexpialidociousnessunbreakableword';
     const md = [
@@ -271,13 +388,6 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
       '> One brief quoted line.',
       '>',
       `> Second quoted paragraph that runs on across multiple lines: ${filler}`,
-      '',
-      filler,
-      filler,
-      filler,
-      filler,
-      filler,
-      filler,
     ].join('\n\n');
     const msId = await makeMs('ms-quote-orphan-justify', 'Quote And Justify', md);
     const { html } = await buildBook(archiveDir, msId, {
@@ -292,10 +402,7 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
       const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet'));
       let singleLineQuotedOrphan = false;
       let stretchedSplitLine = false;
-      let maxSpreadDiff = 0;
-
-      for (let i = 0; i < sheets.length; i++) {
-        const sh = sheets[i];
+      for (const sh of sheets) {
         const last = sh.querySelector('.page-body')?.lastElementChild;
         if (last && last.tagName === 'BLOCKQUOTE') {
           const p = last.children.length === 1 && last.children[0].tagName === 'P' ? last.children[0] : null;
@@ -308,35 +415,15 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
           const lastRect = rects[rects.length - 1];
           if (lastRect && lastRect.width < last.clientWidth * 0.85) stretchedSplitLine = true;
         }
-        // Check facing verso/recto body spreads that are both full prose pages (not opener, not last page)
-        if (sh.dataset.side === 'verso' && i + 1 < sheets.length - 1 && sheets[i + 1].dataset.side === 'recto') {
-          const next = sheets[i + 1];
-          if (!sh.querySelector('.chapter-opener') && !next.querySelector('.chapter-opener')) {
-            const b1 = sh.querySelector('.page-body')?.lastElementChild;
-            const b2 = next.querySelector('.page-body')?.lastElementChild;
-            const a1 = sh.querySelector('.type-area');
-            const a2 = next.querySelector('.type-area');
-            if (b1?.tagName === 'P' && b2?.tagName === 'P' && a1 && a2) {
-              const g1 = a1.getBoundingClientRect().bottom - b1.getBoundingClientRect().bottom;
-              const g2 = a2.getBoundingClientRect().bottom - b2.getBoundingClientRect().bottom;
-              const lineH = parseFloat(getComputedStyle(b1).lineHeight) || 18;
-              if (g1 >= lineH * 0.6 && g1 <= lineH * 1.45) {
-                const diff = Math.abs(g1 - g2);
-                if (diff > maxSpreadDiff) maxSpreadDiff = diff;
-              }
-            }
-          }
-        }
       }
-      return { stats, singleLineQuotedOrphan, stretchedSplitLine, maxSpreadDiff };
+      return { stats, singleLineQuotedOrphan, stretchedSplitLine };
     });
     assert.equal(checkRes.stats.overflowSheets, 0, `Overflow: ${checkRes.stats.overflowSheets}`);
     assert.equal(checkRes.singleLineQuotedOrphan, false, 'Single-line quoted paragraph was orphaned at the foot of a page');
     assert.equal(checkRes.stretchedSplitLine, false, 'Split paragraph justified a visibly short last line');
-    assert.ok(checkRes.maxSpreadDiff <= 12, `Facing verso/recto pages differed by ${checkRes.maxSpreadDiff.toFixed(1)}px`);
   });
 
-  await check('Footnote split on a tight body page relaxes orphan rule instead of pushing the whole note to the next page', async () => {
+  await check('Footnote split on a tight body page starts on its referencing page without leaving a single-line widow on the next page', async () => {
     const para = 'The northern charts were revised each autumn after the equinoctial gales shifted the outer sandbars along the approaches. '.repeat(3).trim();
     const longNote = 'Archival survey notes from the Hydrographic Office record fourteen separate soundings taken between October and December, each corrected for barometric tide and verified against the headland transit bearings.';
     const md = [
@@ -361,19 +448,34 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
       const sheets = Array.from(document.querySelectorAll('#book-pages .book-sheet'));
       let refPage = -1;
       let fnStartPage = -1;
+      let contWidowLines = null;
       for (let i = 0; i < sheets.length; i++) {
         if (sheets[i].querySelector('.page-body [data-fn-id]')) refPage = i;
         const fnItems = sheets[i].querySelectorAll('.page-footnotes .fn-item');
         for (const item of fnItems) {
           const clean = (item.textContent || '').replace(/\u00AD/g, '');
           if (clean.includes('Archival survey notes')) fnStartPage = i;
+          else if (fnStartPage >= 0 && i > fnStartPage && item.querySelector('.fn-cont-para')) {
+            const p = item.querySelector('.fn-cont-para');
+            const range = document.createRange();
+            range.selectNodeContents(p);
+            const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+            const lines = [];
+            for (const r of rects) {
+              if (!lines.some((ln) => Math.abs(ln.top - r.top) < Math.max(r.height, ln.height) * 0.6)) lines.push(r);
+            }
+            contWidowLines = lines.length;
+          }
         }
       }
-      return { stats, refPage, fnStartPage };
+      return { stats, refPage, fnStartPage, contWidowLines };
     });
     assert.equal(fnCheck.stats.overflowSheets, 0);
     assert.equal(fnCheck.stats.footnoteOverlaps, 0);
     assert.ok(fnCheck.refPage >= 0 && fnCheck.fnStartPage === fnCheck.refPage, `Footnote started on page ${fnCheck.fnStartPage} instead of ref page ${fnCheck.refPage}`);
+    if (fnCheck.contWidowLines !== null) {
+      assert.ok(fnCheck.contWidowLines >= 2, `Footnote continuation left a single-line widow (${fnCheck.contWidowLines} line)`);
+    }
   });
 } finally {
   if (sharedBrowser) await sharedBrowser.close().catch(() => {});

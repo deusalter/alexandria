@@ -1047,7 +1047,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           if (targetEl.tagName === 'P') {
             const pLines = getLineRects(targetEl).length;
             const minO = isFirstBlockInBox || relaxOrphan ? 1 : 2;
-            const minW = pLines >= 3 && !relaxOrphan ? 2 : 1;
+            const minW = pLines >= 3 ? 2 : 1;
             return splitParagraphToFit(targetEl, limitBottom, minO, minW, 'fn-cont-para');
           }
           return splitBlockToFit(targetEl, limitBottom, isFirstBlockInBox);
@@ -1252,309 +1252,392 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
 
     const headerEl = sec.querySelector('.chapter-opener');
-    const flowNodes = Array.from(sec.querySelectorAll(':scope > .flow-content > .flow-block')).map((el) => el.cloneNode(true));
+    const flowTemplateNodes = Array.from(sec.querySelectorAll(':scope > .flow-content > .flow-block'));
 
-    let isFirstChapterPage = true;
-    let versoSpreadShortfall = 0;
-    const placedFnIds = new Set();
-    let pendingFns = [];
-    let sheetFnState = {
-      baseItems: [],
-      baseOverflow: [],
-      hasContRule: false,
-      placedIds: placedFnIds,
-      finalOverflow: null,
-    };
+    const runChapterLayout = (balanceSpreads) => {
+      const flowNodes = flowTemplateNodes.map((el) => el.cloneNode(true));
+      let isFirstChapterPage = true;
+      let versoSpreadShortfall = 0;
+      let appliedVersoBalance = false;
+      const placedFnIds = new Set();
+      let pendingFns = [];
+      let sheetFnState = {
+        baseItems: [],
+        baseOverflow: [],
+        hasContRule: false,
+        placedIds: placedFnIds,
+        finalOverflow: null,
+      };
 
-    const pageTargetBottomFor = (curSheet) => {
-      const base = allowedBottomFor(curSheet);
-      if (versoSpreadShortfall <= 0 || curSheet.dataset.side !== 'recto') return base;
-      const fnBoxEl = curSheet.querySelector('.page-footnotes');
-      if (fnBoxEl && fnBoxEl.style.display !== 'none') return base;
-      if (curSheet.querySelector('.chapter-opener')) return base;
-      return base - versoSpreadShortfall;
-    };
+      const pageTargetBottomFor = (curSheet) => {
+        const base = allowedBottomFor(curSheet);
+        if (!balanceSpreads || versoSpreadShortfall <= 0 || curSheet.dataset.side !== 'recto') return base;
+        const fnBoxEl = curSheet.querySelector('.page-footnotes');
+        if (fnBoxEl && fnBoxEl.style.display !== 'none') return base;
+        if (curSheet.querySelector('.chapter-opener')) return base;
+        return base - versoSpreadShortfall;
+      };
 
-    const isSheetOverflowingTarget = (curSheet) => {
-      if (isOverflowing(curSheet)) return true;
-      if (versoSpreadShortfall <= 0 || curSheet.dataset.side !== 'recto') return false;
-      const b = curSheet.querySelector('.page-body');
-      if (!b || !b.lastElementChild) return false;
-      return b.lastElementChild.getBoundingClientRect().bottom > pageTargetBottomFor(curSheet) + 0.5;
-    };
+      const isSheetOverflowingTarget = (curSheet) => {
+        if (isOverflowing(curSheet)) return true;
+        if (!balanceSpreads || versoSpreadShortfall <= 0 || curSheet.dataset.side !== 'recto') return false;
+        const b = curSheet.querySelector('.page-body');
+        if (!b || !b.lastElementChild) return false;
+        return b.lastElementChild.getBoundingClientRect().bottom > pageTargetBottomFor(curSheet) + 0.5;
+      };
 
-    const recordVersoBalance = (closedSheet) => {
-      versoSpreadShortfall = 0;
-      if (!closedSheet || closedSheet.dataset.side !== 'verso') return;
-      if (closedSheet.querySelector('.chapter-opener')) return;
-      const fnBoxEl = closedSheet.querySelector('.page-footnotes');
-      if (fnBoxEl && fnBoxEl.style.display !== 'none') return;
-      const b = closedSheet.querySelector('.page-body');
-      const last = b?.lastElementChild;
-      if (!last || last.tagName !== 'P') return;
-      const bounds = typeAreaBoundsFor(closedSheet);
-      const lineStep = Math.max(12, parseFloat(getComputedStyle(last).lineHeight) || 18);
-      const gap = bounds.bottom - last.getBoundingClientRect().bottom;
-      if (gap >= lineStep * 0.6 && gap <= lineStep * 1.45) {
-        versoSpreadShortfall = gap;
-      }
-    };
-
-    const openChapterPage = (hasMoreBody = true) => {
-      bodyFolio++;
-      const folioStr = String(bodyFolio);
-      const nextSheet = makeSheet({
-        kind,
-        runningHead,
-        showHead: !isFirstChapterPage,
-        folioText: folioStr,
-        folioPlace: isFirstChapterPage ? 'bottom' : 'top',
-        blank: false,
-      });
-      if (isFirstChapterPage) {
-        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side });
-      }
-      isFirstChapterPage = false;
-
-      if (pendingFns.length > 0) {
-        const bounds = typeAreaBoundsFor(nextSheet);
-        const budget = hasMoreBody ? Math.floor(bounds.height * 0.72) : Math.floor(bounds.height * 0.96);
-        const firstIsCont = Boolean(pendingFns[0]?.isContinuation);
-        const res = mountFootnotesBounded(nextSheet, pendingFns, firstIsCont, budget, !hasMoreBody);
-        sheetFnState = {
-          baseItems: res.placedItems,
-          baseOverflow: res.overflow,
-          hasContRule: firstIsCont,
-          placedIds: placedFnIds,
-          finalOverflow: null,
-        };
-        pendingFns = [];
-      } else {
-        sheetFnState = {
-          baseItems: [],
-          baseOverflow: [],
-          hasContRule: false,
-          placedIds: placedFnIds,
-          finalOverflow: null,
-        };
-      }
-      return nextSheet;
-    };
-
-    const finalizeSheetFootnotes = (curSheet) => {
-      recordVersoBalance(curSheet);
-      if (sheetFnState.finalOverflow !== null) {
-        pendingFns = sheetFnState.finalOverflow;
-        return;
-      }
-      const syncRes = syncPageFootnotes(curSheet, fnMap, sheetFnState);
-      for (const id of syncRes.mountedNewIds || []) placedFnIds.add(id);
-      const nextQueue = [...(syncRes.overflow || [])];
-      for (const id of syncRes.deferredIds || []) {
-        placedFnIds.add(id);
-        nextQueue.push({ id, isContinuation: false, html: fnMap.get(id) });
-      }
-      pendingFns = nextQueue;
-    };
-
-    let sheet = openChapterPage(true);
-    let body = sheet.querySelector('.page-body');
-    if (headerEl) body.appendChild(headerEl.cloneNode(true));
-
-    const queue = flowNodes.slice();
-    let guard = 0;
-    while (queue.length && guard < 10000) {
-      guard++;
-      const node = queue.shift();
-      body.appendChild(node);
-      syncPageFootnotes(sheet, fnMap, sheetFnState);
-
-      if (!isSheetOverflowingTarget(sheet)) {
-        // Heading orphan guard: if a heading sits near the bottom and the next block won't even start cleanly, move heading to next page.
-        if (node.classList.contains('flow-heading') && queue.length > 0) {
-          const peek = queue[0];
-          body.appendChild(peek);
-          syncPageFootnotes(sheet, fnMap, sheetFnState);
-          let needsMove = isSheetOverflowingTarget(sheet);
-          if (needsMove && peek.tagName === 'P' && peek.classList.contains('body-para')) {
-            const maxB = pageTargetBottomFor(sheet);
-            const fitLines = getLineRects(peek).filter((ln) => ln.bottom <= maxB + 0.5).length;
-            if (fitLines >= 2) needsMove = false;
-          }
-          body.removeChild(peek);
-          syncPageFootnotes(sheet, fnMap, sheetFnState);
-          if (needsMove && body.children.length > 1) {
-            body.removeChild(node);
-            syncPageFootnotes(sheet, fnMap, sheetFnState);
-            queue.unshift(node);
-            finalizeSheetFootnotes(sheet);
-            sheet = openChapterPage(queue.length > 0);
-            body = sheet.querySelector('.page-body');
-          }
+      const recordVersoBalance = (closedSheet) => {
+        versoSpreadShortfall = 0;
+        if (!balanceSpreads || !closedSheet || closedSheet.dataset.side !== 'verso') return;
+        if (closedSheet.querySelector('.chapter-opener')) return;
+        const fnBoxEl = closedSheet.querySelector('.page-footnotes');
+        if (fnBoxEl && fnBoxEl.style.display !== 'none') return;
+        const b = closedSheet.querySelector('.page-body');
+        const last = b?.lastElementChild;
+        if (!last || last.tagName !== 'P') return;
+        const bounds = typeAreaBoundsFor(closedSheet);
+        const lineStep = Math.max(12, parseFloat(getComputedStyle(last).lineHeight) || 18);
+        const gap = bounds.bottom - last.getBoundingClientRect().bottom;
+        if (gap >= lineStep * 0.6 && gap <= lineStep * 1.45) {
+          versoSpreadShortfall = gap;
         }
-        continue;
-      }
+      };
 
-      const bounds = typeAreaBoundsFor(sheet);
-      const isSole = body.children.length === 1;
-      const isFirstAfterHeader = body.children.length === 2 && Boolean(body.firstElementChild?.classList.contains('chapter-opener'));
+      const openChapterPage = (hasMoreBody = true) => {
+        bodyFolio++;
+        const folioStr = String(bodyFolio);
+        const nextSheet = makeSheet({
+          kind,
+          runningHead,
+          showHead: !isFirstChapterPage,
+          folioText: folioStr,
+          folioPlace: isFirstChapterPage ? 'bottom' : 'top',
+          blank: false,
+        });
+        if (isFirstChapterPage) {
+          chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side });
+        }
+        isFirstChapterPage = false;
 
-      // Lists carrying footnotes across multiple items: find the largest prefix of items that fits together
-      // with ONLY those items' own footnotes, so remaining items' footnotes do not crush the page to 1-2 items.
-      if ((node.tagName === 'UL' || node.tagName === 'OL') && node.children.length > 1 && node.querySelector('[data-fn-id]')) {
-        const allItems = Array.from(node.children);
-        const baseStart = node.tagName === 'OL' ? (parseInt(node.getAttribute('start') || '1', 10) || 1) : 1;
-        const testPrefixFits = (count) => {
-          node.replaceChildren(...allItems.slice(0, count));
-          syncPageFootnotes(sheet, fnMap, sheetFnState);
-          return !isOverflowing(sheet);
-        };
-        let lo = 1, hi = allItems.length - 1, bestFit = 0;
-        while (lo <= hi) {
-          const mid = (lo + hi) >> 1;
-          if (testPrefixFits(mid)) {
-            bestFit = mid;
-            lo = mid + 1;
+        if (pendingFns.length > 0) {
+          const bounds = typeAreaBoundsFor(nextSheet);
+          const budget = hasMoreBody ? Math.floor(bounds.height * 0.72) : Math.floor(bounds.height * 0.96);
+          const firstIsCont = Boolean(pendingFns[0]?.isContinuation);
+          const res = mountFootnotesBounded(nextSheet, pendingFns, firstIsCont, budget, !hasMoreBody);
+          sheetFnState = {
+            baseItems: res.placedItems,
+            baseOverflow: res.overflow,
+            hasContRule: firstIsCont,
+            placedIds: placedFnIds,
+            finalOverflow: null,
+          };
+          pendingFns = [];
+        } else {
+          sheetFnState = {
+            baseItems: [],
+            baseOverflow: [],
+            hasContRule: false,
+            placedIds: placedFnIds,
+            finalOverflow: null,
+          };
+        }
+        return nextSheet;
+      };
+
+      const finalizeSheetFootnotes = (curSheet) => {
+        recordVersoBalance(curSheet);
+        if (sheetFnState.finalOverflow !== null) {
+          pendingFns = sheetFnState.finalOverflow;
+          return;
+        }
+        const syncRes = syncPageFootnotes(curSheet, fnMap, sheetFnState);
+        for (const id of syncRes.mountedNewIds || []) placedFnIds.add(id);
+        const nextQueue = [...(syncRes.overflow || [])];
+        for (const id of syncRes.deferredIds || []) {
+          placedFnIds.add(id);
+          nextQueue.push({ id, isContinuation: false, html: fnMap.get(id) });
+        }
+        pendingFns = nextQueue;
+      };
+
+      let sheet = openChapterPage(true);
+      let body = sheet.querySelector('.page-body');
+      if (headerEl) body.appendChild(headerEl.cloneNode(true));
+
+      const queue = flowNodes.slice();
+      let guard = 0;
+      while (queue.length && guard < 10000) {
+        guard++;
+        const node = queue.shift();
+        body.appendChild(node);
+        syncPageFootnotes(sheet, fnMap, sheetFnState);
+
+        let overSheet = isOverflowing(sheet);
+        let overTarget = overSheet || isSheetOverflowingTarget(sheet);
+        // Never let facing-page balance push the final lines of a chapter onto an extra trailing page.
+        if (overTarget && !overSheet && balanceSpreads && versoSpreadShortfall > 0 && sheet.dataset.side === 'recto') {
+          let restFitsOnSheet = false;
+          if (queue.length === 0) {
+            restFitsOnSheet = true;
+          } else if (queue.length <= 6 && !queue.some((q) => q.querySelector && q.querySelector('[data-fn-id]'))) {
+            for (const q of queue) body.appendChild(q);
+            restFitsOnSheet = !isOverflowing(sheet);
+            for (const q of queue) body.removeChild(q);
+          }
+          if (restFitsOnSheet) {
+            versoSpreadShortfall = 0;
+            overTarget = false;
           } else {
-            hi = mid - 1;
+            appliedVersoBalance = true;
           }
         }
-        if (bestFit >= 1) {
-          node.replaceChildren(...allItems.slice(0, bestFit));
+
+        if (!overTarget) {
+          // Heading orphan guard: if a heading sits near the bottom and the next block won't even start cleanly, move heading to next page.
+          if (node.classList.contains('flow-heading') && queue.length > 0) {
+            const peek = queue[0];
+            body.appendChild(peek);
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            let needsMove = isSheetOverflowingTarget(sheet);
+            if (needsMove && peek.tagName === 'P' && peek.classList.contains('body-para')) {
+              const maxB = pageTargetBottomFor(sheet);
+              const fitLines = getLineRects(peek).filter((ln) => ln.bottom <= maxB + 0.5).length;
+              if (fitLines >= 2) needsMove = false;
+            }
+            body.removeChild(peek);
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            if (needsMove && body.children.length > 1) {
+              body.removeChild(node);
+              syncPageFootnotes(sheet, fnMap, sheetFnState);
+              queue.unshift(node);
+              finalizeSheetFootnotes(sheet);
+              sheet = openChapterPage(queue.length > 0);
+              body = sheet.querySelector('.page-body');
+            }
+          }
+          continue;
+        }
+
+        const bounds = typeAreaBoundsFor(sheet);
+        const isSole = body.children.length === 1;
+        const isFirstAfterHeader = body.children.length === 2 && Boolean(body.firstElementChild?.classList.contains('chapter-opener'));
+
+        // Lists carrying footnotes across multiple items: find the largest prefix of items that fits together
+        // with ONLY those items' own footnotes, unless the next item itself carries an oversized footnote
+        // that should be split on this page by mountFootnotesBounded rather than leaving a large blank hole.
+        if ((node.tagName === 'UL' || node.tagName === 'OL') && node.children.length > 1 && node.querySelector('[data-fn-id]')) {
+          const allItems = Array.from(node.children);
+          const baseStart = node.tagName === 'OL' ? (parseInt(node.getAttribute('start') || '1', 10) || 1) : 1;
+          const measureFnHeight = () => {
+            const box = sheet.querySelector('.page-footnotes');
+            return box && box.style.display !== 'none' ? box.getBoundingClientRect().height : 0;
+          };
+          const testPrefixFits = (count) => {
+            node.replaceChildren(...allItems.slice(0, count));
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            return !isOverflowing(sheet);
+          };
+          let lo = 1, hi = allItems.length - 1, bestFit = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (testPrefixFits(mid)) {
+              bestFit = mid;
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          let usePrefix = bestFit >= 1;
+          if (usePrefix) {
+            node.replaceChildren(...allItems.slice(0, bestFit));
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            const usedBottom = node.getBoundingClientRect().bottom;
+            const fnBefore = measureFnHeight();
+            const freeBeforeNext = allowedBottomFor(sheet) - usedBottom;
+            if (freeBeforeNext > bounds.height * 0.22 && bestFit < allItems.length && allItems[bestFit].querySelector('[data-fn-id]')) {
+              node.replaceChildren(...allItems.slice(0, bestFit + 1));
+              syncPageFootnotes(sheet, fnMap, sheetFnState);
+              const bodyBottomWithNext = node.getBoundingClientRect().bottom;
+              const fnAfter = measureFnHeight();
+              if (bodyBottomWithNext <= bounds.bottom - 52 && (fnAfter - fnBefore) > freeBeforeNext * 0.65) {
+                usePrefix = false;
+              }
+            }
+          }
+          if (usePrefix) {
+            node.replaceChildren(...allItems.slice(0, bestFit));
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            const restList = document.createElement(node.tagName.toLowerCase());
+            restList.className = 'flow-block list-cont';
+            if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart + bestFit));
+            for (let i = bestFit; i < allItems.length; i++) restList.appendChild(allItems[i]);
+            queue.unshift(restList);
+            finalizeSheetFootnotes(sheet);
+            sheet = openChapterPage(true);
+            body = sheet.querySelector('.page-body');
+            continue;
+          }
+          node.replaceChildren(...allItems);
           syncPageFootnotes(sheet, fnMap, sheetFnState);
-          const restList = document.createElement(node.tagName.toLowerCase());
-          restList.className = 'flow-block list-cont';
-          if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart + bestFit));
-          for (let i = bestFit; i < allItems.length; i++) restList.appendChild(allItems[i]);
-          queue.unshift(restList);
+        }
+
+        // Check if an oversized footnote itself is causing the overflow (e.g. a footnote taller than half the page
+        // or a sole block whose footnote overflows a fresh page).
+        const fnBox = sheet.querySelector('.page-footnotes');
+        const fnHeight = fnBox && fnBox.style.display !== 'none' ? fnBox.getBoundingClientRect().height : 0;
+        const bodyOnlyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
+        const bodyFitsWithoutFn = bodyOnlyBottom <= bounds.bottom - 36;
+        const hasNewFnOnSheet = Array.from(body.querySelectorAll('[data-fn-id]')).some(
+          (el) => fnMap.has(el.dataset.fnId) && !placedFnIds.has(el.dataset.fnId)
+        );
+
+        if (hasNewFnOnSheet && sheetFnState.baseOverflow.length === 0 && (fnHeight > bounds.height * 0.55 || (isSole && bodyFitsWithoutFn))) {
+          let didSplitBody = false;
+          // If body itself also runs past the bottom margin, split body first leaving room for at least 3 footnote lines.
+          if (!bodyFitsWithoutFn) {
+            const beforeBody = node.cloneNode(true);
+            const splitBody = splitBlockToFit(node, bounds.bottom - 52, isSole);
+            if (splitBody.action === 'split') {
+              queue.unshift(splitBody.restEl);
+              didSplitBody = true;
+            } else {
+              body.replaceChild(beforeBody, node);
+              if (!isSole) {
+                body.removeChild(beforeBody);
+                syncPageFootnotes(sheet, fnMap, sheetFnState);
+                queue.unshift(beforeBody);
+                finalizeSheetFootnotes(sheet);
+                sheet = openChapterPage(true);
+                body = sheet.querySelector('.page-body');
+                continue;
+              }
+            }
+          }
+          const finalBodyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
+          const fnBudget = Math.max(0, bounds.bottom - finalBodyBottom - 14);
+          const refsNow = [...new Set(Array.from(body.querySelectorAll('[data-fn-id]')).map((el) => el.dataset.fnId))]
+            .filter((id) => fnMap.has(id) && !placedFnIds.has(id));
+          const allItems = [
+            ...sheetFnState.baseItems,
+            ...refsNow.map((id) => ({ id, isContinuation: false, html: fnMap.get(id) })),
+          ];
+          const bounded = mountFootnotesBounded(sheet, allItems, sheetFnState.hasContRule, fnBudget);
+          if (didSplitBody || bounded.overflow.length > 0 || !bodyFitsWithoutFn) {
+            for (const id of refsNow) placedFnIds.add(id);
+            sheetFnState.finalOverflow = bounded.overflow;
+            if (queue.length > 0) {
+              finalizeSheetFootnotes(sheet);
+              sheet = openChapterPage(true);
+              body = sheet.querySelector('.page-body');
+            }
+          } else {
+            // Footnotes fit on this sheet with room left for more body blocks: keep them synced via baseItems
+            // without prematurely hiding them from subsequent syncPageFootnotes calls on this sheet.
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+          }
+          continue;
+        }
+
+        // Current node overflows! Try splitting paragraphs, poems, blockquotes, lists, or code blocks cleanly.
+        const beforeSnapshot = node.cloneNode(true);
+        const allowGiantListItem = isFirstAfterHeader && (node.tagName === 'UL' || node.tagName === 'OL') &&
+          Boolean(node.firstElementChild) && node.firstElementChild.getBoundingClientRect().height > bounds.height * 0.85;
+        let targetLimit = pageTargetBottomFor(sheet);
+        let activeNode = node;
+        let split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
+        syncPageFootnotes(sheet, fnMap, sheetFnState);
+        // If a split (e.g. a multi-block quotation at 6x9) still sits slightly past the bottom margin,
+        // tighten the target limit from the unsplit snapshot so no line overflows the bottom margin.
+        for (let retry = 0; retry < 3 && split.action === 'split' && isOverflowing(sheet); retry++) {
+          const overBy = activeNode.getBoundingClientRect().bottom - allowedBottomFor(sheet);
+          targetLimit -= Math.max(overBy + 2, 14);
+          if (targetLimit <= bounds.top + 24) break;
+          const freshNode = beforeSnapshot.cloneNode(true);
+          body.replaceChild(freshNode, activeNode);
+          activeNode = freshNode;
+          split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
+          syncPageFootnotes(sheet, fnMap, sheetFnState);
+        }
+        if (split.action === 'split' && (!isOverflowing(sheet) || isSole)) {
+          queue.unshift(split.restEl);
           finalizeSheetFootnotes(sheet);
           sheet = openChapterPage(true);
           body = sheet.querySelector('.page-body');
           continue;
         }
-        node.replaceChildren(...allItems);
-        syncPageFootnotes(sheet, fnMap, sheetFnState);
-      }
-
-      // Check if an oversized footnote itself is causing the overflow (e.g. a footnote taller than half the page
-      // or a sole block whose footnote overflows a fresh page).
-      const fnBox = sheet.querySelector('.page-footnotes');
-      const fnHeight = fnBox && fnBox.style.display !== 'none' ? fnBox.getBoundingClientRect().height : 0;
-      const bodyOnlyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
-      const bodyFitsWithoutFn = bodyOnlyBottom <= bounds.bottom - 36;
-      const hasNewFnOnSheet = Array.from(body.querySelectorAll('[data-fn-id]')).some(
-        (el) => fnMap.has(el.dataset.fnId) && !placedFnIds.has(el.dataset.fnId)
-      );
-
-      if (hasNewFnOnSheet && sheetFnState.baseOverflow.length === 0 && (fnHeight > bounds.height * 0.55 || (isSole && bodyFitsWithoutFn))) {
-        let didSplitBody = false;
-        // If body itself also runs past the bottom margin, split body first leaving room for at least 3 footnote lines.
-        if (!bodyFitsWithoutFn) {
-          const beforeBody = node.cloneNode(true);
-          const splitBody = splitBlockToFit(node, bounds.bottom - 52, isSole);
-          if (splitBody.action === 'split') {
-            queue.unshift(splitBody.restEl);
-            didSplitBody = true;
-          } else {
-            body.replaceChild(beforeBody, node);
-            if (!isSole) {
-              body.removeChild(beforeBody);
-              syncPageFootnotes(sheet, fnMap, sheetFnState);
-              queue.unshift(beforeBody);
-              finalizeSheetFootnotes(sheet);
-              sheet = openChapterPage(true);
-              body = sheet.querySelector('.page-body');
-              continue;
-            }
-          }
-        }
-        const finalBodyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
-        const fnBudget = Math.max(0, bounds.bottom - finalBodyBottom - 14);
-        const refsNow = [...new Set(Array.from(body.querySelectorAll('[data-fn-id]')).map((el) => el.dataset.fnId))]
-          .filter((id) => fnMap.has(id) && !placedFnIds.has(id));
-        const allItems = [
-          ...sheetFnState.baseItems,
-          ...refsNow.map((id) => ({ id, isContinuation: false, html: fnMap.get(id) })),
-        ];
-        const bounded = mountFootnotesBounded(sheet, allItems, sheetFnState.hasContRule, fnBudget);
-        if (didSplitBody || bounded.overflow.length > 0 || !bodyFitsWithoutFn) {
-          for (const id of refsNow) placedFnIds.add(id);
-          sheetFnState.finalOverflow = bounded.overflow;
-          if (queue.length > 0) {
+        if (split.action === 'split') {
+          // Restore unsplit node cleanly before moving it whole to a fresh page
+          body.replaceChild(beforeSnapshot, activeNode);
+          syncPageFootnotes(sheet, fnMap, sheetFnState);
+          if (!isSole) {
+            body.removeChild(beforeSnapshot);
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+            queue.unshift(beforeSnapshot);
             finalizeSheetFootnotes(sheet);
             sheet = openChapterPage(true);
             body = sheet.querySelector('.page-body');
+            continue;
           }
-        } else {
-          // Footnotes fit on this sheet with room left for more body blocks: keep them synced via baseItems
-          // without prematurely hiding them from subsequent syncPageFootnotes calls on this sheet.
-          syncPageFootnotes(sheet, fnMap, sheetFnState);
         }
-        continue;
-      }
 
-      // Current node overflows! Try splitting paragraphs, poems, blockquotes, lists, or code blocks cleanly.
-      const beforeSnapshot = node.cloneNode(true);
-      const allowGiantListItem = isFirstAfterHeader && (node.tagName === 'UL' || node.tagName === 'OL') &&
-        Boolean(node.firstElementChild) && node.firstElementChild.getBoundingClientRect().height > bounds.height * 0.85;
-      let targetLimit = pageTargetBottomFor(sheet);
-      let activeNode = node;
-      let split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
-      syncPageFootnotes(sheet, fnMap, sheetFnState);
-      // If a split (e.g. a multi-block quotation at 6x9) still sits slightly past the bottom margin,
-      // tighten the target limit from the unsplit snapshot so no line overflows the bottom margin.
-      for (let retry = 0; retry < 3 && split.action === 'split' && isOverflowing(sheet); retry++) {
-        const overBy = activeNode.getBoundingClientRect().bottom - allowedBottomFor(sheet);
-        targetLimit -= Math.max(overBy + 2, 14);
-        if (targetLimit <= bounds.top + 24) break;
-        const freshNode = beforeSnapshot.cloneNode(true);
-        body.replaceChild(freshNode, activeNode);
-        activeNode = freshNode;
-        split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
-        syncPageFootnotes(sheet, fnMap, sheetFnState);
-      }
-      if (split.action === 'split' && (!isOverflowing(sheet) || isSole)) {
-        queue.unshift(split.restEl);
-        finalizeSheetFootnotes(sheet);
-        sheet = openChapterPage(true);
-        body = sheet.querySelector('.page-body');
-        continue;
-      }
-      if (split.action === 'split') {
-        // Restore unsplit node cleanly before moving it whole to a fresh page
-        body.replaceChild(beforeSnapshot, activeNode);
-        syncPageFootnotes(sheet, fnMap, sheetFnState);
+        // If this isn't the sole element on the page, move it to a fresh page.
         if (!isSole) {
-          body.removeChild(beforeSnapshot);
+          body.removeChild(activeNode);
           syncPageFootnotes(sheet, fnMap, sheetFnState);
           queue.unshift(beforeSnapshot);
           finalizeSheetFootnotes(sheet);
           sheet = openChapterPage(true);
           body = sheet.querySelector('.page-body');
-          continue;
+        }
+        // If it IS the sole element on a fresh page and still unsplit, leave it so we never infinite-loop.
+      }
+
+      // Finalize the last body sheet's footnotes and flush any multi-page footnote continuations onto trailing chapter sheets.
+      finalizeSheetFootnotes(sheet);
+      let fnFlushGuard = 0;
+      while (pendingFns.length > 0 && fnFlushGuard++ < 200) {
+        sheet = openChapterPage(false);
+        const trailingFnBox = sheet.querySelector('.page-footnotes');
+        if (trailingFnBox) trailingFnBox.classList.add('fn-top-only');
+        pendingFns = sheetFnState.baseOverflow || [];
+      }
+      return { appliedVersoBalance };
+    };
+
+    const phys0 = physicalPage;
+    const body0 = bodyFolio;
+    const starts0 = chapterStarts.length;
+    const sheets0 = output.children.length;
+    const balancedRes = runChapterLayout(true);
+
+    // If spread balancing was applied and this chapter ended with a sparse trailing page (< 28% full),
+    // verify whether balancing itself added an extra page; if so, prefer the tighter unbalanced layout.
+    if (balancedRes.appliedVersoBalance && output.children.length > sheets0 + 1) {
+      const lastSheet = output.lastElementChild;
+      const lastFn = lastSheet?.querySelector('.page-footnotes');
+      const lastEl = lastSheet?.querySelector('.page-body')?.lastElementChild;
+      if (lastSheet && !lastSheet.querySelector('.chapter-opener') && (!lastFn || lastFn.style.display === 'none') && lastEl) {
+        const lastBounds = typeAreaBoundsFor(lastSheet);
+        const filled = lastEl.getBoundingClientRect().bottom - lastBounds.top;
+        if (filled < lastBounds.height * 0.28) {
+          const savedSheets = [];
+          while (output.children.length > sheets0) savedSheets.push(output.removeChild(output.children[sheets0]));
+          const savedPhys = physicalPage;
+          const savedBody = bodyFolio;
+          const savedStarts = chapterStarts.slice(starts0);
+          physicalPage = phys0;
+          bodyFolio = body0;
+          chapterStarts.length = starts0;
+          runChapterLayout(false);
+          if (physicalPage >= savedPhys) {
+            while (output.children.length > sheets0) output.removeChild(output.children[sheets0]);
+            for (const sh of savedSheets) output.appendChild(sh);
+            physicalPage = savedPhys;
+            bodyFolio = savedBody;
+            chapterStarts.splice(starts0, chapterStarts.length - starts0, ...savedStarts);
+          }
         }
       }
-
-      // If this isn't the sole element on the page, move it to a fresh page.
-      if (!isSole) {
-        body.removeChild(activeNode);
-        syncPageFootnotes(sheet, fnMap, sheetFnState);
-        queue.unshift(beforeSnapshot);
-        finalizeSheetFootnotes(sheet);
-        sheet = openChapterPage(true);
-        body = sheet.querySelector('.page-body');
-      }
-      // If it IS the sole element on a fresh page and still unsplit, leave it so we never infinite-loop.
-    }
-
-    // Finalize the last body sheet's footnotes and flush any multi-page footnote continuations onto trailing chapter sheets.
-    finalizeSheetFootnotes(sheet);
-    let fnFlushGuard = 0;
-    while (pendingFns.length > 0 && fnFlushGuard++ < 200) {
-      sheet = openChapterPage(false);
-      const trailingFnBox = sheet.querySelector('.page-footnotes');
-      if (trailingFnBox) trailingFnBox.classList.add('fn-top-only');
-      pendingFns = sheetFnState.baseOverflow || [];
     }
   }
 
@@ -2286,6 +2369,7 @@ function registerActivePdfWorker(entry) {
     process.on('exit', killActivePdfWorkersSync);
     process.on('SIGINT', onPdfWorkerSignal);
     process.on('SIGTERM', onPdfWorkerSignal);
+    if (process.platform !== 'win32') process.on('SIGHUP', onPdfWorkerSignal);
   }
 }
 
@@ -2296,6 +2380,7 @@ function unregisterActivePdfWorker(entry) {
     process.removeListener('exit', killActivePdfWorkersSync);
     process.removeListener('SIGINT', onPdfWorkerSignal);
     process.removeListener('SIGTERM', onPdfWorkerSignal);
+    if (process.platform !== 'win32') process.removeListener('SIGHUP', onPdfWorkerSignal);
   }
 }
 
@@ -2308,6 +2393,7 @@ export async function closePdfWorkers() {
     process.removeListener('exit', killActivePdfWorkersSync);
     process.removeListener('SIGINT', onPdfWorkerSignal);
     process.removeListener('SIGTERM', onPdfWorkerSignal);
+    if (process.platform !== 'win32') process.removeListener('SIGHUP', onPdfWorkerSignal);
   }
   await Promise.allSettled(
     entries.map((entry) => terminateChildProcess(entry.child, { detached: entry.detached }))
@@ -2522,19 +2608,24 @@ async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath, { pr
     let settled = false;
     let cleaning = false;
 
-    const cleanupListeners = () => {
+    const cleanupTimerAndSignal = () => {
       clearTimeout(timer);
-      unregisterActivePdfWorker(workerEntry);
       if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const cleanupListeners = () => {
+      cleanupTimerAndSignal();
+      unregisterActivePdfWorker(workerEntry);
     };
 
     const failWithKill = (err) => {
       if (settled || cleaning) return;
       cleaning = true;
-      cleanupListeners();
+      cleanupTimerAndSignal();
       terminateChildProcess(child, { detached })
         .catch(() => {})
         .finally(() => {
+          unregisterActivePdfWorker(workerEntry);
           if (!settled) {
             settled = true;
             reject(err);
@@ -2702,6 +2793,11 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, sig
     const gotoRemaining = Math.max(250, effectiveDeadline - Date.now());
     await raceWithDeadline(
       page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load', timeout: gotoRemaining }),
+      { deadline: effectiveDeadline, signal, crashPromise }
+    );
+
+    await raceWithDeadline(
+      page.emulateMedia({ media: 'print' }),
       { deadline: effectiveDeadline, signal, crashPromise }
     );
 
