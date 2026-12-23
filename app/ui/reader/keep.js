@@ -42,11 +42,12 @@ export function makeKeep(ctx) {
     write(all);
     return k;
   }
-  // Told before a new note is sent, for the answer may never come.
+  // Told before a new note is sent, for the answer may never come. Says whether it was sent before.
   function sends(id, note) {
     const k = mine(id), sent = [...new Set([...(said.get(k) || []), print(note || '')])], all = local ? read() : {};
-    said.set(k, sent);
+    const again = !!(said.get(k) || all[k]?.sent)?.length; said.set(k, sent);
     if (all[k]) { all[k] = { ...all[k], sent }; write(all); }
+    return again;
   }
   function drop(id, extraKey, spot) {
     if (!local) return;
@@ -93,9 +94,9 @@ export function makeKeep(ctx) {
       try {
         let a = was; const named = w.rev ? `${key} ${w.at}` : key;
         if (!was) {
-          const beside = (w.sent ? w.sent.length : isNew(w.id)) && there.find((x) => sameSpot(w, x))?.id;   // it may have been in that one, until somebody wrote in it
+          const again = w.sent ? w.sent.length > 0 : isNew(w.id);   // the archive may have had it, until somebody wrote in it
           if (w.from === me && isNew(w.id)) sends(w.id, w.note);
-          a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(beside ? { beside } : {}) }))).annotation;
+          a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
         }
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;

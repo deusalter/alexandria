@@ -58,11 +58,12 @@ async function openedAgain(left, send = api) {
   return { ...answer, left: store.get('alexandria.unsaved-notes') ?? null };
 }
 /** A note that window `from` has sent as `first`, without hearing back, and in which it went on writing. */
-async function leftBehind(from, first, later, { sent = true, restarted = false } = {}) {
+async function leftBehind(from, first, later, { sent = true, restarted = false, before = null } = {}) {
   const at = spot(), key = `${from} draft-1`, keeper = page();
   keeper.put('draft-1', { ...at, note: first });
   if (sent) keeper.sends('draft-1', first);
   const kept = keeper.kept().sent;
+  if (before) await post({ ...at, kind: 'note', note: before });
   const made = await post({ ...at, kind: first ? 'note' : 'mark', note: first, key: restarted ? `${key} before the server was started again` : key });
   return { at, made, left: { [key]: { ...at, note: later, id: 'draft-1', from, at: Date.now() - 10_000, ...(sent === null ? {} : { sent: kept }) } } };
 }
@@ -100,6 +101,41 @@ try {
       for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
     });
   }
+
+  await check('it is private too when several notes stand on the same words, and only one of them is', async () => {
+    const { at, made, left } = await leftBehind('several', FIRST, LATER, { restarted: true, before: 'An open one' });
+    await api('POST', '/api/privacy/exclusions', { ref: made.id, kind: 'note', label: FIRST });
+    await patch(made, { note: 'Rewritten' });
+    await openedAgain(left);
+    const its = Object.fromEntries(await Promise.all((await notesAt(at)).map(async (a) => [a.note, await isPrivate(a.id)])));
+    assert.deepEqual(its, { 'An open one': false, Rewritten: true, [LATER]: true });
+  });
+
+  await check('and when the window that kept it is still open, and has not seen what the archive has', async () => {
+    const at = spot(), keep = page();
+    keep.put('draft-3', { ...at, note: FIRST });
+    assert.equal(keep.sends('draft-3', FIRST), false);
+    const made = await post({ ...at, kind: 'note', note: FIRST, key: 'before the server was started again' });
+    keep.put('draft-3', { ...at, note: LATER });
+    await api('POST', '/api/privacy/exclusions', { ref: made.id, kind: 'note', label: FIRST });
+    await patch(made, { note: 'Rewritten' });
+    await keep.recover();
+    const notes = await notesAt(at);
+    assert.deepEqual(notes.map((a) => a.note).sort(), [LATER, 'Rewritten'].sort());
+    for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
+  });
+
+  await check('a new note on the words of a private one is not private for that', async () => {
+    const at = spot(), keep = page();
+    const shut = await post({ ...at, kind: 'note', note: 'Mine alone' });
+    await api('POST', '/api/privacy/exclusions', { ref: shut.id, kind: 'note', label: 'Mine alone' });
+    keep.put('draft-4', { ...at, note: 'A second thought' });
+    await keep.recover();
+    const other = (await notesAt(at)).find((a) => a.id !== shut.id);
+    assert.deepEqual([other.note, await isPrivate(other.id)], ['A second thought', false]);
+    keep.put('draft-5', { ...at, note: '' });
+    assert.deepEqual([keep.sends('draft-5', ''), keep.sends('draft-5', 'One')], [false, true], 'the page says when it sends one again');
+  });
 
   await check('what another window writes in the very moment stays, and the words that were left wait for you beside it', async () => {
     const { at, made, left } = await leftBehind('moment', FIRST, LATER, { restarted: true });
