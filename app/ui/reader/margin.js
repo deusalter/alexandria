@@ -46,7 +46,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     };
     measure(); stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again.
-    const crowded = () => (view && shown[0]?._top < Math.min(off, shown[0]._y)) || shown.some((it) => Math.abs(it._top - it._y) > FAR * z);
+    const crowded = () => (view && shown.length && shown[0]._top < Math.min(off, shown[0]._y)) || shown.some((it) => Math.abs(it._top - it._y) > FAR * z);
     if (crowded()) {
       // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
       const may = shown.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
