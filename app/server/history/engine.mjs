@@ -707,63 +707,120 @@ const foldCase = process.platform === 'win32' || process.platform === 'darwin';
 const pageKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
 const pagePrint = (p) => sha256Buf(Buffer.from(pageKey(p), 'utf8'));
 
-/**
- * What was forgotten and is still to be removed from the disk: { file, pages }, with the prints of the names the page had.
- * No day names it any more, so a file that was locked, or a stop halfway, would otherwise leave it there for as long as one
- * day cannot be read. Nothing can make this list again, so it is no cache.
- */
-const toRemoveFile = (archiveDir) => safeResolve(archiveDir, 'history', 'forgotten.json');
-async function readToRemove(archiveDir) {
-  const list = await readJsonIfExists(toRemoveFile(archiveDir), null).catch(() => null);
-  return (Array.isArray(list?.files) ? list.files : []).filter(
-    (x) =>
-      typeof x?.file === 'string' &&
-      /^(?:history\/objects\/[^/\\]+|\.trash)\/[^/\\]+$/.test(x.file) &&
-      !hasPathTraversal(x.file) &&
-      Array.isArray(x.pages)
-  );
-}
-async function writeToRemove(archiveDir, files) {
-  if (files.length) await atomicWriteJson(toRemoveFile(archiveDir), { files });
-  else await fs.unlink(toRemoveFile(archiveDir)).catch(() => {});
+/** A day without some pages: { day, objs, entries }, or null when it has none of them. */
+function withoutPages(m, isGone) {
+  const files = m.files.filter((f) => !isGone(f.path));
+  // A checkpoint made before a restore also names the files that restore changed, brought back or made private.
+  const named = {};
+  let unnamed = false;
+  for (const key of ['changedByRestore', 'addedByRestore', 'madePrivateByRestore']) {
+    if (!Array.isArray(m[key])) continue;
+    named[key] = m[key].filter((x) => x && !isGone(x.path ?? x));
+    if (named[key].length !== m[key].length) unnamed = true;
+  }
+  const entries = m.files.length - files.length;
+  if (!entries && !unnamed) return null;
+  const { counts, totalBytes } = computeSnapshotCounts(files);
+  const objs = m.files.filter((f) => f.obj && isGone(f.path)).map((f) => f.obj);
+  return { day: { ...m, counts, totalBytes, ...named, files }, objs, entries };
 }
 
 /**
- * Removes what was forgotten. An object that a day names is kept, and so is one that a day which cannot be read names for
+ * A forgetting that is not finished, in a file of its own: `history/forgotten/<id>.json`, { at, pages, files, days }.
+ * pages: the prints of every name the page had. files: kept copies that are still to be removed; a file may be locked, or
+ * the app stopped halfway, and no day names them any more. days: those that could not be read, and may still have the page.
+ * Nothing can make such a record again, so it is no cache.
+ */
+const forgottenDir = (archiveDir) => safeResolve(archiveDir, 'history', 'forgotten');
+async function readForgotten(archiveDir) {
+  const out = [];
+  for (const e of await safeReadDir(forgottenDir(archiveDir))) {
+    if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
+    // One that has not arrived whole is read another time.
+    const rec = await readJsonIfExists(safeResolve(forgottenDir(archiveDir), e.name), null).catch(() => null);
+    const list = (key, ok) => (Array.isArray(rec?.[key]) ? rec[key] : []).filter((x) => typeof x === 'string' && ok(x));
+    const pages = list('pages', Boolean);
+    if (!pages.length) continue;
+    out.push({
+      name: e.name,
+      at: String(rec.at || ''),
+      pages,
+      files: list('files', (x) => /^(?:history\/objects\/[^/\\]+|\.trash)\/[^/\\]+$/.test(x) && !hasPathTraversal(x)),
+      days: list('days', (x) => /^[^./\\][^/\\]*\.json$/.test(x)),
+    });
+  }
+  return out;
+}
+async function writeForgotten(archiveDir, { name, ...rec }) {
+  const file = safeResolve(forgottenDir(archiveDir), name);
+  if (rec.files.length || rec.days.length) await atomicWriteJson(file, rec);
+  else await fs.unlink(file).catch(() => {});
+}
+
+/**
+ * Goes on with what was forgotten. A day that can be read by now gives the page up too, unless it was kept since: then you
+ * have written the page again. An object that a day names is kept, and so is one that a day which cannot be read names for
  * another page: that one is looked at again later. `stuck` is what could not be removed, also because a day is locked.
  */
-async function removeForgotten(archiveDir, files, manifests, unreadable = []) {
+async function finishForgetting(archiveDir, records, manifests, unreadable = []) {
   const done = { removedObjects: 0, removedCopies: 0, freedBytes: 0, stuck: [] };
-  if (!files.length) return done;
+  if (!records.length) return done;
+  for (const r of records) {
+    const pages = new Set(r.pages);
+    const waiting = [];
+    for (const name of r.days) {
+      const m = manifests.find((x) => x._fileName === name);
+      if (!m) {
+        if (unreadable.includes(name)) waiting.push(name);
+        continue;
+      }
+      const left = String(m.at) > r.at ? null : withoutPages(m, (p) => pages.has(pagePrint(p)));
+      if (!left) continue;
+      r.files = [...new Set([...r.files, ...left.objs.map((obj) => `history/objects/${obj}`)])];
+      await writeForgotten(archiveDir, r); // before the day lets go of them
+      try {
+        await atomicWriteJson(safeResolve(historyDaysDir(archiveDir), name), left.day);
+        m.files = left.day.files;
+      } catch {
+        waiting.push(name);
+      }
+    }
+    r.days = waiting;
+  }
+
   const named = new Set(manifests.flatMap((m) => m.files.map((f) => f.obj)));
   const doubtful = await pagesInUnreadableDays(archiveDir, unreadable);
-  const left = [];
-  for (const it of files) {
-    const copy = it.file.startsWith('.trash/');
-    const obj = it.file.slice('history/objects/'.length);
-    if (!copy && named.has(obj)) continue;
-    if (!copy && [...(doubtful.pages.get(obj) || [])].some((page) => page === null || !it.pages.includes(pagePrint(page)))) {
-      left.push(it);
-      continue;
+  const owners = new Map(); // two pages with the same words may both be forgotten
+  for (const r of records) for (const file of r.files) owners.set(file, new Set([...(owners.get(file) || []), ...r.pages]));
+  for (const r of records) {
+    const left = [];
+    for (const file of r.files) {
+      const copy = file.startsWith('.trash/');
+      const obj = file.slice('history/objects/'.length);
+      if (!copy && named.has(obj)) continue;
+      if (!copy && [...(doubtful.pages.get(obj) || [])].some((page) => page === null || !owners.get(file).has(pagePrint(page)))) {
+        left.push(file);
+        continue;
+      }
+      const abs = safeResolve(archiveDir, ...file.split('/'));
+      const st = await safeStat(abs);
+      if (!copy && doubtful.closed && st) {
+        left.push(file);
+        done.stuck.push({ file, pages: r.pages });
+        continue;
+      }
+      try {
+        await fs.unlink(abs);
+        done[copy ? 'removedCopies' : 'removedObjects'] += 1;
+        done.freedBytes += st?.size || 0;
+      } catch (err) {
+        if (err.code === 'ENOENT') continue;
+        left.push(file);
+        done.stuck.push({ file, pages: r.pages });
+      }
     }
-    const abs = safeResolve(archiveDir, ...it.file.split('/'));
-    const st = await safeStat(abs);
-    if (!copy && doubtful.closed && st) {
-      left.push(it);
-      done.stuck.push(it);
-      continue;
-    }
-    try {
-      await fs.unlink(abs);
-      done[copy ? 'removedCopies' : 'removedObjects'] += 1;
-      done.freedBytes += st?.size || 0;
-    } catch (err) {
-      if (err.code === 'ENOENT') continue;
-      left.push(it);
-      done.stuck.push(it);
-    }
+    await writeForgotten(archiveDir, { ...r, files: left });
   }
-  await writeToRemove(archiveDir, left);
   return done;
 }
 
@@ -1131,7 +1188,7 @@ async function pruneHistoryUnlocked(
   }
 
   // What was forgotten and could not be removed then goes now.
-  let { removedObjects } = await removeForgotten(base, await readToRemove(base), keptManifests, manifests._unreadable);
+  let { removedObjects } = await finishForgetting(base, await readForgotten(base), keptManifests, manifests._unreadable);
 
   // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
   // object garbage collection so we never delete objects that manifest still references.
@@ -1213,51 +1270,41 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
         const histDeclared = await getSnapshotDeclaredChapterPath(base, m, dt.msId, dt.chNum);
         if (histDeclared) snapTargetKeys.add(pageKey(histDeclared));
       }
-      const beforeLen = m.files.length;
-      const keptFiles = [];
-      for (const f of m.files) {
-        if (snapTargetKeys.has(pageKey(f.path))) {
-          removedEntries += 1;
-          if (f.obj) removedObjRefs.add(f.obj);
-          continue;
-        }
-        keptFiles.push(f);
-      }
-      // A checkpoint made before a restore also names the files that restore changed, brought back or made private.
-      const named = {};
-      let unnamed = false;
-      for (const key of ['changedByRestore', 'addedByRestore', 'madePrivateByRestore']) {
-        if (!Array.isArray(m[key])) continue;
-        named[key] = m[key].filter((x) => x && !snapTargetKeys.has(pageKey(x.path ?? x)));
-        if (named[key].length !== m[key].length) unnamed = true;
-      }
-      if (keptFiles.length !== beforeLen || unnamed) {
-        const { counts, totalBytes } = computeSnapshotCounts(keptFiles);
-        const updated = { ...m, counts, totalBytes, ...named, files: keptFiles };
-        changed.push([m._fileName || `${m.id}.json`, updated]);
-        m.files = keptFiles;
-      }
+      const left = withoutPages(m, (p) => snapTargetKeys.has(pageKey(p)));
+      if (!left) continue;
+      removedEntries += left.entries;
+      for (const obj of left.objs) removedObjRefs.add(obj);
+      changed.push([m._fileName || `${m.id}.json`, left.day]);
+      m.files = left.day.files;
     }
 
     // Copies of the page in `.trash/` are listed among its earlier days, so they go with them. What is to go is written down
     // before the days let go of it.
-    const pages = [...ownKeys].map(pagePrint);
-    const now = new Set([...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)]);
-    const before = await readToRemove(base);
-    const toRemove = [
-      ...before.filter((x) => !now.has(x.file)),
-      ...[...now].map((file) => ({ file, pages: [...new Set([...pages, ...(before.find((x) => x.file === file)?.pages || [])])] })),
-    ];
-    if (toRemove.length) await writeToRemove(base, toRemove);
+    const rec = {
+      name: `${new Date().toISOString().replace(/[-:.]/g, '')}-${crypto.randomBytes(4).toString('hex')}.json`,
+      at: new Date().toISOString(),
+      pages: [...ownKeys].map(pagePrint),
+      files: [...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)],
+      days: [...manifests._unreadable],
+    };
+    const ours = (pages) => pages.some((p) => rec.pages.includes(p));
+    const earlier = await readForgotten(base);
+    for (const e of earlier) {
+      if (!e.pages.every((p) => rec.pages.includes(p))) continue;
+      rec.files = [...new Set([...rec.files, ...e.files])]; // the same page once more: one record is enough
+      e.files = [];
+      e.days = [];
+    }
+    if (rec.files.length || rec.days.length) await writeForgotten(base, rec);
     for (const [fname, updated] of changed) {
       await atomicWriteJson(safeResolve(daysDir, fname), updated);
       updatedSnapshots += 1;
     }
     // stuck: kept copies of what was forgotten that are still on the disk
-    const gone = await removeForgotten(base, toRemove, manifests, manifests._unreadable);
+    const gone = await finishForgetting(base, [rec, ...earlier], manifests, manifests._unreadable);
     let { removedObjects, freedBytes } = gone;
     const { removedCopies } = gone;
-    const stuck = gone.stuck.filter((x) => now.has(x.file) || x.pages.some((p) => pages.includes(p))).length;
+    const stuck = new Set(gone.stuck.filter((x) => ours(x.pages)).map((x) => x.file)).size;
 
     // A damaged day may hold objects nothing else names, so other orphans stay while one exists, and so do fresh ones, which
     // may belong to a day that is still syncing from another computer.
@@ -1648,8 +1695,14 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
     if (!e.isFile()) continue;
     const rawTs = trashFilenameMatchesRelPath(e.name, relPath, alternateRelPaths);
     if (!rawTs) continue;
-    const abs = path.join(trashDir, e.name);
-    const buf = await safeReadBuf(abs);
+    const hashed = trashNameHasHashOf(e.name, [relPath, ...alternateRelPaths]) ? { hashed: true } : {};
+    let buf;
+    try {
+      buf = await safeReadBuf(path.join(trashDir, e.name));
+    } catch {
+      items.push({ id: `trash:${e.name}`, ...hashed, locked: true });
+      continue;
+    }
     if (!buf) continue;
     const text = tryDecodeUtf8(buf);
     if (text === null) continue;
@@ -1657,7 +1710,7 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
     if (!tsIso) continue;
     items.push({
       id: `trash:${e.name}`,
-      ...(trashNameHasHashOf(e.name, [relPath, ...alternateRelPaths]) ? { hashed: true } : {}),
+      ...hashed,
       source: 'trash',
       day: tsIso.slice(0, 10),
       at: tsIso,
@@ -1771,7 +1824,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
   }
 
   const histChapterPaths = await collectHistoricalChapterPaths(base, manifests, declaredChapter);
-  const trashVersions = await listTrashVersionsForPath(base, resolvedPath, histChapterPaths);
+  const trashVersions = (await listTrashVersionsForPath(base, resolvedPath, histChapterPaths)).filter((v) => !v.locked);
   for (const v of trashVersions) {
     versions.push({
       ...v,

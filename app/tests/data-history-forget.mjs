@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getHistoryDayFile, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getHistoryDayFile, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -63,7 +63,22 @@ async function locked(part, fn) {
     fs.unlink = unlink;
   }
 }
+// Another program holds these files: they cannot even be read.
+async function held(files, fn) {
+  const { readFile, unlink } = fs;
+  const no = (real) => async (file, ...how) => {
+    if (files.includes(String(file))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return real(file, ...how);
+  };
+  Object.assign(fs, { readFile: no(readFile), unlink: no(unlink) });
+  try {
+    return await fn();
+  } finally {
+    Object.assign(fs, { readFile, unlink });
+  }
+}
 const OBJECTS = path.join('history', 'objects');
+const waiting = (a) => fs.readdir(path.join(a.dir, 'history', 'forgotten')).catch(() => []);
 
 try {
   await check('another page had the same words, and only a day that cannot be read says so: they stay for it', async () => {
@@ -97,24 +112,76 @@ try {
       await a.write(NOTE, 'Words to forget.\n');
       await a.day(2);
       await a.remove(NOTE);
-      const { readFile } = fs;
-      fs.readFile = async (file, ...how) => {
-        if (String(file) === a.record(first.id)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
-        return readFile(file, ...how);
-      };
-      try {
+      await held([a.record(first.id)], async () => {
         for (const time of ['first', 'second']) {
           const res = await a.forget(NOTE);
           assert.deepEqual([res.stuck, res.removedObjects, res.unreadableDays], [1, 0, 1], time);
         }
-      } finally {
-        fs.readFile = readFile;
-      }
+      });
+      assert.equal((await waiting(a)).length, 1, 'written down once');
       assert.ok((await a.held()).includes('Words to forget.\n'));
       await a.day(3);
       assert.equal((await a.held()).includes('Words to forget.\n'), shared);
       assert.equal((await getHistoryDayFile(a.dir, first.id, OTHER)).text, shared ? 'Words to forget.\n' : 'Of another page.\n');
+      assert.deepEqual(await waiting(a), []);
     }
+  });
+
+  await check('a day that could not be read gives the page up as soon as it can', async () => {
+    for (const how of ['locked', 'cut off']) {
+      const a = await archive('late-' + how.replace(' ', '-'));
+      await a.write(OTHER, 'Of another page.\n');
+      await a.write(NOTE, 'An older wording.\n');
+      const first = await a.day(1);
+      await a.write(NOTE, 'Words to forget.\n');
+      await a.day(2);
+      await a.remove(NOTE);
+      if (how === 'locked') await held([a.record(first.id)], () => a.forget(NOTE));
+      else {
+        const raw = await fs.readFile(a.record(first.id), 'utf8');
+        await fs.writeFile(a.record(first.id), raw.slice(0, 40));
+        assert.equal((await a.forget(NOTE)).unreadableDays, 1);
+        await fs.writeFile(a.record(first.id), raw);
+      }
+      await a.day(3);
+      assert.deepEqual(await a.held(), ['Of another page.\n'], how);
+      await assert.rejects(getHistoryDayFile(a.dir, first.id, NOTE), { statusCode: 404 });
+      assert.ok(!(await fs.readFile(a.record(first.id), 'utf8')).includes('Gone.md'), 'nor is its name there');
+      assert.deepEqual(await waiting(a), []);
+    }
+  });
+
+  await check('the page written again since stays in the days kept since, also in one that could not be read then', async () => {
+    const a = await archive('since');
+    await a.write(NOTE, 'Words to forget.\n');
+    await a.day(1);
+    const today = await captureArchiveSnapshot(a.dir, { auto: true, machineTag: 'm-one' });
+    await held([a.record(today.id)], () => a.forget(NOTE));
+    await a.write(NOTE, 'Written again.\n');
+    await new Promise((r) => setTimeout(r, 5));
+    await captureArchiveSnapshot(a.dir, { auto: true, machineTag: 'm-one' });
+    await pruneHistory(a.dir);
+    assert.equal((await getHistoryDayFile(a.dir, today.id, NOTE)).text, 'Written again.\n');
+    assert.deepEqual([await a.held(), await waiting(a)], [['Written again.\n'], []]);
+  });
+
+  await check('a list of what is to go that has arrived in part takes nothing from another', async () => {
+    const a = await archive('part');
+    await a.write(NOTE, 'Words to forget.\n');
+    await a.write(OTHER, 'Of another page.\n');
+    const first = await a.day(1);
+    await a.day(2);
+    await a.remove(NOTE);
+    await a.remove(OTHER);
+    await cutAfter(a.record(first.id), NOTE);
+    await locked(OBJECTS, () => a.forget(NOTE));
+    const [name] = await waiting(a), at = path.join(a.dir, 'history', 'forgotten', name), raw = await fs.readFile(at, 'utf8');
+    await fs.writeFile(at, raw.slice(0, 30));
+    await a.forget(OTHER);
+    assert.ok((await a.held()).includes('Words to forget.\n'));
+    await fs.writeFile(at, raw);
+    await a.day(3);
+    assert.ok(!(await a.held()).includes('Words to forget.\n'));
   });
 
   await check('a day that cannot be read names the words for the forgotten page alone: they go', async () => {
@@ -159,6 +226,23 @@ try {
     assert.deepEqual([res.stuck, res.removedCopies, res.removedObjects], [1, 0, 1]);
     assert.equal((await a.forget(NOTE)).stuck, 0);
     assert.deepEqual(await a.held(), []);
+  });
+
+  await check('a copy in the trash that another program holds: the page is forgotten all the same, and its days are listed', async () => {
+    const a = await archive('trash-held');
+    await a.write(NOTE, 'Words to forget.\n');
+    await a.day(1);
+    const copy = path.join(a.dir, '.trash', '20261201T080000000Z-0a0b0c0d-memory__notes__Gone.md');
+    await fs.mkdir(path.dirname(copy), { recursive: true });
+    await fs.writeFile(copy, 'An older wording.\n');
+    await held([copy], async () => {
+      assert.equal((await listPageHistory(a.dir, { relPath: NOTE })).versions.length, 1);
+      const res = await a.forget(NOTE);
+      assert.deepEqual([res.stuck, res.removedEntries, res.removedObjects], [1, 1, 1]);
+    });
+    await a.remove(NOTE);
+    await a.day(2);
+    assert.deepEqual([await a.held(), await waiting(a)], [[], []]);
   });
 
   await check('words that were to go and are written again since stay', async () => {
