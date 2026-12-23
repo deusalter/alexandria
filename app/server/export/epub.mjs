@@ -9,7 +9,7 @@ import {
   parseMarkdown,
   smartenText,
 } from './markdown-ast.mjs';
-import { bookWay, hasCapitals, lineWay, setChapterWays, wayAttrs } from './script.mjs';
+import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -207,10 +207,6 @@ function buildCoverSvg(ms, styleId, warnings = null) {
  * - No hardcoded color or background-color on body (so Night / Sepia modes work natively)
  * - No forced body font-family override
  */
-// '*' stands for the language: each selector once for every script without italics and capitals.
-const upright = (...what) => ['ar', 'fa', 'ur', 'ps', 'he', 'yi', 'ko', 'hi', 'mr', 'ne', 'sa', 'th', 'ja', 'zh']
-  .map((l) => what.map((w) => w.replace('*', `:lang(${l})`)).join(', ')).join(',\n');
-
 function buildBookCss() {
   return `/* Alexandria EPUB 3 stylesheet — respects the reader's font, size, and colour settings. */
 

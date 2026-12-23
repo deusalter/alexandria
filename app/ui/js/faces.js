@@ -49,6 +49,9 @@ export function around(list, first = 'zh') {
   return [...marks, ...['arabic', 'hebrew', 'indic', 'thai', ...new Set([first, ...CJK])].map((s) => name(s, kind)), ...own.filter((x) => !/^"?(Georgia|Times New Roman|Segoe UI|Arial|Consolas|Courier New)"?$/.test(x)), ...behind.map((f) => `"${f}"`), last].join(', ');
 }
 
+/** The same for a page made outside the app, set in `list`: what a style sheet needs, so that a book goes on in the faces of its scripts. */
+export const facesFor = (list) => [declared(), ...Object.entries(LANGS).map(([k, sel]) => `:where(${sel}) { font-family: ${around(list, k)}; }`)].join('\n');
+
 let base = null, style = null;
 /** After a theme was put on. */
 export function faces() {

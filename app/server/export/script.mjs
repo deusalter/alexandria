@@ -45,6 +45,9 @@ export const setApart = (lang) => (EAST.has(base(lang)) ? 'dots' : UPRIGHT.has(b
 export const hasCapitals = (lang) => !setApart(lang);
 export const isEastAsian = (lang) => EAST.has(base(lang)) || base(lang) === 'ko';
 
+/** Selectors for a style sheet, once for every script without italics and capitals: '*' stands for its language. */
+export const upright = (...what) => [...UPRIGHT, ...EAST].flatMap((l) => what.map((w) => w.replace('*', `:lang(${l})`))).join(', ');
+
 const words = (inlines) => (inlines || []).map((n) => (n.type === 'text' ? n.text : n.type === 'lineBreak' ? '\n' : n.children ? words(n.children) : '')).join('');
 
 // 'und': Latin letters, which do not tell their language.
