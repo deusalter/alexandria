@@ -6,6 +6,7 @@ const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/e
 const ready = new Map();
 
 const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
+const letters = (w) => /\p{M}/u.test(w) ? w.normalize('NFC').length : w.length;   // an accent written apart is not one more
 const MIN_WORD = 6, MIN_START = 2, MIN_END = 3, LONG = 9, INSIDE = 4;
 
 // Liang's algorithm over a trie whose nodes are {letter: next}, a level index, or [next, level index].
@@ -47,8 +48,8 @@ export function makeHyphenator(patterns, lang = 'en') {
   // A text that carries its own soft hyphens is left alone, or they could not be told apart from ours.
   // The last word is left whole too: half a word is a poor last line.
   const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
-    const name = lang !== 'de' && w[0] !== w[0].toLowerCase(); if (w.length < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
-    let b = breaks(w); if (name) b = b.filter((i) => i >= INSIDE && w.length - i >= INSIDE); if (!b.length) return w;
+    const name = lang !== 'de' && w[0] !== w[0].toLowerCase(), all = letters(w); if (all < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
+    let b = breaks(w); if (name) b = b.filter((i) => { const n = letters(w.slice(0, i)); return n >= INSIDE && all - n >= INSIDE; }); if (!b.length) return w;
     let out = '', last = 0;
     for (const i of b) { out += w.slice(last, i) + SHY; last = i; }
     return out + w.slice(last);
