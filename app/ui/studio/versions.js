@@ -11,7 +11,7 @@ const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', m
 
 // o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), announce(words), undo(), onClose(from) }
 export function makeVersions(o) {
-  const { view, draft } = o, st = () => view.state; let open = false, list = [], strip = null, on = null, from = null, asked = 0, turn = 0, plain = false; const got = new Map();
+  const { view, draft } = o, st = () => view.state; let open = false, list = [], strip = null, on = null, from = null, wanted = null, asked = 0, turn = 0, plain = false; const got = new Map();
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
   const box = h('div', { class: 'vs-days' });
   const button = (word, fn) => h('button', { type: 'button', onclick: fn }, word), marks = button('Changes', () => { plain = !plain; marks.setAttribute('aria-pressed', String(!plain)); then.classList.toggle('plain', plain); }), one = button('Bring back', () => bring(false)), all = button('All of it', () => bring(true)); all.setAttribute('aria-label', 'Bring back all of it');
@@ -30,11 +30,13 @@ export function makeVersions(o) {
   const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
   // As the archive counts, so that the line of today and that of a version kept a moment ago are of one length.
   const long = () => sections(st()).filter((s) => s.kind === 'chapter').reduce((n, s) => n + (bodyOf(st(), s).match(/\S+/g) || []).length, 0);
+  // A day chosen elsewhere: the version it began with, or the last one before it.
+  const ofDay = (d) => { const key = (v) => { const x = new Date(v.at); return `${x.getFullYear()}-${nn(x.getMonth() + 1)}-${nn(x.getDate())}`; }; return (list.findLast((x) => key(x) === d) || list.find((x) => key(x) < d) || list.at(-1)).id; };
   async function load(key) {
     const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); } return; } if (mine !== asked || !open) return; list = l; const waiting = document.activeElement === el;
     if (!list.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) name.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
-    const days = list.map((v) => ({ key: v.id, at: v.at, words: v.words, ...(v.name && { name: v.name }) })), want = [key, on].find((k) => list.some((v) => v.id === k)) || list[0].id;
-    if (strip) { strip.set(days, long()); strip.choose(want); } else { strip = edge(days, { chosen: want, choose: (k) => see(k), now: long(), label: 'Versions' }); box.replaceChildren(strip.el); } if (waiting) line().focus({ preventScroll: true }); see(want);
+    const days = list.map((v) => ({ key: v.id, at: v.at, words: v.words, ...(v.name && { name: v.name }) })), there = wanted?.day && !key ? ofDay(wanted.day) : null, want = [there, key, on].find((k) => list.some((v) => v.id === k)) || list[0].id; if (wanted) wanted.day = null;
+    if (strip) { strip.set(days, long()); strip.choose(want); } else { strip = edge(days, { chosen: want, choose: (k) => see(k), now: long(), label: 'Versions' }); box.replaceChildren(strip.el); } if (waiting) line().focus({ preventScroll: true }); see(want, there ? wanted.n : undefined);   /* on the chapter you wrote first that day */
   }
   const line = () => box.querySelector('.eg-list');
   // A version opens on the chapter you are in, or on the first that differs. One that is as the text is now leaves the page as it is.
@@ -73,13 +75,13 @@ export function makeVersions(o) {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
   // From the line you chose, Enter goes to its chapters, and from a chapter into its text; Escape comes back the same way.
   const keys = (e) => {
-    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else close(); return; }
+    const k = e.key, at = e.target, done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) (box.querySelector('.vs-ch[aria-pressed=true]') || line()).focus({ preventScroll: true }); else { const back = wanted?.back; close(); back?.(); } return; }
     if (!at.matches?.('.vs-ch')) return; if (k === 'Enter' && at.getAttribute('aria-pressed') === 'true') { done(); then.focus({ preventScroll: true }); } else if (k === 'ArrowDown' || k === 'ArrowUp') { done(); const to = k === 'ArrowDown' ? at.nextElementSibling : at.previousElementSibling; if (to?.matches('.vs-ch')) { to.focus(); to.click(); } }
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; open = true; el.hidden = false; got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
+  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { open = false; strip?.destroy(); el.remove(); then.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { open = false; strip?.destroy(); el.remove(); then.remove(); } };
 }

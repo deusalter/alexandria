@@ -117,6 +117,7 @@ Five things people will ask for more than once:
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
 | "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it a pile of leaves: the notes and passages it needs. One is open; of the others you see the book and the first line. A leaf's head opens its book beside the draft, at the words, in place of the pile; *Quote* sets the words into the draft with their source |
 | "Lead this morning with the lake" | `morning.compose` | Today's morning page, led by what was asked for |
+| "I want ninety thousand words by March" | `draft.aim` | The target beside your manuscript, as if you had set it. Step back gives you your own again; changing any of it makes it yours |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.
 
