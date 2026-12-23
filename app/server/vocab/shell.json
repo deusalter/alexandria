@@ -511,7 +511,7 @@
       }
     },
     "graph.wear": {
-      "description": "Put one of the kept paintings on the graph, or take it off.",
+      "description": "Put one of the kept paintings (State, pictures) on the graph, or take it off.",
       "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
       "params": {
         "id": { "type": "string", "required": true, "nonEmpty": true, "description": "The id of a kept painting, or 'none' to take it off." }

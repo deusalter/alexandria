@@ -191,13 +191,19 @@ export function picturesPlace(main, graph) {
       i = ids.indexOf(s.c.id),
       next = ids[i + 1] || ids[i - 1];
     try {
+      const on = graph.dressed()?.id === s.c.id;
       const undo = await throwAway(s.c);
       if (over?.id === s.c.id) over = null;
+      if (on) graph.takesOff();
       toast(`“${s.c.title}” is in the trash.`, 8000, {
         label: 'Undo',
         run: () =>
           undo().then(
-            c => ((last = c.id), place?.show(c)),
+            c => {
+              last = c.id;
+              if (on) graph.puts(c);
+              place?.show(c);
+            },
             e => toast(e.message),
           ),
       });
