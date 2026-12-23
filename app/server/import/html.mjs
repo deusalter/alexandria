@@ -21,6 +21,7 @@ import {
   findFirstTag,
   extractPlainTextSimple,
   extractHtmlDocument,
+  cutMarker,
 } from './html-extract.mjs';
 
 // ---------- HTML <head> Metadata Extraction ----------
@@ -212,9 +213,8 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
       .sort((a, b) => b.markerStart - a.markerStart);
 
     for (const rem of toRemove) {
-      const delStart = rem.markerStart;
-      const delLen = rem.markerEnd - rem.markerStart;
-      block.text = block.text.slice(0, delStart) + block.text.slice(delStart + delLen);
+      const { text, delStart, delLen } = cutMarker(block.text, rem);
+      block.text = text;
       shiftRangesOnDelete(block.em, delStart, delLen);
       shiftRangesOnDelete(block.strong, delStart, delLen);
       shiftRangesOnDelete(block.sc, delStart, delLen);

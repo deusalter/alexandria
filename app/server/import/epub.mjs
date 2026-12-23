@@ -36,6 +36,8 @@ import {
   createEmptyCssHints,
   parseCssHints,
   extractHtmlDocument,
+  collectNoteCalls,
+  cutMarker,
   isPgLicenseText,
 } from './html-extract.mjs';
 import {
@@ -1330,6 +1332,15 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     maxChars: IMPORT_LIMITS.maxExtractedChars,
   };
 
+  // A note may stand in another file than the words that call it.
+  const noteCalls = new Map();
+  let calledBytes = 0;
+  for (const { fullPath } of spineItems) {
+    const html = readZipText(zip, fullPath) || '';
+    if ((calledBytes += Buffer.byteLength(html, 'utf8')) > IMPORT_LIMITS.maxTotalParsedHtmlBytes) break;   // said below
+    collectNoteCalls(html, fullPath, noteCalls);
+  }
+
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
     if (!html) continue;
@@ -1348,6 +1359,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       defaultDir: spineDir === 'rtl' ? 'rtl' : '',
       defaultLang: rawLang,
       budget: extractionBudget,
+      noteCalls,
     });
     for (const bt of docData.boilerplateTexts) {
       allBoilerplateTexts.push(bt);
@@ -1396,7 +1408,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       continue;
     }
 
-    const fileToc = tocByFile.get(pathLower) || [];
+    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(te.label)));
     const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
@@ -1517,6 +1529,15 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const builtTexts = [];
   const sectionToTextId = new Map();
   const fileFragToTextId = new Map();
+  const noteHeads = new Set(extractedDocs.flatMap(({ spineItem, docData }) => [...docData.noteHeads.ids].map((id) => `${spineItem.fullPath.toLowerCase()}#${id}`)));
+  // Notes that are called from somewhere stand where they are called, and nowhere else.
+  const calledSomewhere = new Set();
+  for (const { spineItem, docData } of extractedDocs) {
+    for (const ref of docData.items.flatMap((it) => (it.kind !== 'h' && it.fnHrefs) || [])) {   // a title keeps no mark: its note stays by the words below it
+      const entry = globalFnByFileFrag.get(`${(ref.targetPath || spineItem.fullPath).toLowerCase()}#${ref.frag}`);
+      if (entry) calledSomewhere.add(entry);
+    }
+  }
   const fileFirstTextId = new Map();
   let totalWords = 0;
   let overallRtlChars = 0;
@@ -1750,9 +1771,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           };
 
           for (const rem of toRemove) {
-            const delStart = rem.markerStart;
-            const delLen = rem.markerEnd - rem.markerStart;
-            block.text = block.text.slice(0, delStart) + block.text.slice(delStart + delLen);
+            const { text, delStart, delLen } = cutMarker(block.text, rem);
+            block.text = text;
             shiftRangesOnDelete(block.em, delStart, delLen);
             shiftRangesOnDelete(block.strong, delStart, delLen);
             shiftRangesOnDelete(block.sc, delStart, delLen);
@@ -1835,7 +1855,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     // Attach unreferenced inline footnotes from this section
     const blockById = new Map(blocks.map((b) => [b.id, b]));
     for (const { entry, fallbackBlockId } of sectionInlineFns) {
-      if (!fnEntryToId.has(entry)) {
+      if (!fnEntryToId.has(entry) && !calledSomewhere.has(entry)) {
         const fnId = getOrRegisterFn(entry, fallbackBlockId);
         const caller = blockById.get(fallbackBlockId);
         if (caller) {
@@ -1943,6 +1963,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const charsByTextId = new Map(builtTexts.map((t) => [t.data.id, t.data.chars]));
   function mapTocNode(node) {
     const pLower = (node.fullPath || '').toLowerCase();
+    if (node.fragment && noteHeads.has(`${pLower}#${node.fragment}`)) return null;
     const resolvedId =
       (node.fragment && fileFragToTextId.get(`${pLower}#${node.fragment}`)) ||
       (pLower && fileFirstTextId.get(pLower)) ||
