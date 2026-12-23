@@ -1337,9 +1337,10 @@ const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], nul
 /**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
- * and entry before anything of it is read. Returns the best first.
+ * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
+ * is hidden from the agent finds nothing either. Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, asSent = (text) => text, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1383,7 +1384,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
         continue;
       }
       const r = row.get(id);
-      if (r && (r.kind !== 'book' || r.text_id) && mayRead(r)) list.push(r);
+      if (r && (r.kind !== 'book' || r.text_id) && mayRead(r)) list.push(r.kind === 'book' ? r : { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(r.content || '') });
     }
 
     const bodies = await readChaptersParallel(idx, chapters.map((r) => r.text_id));

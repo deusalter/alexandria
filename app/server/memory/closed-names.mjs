@@ -34,11 +34,12 @@ const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]
 const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
 const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
 
+const decoded = (t) => { try { return decodeURIComponent(t); } catch { return t; } }; // a lone % is part of the name
+
 /** A link's target as a name: no heading, no %20, no ./ before it. */
 function targetName(target) {
-  let t = String(target).replace(/\\n|\r?\n[ \t]*/g, ' ').replace(/[#^][\s\S]*$/, '');
-  try { t = decodeURIComponent(t); } catch { /* a lone % is part of the name */ }
-  return fold(t).replace(/\\/g, '/').replace(/^(\.{0,2}\/)+/, '').replace(/\/+$/, '');
+  const t = String(target).replace(/\\n|\r?\n[ \t]*/g, ' ').replace(/[#^][\s\S]*$/, '');
+  return fold(decoded(t)).replace(/\\/g, '/').replace(/^(\.{0,2}\/)+/, '').replace(/\/+$/, '');
 }
 
 /** Whether your words for a link spell out the name of what it points at. */
@@ -62,16 +63,25 @@ export function hiddenLink(raw) {
   return `${inline[1]}[${spells(inline[2], inline[3].replace(/^<|>$/g, '')) ? '…' : inline[2]}](…)`;
 }
 
+/** An address that opens a note in Obsidian says the note's name: `obsidian://open?vault=Mine&file=Diary%2FMarch`. */
+const APP_ADDRESS = /obsidian:\/\/[^\s<>"')\]]+/gi;
+const appTarget = (address) => /^\s*obsidian:\/\/[^?#]*\?(?:[^#]*&)?(?:file|path|filepath|filename)=([^&#]+)/i.exec(address)?.[1].replace(/\+/g, ' ');
+
+/** Whether `target`, as a link or a canvas gives it, names something closed. `names` is what `closedNames` answered. */
+export function namesClosed(names, target) {
+  const t = targetName(target);
+  // A title first, as it stands or without its heading: it may hold a # or begin like an address ("Data: a diary").
+  if (names.is(fold(target)) || names.is(t)) return true;
+  const inApp = appTarget(target);
+  if (inApp) return namesClosed(names, decoded(inApp)); // some of its plugins encode a name twice
+  // A web address is no name of yours, whatever its path says.
+  if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
+  return Boolean(t) && (names.has(t) || names.has(bare(t)));
+}
+
 /** The text with every link to a closed name hidden. `names` is what `closedNames` answered. */
 function hideIn(text, names) {
-  const closed = (target) => {
-    const t = targetName(target);
-    // A title first, as it stands or without its heading: it may hold a # or begin like an address ("Data: a diary").
-    if (names.is(fold(target)) || names.is(t)) return true;
-    // A web address is no name of yours, whatever its path says.
-    if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
-    return Boolean(t) && (names.has(t) || names.has(bare(t)));
-  };
+  const closed = (target) => namesClosed(names, target);
   const address = (url) => closed(url.replace(/^<|>$/g, ''));
   /** Whether what is left of a target could be a closed name: its beginning, or its end. */
   const begins = (part) => {
@@ -114,6 +124,7 @@ function hideIn(text, names) {
     })
     .replace(DEFINITION, (raw, label, url) => (address(url) ? `${label}…` : raw))
     .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
+    .replace(APP_ADDRESS, (raw) => (closed(raw) ? 'obsidian://…' : raw))
     .replace(CUT_END, (raw, inner) => {
       const [target, words] = inner.split(/\\?\|/);
       return (words === undefined ? begins(target) : closed(target)) ? '[[…' : raw;
@@ -208,12 +219,17 @@ export async function closedNames(archiveDir) {
   };
 }
 
+const MAY_NAME = /\[|\]|\.md\b|obsidian:/i;
+
+/** `text` with the names in `names` (what `closedNames` answered) hidden: for what is searched, before it is searched. */
+export const withoutNames = (names, text) => (names && typeof text === 'string' && MAY_NAME.test(text) ? hideIn(text, names) : text);
+
 /**
  * `text` as it may leave for an agent. `typed` is what you typed to the agent in this very question: it goes as you
  * typed it, since you chose to say it.
  */
 export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
-  if (typeof text !== 'string' || !/\[|\]|\.md\b/i.test(text)) return text;
+  if (typeof text !== 'string' || !MAY_NAME.test(text)) return text;
   const names = await closedNames(archiveDir);
   if (!names) return text;
   // Your question as you typed it, not the same words found inside a link.

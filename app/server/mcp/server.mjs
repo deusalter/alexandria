@@ -30,7 +30,7 @@ import {
 import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
-import { hideClosedNames } from '../memory/closed-names.mjs';
+import { closedNames, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
@@ -415,7 +415,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         }
         return false;
       };
-      const found = await findPassages(resolvedArchiveDir, { q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead });
+      const closed = await closedNames(resolvedArchiveDir);
+      const found = await findPassages(resolvedArchiveDir, { q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, asSent: (text) => withoutNames(closed, text) });
       for (const f of found) {
         if (hits.length >= limit) break;
         const title = [f.title, f.subtitle].filter(Boolean).join(' · ') || f.ref;

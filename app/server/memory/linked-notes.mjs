@@ -19,7 +19,7 @@ import {
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
 import { matchExclusion } from './privacy.mjs';
-import { hiddenLink } from './closed-names.mjs';
+import { closedNames, hiddenLink, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -198,6 +198,12 @@ async function scrubLinksInText(
   return out;
 }
 
+/** The closed names, worked out once for all the notes one answer reads. */
+async function namesFor(archiveDir, sharedLookup) {
+  if (sharedLookup.closed === undefined) sharedLookup.closed = await closedNames(archiveDir);
+  return sharedLookup.closed;
+}
+
 async function scrubCanvasContent(
   archiveDir,
   rawContent,
@@ -220,6 +226,10 @@ async function scrubCanvasContent(
     return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   }
 
+  // A canvas names a file from the root of its vault, which may lie deeper here, or by its name alone.
+  const names = await namesFor(archiveDir, sharedLookup);
+  const closed = (file) => Boolean(names && namesClosed(names, file));
+
   const droppedIds = new Set();
   const safeNodes = [];
   for (const node of parsed.nodes) {
@@ -229,8 +239,8 @@ async function scrubCanvasContent(
     }
     if (node.type === 'file' && typeof node.file === 'string') {
       const normFile = node.file.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
-      let isEx = false;
-      if (normFile) {
+      let isEx = closed(normFile);
+      if (normFile && !isEx) {
         try {
           const valid = validateRelPath(normFile);
           if (
@@ -251,6 +261,10 @@ async function scrubCanvasContent(
       continue;
     }
     let nextNode = node;
+    if (typeof node.background === 'string' && closed(node.background)) {
+      const { background: _hidden, ...rest } = node;
+      nextNode = rest;
+    }
     if (node.type === 'text' && typeof node.text === 'string' && node.text.includes('[')) {
       const safeText = await scrubLinksInText(archiveDir, node.text, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
       nextNode = { ...nextNode, text: safeText };
@@ -505,11 +519,15 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     );
   }
 
+  // The gate hides what is left of a closed name when the answer leaves. Hidden here already, a search does not find it.
+  const names = await namesFor(archiveDir, sharedLookup);
+  safeContent = withoutNames(names, safeContent);
+
   // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
   const safeOpening = loaded.kind === 'markdown'
     ? (parseMarkdown(safeContent).opening || '')
     : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
-  const safeTitle = await scrubLinksInText(
+  const safeTitle = withoutNames(names, await scrubLinksInText(
     archiveDir,
     loaded.title || loaded.name,
     loaded.path,
@@ -518,7 +536,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     privacyDoc,
     archiveMap,
     sharedLookup
-  );
+  ));
 
   const displayTitle = loaded.folder
     ? `${loaded.folder} · ${safeTitle}`
@@ -645,8 +663,9 @@ export async function searchAllowedLinkedNotes(
   const normQuery = plain(query);
   const scoreTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
 
+  const lookupCtx = { lookup: null };
   for (const relPath of [...candidatePaths].slice(0, 80)) {
-    const res = await readAllowedLinkedNote(archiveDir, relPath, exclusions, archiveMap);
+    const res = await readAllowedLinkedNote(archiveDir, relPath, exclusions, archiveMap, { lookupCtx });
     if (res.excluded) {
       if (!excludedSeen.has(relPath)) {
         excludedSeen.add(relPath);
