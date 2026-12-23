@@ -84,21 +84,31 @@ export async function ownFileStamp(base, dir) {
   const folder = path.join(base, ...dir.split('/'));
   const names = (await fs.readdir(folder).catch(() => [])).filter((n) => /^source\.[a-z0-9]+$/i.test(n)).sort();
   const stats = await Promise.all(names.map((n) => statOrNull(path.join(folder, n))));
-  return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs].join()).join('|');
+  return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs, stats[i]?.blocks > 0].join()).join('|'); // one brought down from the cloud has the same size and time
 }
 
-/** A chapter is not written over another one of the same book, unless that one goes back to its own place as well. */
+/** A chapter is not written over another one of the same book, unless that one stands elsewhere too, word for word, or goes back to its place. */
 async function sparing(base, dir, rels, own) {
-  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(base, ...dir.split('/'), 'meta.json'), 'utf8')));
-  const read = async (rel) => readChapter(await fs.readFile(path.join(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)))?.id;
+  const folder = path.join(base, ...dir.split('/'));
+  const inCloud = isSyncedFolder(base);
+  const ids = new Set(chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'))));
   const placeOf = new Map([...own].filter(([rel]) => isChapter(rel)).map(([rel, bytes]) => [readChapter(bytes)?.id, rel]));
   const standing = new Map();
-  for (const rel of rels) if (isChapter(rel)) standing.set(rel, await read(rel));
-  let given = rels.filter((rel) => own.has(rel));
-  for (let n = -1; n !== given.length;) {
-    n = given.length;
-    given = given.filter((rel) => !ids.includes(standing.get(rel)) || given.includes(placeOf.get(standing.get(rel))));
+  for (const name of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
+    const rel = `${dir}/text/${name}`;
+    const stat = isChapter(rel) && await statOrNull(path.join(folder, 'text', name));
+    if (!stat || isOnlineOnly(stat, inCloud)) continue;
+    const bytes = await fs.readFile(path.join(folder, 'text', name)).catch(() => Buffer.alloc(0));
+    const id = readChapter(bytes)?.id;
+    if (ids.has(id)) standing.set(rel, { id, words: crypto.createHash('sha256').update(bytes).digest('hex') });
   }
+  const given = rels.filter((rel) => own.has(rel));
+  const lost = (rel) => {
+    const it = standing.get(rel);
+    if (!it || given.includes(placeOf.get(it.id))) return false;
+    return ![...standing].some(([other, { words }]) => words === it.words && !given.includes(other));
+  };
+  for (let at; (at = given.findIndex(lost)) >= 0;) given.splice(at, 1);
   return given;
 }
 
