@@ -32,10 +32,10 @@ try {
     }),
     runner.check('it is there when the ten are answered after it, under a menu that is open', async () => {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
-      await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]');
+      await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), stood = await from();
       const done = page.waitForRequest((r) => /\/api\/import\/imp-/.test(r.url())); await page.evaluate(() => { window.was = ALEXANDRIA.works; }); told.free(); await done; await page.waitForFunction(() => ALEXANDRIA.works !== window.was); await page.waitForTimeout(400); // what adds it has read the archive again, and waits for the menu
       const answered = page.waitForResponse((r) => r.url().endsWith('/api/starters')); ten.free(); await (await answered).finished(); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); await page.keyboard.press('Escape'); await onShelf(page, 'Northern Soundings');
+      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood, `the word of the menu went from ${stood} to ${await from()}`); await page.keyboard.press('Escape'); await onShelf(page, 'Northern Soundings');
     }),
     runner.check('it is there when the ten have not been answered at all', async () => {
       const { page, bring, kept } = await empty({ before: (p) => held(p, '**/api/starters'), ready: '.lib-picker' });
@@ -47,6 +47,12 @@ try {
       way.free(); await page.waitForRequest((r) => /\/api\/import\/imp-/.test(r.url())); await page.waitForTimeout(600); // drawn by then, if it were not for what you write
       ok(await page.locator('.adding-url-in').inputValue() === 'exam', 'what you write was taken away'); await page.keyboard.press('Escape');
       await onShelf(page, 'Northern Soundings'); await waitForCondition(async () => /lib-from/.test((await stands(page)).on), 'the keyboard has lost its place');
+    }),
+    runner.check('it is there though it came while you were adding one of the ten', async () => {
+      const { page, bring } = await empty(); await held(page, '**/api/import/events'); const one = await held(page, '**/api/starters/*');
+      await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen;
+      await bring('Northern Soundings'); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => w.title === 'Northern Soundings')); one.free();
+      await onShelf(page, 'Northern Soundings'); ok(await page.locator('.shelf [role=option]').count() >= 2, 'the one of the ten is not beside it');
     }),
     runner.check('a book of the ten stays beside the others, wherever it was added; one of your own then goes to your shelf', async () => {
       const { srv, page, bring } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json();
