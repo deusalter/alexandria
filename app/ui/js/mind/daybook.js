@@ -80,8 +80,9 @@ async function beside(k, gone) {
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);
-  const here = gone && fresh?.id === old; // you write on in the same box, and it has a file again
-  if (here) fresh.id = entry.id;
+  const today = gone && fresh?.id === old;
+  if (today) fresh.id = entry.id;
+  const here = today && document.querySelector('.today .db-write'); // you write on in the same box, and it has a file again
   await refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
   if (entry.id !== old) kept.delete(old); // a file made anew for the same day can have the same id
   if (here) return 0;

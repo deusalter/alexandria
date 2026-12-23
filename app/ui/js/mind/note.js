@@ -266,7 +266,8 @@ export async function note(P, at) {
   }
   /** The first words of a new note make its file. */
   async function make(text) {
-    const name = fileName(title.value);
+    let asked = title.value;
+    const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     let made;
@@ -274,7 +275,7 @@ export async function note(P, at) {
       made = await post(name).catch(e => {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
-        title.value = '';
+        if (title.value === asked) title.value = asked = '';
         fit();
         return post('');
       });
@@ -288,7 +289,7 @@ export async function note(P, at) {
     rev = made.note.rev || null;
     saved = text;
     untitled = !fileName(title.value);
-    sayName();
+    sayName(asked);
     learn(made.note);
     aside.say(made.note);
     forget(P.folder);
@@ -319,16 +320,18 @@ export async function note(P, at) {
     name = fileName(name);
     return !name || name === stem(P.path) ? null : [P.folder, name + /\.[a-z]+$/i.exec(P.path)[0]].filter(Boolean).join('/');
   }
-  /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours. */
-  function sayName() {
-    if (!P.path || document.activeElement === title) return;
+  /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours,
+   *  and so is a name you gave after the one that was asked for: it is next. */
+  function sayName(asked = title.value) {
+    if (!P.path || document.activeElement === title || title.value !== asked) return;
     title.value = untitled ? '' : stem(P.path);
     fit();
   }
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
-    const to = P.path && newPath();
+    const to = P.path && newPath(),
+      asked = title.value;
     if (!to) {
       sayName();
       return fit();
@@ -338,7 +341,7 @@ export async function note(P, at) {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       P.path = to;
       untitled = false;
-      sayName();
+      sayName(asked);
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
@@ -348,7 +351,7 @@ export async function note(P, at) {
       if (now.content !== saved && body.text() === saved) body.set(now.content);
       saved = now.content;
     } catch (e) {
-      title.value = stem(P.path);
+      if (title.value === asked) title.value = stem(P.path);
       fit();
       failed(e);
       refused = true;
