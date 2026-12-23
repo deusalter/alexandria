@@ -178,7 +178,7 @@ await runner.check('packaging: a notice is set as prose without running separate
 });
 
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
-  const afterPack = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs')).default;
+  const { trimLocales } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
   try {
     const locales = path.join(tmp, 'locales');
@@ -186,9 +186,32 @@ await runner.check('packaging: after-pack.cjs strips unused Chromium locale pack
     for (const f of ['en-US.pak', 'en-GB.pak', 'fr.pak', 'de.pak', 'ja.pak']) {
       await fsp.writeFile(path.join(locales, f), 'stub-pak');
     }
-    await afterPack({ appOutDir: tmp });
+    trimLocales({ appOutDir: tmp });
     const left = (await fsp.readdir(locales)).sort();
     assert.deepEqual(left, ['en-GB.pak', 'en-US.pak']);
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+await runner.check('packaging: a package without the right word vectors is not made', async () => {
+  const { default: afterPack, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
+  const { packStaticVectorTable, parseStaticVectorTable } = await import('../server/vectors.mjs');
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
+  const table = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['a', 'b'], vectorsF32: new Float32Array([1, 0, 0, 1]), rows: 2, dim: 2 });
+  const win = { appOutDir: tmp, electronPlatformName: 'win32' };
+  const mac = { appOutDir: tmp, electronPlatformName: 'darwin', packager: { appInfo: { productFilename: 'Alexandria' } } };
+  try {
+    for (const [context, resources] of [[win, 'resources'], [mac, 'Alexandria.app/Contents/Resources']]) {
+      const file = path.join(tmp, resources, 'models', 'potion-base-8M.alxvec');
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'missing');
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, 'half a file');
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'broken');
+      await fsp.writeFile(file, table);
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'not the ones we ship');
+      await hasWordVectors(context, parseStaticVectorTable(table).sha256);
+    }
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true });
   }
