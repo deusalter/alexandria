@@ -275,6 +275,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
   let currentManaged = false;
   let currentObj = null;
 
+  // s: a value can hold U+2028 or U+2029, which "." does not take. A book's or a web page's words do now and then.
   for (const line of fmLines) {
     // Indented continuation of current block
     if (/^[ \t]+/.test(line) || line === '') {
@@ -286,16 +287,16 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
       }
       if (!line.trim() || line.trim().startsWith('#')) continue;
 
-      const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+      const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/s.exec(line);
       if (subKv && currentKey && currentObj) {
         currentObj[subKv[1]] = parseYamlScalar(subKv[2]);
         continue;
       }
 
-      const listItem = /^ {2}-\s+(.*)$/.exec(line);
+      const listItem = /^ {2}-\s+(.*)$/s.exec(line);
       if (listItem && currentKey) {
         if (!Array.isArray(fm[currentKey])) fm[currentKey] = [];
-        const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(listItem[1]);
+        const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/s.exec(listItem[1]);
         if (itemKv && currentKey === 'links') {
           currentObj = { [itemKv[1]]: parseYamlScalar(itemKv[2]) };
           fm[currentKey].push(currentObj);
@@ -318,7 +319,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
     }
 
     // Top-level key (supports keys with spaces like `see also:`)
-    const topKv = /^([^:#\r\n]+?):\s*(.*)$/.exec(line);
+    const topKv = /^([^:#\r\n]+?):\s*(.*)$/s.exec(line);
     if (topKv) {
       const k = topKv[1].trim();
       const rest = topKv[2].trim();
@@ -868,7 +869,7 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
     }
 
     // Any column-0 YAML mapping line (including ASCII, Unicode, or quoted keys) starts a new entry.
-    const managedMatch = /^([A-Za-z][A-Za-z0-9_-]*):(?:\s*(.*))?$/.exec(line);
+    const managedMatch = /^([A-Za-z][A-Za-z0-9_-]*):(?:\s*(.*))?$/s.exec(line);
     if (managedMatch) {
       const key = managedMatch[1];
       const rest = (managedMatch[2] || '').trim();
