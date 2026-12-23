@@ -171,7 +171,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const n = sets.reduce((a, g) => a + g.ids.length, 0), top = (head + (sets.length > 1 ? 24 : 0)) * u, gy = down * u, over = 10 * u;
   let gx = across * u;
-  const under = (c) => (c >= n ? 14 * u : 0); // a row alone does not stand on the line below it
+  let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
   const fits = (c, w, room) => Math.ceil(n / c) * (top + tall(w / u) * u + gy) - gy <= room - under(c);
   const high = (c, w, room) => Math.min(tall(w / u) * grow * u, (room - under(c) + gy) / Math.ceil(n / c) - gy - top);
   function best(room) {
@@ -187,6 +187,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   }
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
+  if (at.w && at.c < n) { foot = 14 * u; const clear = best(room); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
   const tight = !at.w;
   let whole = 0; // how many rows go into the window when not all do
   if (tight) {
@@ -203,7 +204,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
   // What is left over goes between the rows and the columns, up to a limit.
   if (n > at.c && at.c > 1) gx = Math.max(gx, Math.min(at.w * .7, (W - at.c * at.w) / (at.c - 1)));
-  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
+  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count);
   let i = 0;
   for (const g of sets) g.ids.forEach((id, k) => {
     const x = (i % at.c) * (at.w + gx);
