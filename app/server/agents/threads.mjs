@@ -258,9 +258,13 @@ async function saveThreadRecord(archiveDir, thread) {
   return thread;
 }
 
+/** An answer that nobody is writing was broken off: the app ended before it could say so. */
+const brokenOff = (id, turn) => turn.status === 'streaming' && activeRuns.get(id)?.turnId !== turn.id;
+
 function hydrateThread(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const turns = Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [];
+  const turns = (Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [])
+    .map((t) => (brokenOff(raw.id, t) ? { ...t, status: 'stopped' } : t));
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());
@@ -1550,6 +1554,7 @@ export async function runConversationTurn(
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
+    activeRuns.set(thread.id, { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
