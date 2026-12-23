@@ -47,5 +47,17 @@ await check('a mark on Arabic words inside an English chapter stays on them, and
   const p = await t.page('#reader/t-houses-1', { w: 1440, h: 900 }), quote = AR.slice(9, 20); await select(p, 't-houses-1:2', quote); await p.keyboard.press('m'); await p.waitForSelector('.book mark.hl');
   equal(await p.evaluate(() => { const e = document.querySelector('.book mark.hl').closest('.blk'); return [document.querySelector('.book mark.hl').textContent, e.lang, getComputedStyle(e).direction]; }), [quote, 'ar', 'rtl'], 'the mark'); await p.close();
 });
+TESTawait check('while a scan is read, a paragraph whose language later pages tell stays where it is, and so does the note you are writing beside it', async () => {
+  const p = await t.page('#reader/t-houses-1', { w: 1440, h: 900 }); await p.waitForFunction(() => AX.state.place.page?.flow?.updateChapter);
+  // The chapter comes in two parts: at first without the Japanese paragraph, which tells whose characters 山水 are.
+  const part = (less) => p.evaluate((less) => { const P = AX.state.place.page; window.whole ||= P.chapter; P.flow.updateChapter(P, { ...window.whole, marks: P.chapter.marks, blocks: window.whole.blocks.filter((b, i) => !less || i !== 2) }); }, less);
+  const at = () => p.evaluate(() => { const e = document.querySelector('[data-block="t-houses-1:5"]'), n = document.querySelector('.note'); return [e.lang, e === (window.first ||= e), !!n && !n.hidden && n.isConnected, document.activeElement.classList.contains('nt')]; });
+  await part(true); await select(p, 't-houses-1:5', '山水'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Hills and'); equal(await at(), ['zh', true, true, true], 'before');
+  await part(false); equal(await at(), ['ja', true, true, true], 'after'); await p.keyboard.type(' water'); equal(await p.locator('.nt').innerText(), 'Hills and water', 'the note');
+  // Its words are read again and come out otherwise: the block is a new one, and the note stands beside that.
+  await p.evaluate(() => { window.whole = { ...window.whole, blocks: window.whole.blocks.map((b, i) => (i === 4 ? { ...b, text: '山水画' } : b)) }; }); await part(false);
+  equal(await p.evaluate(() => { const P = AX.state.place.page, it = P.items.right.find((x) => x.kind === 'yours'); return [it.anchor.isConnected, it.el.hidden, it.el.isConnected]; }), [true, false, true], 'a block set again');
+  await p.setViewportSize({ width: 800, height: 900 }); await p.waitForFunction(() => document.querySelector('.note.under')?.closest('.column')); await p.close();
+});
 if (process.env.SHOT) for (const [th, l] of [['mordant', 'day'], ['mordant', 'night'], ['glossa', 'night'], ['proof', 'day']]) for (const [w, h] of [[1280, 800], [1920, 1080]]) for (const id of ['nights-1', 'houses-1']) { const p = await t.page('#reader/t-' + id, { w, h, query: `?theme=${th}&light=${l}&nohint` }); await p.screenshot({ path: `${process.env.SHOT}${id}-${th}-${l}-${w}.png` }); await p.close(); }
 await t.finish();

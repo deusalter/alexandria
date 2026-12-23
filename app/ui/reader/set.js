@@ -135,12 +135,19 @@ export function setBlock(b, o = {}) {
     el = put(h('p', { class: 'blk' + (/^[“‘"'«]/.test(text) ? ' quoted' : '') }));
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
-  const lang = b.lang || o.way?.lang, dir = b.dir && canRun(b.dir, wordsOf(b)) ? b.dir : o.way?.dir; if (lang) el.lang = lang; if (dir) el.dir = dir;
+  turn(el, b, o.way);
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'table' || kind === 'image' || kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
   if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
   return el;
+}
+
+/** Writes on a block which way it runs and in what language: what is stored with it, or what the paragraphs round it say (way). */
+export function turn(el, b, way) {
+  const lang = b.lang || way?.lang, dir = b.dir && canRun(b.dir, wordsOf(b)) ? b.dir : way?.dir;
+  if (lang) el.lang = lang; else el.removeAttribute('lang');
+  if (dir) el.dir = dir; else el.removeAttribute('dir');
 }
 
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.

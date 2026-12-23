@@ -57,8 +57,8 @@ export function languageOf(text, known = null) {
 }
 /** Writes the language on an element. Where the letters do not tell it, the page's own stands. */
 export const speak = (el, lang) => { if (lang) el.lang = lang; else el.removeAttribute('lang'); };
-/** Whether one word or two among many is all that runs this way: then the words together run the other. */
-function few(dir, text) { let right = 0, left = 0; for (const c of text.match(/\p{L}/gu) || []) if (RTL.test(c)) right++; else left++; return dir === 'rtl' ? left > right * 3 : right > left * 3; }
+/** Whether one word or two among many is all that runs this way: then the words together run the other. An address is no word. */
+function few(dir, text) { let right = 0, left = 0; for (const c of text.replace(/(?:https?:\/\/|www\.)\S+/gi, '').match(/\p{L}/gu) || []) if (RTL.test(c)) right++; else left++; return dir === 'rtl' ? left > right * 3 : right > left * 3; }
 /** Whether words can run the way that is stored with them: a paragraph in English does not run from the right, whatever its book does. */
 export const canRun = (dir, text) => /\p{L}/u.test(text) && !few(dir, text);
 /** The way of a paragraph: the way of its first letter; but where that is one word or two among many, the way of the others. */
