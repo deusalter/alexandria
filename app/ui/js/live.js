@@ -3,7 +3,7 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { WINDOW, api, refresh } from './archive.js';
-import { emit } from './bus.js';
+import { afterYou, emit } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -71,7 +71,9 @@ async function read() {
     news = [...changes, ...news]; // you began something while it was being read
     all = all || everything;
   }
-  timer = setTimeout(read, 1000);
+  // What is in your hands leaves them only when you do something, so until then nothing is looked at again.
+  timer = true; // set, so that soon() leaves it to this
+  afterYou(1000, read);
 }
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 
@@ -100,9 +102,11 @@ export async function listen() {
     const own = c.clientId === WINDOW;
     emit('elsewhere', { changes: c.changes, own });
     if (own) return;
+    if (c.changes.some(x => x.kind === 'errand')) emit('errands:changed');
+    for (const x of c.changes) if (x.kind === 'two') emit('two:changed', x.id);
     if (c.changes.some(x => x.kind === 'check')) emit('check');
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); });
 }
