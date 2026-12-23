@@ -122,6 +122,14 @@ try {
     }
   });
 
+  await runner.check('the keyboard stays on a place in the bar when the light or the theme changes', async () => {
+    await open(page, '#library', '&theme=mordant&light=day');
+    for (const [what, change] of [['the light', async () => (await import('/ui/js/themes.js')).toggleLight()], ['the theme', async () => (await import('/ui/js/themes.js')).setTheme('proof')]]) {
+      await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
+      const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
+    }
+    await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
+  });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');
     const { all, sheet } = await page.evaluate(async () => { const { commands, keyLabel } = await import('./js/commands.js');

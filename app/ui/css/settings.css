@@ -59,3 +59,4 @@
 .set-built details[open] > summary { color: var(--accent); }
 .set-notice { font-family: var(--f-text); max-width: 68ch; padding: var(--s-3) 0 var(--s-4); line-height: 1.55; overflow-wrap: anywhere; }
 .set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
+.set-about .set-what { padding: var(--s-2) 0; } .set-about .set-what > .word { flex: none; }

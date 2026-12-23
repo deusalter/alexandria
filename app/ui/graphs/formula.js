@@ -449,7 +449,7 @@ const larger = g => Math.max(Math.abs(g.lo), Math.abs(g.hi)),
   };
 const moves = g => g.slide > 0 || g.jump > 0,
   leapsOf = g => sum(Object.values(g.leaps)),
-  visitsOf = g => (g.slide ? (g.visits ?? leapsOf(g) + (g.bends ? even(g.bends) : 1)) : 0);
+  visitsOf = g => (g.slide ? (g.visits ?? leapsOf(g) + g.bends + 1) : 0);
 /* A tint: [a, b] of a colour (OKLab), somewhere in a box. It has no sign, so its size counts from nothing. */
 const tint = (box, moving = still(0)) => ({ ...moving, box, lo: 0, hi: Math.hypot(...box.map(([lo, hi]) => Math.max(-lo, hi))) });
 const spanOf = g => (g.box ? Math.hypot(...g.box.map(([lo, hi]) => hi - lo)) : g.hi - g.lo),
@@ -489,9 +489,14 @@ function foldedAt(g, at = 0) {
   // fract(x) - 0.5 leaps from one half to minus one half: turned over it does not leap, but goes to and fro
   const { [g.round.key]: gone, ...leaps } = g.leaps,
     inner = { ...g, leaps };
-  return folds({ ...inner, jump: g.round.jump }, once((2 * g.slide) / g.round.far) + (g.bends ? even(g.bends) : 0) + leapsOf(inner));
+  return toAndFro(
+    inner,
+    folds({ ...inner, jump: g.round.jump }, once((2 * g.slide) / g.round.far) + (g.bends ? even(g.bends) : 0) + leapsOf(inner)),
+  );
 }
 const repeats = (g, often = 1) => folds(g, g.slide ? once(2 * often * g.slide) + (g.bends ? even(g.bends) : 0) + leapsOf(g) : 0);
+/** To and fro alike, again and again: it is past a number as often as it turns, where any other is once more. */
+const toAndFro = (g, by) => (g.slide && !g.bends && !leapsOf(g) ? { ...by, visits: even(by.bends) } : by);
 /** It goes round and round: so far in all, and it leaps so far each time. far: how far it goes each time, where that never changes. */
 function round(g, slide, key, leap, far = leap) {
   const n = wholes(g, slide);
@@ -574,9 +579,9 @@ const KINKS = {
 const along = p => ({ ...joined(p), bends: sum(p.map(g => g.bends)) });
 /** What becomes of the bends and leaps of what goes in; those that are not here join them. key: what the leaps go by. */
 const TURNS = {
-  wave: (key, a) => repeats(a),
-  sin: (key, a) => repeats(a, 1 / TAU),
-  cos: (key, a) => repeats(a, 1 / TAU),
+  wave: (key, a) => toAndFro(a, repeats(a)),
+  sin: (key, a) => toAndFro(a, repeats(a, 1 / TAU)),
+  cos: (key, a) => toAndFro(a, repeats(a, 1 / TAU)),
   noise: (key, ...p) => repeats(along(p)),
   clouds: (key, ...p) => repeats(along(p), 3),
   line: (key, ...p) => repeats(joined(p)),
@@ -661,7 +666,7 @@ function numberOf(f, got, key = f) {
       by = exact(b) ? b.lo : a.lo,
       it = exact(b) ? a.round : exact(a) && f !== '/' ? b.round : undefined;
     if (it) {
-      const k = f === '*' ? by : f === '/' ? 1 / nearest(b) : f === '-' && !exact(b) ? -1 : 1,
+      const k = f === '*' ? by : f === '/' ? (Math.abs(by) > NEAR ? 1 / by : 0) : f === '-' && !exact(b) ? -1 : 1,
         at = f === '+' ? by : f === '-' ? (exact(b) ? -by : by) : 0;
       if (k) g.round = { ...it, at: it.at * k + at, far: it.far * Math.abs(k), jump: it.jump * Math.abs(k) };
     }
