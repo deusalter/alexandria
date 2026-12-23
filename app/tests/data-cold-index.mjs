@@ -416,9 +416,11 @@ async function run() {
         const page = await bCtx.newPage();
         const pageErrors = [];
         page.on('pageerror', (e) => pageErrors.push(e.message));
-        await page.goto(`${base}/ui/index.html?token=${encodeURIComponent(srv.token)}&theme=mordant&light=day&nohint#reader/w-b60`);
-        await page.waitForSelector('.page.reader [data-block^="t-b60-1:"]', { timeout: 10000 });
-        const bodyText = await page.locator('.page.reader').innerText();
+        await page.goto(`${base}/ui/index.html?token=${encodeURIComponent(srv.token)}&theme=mordant&light=day&nohint#library`);
+        await page.waitForFunction(() => window.AX?.state?.route?.surface === 'library');
+        await page.evaluate(() => window.AX.go('#reader/w-b60'));
+        await page.waitForSelector('.book[data-text="t-b60-1"] .blk', { timeout: 10000 });
+        const bodyText = await page.locator('.book[data-text="t-b60-1"]').innerText();
         assert.ok(!bodyText.includes('No text on file'), 'Unindexed book must never display "No text on file."');
         assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b60');
         const chapCount = await page.evaluate(() => {
