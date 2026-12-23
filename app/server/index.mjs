@@ -16,6 +16,7 @@ import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
+import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -33,7 +34,8 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
-import { closeErrands } from './agents/errands.mjs';
+import { closeErrands, forgetErrands } from './agents/errands.mjs';
+import { closeTwo, forgetTwo } from './agents/two.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -79,9 +81,11 @@ function resolveServerToken(explicitToken) {
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/dictionary/folder') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
+  if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
@@ -352,6 +356,7 @@ export async function startServer({
     if (releasedIndex) return;
     releasedIndex = true;
     shutdownAllOcrWorkers();
+    closeImportQueue(resolvedArchiveDir);
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
@@ -390,13 +395,17 @@ export async function startServer({
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
 
+  resumeImportQueueIfPending(resolvedArchiveDir).catch(() => {});
+
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
           await errandsClosed;
+          await queueClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
@@ -407,6 +416,8 @@ export async function startServer({
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
         } finally {
+          forgetErrands(resolvedArchiveDir);
+          forgetTwo(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);
@@ -449,6 +460,9 @@ function parseCliArgs(argv) {
       const val = arg.slice('--port='.length);
       if (!val) throw new Error('Missing value for --port.');
       port = Number(val);
+    } else {
+      // A misspelt option would otherwise start a server on the port that was not asked for.
+      throw new Error(`There is no option ${arg}. --help lists them.`);
     }
   }
 
