@@ -10,14 +10,17 @@ import { saveManuscriptChapter } from '../server/writes.mjs';
 import { patchManuscript } from '../server/manuscripts/draft.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
-import { readPrivacyDoc, evaluateAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { readPrivacyDoc, evaluateAgentAccess, setFolderAgentAccess, setEntityAgentAccess } from '../server/notes/privacy.mjs';
 import {
   dryRunObsidianVault,
   importObsidianVault,
   listObsidianReports,
   stopObsidianImport,
   getObsidianImportProgress,
+  registerPendingObsidianImport,
+  releasePendingObsidianImport,
 } from '../server/notes/obsidian.mjs';
+import { getDraft } from '../server/manuscripts/draft.mjs';
 import { spawn } from 'node:child_process';
 
 let failed = 0;
@@ -1960,6 +1963,218 @@ async function run() {
       assert.equal(failPrivRep.errors.length, 8, 'Remaining 8 files recorded as per-file errors');
 
       for (const d of [bArchive, dbArchive, stSrcArchive, failPrivArchive]) {
+        closeNoteIndex(d);
+        closeArchiveIndex(d);
+      }
+    });
+
+    await check('group-1 #38 fixes: manual exclusion survives Stop rollback, /progress true during pre-flight validation, Studio recovers pending .reorg-plan.json, and failed chapter write omits notUnderstood', async () => {
+      // 1a. Manual API exclusion set during an in-flight re-import (both across-chunk AND mid-chunk
+      // after chunk pre-exclusion has already run) is NEVER removed by Stop rollback.
+      const manArchive = path.join(tmpRoot, 'man-excl-archive');
+      const manVault = path.join(tmpRoot, 'man-excl-vault');
+      await fsp.mkdir(manArchive, { recursive: true });
+      await fsp.mkdir(path.join(manVault, 'Sources'), { recursive: true });
+      for (let i = 1; i <= 50; i++) {
+        await fsp.writeFile(path.join(manVault, 'Sources', `doc-${String(i).padStart(2, '0')}.txt`), `Source text ${i} v1\n`, 'utf8');
+      }
+      // First import with allowAgents: true so all 50 works exist on disk and are NOT excluded
+      const manR1 = await importObsidianVault(manArchive, {
+        vaultPath: manVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: true }],
+      });
+      assert.equal(manR1.copied, 50);
+      // Modify all 50 sources so chunk 1 and chunk 2 need re-import
+      for (let i = 1; i <= 50; i++) {
+        await fsp.writeFile(path.join(manVault, 'Sources', `doc-${String(i).padStart(2, '0')}.txt`), `Source text ${i} v2\n`, 'utf8');
+      }
+      const targetWorkId = 'w-doc-50';
+      let setManual = false;
+      let stoppedMidChunk2 = false;
+      const manR2 = await importObsidianVault(manArchive, {
+        vaultPath: manVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+        onProgress: (p) => {
+          // While chunk 1 is running, manually exclude w-doc-50 (which is in chunk 2)
+          if (!setManual && p.done >= 5) {
+            setManual = true;
+            setEntityAgentAccess(manArchive, [{ ref: targetWorkId, kind: 'work', label: 'doc-50', allowAgents: false }]).catch(() => {});
+          }
+          // Stop right as chunk 2 starts (before w-doc-50 is rewritten)
+          if (!stoppedMidChunk2 && p.done >= 33) {
+            stoppedMidChunk2 = true;
+            stopObsidianImport(manArchive);
+          }
+        },
+      });
+      assert.equal(manR2.stopped, true);
+      const privAfterManStop = await readPrivacyDoc(manArchive);
+      assert.ok(
+        privAfterManStop.items.some((x) => x.ref.toLowerCase() === targetWorkId),
+        'Manual exclusion set during in-flight re-import must survive Stop rollback'
+      );
+
+      // 1b. Daybook mid-chunk manual exclusion + Stop (exercises entityExistsOnDisk for kind: 'memory'),
+      // plus brand-new daybook Stop (verifies unwritten NEW daybook exclusions still roll back).
+      const manDayArchive = path.join(tmpRoot, 'man-day-archive');
+      const manDayVault = path.join(tmpRoot, 'man-day-vault');
+      await fsp.mkdir(manDayArchive, { recursive: true });
+      await fsp.mkdir(path.join(manDayVault, 'Days'), { recursive: true });
+      for (let i = 1; i <= 20; i++) {
+        await fsp.writeFile(
+          path.join(manDayVault, 'Days', `2024-01-${String(i).padStart(2, '0')}.md`),
+          `# Day ${i}\n\nInitial words ${i}.\n`,
+          'utf8'
+        );
+      }
+      const dayR1 = await importObsidianVault(manDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: true }],
+      });
+      assert.equal(dayR1.copied, 20);
+      for (let i = 1; i <= 20; i++) {
+        await fsp.writeFile(
+          path.join(manDayVault, 'Days', `2024-01-${String(i).padStart(2, '0')}.md`),
+          `# Day ${i}\n\nUpdated words ${i}.\n`,
+          'utf8'
+        );
+      }
+      let dayManualStarted = false;
+      let dayManualDone = false;
+      let dayStopIssued = false;
+      let dayManualPromise = Promise.resolve();
+      const dayR2 = await importObsidianVault(manDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: false }],
+        onProgress: (p) => {
+          // Inside chunk 1 (after chunk 1 pre-exclusion has already written all 20 refs):
+          // manually exclude the 20th daybook entry and press Stop strictly AFTER that call resolves.
+          if (!dayManualStarted && p.done >= 1) {
+            dayManualStarted = true;
+            dayManualPromise = setEntityAgentAccess(manDayArchive, [
+              { ref: 'h-2024-01-20', kind: 'memory', label: 'Day 20', allowAgents: false },
+            ]).then(() => {
+              dayManualDone = true;
+              if (!dayStopIssued) {
+                dayStopIssued = true;
+                stopObsidianImport(manDayArchive);
+              }
+            });
+          } else if (dayManualDone && !dayStopIssued) {
+            dayStopIssued = true;
+            stopObsidianImport(manDayArchive);
+          }
+        },
+      });
+      await dayManualPromise;
+      assert.equal(dayManualDone, true, 'Manual daybook exclusion must have completed before Stop');
+      assert.equal(dayR2.stopped, true);
+      assert.ok(dayR2.updated < 20, `Expected partial daybook stop, got updated=${dayR2.updated}`);
+      const privAfterDayStop = await readPrivacyDoc(manDayArchive);
+      assert.ok(
+        privAfterDayStop.items.some((x) => x.ref.toLowerCase() === 'h-2024-01-20'),
+        'Manual exclusion on an existing daybook entry set mid-chunk must survive Stop rollback'
+      );
+
+      // Inverse: brand-new daybook import stopped mid-chunk still rolls back unwritten NEW entries
+      const newDayArchive = path.join(tmpRoot, 'new-day-stop-archive');
+      await fsp.mkdir(newDayArchive, { recursive: true });
+      let newDayStopped = false;
+      const newDayRep = await importObsidianVault(newDayArchive, {
+        vaultPath: manDayVault,
+        folders: [{ path: 'Days', action: 'daybook', allowAgents: false }],
+        onProgress: (p) => {
+          if (!newDayStopped && p.done >= 1) {
+            newDayStopped = true;
+            stopObsidianImport(newDayArchive);
+          }
+        },
+      });
+      assert.equal(newDayRep.stopped, true);
+      assert.ok(newDayRep.copied >= 1 && newDayRep.copied < 20);
+      const privAfterNewDayStop = await readPrivacyDoc(newDayArchive);
+      assert.equal(
+        privAfterNewDayStop.items.length,
+        newDayRep.copied,
+        'Unwritten brand-new daybook entries must still have their pre-allocated exclusions rolled back on Stop'
+      );
+      assert.ok(
+        !privAfterNewDayStop.items.some((x) => x.ref.toLowerCase() === 'h-2024-01-20'),
+        'Unwritten brand-new h-2024-01-20 must not remain excluded after Stop'
+      );
+
+      // 2. getObsidianImportProgress reports running: true while a pending validation token is registered
+      const valTok = registerPendingObsidianImport(manArchive);
+      try {
+        const pDuringVal = getObsidianImportProgress(manArchive);
+        assert.equal(pDuringVal.running, true, 'Progress must report running: true during pre-flight validation');
+      } finally {
+        releasePendingObsidianImport(manArchive, valTok);
+      }
+      assert.equal(getObsidianImportProgress(manArchive).running, false);
+
+      // 3. Opening Studio (getDraft) after an interrupted mid-reorg kill recovers .reorg-plan.json immediately
+      //    and keeps phase='done' so the next Obsidian import still updates its vault manifest pointers.
+      const studioArchive = path.join(tmpRoot, 'studio-reorg-archive');
+      const studioVault = path.join(tmpRoot, 'studio-reorg-vault');
+      await fsp.mkdir(studioArchive, { recursive: true });
+      await fsp.mkdir(path.join(studioVault, 'Book'), { recursive: true });
+      await fsp.writeFile(path.join(studioVault, 'Book', '01 One.md'), '# One\n\nAlpha words.\n', 'utf8');
+      await fsp.writeFile(path.join(studioVault, 'Book', '02 Two.md'), '# Two\n\nBeta words.\n', 'utf8');
+      await importObsidianVault(studioArchive, {
+        vaultPath: studioVault,
+        folders: [{ path: 'Book', action: 'manuscript' }],
+      });
+      const sMsDir = path.join(studioArchive, 'manuscripts', 'ms-book');
+      await fsp.rename(path.join(sMsDir, '02-two.md'), path.join(sMsDir, '.reorg-studio.md.tmp'));
+      await fsp.writeFile(
+        path.join(sMsDir, '.reorg-plan.json'),
+        JSON.stringify({
+          reorgId: 'reorg-studio-1',
+          msId: 'ms-book',
+          phase: 'phase-b',
+          renames: [{ oldFile: '02-two.md', tmpFile: '.reorg-studio.md.tmp', newFile: '02-two-renamed.md', newId: 'ms-book/02', newN: 2, relPath: 'Book/02 Two.md' }],
+        }),
+        'utf8'
+      );
+      const draftRes = await getDraft(studioArchive, 'ms-book');
+      assert.ok(
+        draftRes.manuscript.chapters.some((c) => c.file === '02-two-renamed.md'),
+        `Studio getDraft must recover renamed chapter immediately: ${JSON.stringify(draftRes.manuscript.chapters)}`
+      );
+      assert.ok(
+        draftRes.texts['02']?.text?.includes('Beta words.'),
+        'Studio getDraft must read recovered chapter text'
+      );
+      const planAfterStudio = JSON.parse(await fsp.readFile(path.join(sMsDir, '.reorg-plan.json'), 'utf8'));
+      assert.equal(planAfterStudio.phase, 'done', 'Plan stays at phase=done for next Obsidian import manifest sync');
+
+      // 4. Failed manuscript chapter write must not add its notUnderstood entries to the report
+      const failChVault = path.join(tmpRoot, 'fail-ch-vault');
+      const failChArchive = path.join(tmpRoot, 'fail-ch-archive');
+      await fsp.mkdir(path.join(failChVault, 'Novel'), { recursive: true });
+      await fsp.mkdir(failChArchive, { recursive: true });
+      await fsp.writeFile(path.join(failChVault, 'Novel', '01 Broken.md'), '# Broken\n\n```dataview\nLIST\n```\n', 'utf8');
+      const origRename = fsp.rename;
+      fsp.rename = async function patchedRename(src, dst, ...rest) {
+        if (typeof dst === 'string' && dst.endsWith('01-broken.md')) {
+          throw Object.assign(new Error('Simulated disk I/O error'), { code: 'EIO' });
+        }
+        return origRename.call(this, src, dst, ...rest);
+      };
+      let failChRep;
+      try {
+        failChRep = await importObsidianVault(failChArchive, {
+          vaultPath: failChVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        });
+      } finally {
+        fsp.rename = origRename;
+      }
+      assert.equal(failChRep.errors.length, 1, 'Expected chapter write error on EIO');
+      assert.equal(failChRep.notUnderstood.length, 0, 'Failed chapter write must not leave notUnderstood entries');
+
+      for (const d of [manArchive, manDayArchive, newDayArchive, studioArchive, failChArchive]) {
         closeNoteIndex(d);
         closeArchiveIndex(d);
       }
