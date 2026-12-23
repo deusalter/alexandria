@@ -109,7 +109,7 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes, days, conversations or details of books changed here
+let writes = 0;                  // notes, days or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -175,9 +175,6 @@ export function putSummons(id, summons) {
     A.reindex();
   }
 }
-
-/** The details of a book were kept, and stand here already. A reading that began before that is done again, or it would bring the older ones back. */
-export const keptDetails = () => { writes++; };
 
 /** Puts a day's words here once they are saved. A reading that began before that is done again, or it would bring the older ones back. */
 export function putWords(id, paragraphs) {

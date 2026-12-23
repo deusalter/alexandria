@@ -1,5 +1,5 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
-import { A, api, coverOf, keptDetails, nameless, newCover, refresh } from '../archive.js';
+import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
@@ -78,7 +78,6 @@ export function mountDetails(page, app, w) {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      keptDetails();
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
     }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
