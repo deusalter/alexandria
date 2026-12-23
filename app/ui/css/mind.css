@@ -627,9 +627,12 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
 .sh-was { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .sh-foot { display: grid; grid-template: "title acts" auto "say say" auto / minmax(0, 1fr) auto; column-gap: var(--s-5); padding-top: var(--s-3); animation: sh-foot linear both; animation-timeline: --sheet; }
+.sh:not([data-here]) .sh-foot { opacity: 0; } /* where nothing moves; elsewhere it comes and goes with the sheet */
 @keyframes sh-pass { 0%, 100% { scale: .94; } 50% { scale: 1; } }
 @keyframes sh-foot { 0%, 36% { opacity: 0; } 50% { opacity: 1; } 64%, 100% { opacity: 0; } }
 .mind .sh-title { grid-area: title; margin: 0; font: var(--title-weight, 400) var(--t-6)/var(--l-6) var(--f-display); font-style: var(--title-style); font-size-adjust: none; color: var(--ground-ink); text-wrap: balance; }
+.mind .sh-title[data-long] { font-size: var(--t-5); line-height: var(--l-5); }
+.mind .sh-title[data-long=very] { font-size: var(--t-4); line-height: var(--l-4); }
 input.sh-title { width: 100%; box-sizing: border-box; padding: 0; border: 0; background: none; box-shadow: 0 1px 0 var(--rule); }
 input.sh-title::placeholder { color: var(--ground-soft); opacity: 1; }
 input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
