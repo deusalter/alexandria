@@ -10,6 +10,7 @@ import '../themes/fairsheet/theme.js';
 import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
+import './caret.js';
 import { announce } from './check.js';
 import { run } from './commands.js';
 import { listen } from './live.js';

@@ -101,6 +101,17 @@ export async function openWatched(browser, srv, { address = '#library', viewport
       await wait(Math.min(150, rest / 2));
     }
   }
+  /** How many pictures of the window are drawn in so many ms. A blinking cursor is one of the things only this sees. */
+  async function drawn(ms) {
+    cdp ||= await context.newCDPSession(page);
+    let n = 0; const shown = ({ sessionId }) => { n++; cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {}); };
+    cdp.on('Page.screencastFrame', shown);
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: 200, maxHeight: 200 });
+    await wait(300); // the first is there at once
+    const first = n; await wait(ms); const more = n - first;
+    await cdp.send('Page.stopScreencast'); cdp.off('Page.screencastFrame', shown);
+    return more;
+  }
   /** What the window holds when what nobody needs any more is gone. */
   async function held() {
     cdp ||= await context.newCDPSession(page);
@@ -110,7 +121,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     return { nodes, listeners, documents, kB: Math.round(usedSize / 1024) };
   }
   return {
-    page, context, sent, errors, quiet, held,
+    page, context, sent, errors, quiet, drawn, held,
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
@@ -132,4 +143,5 @@ export async function still(app, name, hash) {
     left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
     assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
   }
+  assert.equal(await app.drawn(1100), 0, `${name} is drawn again and again`); // a cursor that blinks draws two in this time
 }

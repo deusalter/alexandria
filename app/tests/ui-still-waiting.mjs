@@ -62,6 +62,20 @@ const checks = [
     await page.waitForSelector('.near.there >> text=Read number 2');
     return app;
   }],
+  ['the cursor, when you have stopped writing', async () => {
+    const { app, page, paragraph } = await writing('Rope', () => ({})), blinks = () => page.evaluate(() => getComputedStyle(document.activeElement).caretAnimation);
+    await paragraph('Nobody spoke.');
+    assert.equal(await blinks(), 'auto', 'it blinks while you write');
+    await page.waitForFunction(() => getComputedStyle(document.activeElement).caretAnimation === 'manual');
+    await app.quiet('The Studio with the cursor in it');
+    assert.equal(await app.drawn(3000), 0, 'nothing is drawn');
+    const [seen, without] = [await page.screenshot({ caret: 'initial' }), await page.screenshot({ caret: 'hide' })];
+    assert.ok(!seen.equals(without), 'the cursor stands there');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await blinks(), 'auto', 'it blinks again when you go on');
+    assert.ok(await app.drawn(3000) >= 3, 'and is drawn');
+    return app;
+  }],
   ['a note that was written elsewhere while words in it are selected', async () => {
     const app = await openWatched(browser, srv, { address: '#human-memory/n/Harbours/Tides.md' }), { page } = app;
     await page.waitForFunction(() => document.getElementById('main').textContent.includes('Twice a day'));
