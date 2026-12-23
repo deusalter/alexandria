@@ -147,6 +147,37 @@ try {
     await ctx.close();
   });
 
+  await runner.check('a screen that could not be fetched comes by itself once it can', async () => {
+    const { ctx, page } = await open('#library');
+    let down = true;
+    await page.route(/js\/mind\/movein\.js/, route => (down ? route.abort() : route.continue()));
+    await page.evaluate(() => window.AX.go('#human-memory'));
+    await page.waitForSelector('#main > .err');
+    down = false;
+    await page.waitForSelector('.page.mind');
+    await ctx.close();
+  });
+
+  await runner.check('colours an agent tuned on a theme of its choosing are that theme\u2019s, at once and after a relaunch', async () => {
+    const { ctx, page } = await open('#library');
+    const colours = () => page.evaluate(() => ['--leaf', '--ink'].map(k => document.documentElement.style.getPropertyValue(k)));
+    const bright = hex => [1, 3, 5].reduce((sum, i) => sum + parseInt(hex.slice(i, i + 2), 16), 0) / 3;
+    await page.evaluate(() => window.alexandria.direct([
+      { agent: 'codex', verb: 'theme.switch', target: {}, params: { theme: 'proof', light: 'night' }, reason: 'x' },
+      { agent: 'codex', verb: 'tokens.tune', target: {}, params: { warmth: 0.3 }, reason: 'x' },
+    ]));
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.style.getPropertyValue('--ink'));
+    const [leaf, ink] = await colours();
+    assert.ok(bright(leaf) < 80 && bright(ink) > 150, `night colours, not the day theme\u2019s: ${leaf} ${ink}`);
+    await page.evaluate(() => new Promise(r => setTimeout(r, 500)));
+    await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.style.getPropertyValue('--ink'));
+    assert.deepEqual(await colours(), [leaf, ink]);
+    await page.evaluate(() => window.alexandria.revert());
+    await page.evaluate(() => new Promise(r => setTimeout(r, 500)));
+    await ctx.close();
+  });
+
   await runner.check('once the app is quiet the rest comes, and the next screen asks for no code or sheet', async () => {
     const { ctx, page, asked } = await open('#library', { still: false });
     await page.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every(l => l.sheet), null, { timeout: 30000 });

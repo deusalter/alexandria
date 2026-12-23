@@ -18,6 +18,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { dress } from './loader.js';
 import { lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
@@ -366,7 +367,15 @@ function apply(st, opts = {}) {
   if (t.size) root.setProperty('--text-size', t.size + 'px');
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
-  if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you); }
+  if (t.warmth != null || t.contrast != null) {
+    // Tuned colours start from the theme's own, so they are worked out once its sheet is on the page.
+    const laid = hand.layout, colours = () => {
+      if (laid !== hand.layout || !getComputedStyle(document.documentElement).getPropertyValue('--leaf') && coming) return; // overtaken, or the sheet never came
+      const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you);
+    };
+    const coming = dress(state.theme);
+    if (coming) coming.then(colours); else colours();
+  }
   if (!opts.noRender) redraw();
   drawStamp(); if (!opts.keepHand && !document.getElementById('hand').hidden) draw();
 }
