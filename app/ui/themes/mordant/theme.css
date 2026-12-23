@@ -81,6 +81,9 @@ html[data-theme=mordant] .mk-agent .label, html[data-theme=mordant] .mk-agent .m
 /* at the foot of a narrow window it is written on the paper itself, with the ground as a stain at its side */
 html[data-theme=mordant] .desk-dock > .mk-agent { --on-agent: var(--ink); }
 html[data-theme=mordant] .desk-dock > .mk-agent::before { inset: 4px auto 4px -6px; width: 9px; }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent { --ag: color-mix(in srgb, var(--p-claude) 60%, var(--g-claude)); }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent[data-agent=codex] { --ag: color-mix(in srgb, var(--p-codex) 60%, var(--g-codex)); }
+html[data-theme=mordant][data-light=night] .desk-dock > .mk-agent[data-agent=antigravity] { --ag: color-mix(in srgb, var(--p-antigravity) 60%, var(--g-antigravity)); }
 html[data-theme=mordant] .mk-agent.mk-inferred::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 4px; border-bottom: 1px dotted color-mix(in srgb, var(--on-agent) 60%, transparent); }
 html[data-theme=mordant] .gloss .gt { font-weight: 500; }
 html[data-theme=mordant] .mk-agent[data-agent=codex] { font-size: 13px; }
