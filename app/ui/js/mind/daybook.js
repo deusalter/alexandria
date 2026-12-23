@@ -12,7 +12,7 @@ import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
-import { offer, useAsTemplate } from './templates.js';
+import { offer, takesBack, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -99,6 +99,7 @@ async function begin() {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
+    f.has?.(entry.id);
     if (f.text !== text) write(f.id, f.text);
     f.arriving = true;
     refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {}).finally(() => (f.arriving = false));
@@ -462,21 +463,23 @@ function writeToday(P, has) {
     vars: () => ({ date: today }),
     give: (text, at, own) => {
       hold();
-      f.given = box.value = text;
+      box.value = text;
+      f.given = box.value; // as the field holds it, which has one kind of line end
       fit();
       names.sync();
-      box.setSelectionRange(at, at);
+      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+      box.setSelectionRange(to, to);
       if (!own) box.focus({ preventScroll: true });
     },
     back: () => box.focus(),
   });
+  takesBack(box, () => f.given);
+  f.has = id => { // today has its file: what can be done with a day of yours can be done with it
+    const row = box.closest('.db-day');
+    if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
+  };
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && box.value && box.value === f.given) {
-      e.preventDefault();
-      box.value = '';
-      box.dispatchEvent(new Event('input'));
-    }
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
