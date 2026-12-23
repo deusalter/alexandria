@@ -148,6 +148,18 @@ try {
     await waitForCondition(async () => (await saved())['light.computer'] === false, 'D did not take the choice back');
   });
 
+  await runner.check('Mordant’s stains end before the line where words begin, at every size', async () => {
+    await Promise.all([[1024, 720], [1280, 800], [1920, 1080], [2560, 1440]].map(async ([width, height]) => {
+      const p = await ctx.newPage(); await p.setViewportSize({ width, height }); await open(p, '#human-memory', '&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
+      const { left, right, edge } = await p.evaluate(() => {
+        const c = document.querySelector('.m-washes'), W = c.width, H = c.height, v = new OffscreenCanvas(W, H).getContext('2d'); v.drawImage(c, 0, 0); const d = v.getImageData(0, 0, W, H).data; let left = 0, right = 0;
+        for (let i = 0, n = 0; i < d.length; i += 4, n++) if (d[i + 3] > 20 && Math.min(d[i], d[i + 1], d[i + 2]) < 231) { const x = n % W; if (x < W / 2) left = Math.max(left, x); else right = Math.max(right, W - x); }
+        return { left, right, edge: document.querySelector('.wordmark').getBoundingClientRect().left };
+      });
+      ok(left > 10 && left <= edge && right > 10 && right <= edge, `${width}x${height}: they reach ${left} and ${right}, words begin at ${edge}`); await p.close();
+    }));
+  });
+
   await runner.check('Alexandria reopens where you were reading, not in Settings', async () => {
     await open(page, '#human-memory'); await waitForCondition(async () => (await saved()).lastPlace === '#human-memory', 'the place was not saved');
     await open(page, '#settings'); await open(page, ''); ok((await page.evaluate(() => location.hash)).startsWith('#human-memory'), 'opened elsewhere');
