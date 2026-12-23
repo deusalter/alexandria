@@ -36,6 +36,7 @@ await check('archaic contractions and elisions resolve to their headwords', () =
     ["lov'dst", ['>love']],
     ["stopp'dst", ['>stop']],
     ["unborrow'd", ['>unborrowed']],
+    ["lov'st", ['>love']],
     ["mad'st", ['>make']],
   ]) {
     const got = answered(word);
@@ -43,6 +44,20 @@ await check('archaic contractions and elisions resolve to their headwords', () =
       assert.ok(got.includes(expected), `${word}: expected ${expected} in ${JSON.stringify(got)}`);
     }
   }
+  // Regression: existing 'st and 'd forms must not regress to silent-e homographs.
+  for (const [word, want, not] of [
+    ["can'st", '>can', '>cane'],
+    ["had'st", '>have', '>hade'],
+    ["sat'st", '>sit', '>sate'],
+    ["sit'st", '>sit', '>site'],
+    ["win'st", '>win', '>wine'],
+    ["man'd", '>man', '>maned'],
+  ]) {
+    const got = answered(word);
+    assert.equal(got[0], want, `${word}: expected ${want} first, got ${JSON.stringify(got)}`);
+    assert.ok(!got.includes(not), `${word}: unexpected ${not} in ${JSON.stringify(got)}`);
+  }
+  assert.equal(answered("lov'd")[0], '>love');
   assert.deepEqual(lookup("thou'qq"), []);
 });
 
@@ -61,6 +76,9 @@ await check('old English spellings resolve without inventing words', () => {
     const got = answered(word);
     assert.ok(got.includes(expected), `${word}: expected ${expected} in ${JSON.stringify(got)}`);
   }
+  assert.ok(!answered('foes').includes('>fes'), `foes gave fes: ${JSON.stringify(answered('foes'))}`);
+  assert.deepEqual(lookup('aræ'), []);
+  assert.deepEqual(lookup('animæ'), []);
   assert.deepEqual(lookup('xyzzyq'), []);
 });
 
@@ -69,6 +87,9 @@ await check('unlisted hyphenated compounds resolve by their parts only when ever
   assert.ok(wf.includes('>whale') && wf.includes('>fisher'), `whale-fishers: ${JSON.stringify(wf)}`);
   const wfp = answered("whale-fisher's");
   assert.ok(wfp.includes('>whale') && wfp.includes('>fisher'), `whale-fisher's: ${JSON.stringify(wfp)}`);
+  // Inflected closed-up compounds resolve as themselves rather than splitting into parts.
+  assert.deepEqual(answered('to-morrows'), ['>tomorrow']);
+  assert.deepEqual(answered('by-gones'), ['>bygone']);
   // Known compounds still answer directly as themselves.
   assert.ok(answered('well-known').includes('well-known'));
   // A compound with an unknown part is never guessed.

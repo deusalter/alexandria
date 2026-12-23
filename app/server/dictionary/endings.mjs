@@ -55,8 +55,11 @@ function oldSpellings(word) {
       out.push({ base: next, kinds: '' }, ...inflections(next, false));
     }
   }
-  if (word.includes('oe')) out.push({ base: word.replaceAll('oe', 'e'), kinds: '' });
-  if (word.includes('ae')) out.push({ base: word.replaceAll('ae', 'e'), kinds: '' });
+  // Classical digraphs ("cœlestial", "æther", "mediæval") only inside longer words, never Latin -ae plurals or "foes".
+  if (word.length >= 6) {
+    if (/oe(?!s?$)/.test(word)) out.push({ base: word.replaceAll('oe', 'e'), kinds: '' });
+    if (/ae(?!s?$)/.test(word)) out.push({ base: word.replaceAll('ae', 'e'), kinds: '' });
+  }
   return out;
 }
 
@@ -65,6 +68,8 @@ function oldSpellings(word) {
  * itself, so that "forest", "best" and "teeth" are left alone.
  */
 function others(word) {
+  const dStem = word.endsWith("'d") ? word.slice(0, -2) : '';
+  const stStem = word.endsWith("'st") ? word.slice(0, -3) : '';
   return [
     ...swap(word, "'s", '', ''),
     ...swap(word, "s'", 's', ''),
@@ -76,13 +81,14 @@ function others(word) {
     ...swap(word, 'ieth', 'y', 'v'),
     ...swap(word, 'iest', 'y', 'av'),
     ...swap(word, 'ier', 'y', 'a'),
-    ...stems(word, "'st", 'v', 2),
+    ...swap(word, "'st", '', 'v', 2),
+    ...(stStem.length >= 2 ? [{ base: `${stStem}e`, kinds: 'v', unlessForm: stStem }] : []),
     ...stems(word, 'edst', 'v', 2),
     ...(word.endsWith("'dst") ? [...stems(`${word.slice(0, -4)}ed`, 'ed', 'v', 2), ...swap(word, "'dst", 'd', 'v', 2)] : []),
-    ...(word.endsWith("'d") ? [
-      { base: `${word.slice(0, -2)}ed`, kinds: '' },
+    ...(dStem.length >= 2 ? [
       ...swap(word, "'d", '', 'v', 2),
-      ...stems(`${word.slice(0, -2)}ed`, 'ed', 'v', 2),
+      ...stems(`${dStem}ed`, 'ed', 'v', 2),
+      { base: `${dStem}ed`, kinds: '', unlessForm: dStem },
     ] : []),
     ...swap(word, "in'", 'ing', '', 2),
     ...swap(word, 'ly', '', 'a', 3),
@@ -132,7 +138,7 @@ export function contraction(word) {
 // The old second and third persons that no ending rule reads rightly: "canst" is not from "cane".
 const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', hast: 'have', hadst: 'have', hath: 'have', dost: 'do',
   didst: 'do', doth: 'do', canst: 'can', couldst: 'can', wilt: 'will', wouldst: 'will', shalt: 'shall', shouldst: 'shall',
-  mayst: 'may', mightst: 'may', saith: 'say' }));
+  mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make' }));
 
 export function guesses(word, known) {
   if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];

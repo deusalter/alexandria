@@ -61,10 +61,20 @@ function keysFor(dict, asked, allowCompound = true) {
   const own = tries.find((t) => has(dict, t));
   const word = own ?? bare;
   const lemmas = new Set(formsOf(dict, word));
-  for (const { base, kinds, unless } of guesses(word, own !== undefined)) {
-    if (base === word || (unless && isA(dict, unless, kinds))) continue;
-    if (isA(dict, base, kinds, own !== undefined)) lemmas.add(base);
-    else if (own === undefined && base.length > 2) for (const further of formsOf(dict, base)) lemmas.add(further);
+  const tryGuesses = (target, known) => {
+    for (const { base, kinds, unless, unlessForm } of guesses(target, known)) {
+      if (base === target || (unless && isA(dict, unless, kinds))) continue;
+      if (unlessForm && (isA(dict, unlessForm, 'v') || formsOf(dict, unlessForm).length > 0)) continue;
+      if (isA(dict, base, kinds, known)) lemmas.add(base);
+      else if (!known && base.length > 2) for (const further of formsOf(dict, base)) lemmas.add(further);
+    }
+  };
+  tryGuesses(word, own !== undefined);
+  // Inflected old-hyphenated spellings ("to-morrows" -> "tomorrow", "by-gones" -> "bygone") before splitting into parts.
+  if (own === undefined && !lemmas.size && bare.includes('-')) {
+    const closed = bare.replace(/-/g, '');
+    for (const further of formsOf(dict, closed)) lemmas.add(further);
+    tryGuesses(closed, false);
   }
   lemmas.delete(own);
   const found = [...lemmas].filter((key) => has(dict, key)).slice(0, 4);
