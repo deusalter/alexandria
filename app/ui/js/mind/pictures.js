@@ -152,7 +152,10 @@ export function picturesPlace(main, graph) {
   function room() {
     const all = [...sheets.values()],
       over = s => Math.ceil(s.foot.getBoundingClientRect().bottom - strip.getBoundingClientRect().bottom),
-      size = more => strip.style.setProperty('--foot', `calc(176 * var(--u) + ${more}px)`);
+      size = more => {
+        strip.style.setProperty('--foot', `calc(176 * var(--u) + ${more}px)`);
+        document.documentElement.style.setProperty('--under-picture', `176 * var(--u) + ${more}px`); // the word at the foot stands above it
+      };
     for (const s of all) s.el.removeAttribute('data-tight');
     size(0);
     const most = blank.el.offsetWidth;
