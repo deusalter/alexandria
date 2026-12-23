@@ -15,9 +15,12 @@ const WIKI = /(!?)\[\[((?:[^[\]]|\\n){1,600})\]\]/g;
 const INLINE = /(!?\[(?:[^[\]]|\[[^[\]]*\]){0,600}\])\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g;
 /** An address whose link words were cut off before it. */
 const ADDRESS = /\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g;
-const DEFINITION = /^([ \t]{0,3}\[)([^\]\n]+)(\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?/gm;
-/** A link written as HTML: the whole of it, or what a cut left. */
-const TAG = /<([a-z]+)\b[^<>]*?\s((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)[^<>]*>(?:([^<>]{1,600})(?=<\/a>))?/gi;
+const DEFINITION = /^([ \t]{0,3}\[)([^\]\n]+)(\]:[ \t]*(?:\r?\n[ \t]*)?)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))|[ \t]*\r?\n[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))[ \t]*$)?/gm;
+/** [words][label], [label][] and [label], which stand for what the definition of the label points at. */
+const REFERENCE = /(?<!\[)(\[((?:[^[\]]|\[[^[\]]*\]){1,600})\])(\[([^[\]]{0,600})\])?(?!\])/g;
+/** A link written as HTML: with its words, by itself, or what a cut left of it. */
+const ANCHOR = /<a\b[^<>]*?\shref\s*=\s*(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)[^<>]*>((?:(?!<\/a>)[\s\S]){1,600})(?=<\/a>)/gi;
+const TAG = /<([a-z]+)\b[^<>]*?\s((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)[^<>]*>/gi;
 const HTML = /\b((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)/gi;
 
 // What is left of a link when a text is cut short inside it. Snippets and excerpts are cut in many places, before
@@ -72,7 +75,7 @@ export function hiddenLink(raw) {
 const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/)[^\s<>"])+/gi;
 const SCHEME = /^\s*(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))\/*/i;
 /** The end of such an address, where a text begins in the middle of one. */
-const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)([^\s<>"()[\]…]*(?:%[0-9a-f]{2}|[?&][\w-]+=)[^\s<>"]*)/i;
+const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)((?:(?!obsidian:|file:\/)[^\s<>"()[\]…])*(?:%[0-9a-f]{2}|[?&][\w-]+=)(?:(?!obsidian:|file:\/)[^\s<>"])*)/i;
 
 /**
  * The parts of an address that may each name a page, as [from, to]: its path, and whatever it asks for (file, path,
@@ -158,6 +161,8 @@ function closedIn(names, part) {
     if (!names.some((name) => said.includes(name.replace(/\/$/, '')))) return null;
     if (ends.length > 1000) return { end: part.length, name: '' };
   }
+  // A text it brings along may hold a link.
+  const brings = () => (readings(part).some((reading) => MAY_NAME.test(reading) && hideIn(reading, names, { within: true }) !== reading) ? { end: part.replace(/[^\p{L}\p{N}]+$/u, '').length, name: '' } : null);
   let folder = null;
   for (const end of ends) {
     const found = namedBy(names, part.slice(0, end));
@@ -168,12 +173,10 @@ function closedIn(names, part) {
     if (found?.is === 'closed') return { end: end + escaped.length, name: found.name };
     if (found?.is === 'folder') folder ||= { end: part.length, name: found.name };
     // In a closed folder only a sign that ends a sentence shows that the name of an open page ends here.
-    const ended = folder && !/^(?:\\n|[^\p{L}\p{N}\x00-\x7f])/u.test(rest) ? rest : escaped;
-    if (found?.is === 'open' && !/[\p{L}\p{N}]/u.test(decoded(ended))) return null;
+    const ended = folder && !/^(?:\\n|(?![\x00-\x7f])[\p{Po}\p{Pe}\p{Pf}])/u.test(rest) ? rest : escaped;
+    if (found?.is === 'open' && !/[\p{L}\p{N}]/u.test(decoded(ended))) return brings();
   }
-  // A text it brings along may hold a link.
-  if (!folder && readings(part).some((reading) => MAY_NAME.test(reading) && hideIn(reading, names, { within: true }) !== reading)) return { end: part.length, name: '' };
-  return folder;
+  return folder || brings();
 }
 
 /** Whether what is left of a name in an address that was cut short could be the beginning of a closed one. */
@@ -186,7 +189,11 @@ function beginsIn(names, part, cutHere) {
     });
   });
   const [left] = part.split(/…|\.\.\./);
-  if (left.length < part.length) return could(left, 1);
+  if (left.length < part.length) {
+    // Unless the dots are the end of an open page's name.
+    const dots = part[left.length] === '…' ? 1 : 3;
+    return namedBy(names, part.slice(0, left.length + dots))?.is !== 'open' && could(left, 1);
+  }
   // Not marked as cut: then only what names no page of yours, and says enough of the name to tell it.
   const line = part.split('\\n')[0];
   return (cutHere || line.length < part.length) && namedBy(names, line)?.is !== 'open' && could(line, 4);
@@ -234,7 +241,7 @@ function hideIn(text, names, { within = false } = {}) {
   const address = (url) => closedTarget(names, url.replace(/^\\?["'<]|\\?["'>]$/g, ''));
   /** Whether your words for a link say the name it was closed for. */
   const tells = (words, { name }) => closed(words) || (name && fold(words).includes(bare(name.split('/').pop())));
-  const labels = [];
+  const labels = new Map(); // what the definitions of the hidden addresses are called
   const quoted = (url) => `${/^\\?["']/.exec(url)?.[0] || ''}…${/\\?["']$/.exec(url)?.[0] || ''}`;
   /** Whether what is left of a target could be a closed name: its beginning, or its end. */
   const begins = (part) => {
@@ -277,19 +284,24 @@ function hideIn(text, names, { within = false } = {}) {
       return tells(label.slice(bang.length + 1, -1), found) ? `${bang}[…](…)` : hiddenLink(raw);
     })
     .replace(DEFINITION, (raw, before, label, after, url) => {
-      // The words of a footnote are words, unless they are a path.
-      const found = label.startsWith('^') && !/[/%]|\.md\b/i.test(url) ? null : address(url);
+      // The words of a footnote, or of the next line, are words, unless they are a path.
+      const found = /^\^|\n/.test(label.slice(0, 1) + after) && !/[/%]|\.md\b/i.test(url) ? null : address(url);
       if (!found) return raw;
       const told = tells(label, found);
-      if (told) labels.push(label);
+      labels.set(fold(label), { found, told });
       return `${before}${told ? '…' : label}${after}…`;
     })
-    .replace(/(?<!\[)\[([^[\]]{1,600})\](?!\])/g, (raw, label) => (labels.some((l) => fold(l) === fold(label)) ? '[…]' : raw))
-    .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
-    .replace(TAG, (raw, tag, key, url, words = '') => {
-      const found = address(url);
-      return found ? `<${tag} ${key}${quoted(url)}>${words && tells(words, found) ? '…' : words}` : raw;
+    .replace(REFERENCE, (raw, first, words, second, label) => {
+      const to = labels.size > 0 && labels.get(fold(label || words));
+      if (!to) return raw;
+      return `${to.told && !label || tells(words, to.found) ? '[…]' : first}${label && to.told ? '[…]' : second || ''}`;
     })
+    .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
+    .replace(ANCHOR, (raw, url, words) => {
+      const found = address(url);
+      return found && tells(words.replace(/<[^<>]*>/g, ''), found) ? `<a href=${quoted(url)}>…` : raw;
+    })
+    .replace(TAG, (raw, tag, key, url) => (address(url) ? `<${tag} ${key}${quoted(url)}>` : raw))
     .replace(HTML, (raw, key, url) => (address(url) ? `${key}${quoted(url)}` : raw))
     .replace(PAGE_ADDRESS, (raw, at, all) => hideAddress(raw, names, /^(?:\n|"|<|$)/.test(all.slice(at + raw.length))))
     .replace(CUT_PAGE_START, (raw, dots, rest) => {
@@ -409,8 +421,8 @@ export async function closedNames(archiveDir) {
 
 const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
-/** Whether a text may name a page at all. */
-export const mayName = (text) => MAY_NAME.test(text);
+/** Whether a text that may be cut short could name a page at all. */
+export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text);
 
 /** `text` with the names in `names` (what `closedNames` answered) hidden: for what is searched, before it is searched. */
 export const withoutNames = (names, text) => (names && typeof text === 'string' && MAY_NAME.test(text) ? hideIn(text, names) : text);

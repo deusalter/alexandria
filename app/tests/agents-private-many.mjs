@@ -47,7 +47,8 @@ textIds.forEach((id, i) => fs.writeFileSync(path.join(book, 'text', `${String(i 
   blocks: (i ? [LOUD] : [`${far} One lantern and a clavichord. ${far}`, 'A harpsichord in the paragraph you closed.']).map((text, n) => ({ id: `${id}:${n + 1}`, n: n + 1, kind: 'p', text })) })));
 // Openings are cut short in the list, wherever the cut falls.
 for (let i = 80; i < 140; i++) page(`Cut/cut-${i}.md`, `${'a '.repeat(80).slice(0, i)} obsidian://open?vault=Mine&heading=Index&file=Shut%2FFjordland and on`);
-page('Shut/Fjordland.md', 'x');
+for (let i = 90; i < 140; i += 7) page(`Cut/tag-${i}.md`, `${'a '.repeat(80).slice(0, i)} <a title="Fjordland" href="../Shut/Fjordland.md">then</a>`);
+page('Shut/Fjordland.md', 'x'); page('Aaa/defined.md', `${far} [Fjordland] is where it is. ${far}\n\n[Fjordland]: ../Shut/Fjordland.md "Fjordland"\n`);
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: 'I went after [[Shut/Fjord|a page]] left the table.' });
 await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for (const ref of ['note:Diary/Xylophone.md', 'note:People/Anna.md', 't-big-1:2']) await setExclusion(dir, ref, true);
@@ -62,7 +63,7 @@ try {
       const none = await search('lantern zqnowhere', more); ok(/ref="/.test(none), 'nothing is found at all');
       for (const w of ['xylophone', 'xylo', 'xyl', 'xy', 'Diary', 'dia', 'di', 'quarrel', 'Trieste', 'marimba', 'fjord']) { const got = await search(`lantern ${w}`, more); ok(got === none, `"${w}" ${JSON.stringify(more)} changes the answer:\n${got.slice(0, 700)}\n---\n${none.slice(0, 700)}`); }
     }
-    for (const w of ['xylophone', 'quarrel', 'marimba', 'fjord']) ok(await search(w) === await search('zqnowhere'), `"${w}" finds something`);
+    for (const w of ['xylophone', 'quarrel', 'marimba', 'fjord', 'fjordland']) ok(await search(w) === await search('zqnowhere'), `"${w}" finds something`);
   });
   await check('a word that can be seen still brings its page to the top, and what is private takes no place', async () => {
     ok(/Aaa\/seen\.md/.test((await search('lantern bassoon')).split('ref="')[1]), 'the page with both words is not first');

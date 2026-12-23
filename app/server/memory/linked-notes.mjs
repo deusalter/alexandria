@@ -484,7 +484,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       sharedLookup
     );
   } else if (loaded.kind === 'markdown') {
-    safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    // By name first: a definition says there what its label is called, and where it is used.
+    safeContent = scrubExcludedLinksInText(withoutNames(await namesFor(archiveDir, sharedLookup), loaded.content), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
     // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
     if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
       safeContent = await scrubLinksInText(

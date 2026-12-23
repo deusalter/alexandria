@@ -208,6 +208,8 @@ await check('no address says a closed name, however it is put together, and one 
           if (/\s/.test(encode(name)) || /[<>"]/.test(encode(name))) continue; // no address goes over a space
           tried += 1;
           const sent = withoutNames(names, text);
+          // A link within a text that an address brings along, to a page you opened in a closed folder, may be hidden too.
+          if (!closed && /Shown/.test(name) && /%5B%5B/.test(text)) continue;
           if (closed ? signs.test(plain(sent)) : sent !== text) wrong.push(`${text}  →  ${sent}`);
         }
       }
@@ -235,6 +237,7 @@ await check('an address cut short anywhere says no closed name, from either side
 await check('the words around a hidden address do not say its name either', async () => {
   await note('vault/quiet/Mom.md', 'Sums.\n');
   await note('vault/quiet/tide_table.md', 'Sums.\n');
+  await note('vault/open/Marigolds....md', 'Yellow.\n');
   await syncNoteIndex(dir);
   for (const [text, sent] of [
     ['[my Mom note](obsidian://open?vault=Mine&file=Mom) and [my Mom note](obsidian://open?vault=Mine&file=quiet%2FMom?)', '[…](…) and […](…)'],
@@ -244,6 +247,13 @@ await check('the words around a hidden address do not say its name either', asyn
     ["[then](../quiet/Marigold%20ledger.md 'Marigold ledger') and [then](../quiet/Marigold%20ledger.md (Marigold ledger))", '[then](…) and [then](…)'],
     ['<a href="../quiet/Marigold%20ledger.md">then</a> <img src=\'quiet/Mom.md\'>', '<a href="…">then</a> <img src=\'…\'>'],
     ['<a title="Mom" href="obsidian://open?file=Mom">about Mom</a> and <img alt="Mom" src=Mom.md>', '<a href="…">…</a> and <img src=…>'],
+    ['See [Mom], [Mom][], [about Mom][a], [then][a] and [log][b].\n\n[Mom]: ../quiet/Mom.md "Mom"\n[a]: ../quiet/Mom.md\n  "Mom"\n[b]: Lighthouse%20log.md\n"Mom" is a word here.',
+      'See […], […][], […][a], [then][a] and [log][b].\n\n[…]: …\n[a]: …\n[b]: Lighthouse%20log.md\n"Mom" is a word here.'],
+    ['[a]:\n  ../quiet/Mom.md\n\n[so]:\nMom called.', '[a]:\n  …\n\n[so]:\nMom called.'],
+    ['obsidian://new?vault=Mine&content=Harbour+and+%5B%5BMom%5D%5D, obsidian://new?content=Harbour.%20See%20%5B%5BMom%5D%5D and obsidian://new?content=Harbour%20(%5B%5BHarbour%5D%5D)', 'obsidian://…, obsidian://… and obsidian://new?content=Harbour%20(%5B%5BHarbour%5D%5D)'],
+    ['<a href="../quiet/Mom.md"><span>Mom</span></a>, <a href="Harbour.md"><img alt="Mom" src="../quiet/Mom.md"></a> and <a href="Harbour.md">Mom</a>', '<a href="…">…</a>, <a href="Harbour.md"><img src="…"></a> and <a href="Harbour.md">Mom</a>'],
+    ['obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page—secret and obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page。', 'obsidian://… and obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page。'],
+    ['obsidian://open?file=vault%2Fopen%2FMarigolds...', 'obsidian://open?file=vault%2Fopen%2FMarigolds...'],
     ['https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs', 'https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs'],
     ['file:/C:/Mine/vault/quiet/Mom.md, obsidian://open?vault=Mine;file=quiet&#x2F;Mom! and obsidian://open?file=M\u200bom', 'file:/…, obsidian://…! and obsidian://…'],
     ['[then](../quiet/tide\\_table.md) and obsidian://open?vault=Mine&file=tide\\_table', '[then](…) and obsidian://…'],
