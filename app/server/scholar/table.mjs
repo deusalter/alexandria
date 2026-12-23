@@ -387,6 +387,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       blockId: primaryLink.blockId || null,
       start: typeof primaryLink.start === 'number' ? primaryLink.start : null,
       end: typeof primaryLink.end === 'number' ? primaryLink.end : null,
+      ...(primaryLink.endBlockId ? { endBlockId: primaryLink.endBlockId } : {}),
       page,
       shortCitation: buildShortCitationText(row.cslItem, page),
       shortCitationRuns: buildShortCitationRuns(row.cslItem, page),
