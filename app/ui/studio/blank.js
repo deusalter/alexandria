@@ -32,10 +32,15 @@ export function blank(meta) {
   class Names extends WidgetType {
     constructor(n) { super(); this.n = n; }
     eq(other) { return other.n === this.n; }
-    toDOM(view) { const el = lying(view); el.sync(); return h('div', { class: 'ed-blank' }, el); }
+    toDOM(view) { const el = lying(view); el.sync(); return h('div', { class: 'ed-under' }, el); }
     ignoreEvent() { return true; }
   }
-  const under = (state) => { const s = emptyHere(state); return s ? Decoration.set([Decoration.widget({ widget: new Names(s.n), block: true, side: 1 }).range(s.end)]) : Decoration.none; };
+  // It lies before the next chapter's line, not after the empty one: after it, the first letter typed goes astray.
+  const under = (state) => {
+    const s = emptyHere(state); if (!s) return Decoration.none;
+    const last = s.end === state.doc.length;
+    return Decoration.set([Decoration.widget({ widget: new Names(s.n), block: true, side: last ? 1 : -1 }).range(last ? s.end : s.end + 1)]);
+  };
   const field = StateField.define({ create: under, update: (was, tr) => tr.docChanged || tr.selection ? under(tr.state) : was, provide: (f) => EditorView.decorations.from(f) });
   return [field, keymap.of([{ key: 'Tab', run: (view) => !!(view.state.field(field).size && names?.isConnected && names.first()) }])];
 }

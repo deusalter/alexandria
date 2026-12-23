@@ -221,6 +221,12 @@ try {
     await page.keyboard.press('ArrowUp');
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
     await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await page.keyboard.type('The ebb.'); // words typed here are this chapter's, though another follows
+    await until(() => chapter('01') === 'The ebb.' && chapter('02') === 'The water went.', 'the typing went astray: ' + JSON.stringify([chapter('01'), chapter('02')]));
+    await names.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await names.getByRole('button', { name: 'Scene' }).waitFor();
     await page.keyboard.press('Tab');
     must((await focused()) === 'Scene', 'Tab did not go to the names: ' + await focused());
     await page.keyboard.press('Escape');
