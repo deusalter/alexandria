@@ -15,12 +15,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as filled from './look-full.mjs';
-import { planOf } from './look-on-github.mjs';
+import { planOf, taken } from './look-on-github.mjs';
 
 const app = process.cwd(), plan = planOf(process.argv.slice(2), app), out = path.resolve(plan.out || 'pictures'), GITHUB = !!process.env.GITHUB_ACTIONS;
+if (taken(out)) { console.log(`out=${plan.out} is a file, not a folder.`); process.exit(2); }
 const { chromium } = createRequire(path.join(app, 'package.json'))('playwright-core'), { startRealServer, authenticateContext } = await import(pathToFileURL(path.join(app, 'tests/ui-harness.mjs')));
-const script = plan.script ? await import(pathToFileURL(path.resolve(app, plan.script.replace(/^(\.\/|app\/)/, '')))) : null;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-looks-')), began = Date.now(), said = [];
+let script = null, browser = null;
 const say = (line) => { said.push(line); console.log(line); };
 fs.mkdirSync(out, { recursive: true });
 
@@ -44,9 +45,8 @@ const servers = new Map();
 async function serve(kind) {
   if (!script) { if (!servers.has(kind)) servers.set(kind, archive(kind).then((archiveDir) => startRealServer({ archiveDir, keepArchive: true }))); return { srv: await servers.get(kind), done() {} }; }
   const dir = fs.mkdtempSync(path.join(temp, 'own-')); fs.cpSync(await archive(kind), dir, { recursive: true });
-  await script.prepare?.(dir);
-  const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  return { srv, async done() { await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } };
+  const gone = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  try { await script.prepare?.(dir); const srv = await startRealServer({ archiveDir: dir, keepArchive: true }); return { srv, async done() { await srv.stop(false); gone(); } }; } catch (err) { gone(); throw err; }
 }
 
 // ---------- one picture ----------
@@ -78,9 +78,10 @@ async function strangers(page) {
   return [...found].map(([face, words]) => `“${words}” partly in ${face}`);
 }
 async function take(shot) {
-  const t = Date.now(), notes = [], [width, height] = shot.size.split('x').map(Number), { srv, done } = await serve(shot.archive);
-  const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }), graph = shot.place.startsWith('graph');
+  const t = Date.now(), notes = [], [width, height] = shot.size.split('x').map(Number), graph = shot.place.startsWith('graph'), states = new Set(); let context = null, done = null;
   try {
+    const own = await serve(shot.archive), { srv } = own; done = own.done;
+    context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
     await authenticateContext(context, srv);
     const page = await context.newPage(); page.setDefaultTimeout(20000);
     page.on('pageerror', (e) => notes.push(`error on the page: ${e.message.slice(0, 160)}`));
@@ -96,12 +97,12 @@ async function take(shot) {
     const picture = (file) => page.screenshot({ path: path.join(out, file), timeout: 60000 });
     await ready();
     if (script) await script.default?.({ page, theme: shot.theme, light: shot.light, place: shot.place, size: shot.size, base: srv.baseUrl, headers: srv.headers, dir: srv.archiveDir,
-      async shot(name) { await ready(); const file = shot.file.replace(/\.png$/, `.${name.replace(/[^\w-]+/g, '-')}.png`); await picture(file); (shot.more ||= []).push({ ...shot, more: null, file, state: name }); } });
+      async shot(name) { await ready(); const word = String(name).replace(/[^\w-]+/g, '-'); let state = word; for (let n = 2; states.has(state.toLowerCase()); n++) state = `${word}-${n}`; states.add(state.toLowerCase()); const file = shot.file.replace(/\.png$/, `.${state}.png`); await picture(file); (shot.more ||= []).push({ ...shot, more: null, file, state: name }); } });
     await ready();
     await picture(shot.file); shot.taken = true;
     if (graph && await blank(shot.file)) { shot.taken = false; shot.not = 'This graph came out empty without a graphics card.'; fs.rmSync(path.join(out, shot.file)); notes.push(shot.not); }
     notes.push(...await strangers(page));
-  } catch (err) { shot.not ||= err.message.split('\n')[0].slice(0, 300); notes.push(shot.not); } finally { await context.close(); await done(); }
+  } catch (err) { shot.not ||= String(err?.message || err).split('\n')[0].slice(0, 300); notes.push(shot.not); } finally { await context?.close().catch(() => {}); await done?.().catch((err) => notes.push(`its app did not close: ${err.message}`)); }
   say(`${shot.taken ? 'ok  ' : 'FAIL'} ${shot.file.slice(0, -4)}  ${((Date.now() - t) / 1000).toFixed(1)} s${[...new Set(notes)].map((n) => `\n       ${n}`).join('')}`);
 }
 /** Whether the middle of a picture is one flat colour. */
@@ -132,11 +133,12 @@ async function sheet({ name, shots }) {
   await page.screenshot({ path: path.join(out, name), fullPage: true }); await page.close();
 }
 
-const browser = await chromium.launch({
-  channel: GITHUB ? undefined : 'msedge', ignoreDefaultArgs: ['--hide-scrollbars'],
-  args: [...(process.platform === 'win32' ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--font-render-hinting=none', '--disable-lcd-text'],
-});
 try {
+  if (plan.script) script = await import(pathToFileURL(path.join(app, plan.script)));
+  browser = await chromium.launch({
+    channel: GITHUB ? undefined : 'msedge', ignoreDefaultArgs: ['--hide-scrollbars'],
+    args: [...(process.platform === 'win32' ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--font-render-hinting=none', '--disable-lcd-text'],
+  });
   const all = plan.sheets.flatMap((s) => s.shots), quick = all.filter((s) => !s.place.startsWith('graph')), graphs = all.filter((s) => s.place.startsWith('graph'));
   const work = async (list, jobs) => { const rest = [...list]; await Promise.all(Array.from({ length: jobs }, async () => { while (rest.length) await take(rest.shift()); })); };
   for (const kind of new Set(all.map((s) => s.archive))) await archive(kind);
@@ -146,9 +148,10 @@ try {
   const failed = all.filter((s) => !s.taken).length;
   say(`${all.length - failed} of ${all.length} pictures in ${Math.round((Date.now() - began) / 1000)} s`);
   process.exitCode = failed ? 1 : 0;
+} catch (err) {
+  say(`FAIL ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); process.exitCode = 1;
 } finally {
   fs.writeFileSync(path.join(out, 'said.txt'), said.join('\n') + '\n');
-  await browser.close();
-  for (const s of servers.values()) await (await s).stop(false);
+  await Promise.allSettled([browser?.close(), ...[...servers.values()].map(async (s) => (await s).stop(false))]);
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
 }
