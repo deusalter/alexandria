@@ -99,7 +99,8 @@ function beside(t, big, grown) {
   const offer = () => acts.replaceChildren(act('Answer', () => write()), act('Keep', async () => { await does(t, 'keep'); keepMark(t, { done: 'keep' }); acts.replaceChildren(h('span', { role: 'status' }, 'Kept')); settled(); }), act('Let it go', letGo));
   function write(quiet) {
     const line = h('textarea', { class: 'mn-line mk-you', rows: 1, 'aria-label': 'Your answer', spellcheck: 'true' }); let tall = 0;
-    const grow = () => { line.style.height = 'auto'; const now = line.scrollHeight + 2; line.style.height = now + 'px'; if (now !== tall) { tall = now; line.style.setProperty('--tall', now + 'px'); grown(); } };
+    // As tall as its words, measured without a scroll bar, which would take some of the width.
+    const grow = () => { Object.assign(line.style, { height: 'auto', minHeight: 0, overflow: 'hidden' }); const now = line.scrollHeight + 2; Object.assign(line.style, { height: now + 'px', minHeight: '', overflow: '' }); if (now !== tall) { tall = now; line.style.setProperty('--tall', now + 'px'); grown(); } };
     const send = act('Answer', async () => {
       const words = line.value.trim(); if (!words) return line.focus();
       line.disabled = true; let got; try { got = await does(t, 'answer', words); } finally { line.disabled = false; }

@@ -62,6 +62,7 @@ Which mark, and when, is chosen by `server/scholar/returns.mjs`: one that speaks
 - One mark on a day with something new. A mark that stood on the page rests for a week.
 - Beside it stand three words. *Answer* opens a line under your note; what you write is kept in Your memory and stands there from then on, and it opens it. *Keep* lets it rest longer. *Let it go*, and it never comes back; *Undo* is there.
 - An answer you began is there again when you come back to the page. `Esc` closes the line and loses nothing.
+- The line grows with what you write, and the page makes room for it. When the page has no more, your words scroll in their line; they never run over what stands under the rule.
 - A passage an agent chooses for its page is one you marked, so it is drawn the same way.
 - A long mark or note ends at a sentence or a clause; the Reader has it whole.
 
