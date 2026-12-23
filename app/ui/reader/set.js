@@ -1,6 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
+import { canRun, differing, directionOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -19,6 +20,9 @@ const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' },
 export const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
+// Its words, or those of its cells and its caption: they say which way it runs and what language it is in.
+export const wordsOf = (b) => textOf(b).trim() ? textOf(b) : [b.headers, b.rows, b.caption].flat(3).filter(Boolean).join('\n');
+
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
 // readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
 function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
@@ -34,8 +38,10 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
-    let node = document.createTextNode(soft.slice(pos(s), pos(e)));
-    for (const x of spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+    const on = spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
+    // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
+    let node = document.createTextNode(on.some((x) => x.cls === 'sc') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    for (const x of on) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
@@ -113,7 +119,7 @@ export function setBlock(b, o = {}) {
     const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
     beside('dateline'); beside('salutation');
     let from = 0, begun = false;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; el.append(put(h('span', { class: 'line ' + cls }), from, from + p.length)); from += p.length + 1; }
+    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line); el.append(line); from += p.length + 1; }
     beside('signature');
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
@@ -121,7 +127,7 @@ export function setBlock(b, o = {}) {
     const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
     el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
   } else if (kind === 'table') {
-    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));
+    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
       b.caption ? h('caption', { 'data-x': '' }, b.caption) : null,
       b.headers?.length ? h('thead', null, b.headers.map((r) => row(r, 'th'))) : null,
@@ -131,7 +137,7 @@ export function setBlock(b, o = {}) {
     el = put(h('p', { class: 'blk' + (/^[“‘"'«]/.test(text) ? ' quoted' : '') }));
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
-  if (b.lang) el.lang = b.lang; if (b.dir) el.dir = b.dir;
+  turn(el, b, o.way);
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'table' || kind === 'image' || kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
@@ -139,20 +145,29 @@ export function setBlock(b, o = {}) {
   return el;
 }
 
+/** Writes on a block which way it runs and in what language: what is stored with it, or what the paragraphs round it say (way). */
+export function turn(el, b, way) {
+  const lang = b.lang || way?.lang, dir = b.dir && canRun(b.dir, wordsOf(b)) ? b.dir : way?.dir;
+  if (lang) el.lang = lang; else el.removeAttribute('lang');
+  if (dir) el.dir = dir; else el.removeAttribute('dir');
+}
+
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
-export function setOpening({ label, title }) {
+export function setOpening({ label, title, way }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
-  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
     h('h1', { class: 'text-title' }, title || label || ''));
 }
 
-// The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.
+// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
+// and in the date and the signature of a letter.
 const LINE = 90;
-export function opening(el, ...is) {
-  el.classList.add(...is); const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let left = LINE, n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
+function entire(el, left = Infinity) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n; left > 0 && (n = walk.nextNode());) { const s = n.data.slice(0, left), t = s.replaceAll(SHY, ''); left -= s.length; if (t !== s) n.data = t + n.data.slice(s.length); }
 }
+export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
@@ -163,9 +178,9 @@ export function markOpening(blocks) {
 
 // A footnote, beside its line or under it.
 export function setNote(f, o = {}) {
-  const paras = f.paragraphs || [f.text || ''];
-  return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote' },
-    paras.map((p, i) => { const el = h('p', { class: 'fpara' });
+  const paras = f.paragraphs || [f.text || ''], page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
+  return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote', ...own },
+    paras.map((p, i) => { const el = h('p', { class: 'fpara', ...ways[i] });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t), pick('ruby'));

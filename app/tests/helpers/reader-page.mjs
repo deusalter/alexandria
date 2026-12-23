@@ -1,14 +1,16 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
+// Two suites share these checks, so that they can run side by side: ui-reader-page-a and -b, each every second one.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
+import { openReader, equal, ok, at, kept, select } from './reader.mjs';
 
-const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, second = new URL(import.meta.url).searchParams.get('half') === 'b', M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 
-await t.together([
+const half = (checks) => checks.filter((_, i) => i % 2 === +second);
+await t.together(half([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
@@ -19,6 +21,24 @@ await t.together([
   }),
   () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
     const p = await t.page(M + '42'); await press(p, 'f'); await p.keyboard.type('whale'); await press(p, 'Alt+]'); await active(p, 't-moby-dick-43'); await p.close();
+  }),
+  () => check('a book opens also when the archive is read again while its chapters are on their way', async () => {
+    for (const [asked, part, before] of [['w-phaedrus', '/api/works/w-phaedrus/texts', 0], ['w-phaedrus', '/api/works/w-phaedrus/texts', 1], ['t-phaedrus-1', '/api/texts/t-phaedrus-1', 1], ['t-phaedrus-1', '/api/works/w-phaedrus/texts', 0]]) {
+      const p = await t.page('#library', { ready: '.page.library' }), again = () => p.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); });
+      for (let i = 0; i < before; i++) await again();
+      let letGo, came; const held = new Promise((r) => { letGo = r; }), waiting = new Promise((r) => { came = r; }); let first = true;
+      await p.route((u) => u.pathname === part, async (r) => { if (first) { first = false; came(); await held; } await r.continue(); });
+      await p.evaluate((x) => AX.go('#reader/' + x), asked); await waiting; await again(); letGo();
+      const what = `${asked}, ${part} held, read again ${before} times before`;
+      await p.waitForSelector('.book[data-text="t-phaedrus-1"] .blk', { timeout: 8000 }).catch(async () => { throw new Error(what + ': ' + (await p.innerText('.page.reader').catch(() => 'nothing')).slice(0, 90)); });
+      equal(await p.evaluate(() => { const ids = ALEXANDRIA.texts.filter((x) => x.workId === 'w-phaedrus').map((x) => x.id); return [ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), ALEXANDRIA.isTextLoaded('t-phaedrus-1'), ids.length - new Set(ids).size]; }), [true, true, 0], what);
+      await p.close();
+    }
+  }),
+  () => check('a chapter that is drawn is here, with its book, also when the archive was read again just before', async () => {
+    const p = await t.page('#library', { ready: '.page.library' });
+    await p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.openChapter('t-phaedrus-1'); await a.refresh(); if (ALEXANDRIA.isTextLoaded('t-phaedrus-1')) throw new Error('still here'); a.keepChapter('t-phaedrus-1'); });
+    await p.waitForFunction(() => ALEXANDRIA.isTextLoaded('t-phaedrus-1') && ALEXANDRIA.isWorkTextsLoaded('w-phaedrus')); await p.close();
   }),
   () => check('after a restart, a chapter not yet here says what to do', async () => {
     const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
@@ -298,7 +318,9 @@ await t.together([
   () => check('copying gives the words of the book, whole', async () => {
     const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
-]);
+]));
+// What comes now is asked for one after the other, and by the second half alone.
+if (second) {
 await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
   const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
@@ -325,7 +347,7 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   });
   await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
   await p.unroute('**/api/state');
-  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await kept(p, '"bookmarks.w-moby-dick":[]'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back'); await kept(p, '"bookmarks.w-moby-dick":[{');
 });
 await check('two windows on one book: each changes only its own bookmarks', async () => {
   const a = await t.page(M + '50'), b = await t.page(M + '60');
@@ -361,4 +383,5 @@ await check('it opens where you left it, on the last screen of a chapter too', a
   const top = await q.evaluate((id) => document.querySelector(`[data-block="${id}"]`).getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top, last); ok(top > -40 && top < 40, 'its words stand at the head of the page: ' + top); await q.close();
   const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await kept(p, '"block":"t-moby-dick-42:9"'); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
 });
+}
 await t.finish();
