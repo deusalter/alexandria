@@ -505,7 +505,7 @@ export async function trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile
 }
 
 /**
- * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, file }]`. First those that
+ * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, title, file }]`. First those that
  * `manuscript.json` names (`file` is null when it is missing), then the files that you put there yourself.
  */
 export async function chapterFilesOf(archiveDir, msId, meta) {
@@ -519,8 +519,9 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
     if (!ch || typeof ch !== 'object') continue;
     const found = await findChapterFileOnDisk(msDir, ch, entries);
     if (found) used.add(found.file);
-    chapters.push({ id: ch.id || null, n: ch.n != null ? Number(ch.n) : null, file: found?.file || null });
+    const n = ch.n != null ? Number(ch.n) : null;
+    chapters.push({ id: ch.id || (Number.isInteger(n) ? formatChapterId(msId, n) : null), n, title: ch.title || '', file: found?.file || null });
   }
   const own = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, used, mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1);
-  return [...chapters, ...own.map(({ id, n, file }) => ({ id, n, file }))];
+  return [...chapters, ...own.map(({ id, n, title, file }) => ({ id, n, title, file }))];
 }

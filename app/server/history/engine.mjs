@@ -17,7 +17,7 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 
@@ -1843,8 +1843,12 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   if (r.startsWith('ms-') && r.includes('/')) {
     const [msId, chStr] = r.split('/');
     const chNum = parseInt(chStr, 10);
-    const ch = chaptersOf(await manuscriptNow(base, msId, [], false)).find((c) => Number(c.n) === chNum);
+    const meta = await manuscriptNow(base, msId, [], false);
+    const ch = chaptersOf(meta).find((c) => Number(c.n) === chNum);
     if (ch) return chapterPath(msId, ch.file);
+    // A file that you added has the number that the Studio shows, whatever it is called.
+    const yours = (await chapterFilesOf(base, msId, meta)).find((c) => c.n === chNum && c.file);
+    if (yours) return chapterPath(msId, yours.file);
     const msDir = safeResolve(base, 'manuscripts', msId);
     const entries = await safeReadDir(msDir);
     const match = entries.find((e) => e.isFile() && new RegExp(`^0*${chNum}(?:-.*)?\\.md$`, 'i').test(e.name));
