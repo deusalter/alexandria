@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { watchTree } from '../watch.mjs';
 
 const SCHEMA_VERSION = 5;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
@@ -427,7 +428,7 @@ function attachNotesWatcher(archiveDir, entry) {
   try {
     let watcher;
     try {
-      watcher = fs.watch(root, { recursive: true, persistent: false }, onWatchEvent);
+      watcher = watchTree(root, onWatchEvent);
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
         watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
