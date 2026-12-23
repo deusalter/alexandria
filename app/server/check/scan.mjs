@@ -284,7 +284,7 @@ async function goneItems(base, gone, { inCloud, now }) {
 async function lookAtPast(base, before, { full, inCloud, now, named }) {
   const known = before.past || {};
   const copies = new Map();
-  const { days, bad } = await lookAtDays(base, { known: known.days, all: full, inCloud, each: (day, was) => full && addCopies(copies, day, was) });
+  const { days, bad, vanished: gone } = await lookAtDays(base, { known: known.days, all: full, inCloud, each: (day, was) => full && addCopies(copies, day, was) });
   const items = bad.filter((d) => !inCloud || now - d.mtimeMs >= ARRIVING_MS).map((d) => makeItem('unreadable', d.rel, { href: null, stamp: d.stamp, detail: d.detail }));
   let lost = known.lost || [];
   if (full || lost.length) {
@@ -306,7 +306,9 @@ async function lookAtPast(base, before, { full, inCloud, now, named }) {
       lost: `${names.join('; ')}${said.length > names.length ? `; and ${(said.length - names.length).toLocaleString('en')} more` : ''}.`,
     }));
   }
-  return { items, past: { days, lost, backups: known.backups } };
+  const vanished = gone || (known.vanished?.some((name) => name in days) ? null : known.vanished) || null;
+  if (vanished) items.push(makeItem('past', 'history/days', { name: 'Earlier versions', href: null, stamp: vanished.at(-1), problem: 'They are gone.', lost: `They went back to ${dayName(vanished[0].slice(0, 10))}.` }));
+  return { items, past: { days, lost, backups: known.backups, ...(vanished ? { vanished } : {}) } };
 }
 
 /**
