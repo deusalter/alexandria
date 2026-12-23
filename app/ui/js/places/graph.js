@@ -157,22 +157,22 @@ window.addEventListener('message', ev => {
   }
 });
 // ---------- the picture it wears ----------
-/** Puts what you wear on a graph, or takes it off, before you see it. */
-const due = gid => (dressed()?.graph === gid ? dressed().id : null);
-/** What there is to wait for, or null when it wears what it should. */
+/** The one that is on, if it is of this graph. */
+const due = gid => (dressed()?.graph === gid ? dressed() : null);
+/** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid) {
-  const rec = G.frames[gid], id = due(gid);
+  const rec = G.frames[gid], c = due(gid), id = c && pictureOf(c);
   if ((rec.wears || null) !== id) {
     rec.wears = id;
-    const going = rec.dressing = putOn(rec, id).then(() => { if (rec.dressing === going) rec.dressing = null; });
+    const going = rec.dressing = putOn(rec, c).then(() => { if (rec.dressing === going) rec.dressing = null; });
   }
   return rec.dressing || null;
 }
-async function putOn(rec, id) {
+async function putOn(rec, c) {
   try {
-    const made = id && (await all()).find(c => c.id === id);
+    const made = c && (await all()).find(x => x.id === c.id);
     await rec.frame.contentWindow.graph.wear(made || null);
-    if (id && !made) takesOff(); // its file has gone
+    if (c && !made) takesOff(); // its file has gone
   } catch (e) {
     toast(e.message, 6000);
     takesOff();
@@ -182,7 +182,7 @@ async function putOn(rec, id) {
 let shown = null; // the one the veil has
 function veiled(gid) {
   veil.querySelector('.gv-name').textContent = due(gid) ? '' : GRAPHS[gid].name;
-  shows(due(gid) && worn());
+  shows(due(gid));
 }
 function shows(c, src) {
   const old = veil.querySelector('.gv-pic'), id = c && pictureOf(c);
