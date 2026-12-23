@@ -116,7 +116,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
@@ -245,6 +246,18 @@ try {
       await page.evaluate(hash => (location.hash = hash), '#reader/' + book('The Salt Road').texts[1].id);
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
+      await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
       await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
@@ -379,12 +392,20 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
-      // From elsewhere, too.
+      // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
-      await direct('desk.set', { chapter: two, beside: [road.id] });
+      const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
+      must(own.status === 'applied', own.why);
       await is('#studio/' + two);
-      await page.waitForSelector('.dk-pile .leaf');
+      await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
+      const [other, same] = await page.evaluate(() =>
+        [...document.querySelectorAll('.dk-pile .leaf')].map(l => {
+          const { top, bottom } = l.getBoundingClientRect();
+          return { top, bottom, near: l.classList.contains('near'), seen: l.checkVisibility({ opacityProperty: true }) };
+        }),
+      );
+      must(same.near && same.seen && other.seen && same.top >= other.bottom, JSON.stringify([other, same]));
       must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
       await page.evaluate(() => window.alexandria.stepBack());
       await is(start);
