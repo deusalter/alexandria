@@ -11,6 +11,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { equationText } from '../import/docx.mjs';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -1088,6 +1089,9 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   return tokens;
 }
 
+/** A node of ours as the equations are read. */
+const asElement = (node) => (node['#text'] !== undefined ? { type: 'text', data: String(node['#text']) } : { type: 'tag', name: nodeTag(node) || '', attribs: Object.fromEntries(Object.entries(node[':@'] || {}).map(([k, v]) => [k.replace(/^@_/, ''), v])), children: nodeChildren(node).map(asElement) });
+
 function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects) {
   const tokens = [];
   const context = {
@@ -1123,6 +1127,10 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
         if (linkChildren.length) {
           target.push({ type: 'link', url, children: linkChildren });
         }
+      } else if (lname === 'oMath' || lname === 'oMathPara') {
+        const text = equationText(asElement(node));
+        if (text) target.push({ type: 'text', text, bold: false, italic: false, strike: false });
+        if (sideEffects) addWarning(sideEffects.warnings, 'Equations were written out as plain text.');
       } else if (
         lname === 'ins' ||
         lname === 'moveTo' ||
@@ -1352,13 +1360,13 @@ function tableMarkdown({ table, sides }, footnoteHandler) {
 
 /** A Word table with two columns or more, every cell in its place. Null for one that only holds a layout. */
 function readDocxTable(node, styles, numbering, rels, warnings) {
-  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [];
+  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [], said = [];
   for (const tr of partsOf(node, 'tr')) {
     const before = findChild(nodeChildren(findChild(nodeChildren(tr), 'trPr')), 'gridBefore'), cells = Array.from({ length: Math.min(62, Number(getAttr(before, 'val')) || 0) }, () => []);
     for (const tc of partsOf(tr, 'tc')) {
       if (hasDescendant(nodeChildren(tc), new Set(['tbl', 'txbxContent']))) return null;
       const paras = [], tokens = [];
-      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, null);
+      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, said);
       for (const p of paras) {
         if (p.headingLevel !== null || p.listInfo || p.leadingPageBreak || p.trailingPageBreak) return null;
         if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) continue;
@@ -1375,6 +1383,7 @@ function readDocxTable(node, styles, numbering, rels, warnings) {
   const wide = Math.max(0, ...rows.map((r) => r.length));
   if (wide < 2) return null;
   for (const r of rows) while (r.length < wide) r.push([]);
+  for (const x of said) addWarning(warnings, x);
   const tokens = rows.flatMap((r, i) => [...(i ? [{ type: 'br' }] : []), ...r.filter((c) => c.length).flatMap((c, k) => [...(k ? [space(' | ')] : []), ...c])]);
   return {
     styleId: '', headingLevel: null, isTitle: false, isSubtitle: false, isSceneBreak: false, isQuote: false, listInfo: null, jc: null, isAllBold: false,

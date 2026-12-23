@@ -569,6 +569,9 @@ function wrapMathPart(s) {
   return MATH_OP_RE.test(t) ? `(${t})` : t;
 }
 
+/** An equation in one line of plain text: `x^2/(2a)`. Its nodes are { type, name, attribs, children }, and { type: 'text', data }. */
+export const equationText = (node) => collapseProseWhitespace(formatOmmlNode(node));
+
 function formatOmmlNode(node, depth = 0) {
   if (!node || depth > 64) return '';
   if (node.type === 'text') return '';
@@ -858,7 +861,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   let totalRunChars = 0;
 
   function collectMathText(mathNode) {
-    return collapseProseWhitespace(formatOmmlNode(mathNode));
+    return equationText(mathNode);
   }
 
   function collectTextBoxes(node) {

@@ -278,6 +278,15 @@ try {
     assert.ok(parsed.chapters.some((c) => c.text.includes('| Col A | Col B |')), 'Missing table');
   });
 
+  await check('Word (.docx): an equation is written out in a line, in a paragraph as in a table, and what a cell cannot keep is said', async () => {
+    const r = (t) => `<m:r><m:t>${t}</m:t></m:r>`, math = (x) => `<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${x}</m:oMath>`, cell = (x) => `<w:tc><w:p>${x}</w:p></w:tc>`, words = (t) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`;
+    const square = `${r('E=m')}<m:sSup><m:e>${r('c')}</m:e><m:sup>${r('2')}</m:sup></m:sSup>`, half = `<m:f><m:num>${r('a_1*b')}</m:num><m:den>${r('2')}</m:den></m:f>`, size = `<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e>${r('x')}</m:e></m:d>`;
+    const picture = '<w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></w:drawing></w:r>';
+    const parsed = await parseDraftBuffer(buildSampleDocx({ bodyXml: `<w:p>${words('He wrote ')}${math(square)}${words(' and left.')}</w:p><w:p><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${math(half)}</m:oMathPara></w:p><w:tbl><w:tr>${cell(words('Energy'))}${cell(math(square))}</w:tr><w:tr>${cell(words('Size') + picture)}${cell(math(size))}</w:tr></w:tbl>` }), 'equations.docx'), text = parsed.chapters[0].text;
+    for (const x of ['He wrote E=mc^2 and left.', '\n\n(a_1\\*b)/2\n\n', '| Energy | E=mc^2 |', '| Size | \\|x\\| |']) assert.ok(text.includes(x), `${x} in: ${text}`);
+    assert.deepEqual(parsed.warnings.filter((w) => /equation|image|table/i.test(w)).sort(), ['Embedded images were not imported.', 'Equations were written out as plain text.']);
+  });
+
   await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
     const fnDocx = buildSampleDocx({
       footnotesXml: `<?xml version="1.0" encoding="UTF-8"?>
