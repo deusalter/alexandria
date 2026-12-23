@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, newName, nowOpen, parent, shifted, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
@@ -25,6 +25,7 @@ function picture(path, more) {
 }
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 export async function note(P, at) {
+  const moves = movesAhead(); // asked before the note is read: it may be moved meanwhile
   let n;
   // A slow one has its name already.
   const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
@@ -207,30 +208,37 @@ export async function note(P, at) {
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
   async function shift() {
-    const moved = await shifted();
-    if (!moved) return;
-    const path = P.path && newName(P.path, moved),
-      folder = newName(P.folder, moved);
-    if (!path && folder === null) return;
-    if (folder !== null) P.folder = folder;
-    if (path) {
-      P.path = path;
-      const now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
-      // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
-      if (now && (now.content === saved || body.text() === saved)) {
-        if (now.content !== saved) body.set(now.content);
-        saved = now.content;
-        mtime = now.mtimeMs;
-        rev = now.rev || null;
+    while (moves.any()) {
+      const moved = await moves.next();
+      if (!moved) continue;
+      const path = P.path && newName(P.path, moved),
+        folder = path ? parent(path) : newName(P.folder, moved);
+      if (!path && folder === null) continue;
+      P.folder = folder;
+      let now = null;
+      if (path) {
+        P.path = path;
+        now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
+        // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
+        if (now && (now.content === saved || body.text() === saved)) {
+          if (now.content !== saved) body.set(now.content);
+          saved = now.content;
+          mtime = now.mtimeMs;
+          rev = now.rev || null;
+        }
+      }
+      if (nowOpen() !== P) continue;
+      replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+      P.redrawColumn(true);
+      if (now) {
+        learn(now); // its links lead where the notes are now
+        aside.say(now);
       }
     }
-    if (nowOpen() !== P) return;
-    replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
-    P.redrawColumn(true);
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
   async function write() {
-    if (shifted()) await shift();
+    if (moves.any()) await shift();
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;

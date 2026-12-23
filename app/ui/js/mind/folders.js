@@ -389,33 +389,36 @@ export const fileName = s =>
     .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
-/* A rename or a move on its way: a page opened meanwhile waits for it before it saves, then goes by the new name. */
-let shifting = null;
-export const shifted = () => shifting; // resolves to { from, to }, or to null when nothing moved
+/* The renames and moves this window has made. A page goes by the new names of those not yet answered when it was
+   opened and of all that come after, and waits for one that is on its way before it saves. */
+const moves = [];
 export const newName = (path, { from, to }) => (path === from ? to : path.startsWith(from + '/') ? to + path.slice(from.length) : null);
+/** For a page just opened: the moves it has not heard of yet, one at a time; null for one that failed. */
+export function movesAhead() {
+  let next = moves.findIndex(m => !m.over);
+  if (next < 0) next = moves.length;
+  return { any: () => next < moves.length, next: () => moves[next++].done };
+}
 async function move(from, to, isFolder) {
   const here = openPage;
   await openPage?.save?.(); // the last words go with it
-  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true });
-  shifting = posted.then(() => ({ from, to }), () => null);
-  try {
-    const done = await posted;
-    forget();
-    linksFollowed(done);
-    if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
-    else await follows(openPage, { from, to }); // you went on to a page inside what has moved
-    return done;
-  } finally {
-    shifting = null;
-  }
+  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
+    one = { over: false };
+  one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
+  moves.push(one);
+  const done = await posted;
+  forget();
+  linksFollowed(done);
+  // The note on screen takes its new name first: what it saves as it closes goes there.
+  await openPage?.shift?.();
+  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
+  else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
+  return done;
 }
-async function follows(P, moved) {
-  if (!P) return;
+function follow(P, moved) {
   const path = P.path && newName(P.path, moved),
     folder = newName(P.folder, moved);
-  if (!path && folder === null) return;
-  if (P.shift) await P.shift(); // a note: it is not drawn again under your hands
-  else go(path ? toNote(path) : toFolder(folder), { replace: true });
+  if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
   const n = (done.updatedFiles || []).length;
