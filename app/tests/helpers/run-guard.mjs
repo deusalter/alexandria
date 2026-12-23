@@ -27,6 +27,7 @@ const KNOWN_BROWSER_SUITES = new Set([
   'speed-budget.mjs',
   'studio-draft.mjs',
   'studio-editor.mjs',
+  'studio-footnotes.mjs',
 ]);
 
 const BROWSER_SOURCE_RE =
