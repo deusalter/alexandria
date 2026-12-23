@@ -30,7 +30,7 @@
 .writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .22em 0; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
 
 /* The page in the place: the text in the middle, its margins beside it, and the leaf the theme lays under it. */
-html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - 48 * var(--u, 1px)); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
+html .desk-host > .page.writing-page { position: absolute; inset: 0 0 auto 0; height: calc(100% - var(--foot-h, calc(48 * var(--u, 1px)))); min-height: 0; padding: 0; zoom: 1; overflow: hidden; }
 .writing-page .cm-scroller { position: relative; } .writing-page .cm-content.ed { position: relative; z-index: 1; }
 /* At least as high as the page, also before a line has been measured: a theme that lays a sheet under the text takes its height from here. */
 html .writing-page .desk-sides { position: absolute; inset: 0 0 auto 0; z-index: 0; padding: 0; min-height: 100%; pointer-events: none; zoom: 1; }
@@ -48,10 +48,11 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 /* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
 .desk-host.tight .read-foot { padding-inline: var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts, .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)); }
 .desk-host.tight .read-foot:not(.saying) { grid-template-columns: auto auto; justify-content: space-between; } .desk-host.tight .read-foot:not(.saying) .middle { display: none; } .desk-host.tight .read-foot.saying { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); } .desk-host.tight .read-foot.saying .far { display: none; } .desk-host.tight .read-foot.saying .middle { justify-items: end; } .desk-host.tight .read-status { white-space: normal; line-height: 1.2; text-align: end; }
+.desk-host.two { --foot-h: calc(76 * var(--u, 1px)); } .desk-host.two .read-foot { padding-inline: var(--edge, 52px); grid-template-rows: repeat(2, calc(34 * var(--u, 1px))); align-content: center; } .desk-host.two .read-foot button { min-height: calc(34 * var(--u, 1px)); } .desk-host.two .read-foot > * { grid-column: 1 / -1; justify-self: start; } .desk-host.two .read-foot > .far { grid-row: 2; justify-content: flex-start; } .desk-host.two .read-foot.saying > .middle { grid-row: 2; }
 
 /* An open panel stands where agents' remarks do: they wait behind it. */
 .desk-host:has(> .desk-panel:not([hidden])) :is(.margin.left, .tethers .agent) { visibility: hidden; }
-.desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-height: 62%; overflow: hidden auto; box-sizing: border-box; } .desk-dock[hidden] { display: none; } .desk-dock > * { position: static !important; max-width: 60ch; margin-inline: auto; }
+.desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: var(--foot-h, calc(48 * var(--u, 1px))); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-height: 62%; overflow: hidden auto; box-sizing: border-box; } .desk-dock[hidden] { display: none; } .desk-dock > * { position: static !important; max-width: 60ch; margin-inline: auto; }
 .desk-host.tight .read-name { display: none; }
 .desk-gone { max-width: 34em; margin: 20vh auto; padding: 0 var(--s-4); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
 

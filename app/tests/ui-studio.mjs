@@ -192,6 +192,13 @@ const checks = [
     }
     await within(() => (a.files()['01'].match(/y/g) || []).length >= 6, 'kept'); const file = a.files()['01']; ok(file.includes(mark) && (file.match(/<!--/g) || []).length === 1 && !file.includes('[^'), file); const b = await spot(['.read-foot button', 'Contents']); await p.touchscreen.tap(...b); await p.waitForSelector('.desk-panel:not([hidden])'); await p.close();
   }),
+  () => check('every word of the foot is in the window, however narrow it is or with a book beside, and the page ends above it', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
+    const foot = () => p.evaluate(() => { const f = document.querySelector('.read-foot'), r = [...f.querySelectorAll('.acts button')].map((b) => { const g = document.createRange(); g.selectNodeContents(b); const x = g.getBoundingClientRect(); return { name: b.textContent, l: x.left, r: x.right, t: x.top, b: x.bottom }; }), F = f.getBoundingClientRect(); return { rows: new Set(r.map((x) => Math.round(x.t))).size, out: r.filter((x) => x.l < F.left + 8 || x.r > F.right - 8 || x.b > innerHeight).map((x) => x.name), over: r.filter((x, i) => r.some((y, j) => j > i && x.t < y.b && y.t < x.b && x.l < y.r + 6 && y.l < x.r + 6)).map((x) => x.name), above: document.querySelector('.writing-page').getBoundingClientRect().bottom <= F.top + 1 }; });
+    for (const theme of ['mordant', 'proof']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme);
+      for (const [width, rows] of [[1280, 1], [860, 1], [600, 2]]) { await p.setViewportSize({ width, height: 700 }); let now; for (let i = 0; i < 40; i++) { now = await foot(); if (now.rows === rows && !now.out.length && !now.over.length && now.above) break; await p.waitForTimeout(50); } equal([now.out, now.over, now.above], [[], [], true], theme + ' ' + width); if (theme === 'mordant') equal(now.rows, rows, 'rows at ' + width); } }
+    await p.close();
+  }),
   () => check('what stands beside the words leaves while you write, and a hand brings it back: a mouse that moves, or a finger that taps', async () => {
     const lies = (p) => p.evaluate(() => { const b = document.querySelector('.read-foot button'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
     for (const hasTouch of [false, true]) {

@@ -119,13 +119,13 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .wait-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; max-width: 24em; text-wrap: balance; } .wait-whose { font-family: var(--f-text); font-style: italic; font-size: var(--t-3); opacity: .75; }
 .book:not(.reading-now) .furniture > .at-edge { display: none; }
 .reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
-.reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
+.reading-host > .page-run { height: calc(100% - var(--foot-h, calc(48 * var(--u, 1px)))); overflow: hidden auto; overflow-anchor: none; outline: none; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease); }
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; }
-.read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
+.read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: var(--foot-h, calc(48 * var(--u, 1px))); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
 .read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -193,7 +193,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .folded-left .margin.left > .gloss .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 
 /* Contents, bookmarks, notes and finding: one list over the left margin. */
-.page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); }
+.page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: var(--foot-h, calc(48 * var(--u, 1px))); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
 .pp-top { position: relative; margin: var(--s-4) var(--s-4) var(--s-2) var(--edge, 52px); }
 .pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-find:focus-visible { border-color: transparent; } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
@@ -234,7 +234,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 
 /* The setting of the type, on one line. */
-.type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
+.type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: var(--foot-h, calc(48 * var(--u, 1px))); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
 .type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
