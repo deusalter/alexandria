@@ -243,7 +243,9 @@ function openAt(arg) {
 export function mount(main, r) {
   comeBack();
   show(main, r);
-  return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => {
+  return {
+    key: slashTo(() => main.querySelector('.ix-find')),
+    destroy: () => {
       closeMenu(false);
       leaveIndex();
     },
