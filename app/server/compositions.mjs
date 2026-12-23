@@ -9,7 +9,7 @@ import { loadArchive } from './archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, moveToTrash, readJsonIfExists, safeResolve, slugify } from './fs-atomic.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
 import { privateGroups } from './graph-private.mjs';
-import { recordOutbound } from './memory/index.mjs';
+import { getExclusions, recordOutbound } from './memory/index.mjs';
 
 const DIR = 'compositions';
 const LONGEST = 16_000; // characters of a composition; the longest an agent made so far was six thousand
