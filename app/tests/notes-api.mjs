@@ -174,6 +174,20 @@ async function run() {
 
     // 4. Issue #38 blocking regression: moving a note into an existing folder with `#` or `[`
     //    must keep path-style wiki-links working (bare stem when unique; skip without corrupting if colliding)
+    await check('a note is found without its accents and vowel signs, and is quoted as it was written', async () => {
+      const filler = 'Παλιὰ χαρτιὰ καὶ ὄνειρα. '.repeat(20);
+      for (const [title, content] of [['Ἀρχή', filler + 'Ἐν ἀρχῇ ἦν ὁ λόγος, ' + filler], ['مكتبة', 'هٰذَا كِتَابٌ قَدِيمٌ']])
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Signs', title, content });
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Signs&q=${encodeURIComponent(q)}`)).json.notes;
+      for (const [q, said] of [['λογος', 'λόγος'], ['"ην ο λογος"', 'ἦν ὁ λόγος'], ['ΛΟΓ', 'λόγ'], ['كتاب', 'كِتَابٌ'], ['"كتاب قديم"', 'كِتَابٌ قَدِيمٌ']]) {
+        const [n] = await find(q);
+        assert.ok(n && n.match, `Not found: ${q}`);
+        assert.equal(n.match.text.slice(n.match.start, n.match.end), said, q);
+        assert.ok(n.match.text.length < 260, 'only what stands around it');
+      }
+      assert.equal((await find('μυθος')).length, 0);
+    });
+
     await check('issue #38 fix: moving note into existing C#/ or Papers [2024]/ folder never writes broken wiki-links', async () => {
       const notesDir = path.join(tmpArchive, 'memory', 'notes');
       await fsp.mkdir(path.join(notesDir, 'C#'), { recursive: true });
