@@ -200,9 +200,10 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
-    await page.hover('#toast button'); // it stays while the pointer is on it
     await page.evaluate(() => (location.hash = '#graph'));
-    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'its agent still signs it');
+    // The foot says so before the graph is drawn, and the word of it does not stay for ever.
+    await until('Murmuration at the foot', () => document.querySelector('.gfoot-which .gn')?.textContent === 'Murmuration');
+    must(!/Step back/.test(await page.locator('#stamp').innerText()), 'its agent still signs it');
     await page.click('#toast button');
     await shows(MADE.title, 'cloisonne');
   });
