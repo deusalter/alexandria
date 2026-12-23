@@ -546,6 +546,32 @@ try {
     }
   });
 
+  await check('a private entry that was copied and renamed at once: both are private', async () => {
+    const day = (on) => `---\ndate: ${on}\n---\n\nWords for two, of ${on}.\n`;
+    const rules = async () => JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8'));
+    for (const [n, running] of [[1, true], [2, false]]) {
+      const on = `2025-09-0${n}`;
+      const [first, one, two] = [`Nave${n}`, `Oriel${n}`, `Plinth${n}`];
+      await put(yours(first), day(on));
+      await shut((await until([first]))[first]);
+      if (!running) await srv.close();
+      await put(yours(one), day(on));
+      await fs.rename(at(yours(first)), at(yours(two)));
+      if (!running) await open();
+      const both = (all) => all.items.some((x) => [one, two].every((f) => x.files?.includes(`${f}.md`)));
+      const end = Date.now() + 6000;
+      while (!both(await rules()) && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+      assert.ok(both(await rules()), 'One rule names both');
+      // Also when one of them gets another day.
+      await put(yours(one), day(`2025-09-1${n}`));
+      const till = Date.now() + 6000;
+      while ((await entries())[one] !== `h-2025-09-1${n}` && Date.now() < till) await new Promise((r) => setTimeout(r, 40));
+      const ids = await entries();
+      assert.equal(ids[one], `h-2025-09-1${n}`);
+      assert.deepEqual([await isExcluded(dir, ids[one]), await isExcluded(dir, ids[two])], [true, true]);
+    }
+  });
+
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {
     const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords of ${title}.\n`;
     const swap = async (a, b) => {

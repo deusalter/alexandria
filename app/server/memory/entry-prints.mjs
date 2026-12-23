@@ -65,8 +65,8 @@ export function namesLeft(rules, names, renamed, prints) {
  * The rules when nobody can say which of two files is the one that was marked, or null when there is no doubt. The
  * mark then holds for both, and an opening is given up:
  * - a file is back that a mark had left, because another one held the same words;
- * - a file is new, and holds the words of a marked one that is still there: it is a copy of it. What you opened stays
- *   open, and its copy is not opened with it;
+ * - a file is new, and holds the words of a marked one: it is a copy of it. When that one is gone, and more than one
+ *   holds its words, each may be it. What you opened stays open, and its copy is not opened with it;
  * - a file has other words than the last time, and its old ones are in another: the two may have swapped names.
  */
 export async function withDoubted(dirAbs, rules, names, prints) {
@@ -78,7 +78,7 @@ export async function withDoubted(dirAbs, rules, names, prints) {
   if (come.length) {
     const marked = [];
     for (const f of namedBy({ items: rules.items, allow: [] })) {
-      const print = names.has(f) && !come.includes(f) && (await printOf(dirAbs, f));
+      const print = names.has(f) ? !come.includes(f) && (await printOf(dirAbs, f)) : prints.files[f];
       if (print?.size) marked.push([f, print]);
     }
     for (const name of marked.length ? come : []) {
