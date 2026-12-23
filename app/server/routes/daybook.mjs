@@ -62,7 +62,7 @@ export const routes = [
         if (now.voice && !['human', 'you', 'owner'].includes(now.voice)) throw httpError(403, 'Those are not your words to change.');
         if (now.body === body) return;
         const known = [was].flat().filter(x => typeof x === 'string');
-        if (now.body === null || (known.length && !known.includes(now.body))) {
+        if (now.body === null || (known.length && !known.some(x => x === now.body || (!x.trim() && !now.body.trim())))) {
           if (!beside || !body.trim()) throw httpError(409, 'This entry changed somewhere else.');
           const day = /^\d{4}-\d\d-\d\d/,
             date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
