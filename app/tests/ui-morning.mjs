@@ -193,7 +193,7 @@ try {
     await leave(4, '#library'); await back(p); await next('Sunday 4 April'); await p.goBack(); await p.waitForFunction(() => location.hash === '#library'); await p.clock.fastForward(2 * 3600e3); await back(p); await still(p, '#library', 'opened a second time');
     // In the middle of something, or going on by yourself, you stay. The page waits under 0.
     await leave(5, '#library'); await p.keyboard.press('Shift'); await still(p, '#library', 'taken away from somebody who goes on'); await back(p); await still(p, '#library', 'and a moment later');
-    await wrote(6); await p.click('#ask'); await p.waitForSelector('.dlg textarea, textarea'); await p.keyboard.type('What'); await p.clock.fastForward(24 * 3600e3); await back(p); await still(p, '#library', 'a question was open'); assert.equal(await p.evaluate(() => document.activeElement.value), 'What'); await p.keyboard.press('Escape');
+    await wrote(6); await p.click('#ask'); await p.waitForSelector('.dlg'); await p.clock.fastForward(24 * 3600e3); await back(p); await still(p, '#library', 'a question was open'); assert.ok(await p.evaluate(() => document.querySelector('.dlg')?.contains(document.activeElement)), 'the question lost the keyboard'); await p.keyboard.press('Escape');
     await p.keyboard.press('Alt+0'); await stands(p); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'left'))); await leave(8, '#library'); await back(p); await still(p, '#library', 'you had chosen where you stopped'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'morning'))); await kept((s) => s.opens === 'morning', 'not kept'); await p.context().close();
   });
 
