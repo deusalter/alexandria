@@ -7,7 +7,9 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
-import { closeImportQueue } from '../server/import/queue.mjs';
+import { enterArchiveRequest, withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
 
 let failed = 0;
 let activeToken = '';
@@ -918,6 +920,60 @@ async function run() {
     closeImportQueue(tmpArchive);
     try { await fs.rm(tmpArchive, { recursive: true, force: true }); } catch {}
   }
+
+  await check('nothing is imported while a restore runs, and a restore is refused while a book comes in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-gate-'));
+    await ensureArchiveLayout(dir);
+    // The gate's own timer does not hold the process open, as a server would.
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      let restored;
+      const restoring = new Promise((resolve) => { restored = resolve; });
+      const held = withExclusiveArchiveAccess(dir, () => restoring);
+      const first = await queue.enqueueBuffer(Buffer.from('A made-up book about the tide.\n'), 'tide.txt');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const state = async (id) => (await queue.list()).items.find((item) => item.id === id)?.state;
+      assert.equal(await state(first.id), 'waiting');
+      let refused;
+      const done = new Promise((resolve) => queue.on('change', ({ item }) => {
+        if (item?.state === 'reading') refused ||= withExclusiveArchiveAccess(dir, async () => 'ran', { drainTimeoutMs: 0 }).then((r) => r, (err) => err.statusCode);
+        if (item?.state === 'done' || item?.state === 'failed') resolve(item.state);
+      }));
+      restored();
+      await held;
+      assert.equal(await done, 'done');
+      assert.equal(await refused, 409);
+      // Once the books are in, a restore runs.
+      assert.equal(await withExclusiveArchiveAccess(dir, async () => 'ran'), 'ran');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  await check('a restore asked for while a book is still uploading waits until the book is in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-upload-'));
+    await ensureArchiveLayout(dir);
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      // The upload's request is open; the restore is asked for; then the upload arrives and its request ends.
+      const request = await enterArchiveRequest(dir);
+      let seen;
+      let id;
+      const restore = withExclusiveArchiveAccess(dir, async () => { seen = (await queue.list()).items.find((item) => item.id === id)?.state; });
+      id = (await queue.enqueueBuffer(Buffer.from('A made-up book about the weir.\n'), 'weir.txt')).id;
+      request();
+      await restore;
+      assert.equal(seen, 'done');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
 
   console.log(`failed: ${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
