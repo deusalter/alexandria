@@ -83,6 +83,12 @@ await Promise.all([
     await p.route('**/draft', (r) => r.abort()); await p.evaluate(() => { said.length = 0; type(1, 'Mine. '); }); await p.waitForFunction(() => said.some(Boolean)); await p.close(); fs.writeFileSync(a.file(1), 'Theirs too.');
     p = await c.newPage(); await p.close(); let refusing = true; await c.route(versions, (r) => refusing && r.request().method() === 'POST' ? r.abort() : r.continue()); p = await open(a, c); await p.waitForFunction(() => said.length); equal(a.files()['01'], 'Theirs too.', 'the same after the window was closed'); refusing = false; await saved(p); ok(a.files()['01'].startsWith('Mine. '), 'then yours'); equal(await theirs(), 2, 'both are there');
   }),
+  t.runner.check('an answer that comes after your own save does not take your newest words off the page', async () => {
+    const a = await t.archive(), p = await open(a); let free, held = 0; const wait = new Promise((r) => { free = r; });
+    await p.route('**/draft', async (r) => { if (r.request().method() !== 'GET' || held++) return r.continue(); const old = await r.fetch(); await wait; return r.fulfill({ response: old }); });
+    fs.writeFileSync(a.file(2), 'Theirs.'); await p.evaluate(() => { window.asked = draft.check(true); }); await until(() => held, 'the question'); await p.evaluate(() => { type(1, 'Newest. '); draft.patch({ title: 'A new title' }); }); await saved(p); await until(() => a.meta().title === 'A new title', 'the title');
+    free(); await p.evaluate(() => asked); equal(await p.evaluate(() => [texts()[1].slice(0, 8), texts()[2], draft.meta.title]), ['Newest. ', 'Theirs.', 'A new title'], 'the page'); await p.evaluate(() => type(1, 'More. ')); await saved(p); ok(a.files()['01'].startsWith('More. Newest. The'), 'the file'); equal(held > 1, true, 'asked again');
+    }),
   t.runner.check('the days of writing: what is typed is yours; a long paste, a quotation and an agent’s words are told apart, also after a closed window', async () => {
     const a = await t.archive(), c = await t.context(); let p = await open(a, c); const many = (n, w) => Array.from({ length: n }, (_, i) => w + i).join(' ');
     const put = (text, userEvent) => p.evaluate(([text, userEvent]) => { const at = M.sectionOf(v.state, 'chapter', 1).body; v.dispatch({ changes: { from: at, insert: text }, userEvent }); }, [text, userEvent]), day = async () => { const { days } = await a.api('GET', `/api/manuscripts/${t.MS}/days`), { written, out, came } = days[0]; return { written, out, came }; };
