@@ -22,6 +22,7 @@ uniform int uOne;   // always 1 (../../programs.js)
 in vec2 vW; flat in int vCell;
 uniform sampler2D uEdges, uCells, uState, uArr;
 uniform float uZoom, uTime, uDecor, uYear, uMeanR, uFocusOn, uLeadScale;
+uniform float uBack;   // 1: somebody looks back (../../came.js): h2.w is when each came, and uYear is the moment
 // the hour behind the window: day light, its tint, the sun's tint and strength, night (0 day .. 1 night), a lantern
 uniform float uDay, uSunK, uNight, uSpotOn; uniform vec3 uSkyTint, uSunTint;
 // weather/atmosphere behind the glass: x=cathedral shafts, y=rain streaks, z=overcast/mist softness, w=interior room lamp
@@ -154,8 +155,9 @@ void main(){
   float decor = uDecor;
 
   // ---- lit by year (data): unlit glass is dull, as if not yet glazed
-  float lit = smoothstep(h2.w, h2.w + 0.35, uYear);
+  float lit = smoothstep(h2.w, h2.w + 0.35, uYear), fresh = 0.0;
   if (plain) lit = 1.0;
+  else if (uBack > 0.5){ fresh = lit * (1.0 - smoothstep(1.0, 1.8, uYear - h2.w)); plain = lit <= 0.0; }   // the leads are set, and the glass is not in yet
 
   // ---- glass
   vec2 uv = (vW - inc) / inR;
@@ -446,7 +448,11 @@ void main(){
   vec3 col = mix(colFlat, colLit, decor);
   // unglazed (not yet in the archive at this date): luminous frosted glass preserving dome shading and motif hue
   // so every frame of the year relight (T) reads clearly as a still, while glazed panes glow with full jewel light
-  if (!plain && lit < 0.999){
+  if (uBack > 0.5 && !plain){
+    // it goes in, flares, and what came last still glows
+    float flare = lit * (1.0 - smoothstep(0.3, 1.0, uYear - h2.w)) * decor;
+    col = col * lit * (1.0 + 0.35 * fresh) + (base * 0.6 + vec3(0.3, 0.24, 0.14)) * flare * (0.35 + 0.65 * hgt);
+  } else if (!plain && lit < 0.999){
     float uLum = dot(col, vec3(0.3, 0.55, 0.15));
     vec3 frosted = mix(vec3(uLum) * vec3(0.86, 0.92, 1.02), col, 0.46) * 0.46 + vec3(0.058, 0.062, 0.072) + base * 0.18;
     float ignite = smoothstep(0.0, 0.48, lit) * (1.0 - smoothstep(0.52, 1.0, lit)) * decor;
@@ -713,7 +719,7 @@ void main(){
   float t = clamp(vLocal.x, 0.0, vLen);
   float f = vLen > 1e-4 ? t / vLen : 0.0;
   float sW = mix(vS0, vS1, f);                 // world arc length
-  if (sW > reveal) discard;
+  if (sW >= reveal) discard;
   float sPx = sW * uZoom;                       // px arc length
   float across = vLocal.y;
   float r = w * 0.5;
@@ -1010,6 +1016,12 @@ export async function createRenderer() {
     const rows = R.recRows || R.cRows;
     gl.bindTexture(gl.TEXTURE_2D, R.cellTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, rows, gl.RGBA, gl.FLOAT, d);
   };
+  /** When each came: years, or days for somebody who looks back. */
+  R.uploadCame = (when) => {
+    const d = R.cData, n = when.length;
+    for (let i = 0; i < n; i++) d[i * 16 + 11] = when[i];
+    gl.bindTexture(gl.TEXTURE_2D, R.cellTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, R.recRows || R.cRows, gl.RGBA, gl.FLOAT, d);
+  };
   R.uploadSeams = () => {
     gl.bindTexture(gl.TEXTURE_2D, R.seamTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 8, gl.RGBA, gl.FLOAT, R.seamData);
@@ -1085,7 +1097,7 @@ export async function createRenderer() {
     const G = R.made ? R.made.glass : programs.pick('glass', none(v.craft) && none(v.weather) && !v.spotOn); gl.useProgram(G.p);
     if (R.made) dress(gl, R.made, G, v.time, v.reduced);
     gl.uniform2f(G.u.uCenter, cx, cy); gl.uniform1f(G.u.uZoom, zp); gl.uniform2f(G.u.uRes, w, h);
-    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year);
+    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year); gl.uniform1f(G.u.uBack, v.back ? 1 : 0);
     gl.uniform1f(G.u.uMeanR, v.meanR); gl.uniform2f(G.u.uSun, v.sun[0], v.sun[1]); gl.uniform4f(G.u.uBounds, ...v.bounds);
     gl.uniform1f(G.u.uLeadScale, v.leadScale || 1); setNames(G, v);
     const Lh = v.light || { day: 1, sunK: 1, night: 0, sky: [1, 0.95, 0.88], sunTint: [1, 0.82, 0.55] };

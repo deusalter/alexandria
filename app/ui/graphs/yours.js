@@ -208,7 +208,9 @@ export function yours(archive) {
         ? {
             came(days) {
               known = days;
-              door.came(days && { ...days, edges: days.edges.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] });
+              door.came(
+                days && { ...days, edges: days.edges.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
+              );
               came?.door.came(days);
             },
             moment(at) {
