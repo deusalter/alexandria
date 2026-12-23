@@ -4,7 +4,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
 import { copied, indexAt, manuscript, named, section } from './text.js';
 import { markdownOf } from '../js/from-html.js';
-import { follow, leaving } from './carry.js';
+import { citesOf, follow, leaving } from './carry.js';
 import { setting } from './setting.js';
 import { htmlOf, OURS } from './to-html.js';
 import { curl, keys } from './keys.js';
@@ -23,9 +23,9 @@ const pasted = Prec.high(EditorView.domEventHandlers({ paste(e, view) {
 // cites(state): the citations as they print, each with its place.
 function dressed(view, left, cites) {
   const dress = (e) => {
-    const data = e.clipboardData || e.dataTransfer, it = left(); if (!it || !data?.getData('text/plain')) return; const { ranges, main: r } = it.state.selection, s = section(it.state, indexAt(it.state, r.from));
-    let text = leaving(it.text, it.state, (x) => copied(named(x))); if (s && r.from <= s.name && r.to > s.head && s.title.trim()) text = '# ' + text.replace('\n', '\n\n');   // the caret stands behind the mark of the first name
-    const html = htmlOf(text, (cites?.(it.state) || []).filter((c) => ranges.length > 1 || r.empty || c.to > r.from)); if (html) data.setData('text/html', html);
+    const data = e.clipboardData || e.dataTransfer, it = left(); if (!it || !data?.getData('text/plain')) return; const r = it.state.selection.main, gone = new Map(), s = section(it.state, indexAt(it.state, r.from));
+    let text = leaving(it.text, it.state, (x) => copied(named(x)), (i, ids) => gone.set(i, ids)); if (s && r.from <= s.name && r.to > s.head && s.title.trim()) text = '# ' + text.replace('\n', '\n\n');   // the caret stands behind the mark of the first name
+    const html = htmlOf(text, citesOf(cites?.(it.state) || [], it.state, gone)); if (html) data.setData('text/html', html);
   };
   for (const name of ['copy', 'cut', 'dragstart']) view.dom.addEventListener(name, dress);
 }

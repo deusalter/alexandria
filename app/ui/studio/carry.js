@@ -23,8 +23,9 @@ export function apart(text) {
 }
 
 // ---- out: the chosen words, and after them the words of their footnotes ----
-// as: what becomes of the marks before the names of chapters.
-export function leaving(text, state, as = copied) {
+// as: what becomes of the marks before the names of chapters. tell(i, ids): the footnotes of that chapter that leave, by
+// the ids they had, with the ones they have now.
+export function leaving(text, state, as = copied, tell) {
   const { ranges, main: r } = state.selection; if (!text.includes('[^') || ranges.length > 1) return as(text);
   const first = indexAt(state, r.from), last = indexAt(state, r.to), used = new Set(), notes = []; let out = '';
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
@@ -32,11 +33,23 @@ export function leaving(text, state, as = copied) {
     let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
     for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + part.slice(n.to + 1);   // chosen unseen, and its number was not
     const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
-    for (const id of ids) { if (used.has(id)) now.set(id, free(new Set([...used, ...ids, ...now.values()]))); used.add(now.get(id) || id); }
+    for (const id of ids) { if (used.has(id)) now.set(id, free(new Set([...used, ...ids, ...now.values()]))); used.add(now.get(id) || id); } tell?.(i, new Map([...ids].map((id) => [id, now.get(id) || id])));
     for (const id of own.shown) if (!own.notes.some((n) => n.id === id)) { const n = all.notes.find((x) => x.id === id); if (n) notes.push(sign(n.text, now.get(id) || id)); }
     out += as(now.size ? renamed(part, now) : part); if (i < last && own.notes.length && !part.slice(own.notes.at(-1).to).trim()) out += '\n';   // the next name does not run on from a footnote
   }
   const end = /\n*$/.exec(out)[0]; return notes.length ? out.slice(0, out.length - end.length) + '\n\n' + notes.join('\n') + end : out;
+}
+
+// Of the citations of the manuscript, those that leave with the chosen words, each with the footnote it stands in, if in one.
+// gone: what `tell` told, by chapter.
+export function citesOf(list, state, gone) {
+  const spans = state.selection.ranges.map((r) => (r.empty ? state.doc.lineAt(r.head) : r)), known = new Map(), out = [];
+  for (const c of list) {
+    const i = indexAt(state, c.from); if (!known.has(i)) { const s = section(state, i); known.set(i, { body: s.body, notes: s.kind === 'chapter' ? apart(slice(state.doc, s.body, s.end)).notes : [] }); }
+    const { body, notes } = known.get(i), n = notes.find((x) => c.from >= body + x.from && c.from < body + x.to);
+    if (n) { const foot = gone.get(i)?.get(n.id); if (foot) out.push({ ...c, foot }); } else if (spans.some((r) => c.from >= r.from && c.to <= r.to)) out.push(c);
+  }
+  return out;
 }
 
 // ---- in: what to do about footnotes that came with words put in at a..b of a chapter that is now body..end ----

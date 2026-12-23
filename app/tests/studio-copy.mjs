@@ -25,10 +25,27 @@ await Promise.all([
   t.runner.check('a note to self and the mark of a quotation never leave with it', async () => {
     const [html, seen] = await p.evaluate(() => { const html = T.htmlOf('He *left*. <!-- why? --> She stayed <!-- did she --> on<!-- x -->.\n\n<!-- a whole\n\nparagraph -->\n\n“Salt.” <!-- ax-quote id="q-1" work="w" --> So.\n\nA \\<!-- stays.'); return [html, seen(html)]; });
     equal(seen, 'He left. She stayed on. / “Salt.” So. / A <!-- stays.', 'what is read'); for (const x of ['why', 'did she', 'whole', 'ax-quote']) if (html.includes(x)) throw new Error('it holds: ' + x);
+    const [gaps, only] = await p.evaluate(() => { const gaps = seen(T.htmlOf('He <!-- n -->*left* and <!-- n -->“said” *so <!-- n -->*<!-- n -->.')); fresh({ '01': 'One.\n\n<!-- rewrite this -->\n\nTwo.' }); const c = take(at('<!--'), at('-->') + 3); return [gaps, [c.plain, c.html === T.OURS]]; });
+    equal(gaps, 'He left and “said” so.', 'the words beside it stay apart'); equal(only, ['<!-- rewrite this -->', true], 'one that is copied alone goes to the Studio, and to no other program that takes type');
   }),
   t.runner.check('a citation leaves as it prints: in the line, or as a footnote after the point', async () => {
-    const got = await p.evaluate(() => { const note = { raw: '[@holm, 12]', note: true, html: 'Holm, <i>The Dark Coast</i>, 12.' }, line = { raw: '[@holm, 12]', note: false, html: '(Holm 1951, 12)' }, md = 'Dark [@holm, 12]. So *it* was[^a].\n\nNo source [@gone].\n\n[^a]: See [@holm, 12].'; return [[note, { ...note, html: 'Holm, 12.', alone: true }], [line, line], []].map((l) => seen(T.htmlOf(md, l))); });
+    const got = await p.evaluate(() => { const note = { raw: '[@holm, 12]', note: true, html: 'Holm, <i>The Dark Coast</i>, 12.' }, line = { raw: '[@holm, 12]', note: false, html: '(Holm 1951, 12)' }, md = 'Dark [@holm, 12]. So *it* was[^a].\n\nNo source [@gone].\n\n[^a]: See [@holm, 12].'; return [[note, { ...note, note: false, html: 'Holm, 12.', alone: true, foot: 'a' }], [line, { ...line, foot: 'a' }], []].map((l) => seen(T.htmlOf(md, l))); });
     equal(got, ['Dark.1 So it was2. / No source [@gone]. / 1 Holm, The Dark Coast, 12. / 2 See Holm, 12.', 'Dark (Holm 1951, 12). So it was1. / No source [@gone]. / 1 See (Holm 1951, 12).', 'Dark [@holm, 12]. So it was1. / No source [@gone]. / 1 See [@holm, 12].'], 'as read');
+    const more = await p.evaluate(() => { const a = { raw: '[@a, 1]', note: true, html: 'A.' }, b = { raw: '[@b]', note: true, html: 'B.' }, lind = { raw: '@lind', note: true, html: 'Lind, <i>Salt</i>.', name: 'Lind' }; return [seen(T.htmlOf('Dark [@a, 1] [@b].', [a, b])), seen(T.htmlOf('As @lind argues, @lindgren not.', [lind])), seen(T.htmlOf('As @lind argues.', [{ ...lind, note: false, html: 'Lind (1923)' }]))]; });
+    equal(more, ['Dark.1,2 / 1 A. / 2 B.', 'As Lind1 argues, @lindgren not. / 1 Lind, Salt.', 'As Lind (1923) argues.'], 'two side by side, and one in the sentence');
+  }),
+  t.runner.check('each citation is the one that stands there, though another is written with the same letters', async () => {
+    const got = await p.evaluate(() => {
+      // As the citations of a manuscript come from the desk: every one with its place, and those in a footnote known by it.
+      const cites = (state) => [...state.doc.toString().matchAll(/\[@\w+(?:, \d+)?\]/g)].map((m, k) => { const foot = /^\[\^/.test(state.doc.lineAt(m.index).text); return { from: m.index, to: m.index + m[0].length, raw: m[0], note: !foot, alone: foot, name: '', html: '<i>Work</i> ' + (k + 1) + '.' }; }), out = [];
+      fresh({ '01': 'Opening.[^1]\n\n[^1]: See [@holm, 12].', '02': 'Later [@holm, 12].[^1]\n\n[^1]: Or [@holm, 12] again.' }, { cites }); out.push(seen(take(0, v.state.doc.length).html)); const at2 = at('Later') + 2; out.push(seen(take(at2, at2).html)); out.push(seen(take(at('Opening'), at('Opening') + 12).html));
+      fresh({ '01': 'First.[^1]\n\nSecond [@holm, 12].\n\n[^1]: See [@holm, 12]. Also [@lind, 4] in it.' }, { cites }); out.push(seen(take(at('First'), at('First') + 10).html), seen(take(at('Second'), at('Second') + 18).html)); return out;
+    });
+    equal(got, ['Name 1 / Opening.1 / Name 2 / Later.23 / 1 See Work 1. / 2 Work 2. / 3 Or Work 3 again.', 'Later.12 / 1 Work 2. / 2 Or Work 3 again.', 'Opening.1 / 1 See Work 1.', 'First.1 / 1 See Work 2. Also Work 3 in it.', 'Second.1 / 1 Work 1.'], 'as read');
+  }),
+  t.runner.check('where a paragraph ends, what a caption and an empty footnote look like', async () => {
+    const got = await p.evaluate(() => [T.htmlOf('Counted:\n1. one\n2. two').replace(T.OURS, ''), T.htmlOf('In the year\n1951. It was *dark*.').replace(T.OURS, ''), seen(T.htmlOf('So:\n| a | b |\n| --- | --- |\n| c | d |')), T.htmlOf('![A *quiet* harbour](pictures/harbour.png)').replace(T.OURS, ''), seen(T.htmlOf('Word[^1].\n\n[^1]: <!-- secret -->')), (T.htmlOf('Word[^1].\n\n[^1]: <!-- secret -->').match(/MsoFootnoteText/g) || []).length]);
+    equal(got, ['<p>Counted:</p>\n<ol><li>one</li><li>two</li></ol>', 'In the year<br>1951. It was <i>dark</i>.', 'So: / a / b / c / d', '<p><i>A </i>quiet<i> harbour</i></p>', 'Word1. / 1', 1], 'as written');
   }),
   t.runner.check('in the Studio: copy, cut and drag bring both; pasted back here it is exactly what it was, notes to self too', async () => {
     const got = await p.evaluate(() => {
