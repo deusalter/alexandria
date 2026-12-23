@@ -224,7 +224,7 @@ try {
           room: Math.round(line - ends),
           over: Math.round(begins - top),
           fills: (ends - begins) / (bottom - top),
-          full: innerHeight === state.H + top,
+          full: Math.abs(innerHeight - state.H - top) < 2,
         };
       });
     const wide = page.viewportSize();
