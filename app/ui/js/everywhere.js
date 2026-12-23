@@ -3,6 +3,7 @@
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
 import { searchFor } from './search.js';
+import { guideHere } from './guide.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
@@ -23,8 +24,10 @@ export function addEverywhere() {
     { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
+    { id: 'errands', name: 'Errands', group: 'Everywhere', run: () => go('#errands') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
+    { id: 'guide', name: 'The guide', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
@@ -48,5 +51,7 @@ export const PLACE_KEYS = {
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
+  errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
+  two: [['[ ]', 'Point'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
   graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Without ornament']],
 };
