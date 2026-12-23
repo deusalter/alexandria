@@ -14,7 +14,8 @@ and the interface leaves it out. The code that builds it is `server/archive.mjs`
 | `w-<slug>` | book |
 | `t-<slug>-<n>` | chapter of a book |
 | `t-…:<n>`, `t-…:fn<k>` | block (from 1) and footnote of a chapter |
-| `a-<n>` | mark or note |
+| `a-<n>-<tail>` | mark or note; the tail is random, so no id comes twice (older ones are `a-<n>`) |
+| `a-hl-<hash>` | mark or note from an imported highlight; made from the highlight and its place, so it is the same on every computer |
 | `ms-<slug>`, `ms-<slug>/<nn>` | manuscript and its chapters |
 | `h-<yyyy-mm-dd>` (`-<slug>` when a day has several) | entry in Your memory |
 | `s-<n>` | an agent asked, and its answer |

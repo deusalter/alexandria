@@ -20,6 +20,7 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
@@ -601,7 +602,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         let row;
         try { row = JSON.parse(line); } catch { continue; }
         if (!row || typeof row !== 'object') continue;
-        if (targetAnnotationId && row.id !== targetAnnotationId) continue;
+        if (targetAnnotationId && row.id !== targetAnnotationId && !noteIdsBefore(String(row.id)).includes(targetAnnotationId)) continue;
         const rowTextId = row.textId || (typeof row.target === 'string' && row.target.startsWith('t-') ? row.target.split(':')[0] : null);
         if (targetTextId && rowTextId !== targetTextId) continue;
         const workId = row.workId || fallbackWorkId;
@@ -610,7 +611,6 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
-        if (targetAnnotationId) return remaining.size === 0;
       }
     }
     return remaining.size === 0;
@@ -1087,6 +1087,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     useMcp: false,
     timeoutMs: 30_000,
     runner,
+    typed: question,
   });
 
   const cruxText = parseCruxResponse(raw);
@@ -1633,6 +1634,7 @@ export async function runConversationTurn(
     await streamAgentReply({
       agent,
       prompt: fullPrompt,
+      typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),

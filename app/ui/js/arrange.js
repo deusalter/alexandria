@@ -336,7 +336,7 @@ export function startArrange({ agent, request, place, blockId = null }) {
     const result = arrangeCard(S, did.applied ? 'arranged' : 'nothing applied');
     if (did.say) result.body.append(h('p', { class: 'arr-say', html: md(did.say) }));
     if (did.refused) result.body.append(h('p', { class: 'live-arrange-counts label' }, did.applied + ' applied, ' + did.refused + ' refused'));
-    if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); travel(() => hand.stepBackBatch(did.batch)); }, 'arr-stepback'));
+    if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); hand.stepBackBatch(did.batch, travel); }, 'arr-stepback'));
     result.foot.append(cardButton('Close (Esc)', closeArrange, 'arr-close'));
     stand(S, result); // the page it stood on may have been drawn again
   };

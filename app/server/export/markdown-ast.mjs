@@ -83,6 +83,8 @@ export function surnameOf(author) {
  * Applied only to exported output — source files in the archive are never touched.
  */
 export function smartenText(input) {
+  // \uE000 parts the runs of a paragraph (see below): the rules look across it at the letters on the other side.
+  const S = '\uE000*', HE = '\\p{Script=Hebrew}', rule = (from, to, flags = 'gu') => { s = s.replace(new RegExp(from, flags), to); };
   let s = String(input ?? '');
   if (!s) return s;
 
@@ -90,27 +92,37 @@ export function smartenText(input) {
   s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
   s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
   s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
-  // Ellipsis
   s = s.replace(/\.\.\./g, '\u2026');
 
+  // Hebrew writes its abbreviations with the same signs, before the last letter or after any; a quotation may also
+  // follow a prefix, and is one when its other mark comes. What could be either stays as it was typed.
+  rule(`(${HE}\\p{M}*${S})"(?=${S}${HE}\\p{M}*(?!${S}\\p{L}))`, '$1\u05F4');
+  rule(`(${HE}\\p{M}*${S})'(?=${S}${HE})`, '$1\u05F3');
+  rule(`(${HE}\\p{M}*${S})"(?=${S}${HE}[^"]*"(?!${S}${HE}))`, '$1\u201C');
+  // Chinese and Japanese put no space before a quotation: there the marks open and close by turns.
+  const marks = s.split('"').length - 1, east = s.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length || 0;
+  if (marks && marks % 2 === 0 && east * 4 > s.length) s = s.replace(/"([^"]*)"/g, '\u201C$1\u201D');
+
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
-  // or after em/en-dash only when starting a word (so `"What the--"?` and `(he cried "No--")` close properly).
-  s = s.replace(/(^|[\s(\[{\u2018])"(?=\S)/g, '$1\u201C');
-  s = s.replace(/([\u2014\u2013])"(?=[A-Za-z0-9\u00C0-\u024F\u2018'])/g, '$1\u201C');
+  // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
+  // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
+  // A single mark that itself opens may stand between the start and the double one.
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
+  // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
+  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
-  s = s.replace(/"/g, '\u201D');
+  rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
   // Apostrophe inside words (don't, l'homme, O'Connor)
-  s = s.replace(/([A-Za-z0-9\u00C0-\u024F])'(?=[A-Za-z0-9\u00C0-\u024F])/g, '$1\u2019');
+  rule(`([\\p{L}\\p{M}\\p{N}]${S})'(?=${S}[\\p{L}\\p{N}])`, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
-  s = s.replace(/(^|[\s(\[{\u2014\u2013\u201C])'(?=\d{2}s?\b|(?:tis|twas|twere|twill|em|cause|round|til)\b)/gi, '$1\u2019');
+  rule(`((?:^|[\\s(\\[{\\u2014\\u2013\\u201C])${S})'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  s = s.replace(/(^|[\s(\[{\u201C])'(?=\S)/g, '$1\u2018');
-  s = s.replace(/([\u2014\u2013])'(?=[A-Za-z0-9\u00C0-\u024F\u201C"])/g, '$1\u2018');
+  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
-  s = s.replace(/'/g, '\u2019');
-
-  return s;
+  return s.replace(/'/g, '\u2019');
 }
 
 /**
@@ -155,12 +167,12 @@ function applySmartTypographyToInlines(nodes) {
   const collect = (list) => {
     for (const node of list || []) {
       if (node.type === 'text') leaves.push(node);
-      else if (node.type === 'code' || node.type === 'lineBreak') {
-        // Act as a word/boundary separator without mutating code text.
-        leaves.push(null);
-      } else if (node.children) {
-        collect(node.children);
-      }
+      else if (node.type === 'lineBreak') leaves.push(null);
+      else if (node.children) collect(node.children);
+      // Code, a picture, a note mark or a citation stands where a word would: a mark after it closes.
+      // The stand-in is only read; what it stands for is never changed. A note mark or picture that
+      // begins a paragraph stands for no word: what follows it opens.
+      else if (node.type === 'code' || leaves.at(-1)) leaves.push({ text: 'a' });
     }
   };
   collect(nodes);
@@ -180,26 +192,7 @@ function applySmartTypographyToInlines(nodes) {
       idx++;
     }
     const joined = group.map((leaf) => leaf.text).join(SEP);
-    // Temporarily run smartenText ignoring the private-use separator between adjacent text nodes.
-    let s = joined;
-    s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
-    s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
-    s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
-    s = s.replace(/\.\.\./g, '\u2026');
-    // Opening double quote before non-whitespace (after dashes only before a word start so `"No--"?` closes).
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2018${SEP}])"(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u201C');
-    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)"(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u2018'])`, 'g'), '$1\u201C');
-    s = s.replace(/"/g, '\u201D');
-    // Apostrophe inside words (possibly across SEP)
-    s = s.replace(new RegExp(`([A-Za-z0-9\\u00C0-\\u024F]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F])`, 'g'), '$1\u2019');
-    // Elided leading apostrophe ('90s, 'tis, etc.)
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u201C${SEP}])'(?=${SEP}*(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, 'gi'), '$1\u2019');
-    // Opening single quote
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u201C${SEP}])'(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u2018');
-    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u201C"])`, 'g'), '$1\u2018');
-    s = s.replace(/'/g, '\u2019');
-
-    const split = s.split(SEP);
+    const split = smartenText(joined).split(SEP);
     for (let k = 0; k < group.length; k++) {
       group[k].text = split[k] ?? '';
     }
@@ -1073,7 +1066,42 @@ export function parseMarkdown(raw, { smartTypography = true, pictures = null } =
     footnotes.set(label, parseBlocksFromLines(fnText.split('\n'), { smartTypography }));
   }
 
-  return { blocks, footnotes };
+  return { blocks, footnotes: foldNestedNotes(footnotes) };
+}
+
+const NOTE_MARKS = ['*', '\u2020', '\u2021', '\u00a7'];
+const noteMark = (n) => ({
+  type: 'superscript',
+  children: [{ type: 'text', text: NOTE_MARKS[n % 4].repeat(Math.floor(n / 4) + 1) }],
+});
+
+// Word and print cannot hang a note on a note. One referred to from inside another is set after it,
+// in the same note, under a mark of its own; `folds` on the note lists the labels it took in.
+function foldNestedNotes(footnotes) {
+  const out = new Map();
+  for (const [label, blocks] of footnotes) {
+    const folds = [];
+    const copy = (value) => {
+      if (Array.isArray(value)) return value.map(copy);
+      if (!value || typeof value !== 'object') return value;
+      if (value.type === 'footnoteRef' && value.label !== label && footnotes.has(value.label)) {
+        if (!folds.includes(value.label)) folds.push(value.label);
+        return noteMark(folds.indexOf(value.label));
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copy(v)]));
+    };
+    const whole = copy(blocks);
+    // The list grows while it is read, so a note inside a note inside a note is taken in too.
+    for (let n = 0; n < folds.length; n++) {
+      const [first, ...rest] = copy(footnotes.get(folds[n]));
+      const lead = [noteMark(n), { type: 'text', text: ' ' }];
+      if (first?.type === 'paragraph') whole.push({ ...first, inlines: [...lead, ...first.inlines] }, ...rest);
+      else whole.push({ type: 'paragraph', inlines: lead }, ...(first ? [first] : []), ...rest);
+    }
+    whole.folds = folds;
+    out.set(label, whole);
+  }
+  return out;
 }
 
 /**

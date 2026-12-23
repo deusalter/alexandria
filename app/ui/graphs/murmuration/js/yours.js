@@ -5,7 +5,7 @@ const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
 
 /* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view. The water is
    a plane one unit under the eye. corner: how much of the lower left the app keeps for itself, [w, h]. */
-export const lanterns = ({ sky, home, reduced, corner = [0, 0] }) => (notes) => {
+export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
@@ -65,7 +65,7 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0] }) => (notes) => 
     },
     under(pen, dim) {
       const top = sky().horizon; if (top > H) return;   // near you the water is deep, and shows what floats on it
-      const g = pen.createLinearGradient(0, top, 0, H); g.addColorStop(0, 'rgba(46, 30, 66, 0)'); g.addColorStop(0.22, 'rgba(46, 30, 66, .3)'); g.addColorStop(1, 'rgba(22, 16, 44, .8)'); pen.fillStyle = g; pen.fillRect(0, top, W, H - top);
+      const [far, by] = dusk(), g = pen.createLinearGradient(0, top, 0, H); g.addColorStop(0, `rgba(${far}, 0)`); g.addColorStop(0.22, `rgba(${far}, .3)`); g.addColorStop(1, `rgba(${by}, .8)`); pen.fillStyle = g; pen.fillRect(0, top, W, H - top);
     },
     dots(pen, shade) {
       for (const k of order) { if (!seen[k]) continue; const q = r[k] * 3.4; pen.globalAlpha = shade(k); pen.drawImage(lamp, x[k] - q, y[k] - q, 2 * q, 3 * q); }

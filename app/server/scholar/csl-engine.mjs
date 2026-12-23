@@ -426,6 +426,8 @@ function splitNocaseSegments(str) {
 }
 
 const CASE_WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[’'`][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu;
+const LOWER_ABBREVS = new Set(['vs', 'cf', 'etc', 'al']); // before their full stop
+const AFTER_ABBREV_RE = /(?<![\p{L}\p{M}])(?:vs|cf|etc|al)\.\s*$/u; // a full stop that ends no sentence
 const LOWER_DOTTED_ABBREVS = new Set(['e.g.', 'i.e.', 'a.m.', 'p.m.', 's.v.', 'q.v.', 'n.d.', 'n.b.', 'a.k.a.']);
 
 function dottedClusterAt(s, start, end) {
@@ -437,7 +439,8 @@ function dottedClusterAt(s, start, end) {
 }
 
 function hasInternalOrAllCaps(word) {
-  if (word.length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
+  // One letter with its accent written apart is still one letter.
+  if (word.replace(/\p{M}+/gu, '').length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
   if (/\p{Lu}/u.test(word.slice(1))) return true;
   return false;
 }
@@ -462,7 +465,7 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const baseLen = word.replace(/\p{M}+/gu, '').length;
     if (baseLen === 1 && (afterChar === '.' || beforeChar === '.')) {
       const cluster = dottedClusterAt(s, start, end).toLowerCase();
-      if (/^(?:\p{Script=Latin}\.){2,}$/u.test(cluster) && !LOWER_DOTTED_ABBREVS.has(cluster)) {
+      if (/^(?:\p{Script=Latin}\p{M}*\.){2,}$/u.test(cluster) && !LOWER_DOTTED_ABBREVS.has(cluster)) {
         out += word[0].toUpperCase() + word.slice(1);
       } else {
         out += word;
@@ -470,6 +473,11 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
       continue;
     }
     if (hasInternalOrAllCaps(word)) {
+      out += word;
+      continue;
+    }
+    // "vs.", "etc.", "et al.", and the s of "u.s.’s"
+    if (ti > 0 && ((afterChar === '.' && LOWER_ABBREVS.has(word)) || (word === 'et' && /^\s+al\./.test(s.slice(end))) || (/[’']/.test(beforeChar) && s[start - 2] === '.'))) {
       out += word;
       continue;
     }
@@ -481,7 +489,9 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const beforeText = s.slice(0, start);
     const isFirst = isStart && ti === 0;
     const isLast = isEnd && ti === tokens.length - 1;
-    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText);
+    // A word the title itself begins with a capital may begin a sentence, even after "etc."
+    const afterAbbrev = !/^\p{Lu}/u.test(word) && (AFTER_ABBREV_RE.test(beforeText) || /(?:\p{L}\p{M}*\.){2,}\s*$/u.test(beforeText));
+    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText) && !afterAbbrev;
     const lower = word.toLowerCase();
 
     const nextTok = tokens[ti + 1]?.[0] || '';
@@ -517,7 +527,7 @@ function sentenceCasePlain(str) {
 
     const beforeText = s.slice(0, start);
     const isFirst = ti === 0;
-    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText);
+    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText) && !(AFTER_ABBREV_RE.test(beforeText) && !/^\p{Lu}/u.test(word));
     if (isFirst || afterStopPunct) {
       out += hasInternalOrAllCaps(word) ? word : (word[0].toUpperCase() + word.slice(1).toLowerCase());
     } else if (hasInternalOrAllCaps(word)) {
@@ -1085,7 +1095,7 @@ function resolveVariable(item, name, ctx) {
   if (name === 'year-suffix') return ctx.yearSuffix || '';
   if (ctx.textForm === 'short') {
     if (item[`${name}-short`]) return String(item[`${name}-short`]);
-    if (name === 'title') return shortTitleFallback(item.title);
+    if (name === 'title') return ctx.shortTitles?.get(item.id) || shortTitleFallback(item.title);
   }
   const val = item[name];
   if (val == null) return '';
@@ -1155,6 +1165,42 @@ function shortTitleFallback(title) {
   }
 
   return cleanShortTitleTail((contentCount >= 1 ? trimmed : words.slice(0, 4)).join(' '));
+}
+
+/**
+ * Two works of one author whose titles shorten to the same words, and what each is called instead: a few words more, or
+ * its whole title. A short title somebody wrote is never touched. Map of id -> title.
+ */
+function partShortTitles(items) {
+  const said = (t) => `${(String(t || '').toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) || []).join(' ')} `; // its words, whatever stands between them
+  const groups = new Map();
+  for (const item of items) {
+    const short = String(item['title-short'] || shortTitleFallback(item.title));
+    if (!short) continue;
+    const key = `${authorGroupKey(item)}\0${short.toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ item, short });
+  }
+  const out = new Map();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const { item, short } of group) {
+      if (item['title-short']) continue;
+      const title = String(item.title).trim();
+      const others = group.filter((g) => g.item !== item).map((g) => said(g.item.title));
+      if (others.every((o) => o === said(title))) continue; // one title: more of it would not tell them apart
+      const alone = (t) => !others.some((o) => o.startsWith(said(t)));
+      const main = title.split(/[:;]/)[0].trim();
+      const words = main.split(/\s+/);
+      let longer = null;
+      for (let n = short.split(/\s+/).length + 1; n <= words.length && !longer; n++) {
+        const t = cleanShortTitleTail(words.slice(0, n).join(' '));
+        if (!isShortTitleStopWord(words[n - 1]) && alone(t)) longer = t;
+      }
+      out.set(item.id, longer || title);
+    }
+  }
+  return out;
 }
 
 function hasVariable(item, name, ctx) {
@@ -1687,6 +1733,7 @@ export function createCslProcessor({
   const citeLayoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
   const citeSectionAttrs = style.citation?.attrs || {};
 
+  const shortTitles = partShortTitles(disambigScopeIds.map((id) => canonicalById.get(id)).filter(Boolean));
   const yearSuffixMap = new Map();
   const disambiguateIds = new Set();
   const extraEtAlMap = new Map();
@@ -1698,6 +1745,7 @@ export function createCslProcessor({
     const ctx = {
       style,
       locale,
+      shortTitles,
       sectionAttrs: citeSectionAttrs,
       citeItem: { key: id, sourceId: id, locator: '', label: 'page' },
       position: 'first',
@@ -1845,14 +1893,29 @@ export function createCslProcessor({
   const firstNoteNumberMap = new Map();
   let lastSingleCite = null; // { id, locator, label, suffix }
 
+  function count(id) {
+    if (citationNumberMap.has(id)) return;
+    citedOrder.push(id);
+    citationNumberMap.set(id, citedOrder.length);
+  }
+
+  // Notes are numbered from 1 in every chapter. A style that sends the reader back to a note by its number ("n 3") can
+  // mean only a note of the same chapter, so there a work is cited in full the first time in each chapter.
+  const pointsToNotes = style.isNoteStyle && String(styleXml || '').includes('first-reference-note-number');
+  function startChapter() {
+    if (!pointsToNotes) return;
+    seenIds.clear();
+    firstNoteNumberMap.clear();
+    lastSingleCite = null;
+  }
+
   function recordClusterHistory(clusterItems, { noteNumber = null } = {}) {
     for (const citeItem of clusterItems) {
       const item = resolveSource(citeItem.key);
       if (!item) continue;
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
-        citedOrder.push(item.id);
-        citationNumberMap.set(item.id, citedOrder.length);
+        count(item.id);
         if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
           firstNoteNumberMap.set(item.id, noteNumber);
         }
@@ -1888,8 +1951,7 @@ export function createCslProcessor({
       const alreadySeen = seenIds.has(item.id);
       if (!alreadySeen) {
         seenIds.add(item.id);
-        citedOrder.push(item.id);
-        citationNumberMap.set(item.id, citedOrder.length);
+        count(item.id);
         if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
           firstNoteNumberMap.set(item.id, noteNumber);
         }
@@ -1922,6 +1984,7 @@ export function createCslProcessor({
       const ctx = {
         style,
         locale,
+        shortTitles,
         sectionAttrs,
         citeItem,
         position,
@@ -2026,6 +2089,7 @@ export function createCslProcessor({
         const ctx = {
           style,
           locale,
+          shortTitles,
           sectionAttrs,
           citeItem: clusterItems[0],
           position: 'first',
@@ -2077,6 +2141,7 @@ export function createCslProcessor({
     const baseCtx = {
       style,
       locale,
+      shortTitles,
       sectionAttrs,
       citeItem: null,
       position: null,
@@ -2155,6 +2220,7 @@ export function createCslProcessor({
       class: style.styleClass,
       isNoteStyle: style.isNoteStyle,
     },
+    startChapter,
     recordClusterHistory,
     formatCitationCluster,
     formatBibliography,

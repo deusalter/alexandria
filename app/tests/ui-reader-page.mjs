@@ -71,6 +71,30 @@ await t.together([
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
   }),
+  () => check('the same page is open when the text was made larger and smaller again, also one that begins in the middle of a word', async () => {
+    const p = await t.page(M + '44', { w: 1920, h: 1080 }), r = await p.evaluate(async () => {
+      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const first = flow.type.size;
+      // whether a page ends in the middle of a word is up to the browser: larger letters are tried until one does
+      for (let size = first; size === first || (!out.broken && size < first + 8); size++) for (let s = (flow.setType({ size }), await rest(), 2); s <= flow.place().sheets; s++) {
+        await flow.go('t-moby-dick-44'); for (let i = 1; i < s; i++) flow.turn(1); while (flow.place().sheet !== s) await rest(); await new Promise((r) => setTimeout(r, 300));
+        const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
+        for (const x of [size + 1, size]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
+      }
+      flow.setType({ size: first }); await rest(); return out;
+    });
+    equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
+    await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();
+  }),
+  () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
+    const p = await t.page(M + '45'), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet); await settle(p);
+    for (const y of [20, 775]) { const was = await top(); await p.mouse.move(520, y); await p.mouse.wheel(0, 200); await p.waitForFunction((was) => document.querySelector('.page-run').scrollTop > was + 150, was); }
+    for (const face of [false, true]) { const [was, is] = await p.evaluate(async (face) => {   // also in the moment after a jump, when a wheel still turning is held off, and when a face arrives before the browser has said that it moved
+      const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), at = () => Math.round(document.querySelector('.book[data-text="t-moby-dick-54"]').getBoundingClientRect().top); await AX.state.page.flow.go('t-moby-dick-45'); run.dispatchEvent(new WheelEvent('wheel')); await AX.state.page.flow.go('t-moby-dick-54'); const was = at();   // where the chapter stands: another may still be set above it
+      document.getElementById('head').dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true })); if (face) document.fonts.dispatchEvent(new Event('loadingdone')); await frame(); await frame(); return [was, at()];
+    }, face);
+    ok(Math.abs(was - is - 200) < 3, `after a jump${face ? ', with a late face' : ''}: ${was}, then ${is}`); }
+    await p.evaluate(async () => { const { flow } = AX.state.page; flow.setType({ turned: true }); await flow.go('t-moby-dick-45'); }); await settle(p); equal(await sheet(), 1, 'the first'); await p.mouse.move(520, 20); await p.mouse.wheel(0, 120); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await p.close();
+  }),
   () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
     const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), [1, 5, 9, 12].map((n) => JSON.stringify({ id: 'cx-i-32-' + n, agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-32:' + n, title: 'A title', text: 'Words of an agent beside the page.' })).join('\n') + '\n');
     const p = await t.page(M + '32', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
@@ -197,7 +221,8 @@ await t.together([
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
   () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
-    const p = await t.page(M + '5', { reduced: false });
+   for (const how of ['', 'another scroll has just ended', 'the computer is busy']) {
+    const p = await t.page(M + '5', { reduced: false }); await settle(p);
     await p.evaluate(() => {
       const f = window.fetch.bind(window);
       window.fetch = async (url, init) => { const res = await f(url, init); if (String(url).includes('/api/texts/t-moby-dick-70')) await new Promise((r) => { window.__release70 = r; }); return res; };
@@ -206,18 +231,20 @@ await t.together([
     await p.waitForFunction(() => window.__release70);
     // The wheel is still turning when the chapter arrives; the browser says the jump's scroll has ended, and only then moves.
     // The chapter above may come in between: the page is then put back to within a pixel, which is as fine as it scrolls.
-    const [was, is] = await p.evaluate(async () => {
+    const [was, is] = await p.evaluate(async (how) => {
       const run = document.querySelector('.page-run'), frame = () => new Promise(requestAnimationFrame), block = () => document.querySelector('[data-block="t-moby-dick-70:3"]');
       const y = () => block().getBoundingClientRect().top - run.getBoundingClientRect().top;
-      run.dispatchEvent(new WheelEvent('wheel')); window.__release70();
+      run.dispatchEvent(new WheelEvent('wheel')); if (/ended/.test(how)) run.dispatchEvent(new Event('scrollend')); window.__release70();
       while (!block()) await frame();
+      if (/busy/.test(how)) { for (const t = performance.now(); performance.now() - t < 900;); await new Promise((r) => setTimeout(r, 5)); }
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
-    });
-    ok(Math.abs(is - was) < 1, `after a late scroll: ${is} instead of ${was}`);
+    }, how);
+    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
     ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+   }
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
@@ -262,6 +289,18 @@ await check('an address that leads nowhere opens the book you were in; an empty 
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
   const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
 });
+await check('a book written from right to left is read from the right, whether or not it says so; one without chapters says that, and one that has been taken away too', async () => {
+  const odd = await openReader(['w-frankenstein'], t), put = (id, meta, chapters) => { const d = path.join(odd.dir, 'books', id); fs.mkdirSync(path.join(d, 'text'), { recursive: true }); fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ id, title: meta.title, author: 'Nobody', ...meta }));
+    chapters.forEach((c, i) => { const cid = id.replace('w-', 't-') + '-' + (i + 1); fs.writeFileSync(path.join(d, 'text', `00${i + 1}.json`), JSON.stringify({ id: cid, workId: id, n: i + 1, title: c[0], blocks: c.slice(1).map((text, j) => ({ id: cid + ':' + (j + 1), n: j + 1, kind: 'p', text })) })); }); };
+  const words = 'كان فيما مضى من قديم الزمان وسالف العصر والأوان ملك من الملوك صاحب جند وأعوان وخدم وحشم، له ولدان أحدهما كبير والآخر صغير. ';
+  put('w-nights', { title: 'ألف ليلة وليلة', language: 'ar' }, [['الليلة الأولى', words.repeat(3), words.repeat(4)], ['A note on the text', 'The nights are counted as they were counted there, and the spelling is kept as it was found in the first printing.']]);
+  put('w-letters', { title: 'A Box of Letters' }, []); await odd.restart();
+  const p = await odd.page('#reader/t-nights-1', { w: 1440, h: 900 }), side = (n) => p.evaluate((n) => { const P = document.querySelector(`.book[data-text="t-nights-${n}"]`), c = P.querySelector('.column'), box = c.getBoundingClientRect(), b = [...P.querySelectorAll('.blk')].at(-1), r = document.createRange(); r.setStart(b.lastChild, 0); r.setEnd(b.lastChild, 1); const x = r.getBoundingClientRect(); return [getComputedStyle(c).direction, box.right - x.right < box.width / 4 ? 'right' : x.left - box.left < box.width / 4 ? 'left' : 'middle', P.querySelector('.margin.right').getBoundingClientRect().left > box.right]; }, n);
+  await p.waitForSelector('.book[data-text="t-nights-2"] .blk'); equal(await side(1), ['rtl', 'right', true], 'Arabic, and your notes stay on their side'); equal(await side(2), ['ltr', 'left', true], 'its English chapter');
+  await p.evaluate(() => AX.go('#reader/w-letters')); await p.waitForSelector('.page.reader .live-empty'); ok((await p.innerText('.page.reader')).includes('A Box of Letters'), 'its own name'); equal(await p.locator('.book .blk').count(), 0, 'and no other book');
+  await p.evaluate(() => AX.go('#reader/t-frankenstein-2')); await p.waitForSelector('.book[data-text="t-frankenstein-3"] .blk'); await settle(p); equal(await p.evaluate(() => fetch('/api/works/w-frankenstein', { method: 'DELETE', headers: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' } }).then((r) => r.status)), 200, 'taken away');
+  const said = () => p.innerText('.read-status'); for (let i = 0; i < 12 && !(await said()).includes('This book is not in the archive any more.'); i++) { await press(p, ']'); await p.waitForTimeout(150); } ok((await said()).includes('This book is not in the archive any more.'), 'said'); await p.close();
+});
 // What is saved is asked for one page at a time: pages open at once save over each other's state.
 await check('a bookmark is kept, listed, and taken away with undo', async () => {
   const p = await t.page(M + '41?at=t-moby-dick-41:6');
@@ -273,6 +312,30 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
   await p.unroute('**/api/state');
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
+});
+await check('two windows on one book: each changes only its own bookmarks', async () => {
+  const a = await t.page(M + '50'), b = await t.page(M + '60');
+  const marks = async () => { const { state } = await a.evaluate(async () => (await fetch('/api/state')).json()); return (state['bookmarks.w-moby-dick'] || []).map((m) => +m.textId.split('-').at(-1)).sort().join(); };
+  const then = async (want, what) => { let got; for (let i = 0; i < 100 && (got = await marks()) !== want; i++) await a.waitForTimeout(80); equal(got, want, what); };
+  await then('41', 'the one already there'); await press(b, 'b'); await then('41,60', 'added in the other window');
+  await press(a, 'b'); await then('41,50,60', 'added in this one, and the other stays');
+  await press(b, 'b'); await then('41,50', 'taken away there, where this one was never seen');
+  await press(a, 'b'); await then('41', 'taken away here'); await a.click('.read-status >> text=Undo'); await then('41,50', 'undone here');
+  await a.close(); await b.close();
+});
+await check('a bookmark that could not be saved is saved with the next one, also after a reload', async () => {
+  const p = await t.page(M + '70'), marks = async () => (await p.evaluate(async () => (await fetch('/api/state')).json())).state['bookmarks.w-moby-dick'].map((m) => +m.textId.split('-').at(-1)).sort((x, y) => x - y);
+  const before = await marks();
+  // Refused inside the page, so that the save a closing page sends is refused too.
+  await p.addInitScript(() => { const real = window.fetch; window.fetch = (url, o) => (sessionStorage.getItem('refuse') && o?.method === 'PUT' && String(o.body).includes('"bookmarks.') ? ((window.refused = (window.refused || 0) + 1), Promise.reject(new TypeError('refused'))) : real.call(window, url, o)); });
+  const refused = () => p.waitForFunction(() => window.refused);
+  await p.reload(); await p.waitForSelector('.book .blk'); await settle(p); await p.evaluate(() => sessionStorage.setItem('refuse', '1'));
+  await press(p, 'b'); await refused();
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await refused(); await settle(p); // and still refused
+  await p.evaluate(() => sessionStorage.removeItem('refuse')); await press(p, ']'); await active(p, 't-moby-dick-71'); await settle(p); await press(p, 'b');
+  const want = [...before, 70, 71].sort((x, y) => x - y).join(); let got;
+  for (let i = 0; i < 100 && (got = (await marks()).join()) !== want; i++) await p.waitForTimeout(80);
+  equal(got, want, 'both, and the ones there before'); await p.close();
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
   const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };

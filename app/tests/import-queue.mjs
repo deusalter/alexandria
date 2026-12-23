@@ -7,7 +7,9 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
-import { closeImportQueue } from '../server/import/queue.mjs';
+import { enterArchiveRequest, withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
 
 let failed = 0;
 let activeToken = '';
@@ -842,12 +844,136 @@ async function run() {
       assert.equal(recOnDisk.calibreMeta, null, 'calibreMeta must be cleared after done');
       assert.equal(recOnDisk.work.toc, undefined, 'bulky toc must not be stored in import-queue.json');
       assert.equal(recOnDisk.work.textIds, undefined, 'textIds must not be stored in import-queue.json');
+
+      // (d) Orphaned staging files and stale build-* folders are swept when import-queue.json is valid,
+      //     but an unreadable/corrupt import-queue.json NEVER sweeps staged uploads!
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const stageDir = path.join(tmpArchive, '.alexandria', 'import-staging');
+      await fs.mkdir(stageDir, { recursive: true });
+      const orphanFile = path.join(stageDir, 'imp-orphan-sigkill.md');
+      await fs.writeFile(orphanFile, 'orphan staging payload', 'utf8');
+      const staleBuildDir = path.join(stageDir, 'build-stale-crash');
+      await fs.mkdir(staleBuildDir, { recursive: true });
+      await fs.writeFile(path.join(staleBuildDir, 'partial.json'), '{}', 'utf8');
+      const oldTime = new Date(Date.now() - 120_000);
+      await fs.utimes(staleBuildDir, oldTime, oldTime);
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(await fs.stat(orphanFile).then(() => true, () => false), false, 'Orphaned staging file must be swept on restart');
+      assert.equal(await fs.stat(staleBuildDir).then(() => true, () => false), false, 'Stale build-* folder must be swept on restart');
+
+      // Corrupt queue file must NOT delete staged uploads
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      const keptStaged = path.join(stageDir, 'imp-keep-on-corrupt.md');
+      await fs.writeFile(keptStaged, 'do not delete on corrupt queue json', 'utf8');
+      const prevQueueText = await fs.readFile(queuePath, 'utf8');
+      await fs.writeFile(queuePath, '{corrupt json', 'utf8');
+      srv = await bootServer(tmpArchive);
+      await apiJson(srv.baseUrl, 'GET', '/api/import');
+      assert.equal(await fs.stat(keptStaged).then(() => true, () => false), true, 'Unreadable queue file must never sweep staged uploads');
+      await srv.close();
+      closeImportQueue(tmpArchive);
+      await fs.writeFile(queuePath, prevQueueText, 'utf8');
+      await fs.unlink(keptStaged).catch(() => {});
+      srv = await bootServer(tmpArchive);
+
+      // (e) A concurrent one-off import outside the queue is still detected as 'same' by subsequent queued items
+      const dupBuf = Buffer.from('---\ntitle: Concurrent One-Off\nauthor: River Stone\n---\n\n# One\n\nConcurrent body.\n', 'utf8');
+      const otherBuf = Buffer.from('---\ntitle: Queue Warmup Book\nauthor: Lake Stone\n---\n\n# One\n\nWarmup body.\n', 'utf8');
+      // Warm up queue dupIndex with one queued item
+      const qWarm = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'warmup.md' },
+        body: otherBuf,
+      });
+      assert.equal(qWarm.status, 202);
+      const warmId = (await qWarm.json()).item.id;
+      await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        return res.json.items.find((x) => x.id === warmId && x.state === 'done') || null;
+      }, 10000);
+      // Direct non-queue import adds Concurrent One-Off
+      const directPath = path.join(tmpArchive, 'inbox', 'concurrent-oneoff.md');
+      await fs.writeFile(directPath, dupBuf);
+      const directRes = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/concurrent-oneoff.md' });
+      assert.equal(directRes.status, 200);
+      // Now enqueue the exact same book through the queue -> must pause in 'same'
+      const qDup = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'concurrent-oneoff.md' },
+        body: dupBuf,
+      });
+      assert.equal(qDup.status, 202);
+      const dupItemId = (await qDup.json()).item.id;
+      const dupItem = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === dupItemId);
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(dupItem.state, 'same', `Expected duplicate after concurrent one-off import to pause in 'same', got '${dupItem.state}'`);
+      assert.equal(dupItem.same, directRes.json.work.id);
     });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     closeImportQueue(tmpArchive);
     try { await fs.rm(tmpArchive, { recursive: true, force: true }); } catch {}
   }
+
+  await check('nothing is imported while a restore runs, and a restore is refused while a book comes in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-gate-'));
+    await ensureArchiveLayout(dir);
+    // The gate's own timer does not hold the process open, as a server would.
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      let restored;
+      const restoring = new Promise((resolve) => { restored = resolve; });
+      const held = withExclusiveArchiveAccess(dir, () => restoring);
+      const first = await queue.enqueueBuffer(Buffer.from('A made-up book about the tide.\n'), 'tide.txt');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const state = async (id) => (await queue.list()).items.find((item) => item.id === id)?.state;
+      assert.equal(await state(first.id), 'waiting');
+      let refused;
+      const done = new Promise((resolve) => queue.on('change', ({ item }) => {
+        if (item?.state === 'reading') refused ||= withExclusiveArchiveAccess(dir, async () => 'ran', { drainTimeoutMs: 0 }).then((r) => r, (err) => err.statusCode);
+        if (item?.state === 'done' || item?.state === 'failed') resolve(item.state);
+      }));
+      restored();
+      await held;
+      assert.equal(await done, 'done');
+      assert.equal(await refused, 409);
+      // Once the books are in, a restore runs.
+      assert.equal(await withExclusiveArchiveAccess(dir, async () => 'ran'), 'ran');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  await check('a restore asked for while a book is still uploading waits until the book is in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-upload-'));
+    await ensureArchiveLayout(dir);
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      // The upload's request is open; the restore is asked for; then the upload arrives and its request ends.
+      const request = await enterArchiveRequest(dir);
+      let seen;
+      let id;
+      const restore = withExclusiveArchiveAccess(dir, async () => { seen = (await queue.list()).items.find((item) => item.id === id)?.state; });
+      id = (await queue.enqueueBuffer(Buffer.from('A made-up book about the weir.\n'), 'weir.txt')).id;
+      request();
+      await restore;
+      assert.equal(seen, 'done');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
 
   console.log(`failed: ${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;

@@ -51,6 +51,11 @@ test('a weak one draws fewer while the camera travels, and holds sixty a second'
   assert.equal(c.pace.grain('travels'), 0.64);
   assert.equal(c.pace.grain('still'), 1);
 });
+test('a very weak one is as quick after a second, not after four', () => {
+  const c = computer({ full: 90 });
+  assert.ok(c.draw('travels', 2.2) >= 58);
+  assert.equal(c.pace.grain('travels'), 0.4);
+});
 test('what only drifts keeps all of them, unless it would stand almost still', () => {
   const c = computer({ full: 60 });
   c.draw('travels', 2);
