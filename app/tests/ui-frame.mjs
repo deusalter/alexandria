@@ -39,6 +39,30 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('in the smallest windows the bar stands on two lines, no higher, inside the margins, and is not in small print', async () => {
+    for (const width of [600, 700, 799]) {
+      await page.setViewportSize({ width, height: 800 });
+      const wrong = await page.evaluate(async (list) => {
+        const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme, box = (e) => e.getBoundingClientRect();
+        for (const t of list) {
+          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
+          const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
+          if (places.length !== 7 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
+          for (const line of [[mark, ...tools], places]) line.forEach((e, i) => {
+            const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
+            if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
+          });
+          if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
+          if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
+        }
+        html.dataset.theme = was; return out;
+      }, themes);
+      ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
     const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];

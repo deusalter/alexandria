@@ -27,12 +27,15 @@ import { look } from './versions.js';
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
-  delete html.dataset.hangs;
+  delete html.dataset.hangs; delete html.dataset.lines;
   html.style.removeProperty('--bar-h');
-  const fits = () => last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1;
+  const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
+  const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
   if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
   if (textZoom() > 1.25) {
+    delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
   }
