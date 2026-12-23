@@ -59,6 +59,59 @@ try {
     must(has('Garden/Seen.md'), 'the file lost its name');
   });
 
+  await runner.check('the name on the page is the one its file has', async () => {
+    put('Garden/Low.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Low.md');
+    const says = name => page.waitForFunction(n => document.querySelector('textarea.ns-title').value === n, name);
+    const call = async name => {
+      await page.fill('textarea.ns-title', name);
+      await page.keyboard.press('Enter');
+    };
+    await call('Low: water?');
+    await says('Low water');
+    must(has('Garden/Low water.md'), 'the file has another name');
+    await call('Low water??'); // nothing to rename
+    await says('Low water');
+    await call('???');
+    await says('Low water');
+  });
+
+  await runner.check('a name you give while an earlier one, or the first words, are on their way is the one it gets', async () => {
+    const hold = async url => {
+      let go, asked;
+      const until = new Promise(r => (go = r)),
+        there = new Promise(r => (asked = r));
+      await page.route(url, async r => (asked(), await until, r.continue()), { times: 1 });
+      return { there, go };
+    };
+    const call = async name => {
+      await page.fill('textarea.ns-title', name);
+      await page.keyboard.press('Enter');
+    };
+    const arrives = async (file, name) => {
+      for (let i = 0; i < 80 && !has(file); i++) await page.waitForTimeout(50);
+      must(has(file), file + ' is not there');
+      must((await page.inputValue('textarea.ns-title')) === name, 'the page calls it ' + (await page.inputValue('textarea.ns-title')));
+    };
+    let held = await hold('**/api/notes/move');
+    await call('First name');
+    await held.there;
+    await call('Second name');
+    held.go();
+    await arrives('Garden/Second name.md', 'Second name');
+    held = await hold('**/api/notes/file');
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('They sing at dusk.');
+    await held.there;
+    await call('Frog diary');
+    held.go();
+    await arrives('Garden/Frog diary.md', 'Frog diary');
+    must(read('Garden/Frog diary.md').includes('They sing at dusk.'), 'its words are gone');
+  });
+
   let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');

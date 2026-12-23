@@ -159,15 +159,19 @@ export function mount(host, route, ctx) {
     return bookmarks().find((m) => { if (m.textId !== P.id) return false; if (!m.block) return at?.block == null; const el = P.blocks.get(m.block)?.el; if (!el) return false;
       const w = el._text && rangeOf(el, m.at, m.at + 1), r = w ? headOf(w) : el.getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
   }
+  // One bookmark added or taken away: what another window did to the others stays as it did it.
+  const same = (a, b) => a.textId === b.textId && a.block === b.block && a.at === b.at;
+  const drawMarks = () => { paint(); tellPlace(); if (panel.open) panel.draw(); };
+  function setMarks(change) { store.change(KEY.marks, (v) => change(Array.isArray(v) ? v : [])).then(() => { if (!dead) drawMarks(); }); drawMarks(); }
+  const addMark = (m) => setMarks((list) => (list.some((x) => same(x, m)) ? list : [...list, m]));
   function bookmark() {
     if (!flow.active) return;
-    const old = here(); let list = bookmarks();
-    if (old) { list = list.filter((m) => m !== old && !(m.textId === old.textId && m.block === old.block && m.at === old.at)); say('Bookmark removed.', { word: 'Undo', fn: () => { store.set(KEY.marks, [...bookmarks(), old]); paint(); tellPlace(); } }); }
+    const old = here();
+    if (old) { setMarks((list) => list.filter((m) => !same(m, old))); say('Bookmark removed.', { word: 'Undo', fn: () => addMark(old) }); }
     else {
       const p = flow.place(), P = flow.active, el = p.block && P.blocks.get(p.block)?.el, text = el?._text || P.title || '', from = el ? Math.max(0, p.at) : 0;
-      const quote = text.slice(from, from + 90).replace(/\s+\S*$/, '').trim(); list.push({ textId: p.textId, block: p.block, at: p.at, quote, frac: Math.max(0, (p.book - upTo(p.textId)) * all / chars[book.chapters.findIndex((c) => c.id === p.textId)]), date: new Date().toISOString().slice(0, 10) });
+      const quote = text.slice(from, from + 90).replace(/\s+\S*$/, '').trim(); addMark({ textId: p.textId, block: p.block, at: p.at, quote, frac: Math.max(0, (p.book - upTo(p.textId)) * all / chars[book.chapters.findIndex((c) => c.id === p.textId)]), date: new Date().toISOString().slice(0, 10) });
     }
-    store.set(KEY.marks, list); paint(); tellPlace(); if (panel.open) panel.draw();
   }
 
   // ---- contents, search, type ----
