@@ -94,6 +94,21 @@ try {
     ],
   });
   const guess = await add('claude', 'You may be writing about tides.', 0.4);
+
+  await runner.check('while only one of them knows something, the buttons of the others stay in their columns', async () => {
+    const three = r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: true })) });
+    await page.route(/\/api\/agents$/, three);
+    for (const [place, width] of [['agent-memory', 600], ['agent-memory/claude', 760]]) {
+      await at(place);
+      await page.waitForSelector('.vc[data-agent=antigravity] .vc-read');
+      await page.setViewportSize({ width, height: 800 });
+      const all = await page.locator('.vc-read').evaluateAll(all => all.map(e => [e.closest('.vc').getBoundingClientRect().right - e.getBoundingClientRect().right, e.scrollWidth - e.clientWidth]));
+      must(all.length === 3 && all.every(([room, cut]) => room >= -0.5 && cut < 2), `at ${width} a button leaves its column: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.unroute(/\/api\/agents$/, three);
+  });
+
   const other = await add('codex', 'You read letters before treatises.', 0.7);
   await add('codex', 'Benchmarks of 1894', 0.5, { kind: 'research', summary: 'They were cut above mean high water.', evidence: [] });
 

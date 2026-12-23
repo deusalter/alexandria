@@ -313,8 +313,8 @@ try {
     items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
     await at('discovery');
     await page.waitForSelector('.fd-step');
-    for (const width of [960, 683, 600]) {
-      await page.setViewportSize({ width, height: 800 }); // half of two common screens, and the narrowest window
+    for (const width of [1040, 960, 683, 600]) {
+      await page.setViewportSize({ width, height: 800 }); // beside another window, half of two common screens, and the narrowest window
       const all = await page.locator('.fd-foot :is(a, button)').evaluateAll(all => all.map(e => e.getBoundingClientRect().toJSON()));
       must(all.length > 7 && all.every(r => r.left >= 0 && r.right <= width && r.bottom <= 800), `the foot does not fit in ${width}: ${JSON.stringify(all)}`);
     }

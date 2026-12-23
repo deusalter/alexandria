@@ -363,7 +363,7 @@ function one(page, c, ctx) {
     return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
   };
 
-  const app = ['First recorded.', 'Revised entry.', 'Observed during Read me.']; // written by the app, so not said in the agent's voice
+  const app = ['First recorded.', 'Revised entry.', 'Observed during Read me.', 'Withdrawn by agent.']; // written by the app, so not said in the agent's voice
   const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
   for (const x of [...(c.history || []), { sure: c.sure }]) {
     if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
