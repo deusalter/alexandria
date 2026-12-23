@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { bare } from '../bare.mjs';
 import {
   ensureNoteIndexReady,
   notesRootDir,
@@ -545,9 +546,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 }
 
 function buildOrFtsExpr(rawQuery) {
-  const tokens = String(rawQuery || '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+  const tokens = bare(rawQuery)
+    .normalize('NFKC')
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu) || [];
   const unique = [...new Set(tokens.filter((t) => t.length >= 2))].slice(0, 12);
