@@ -13,7 +13,7 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeIn, renderEmbed } from './embed.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
-import { KINDS, offer, useAsTemplate } from './templates.js';
+import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -185,14 +185,25 @@ export async function note(P, at) {
   const names = offer('note', {
     start: !P.path,
     empty: () => !body.text().trim(),
-    vars: () => ({ title: title.value.trim(), folder: P.folder, date: iso() }),
+    vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
     give: (text, at, own) => {
-      if (!P.path) given = text;
-      body.fill(text, at, own); // one that writes itself in leaves you at the name
-      names.sync();
+      begun = { text, at };
+      say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
   });
+  /* The template that began this note, its name left open. The note's name stands in it as you write it, for as long as
+     nothing else is written on the page. */
+  let begun = null;
+  const say = (own, again) => {
+    const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
+    if (again && now.text === begun.says) return;
+    begun.says = now.text;
+    if (!P.path) given = now.text;
+    body.fill(now.text, now.at, own, again);
+    names.sync(); // the name may be all that is on the page
+  };
+  const nameIn = () => begun && body.text() === begun.says && say(true, true);
   /** Nothing of yours is on the page. */
   const blank = text => !text.trim() || text === given;
 
@@ -343,7 +354,11 @@ export async function note(P, at) {
       made = await post(name).catch(e => {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
-        if (title.value === asked) title.value = asked = '';
+        if (title.value === asked) {
+          title.value = asked = '';
+          nameIn();
+          text = body.text();
+        }
         fit();
         return post('');
       });
@@ -388,9 +403,11 @@ export async function note(P, at) {
    *  and so is a name you gave after the one that was asked for: it is next. */
   function sayName(asked = title.value) {
     if (!P.path || document.activeElement === title || title.value !== asked) return;
-    title.value = untitled ? '' : stem(P.path);
+    title.value = called();
     fit();
   }
+  /** The name it has; nothing while that is only what the file had to be called. */
+  const called = () => (P.path && !untitled ? stem(P.path) : '');
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
@@ -421,7 +438,11 @@ export async function note(P, at) {
       }
       aside.say(now);
     } catch (e) {
-      if (title.value === asked) title.value = stem(P.path);
+      if (title.value === asked) {
+        title.value = called();
+        nameIn();
+        await write();
+      }
       fit();
       failed(e);
       refused = true;
@@ -433,10 +454,11 @@ export async function note(P, at) {
   }
   /** The name it had, before you wrote another. */
   function unnamed() {
-    title.value = P.path ? stem(P.path) : '';
+    title.value = called();
+    nameIn();
     fit();
   }
-  title.addEventListener('input', fit);
+  title.addEventListener('input', () => (fit(), nameIn()));
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
