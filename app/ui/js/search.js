@@ -51,7 +51,7 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold(x.name) }));
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
-   each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
+   each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
 const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null, inflightMore = null; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */
@@ -97,6 +97,7 @@ function askFor(words) {
   if (asked.has(words)) return asked.get(words) || { chapters: [], notes: [], words: [], total: 0 };
   cancelAsking();
   asked.set(words, null);
+  if (asked.size > 40) asked.delete(asked.keys().next().value); // the oldest
   const delay = words.trim().length < 2 ? 40 : 12;
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
