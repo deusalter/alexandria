@@ -269,7 +269,7 @@ function excerpt(s, before, most = Infinity) {
   let from = 0, to = s.length;
   if (at < s.length && at > before * 1.5) { from = at - before; const ahead = s.slice(from, at), next = /[.!?…]["”’»)\]]*\s+/.exec(ahead) || /\s+/.exec(ahead); if (next) from += next.index + next[0].length; }
   if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > 0 ? end : most); }
-  return (from ? '… ' : '') + s.slice(from, to) + (to < s.length ? ' …' : '');
+  return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
 }
 /* The other places in the chapter that say it, in their order. Each opens there. */
 const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, fold(b.text)), foldedOf.get(b));
