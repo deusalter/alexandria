@@ -33,6 +33,11 @@ await t.together([
       await p.close();
     }
   }),
+  () => check('a chapter that is drawn is here, with its book, also when the archive was read again just before', async () => {
+    const p = await t.page('#library', { ready: '.page.library' });
+    await p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.openChapter('t-phaedrus-1'); await a.refresh(); if (ALEXANDRIA.isTextLoaded('t-phaedrus-1')) throw new Error('still here'); a.keepChapter('t-phaedrus-1'); });
+    await p.waitForFunction(() => ALEXANDRIA.isTextLoaded('t-phaedrus-1') && ALEXANDRIA.isWorkTextsLoaded('w-phaedrus')); await p.close();
+  }),
   () => check('after a restart, a chapter not yet here says what to do', async () => {
     const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
     await p.route('**/api/texts/t-moby-dick-120', (r) => r.fulfill({ status: 403, json: { error: said, code: 'invalid_token' } })); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector(`.saying .read-status >> text=${said}`);
