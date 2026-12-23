@@ -83,6 +83,29 @@ try {
     const items = [at('The word (', 'ltr'), ...[...'باتك'].map((c) => at(c, 'rtl')), at(') means ', 'ltr'), ...[...'مايألا'].map((c) => at(c, 'rtl')), at(' 1929 in the other language.', 'ltr')];
     assert.equal(buildLineFromItems(items, new Map(), 1, 0, [0, W]).text, 'The word (كتاب) means الأيام 1929 in the other language.');
   });
+  await check('an English line on a page of Hebrew keeps its order, though one of the words at its ends is Hebrew', async () => {
+    const he = paragraph(HE, 60, 1), said = ['The first word is שמים', 'שמים is the name used here.', 'Now learn the word for heaven: שמים', 'The word for earth is ארץ and it is feminine.', 'הספר The Old Man and the Sea', 'The Old Man and the Sea הוא ספר ישן'];
+    const left = (t, y) => { let x = 80; return t.match(/[A-Za-z][A-Za-z :.]*|[\u05d0-\u05ea]+| +/g).flatMap((p) => { const at = x; x += p.length * STEP; return p.trim() ? [{ x: at, y, str: RIGHT.test(p) ? [...p].reverse().join('') : p }] : []; }); };
+    const ops = [...set([he], { right: 520, width: 440 }), ...said.flatMap((t, i) => (i < 4 ? left(t, 400 + i * 40) : line(pieces(t), 520, 400 + i * 40)))];
+    assert.deepEqual((await read([ops])).slice(1), said);
+  });
+  await check('an English paragraph that fills its lines on a page of Hebrew keeps its order in each', async () => {
+    const words = 'the word שמים stands at the end or at the start of a line in a book for learners and'.split(' '), text = 'Here ' + Array.from({ length: 90 }, (_, i) => words[i % words.length]).join(' ') + ' so on.';
+    let l = '', y = 480; const ops = set([paragraph(HE, 130, 1)], { right: 520, width: 440 });
+    const draw = () => { let x = 80; for (const p of l.match(/[A-Za-z][A-Za-z .]*|[\u05d0-\u05ea]+| +/g)) { if (p.trim()) ops.push({ x, y, str: RIGHT.test(p) ? [...p].reverse().join('') : p }); x += p.length * STEP; } y += 16; };
+    let ends = 0; for (const w of text.split(' ')) { if (l.length + 1 + w.length > 73) { if (RIGHT.test(l.split(' ')[0]) || RIGHT.test(l.split(' ').at(-1))) ends++; draw(); l = w; } else l += (l ? ' ' : '') + w; } draw();
+    assert.ok(ends, 'no line begins or ends with the word'); assert.equal((await read([ops])).at(-1), text);
+  });
+  await check('years, ranges and the full stop after a number or a Latin word', async () => {
+    // As a browser draws them: what ends the sentence before the number, and a range from the right.
+    const drawn = (words, last, y) => { const w = words.length * STEP; return [{ x: 520 - w, y, str: [...words].reverse().join('') }, { x: 520 - w - STEP - last.length * STEP, y, str: last }]; };
+    const he = [['הוא נולד בשנת', '.1911', '1911.'], ['האם זה היה בשנת', '?1948', '1948?'], ['הוא קרא את', '.Hamlet', 'Hamlet.'], ['המלחמה הגדולה', '.1918–1914', '1914–1918.'], ['השנים', '1945 - 1939', '1939 - 1945'], ['עמודים', '12-15', '12-15'], ['המחיר ירד אל', '.50%', '50%.'], ['ביום', '12/3/1911', '12/3/1911']];
+    const ar = [['ولد في سنة', '.1911', '1911.'], ['الحرب', '1918–1914', '1914–1918'], ['الصفحات', '15-12', '12-15'], ['الثمن', '3.50', '3.50']];
+    for (const list of [he, ar]) assert.deepEqual(await read([list.flatMap(([w, l], i) => drawn(w, l, 80 + i * 60))]), list.map(([w, , l]) => w + ' ' + l));
+  });
+  await check('a Persian line in an Arabic book keeps its letters, where the font names the Arabic ones rightly', () => {
+    const pages = [{ lines: [...Array(300).fill('كتاب كبير في بيت قديم'), 'گفت که بیا'].map((text) => ({ text })) }]; normalizeArabicLookalikesInPages(pages, 'ar'); assert.equal(pages[0].lines.at(-1).text, 'گفت که بیا');
+  });
   for (const [name, words] of [['Hebrew', HE], ['Arabic', AR]]) {
     await check(`${name}: a paragraph stays one, with room between or a first line set in, and columns are read from the right`, async () => {
       const six = Array.from({ length: 6 }, (_, k) => paragraph(words, 40 + k * 7, k));

@@ -725,6 +725,7 @@ const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\
  * those, so that a word is not found by what you type (ھ for ه, ک for ك, ی for ي). They are put right in Arabic, and ھ
  * in Persian. Urdu, Kurdish and others write these letters themselves: there nothing is changed. A few foreign names in
  * a book do not count. A last ی is left alone, so that على ("on") does not become علي. One letter stands for one.
+ * Where a book mostly has the Arabic ك or ي its font names them rightly, and a ک or ی is what somebody wrote.
  */
 export function normalizeArabicLookalikesInPages(pages, language) {
   if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
@@ -734,10 +735,15 @@ export function normalizeArabicLookalikesInPages(pages, language) {
   const letters = count(ARABIC_LETTER_RE);
   if (!letters || !/[ھیک]/.test(all) || count(OTHER_ARABIC_SCRIPT_RE) > letters * 0.01) return;
   const arabic = !/^fa$/i.test(language || '') && count(PERSIAN_RE) <= letters * 0.005 && /[ةيكأإ]/.test(all);
+  const inside = '(?=[\\u064B-\\u065F]*[\\u0621-\\u064Aی])';
+  const yeh = new RegExp('ی' + inside, 'g');
+  const turnYeh = arabic && count(yeh) >= count(new RegExp('ي' + inside, 'g'));
+  const turnKaf = arabic && count(/ک/g) >= count(/ك/g);
   for (const l of lines) {
     if (!l.text) continue;
     l.text = l.text.replace(/ھ/g, 'ه');
-    if (arabic) l.text = l.text.replace(/ی(?=[\u064B-\u065F]*[\u0621-\u064Aی])/g, 'ي').replace(/ک/g, 'ك');
+    if (turnYeh) l.text = l.text.replace(yeh, 'ي');
+    if (turnKaf) l.text = l.text.replace(/ک/g, 'ك');
   }
 }
 
@@ -767,7 +773,28 @@ export function mirrorPage(items, pageW) {
 
 const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
 const hasLetter = (it) => /\p{L}/u.test(it.str || '');
-const NUMBER_SIGN_RE = /^[.,:/%+\-–]+$/;
+const NUMBER_SIGN_RE = /^[.,:/%+\-]+$/;
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const NUMBERS_ONLY_RE = /^[\p{Nd}.,:/%+\-–— ]+$/u;
+
+/** Whether two things on a line stand next to each other without a space between them. */
+const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.height, b.height) * 0.15);
+
+/**
+ * Numbers and Latin words on a line that is read from the right, as the page has them from left to right. What ends the
+ * sentence stands before them there, and numbers with a dash or a space between them stand in turn from the right:
+ * ".1918–1914" is "1914–1918." After Arabic letters a hyphen does the same; after Hebrew ones "12-15" stays together.
+ */
+function asRead(run, arabic) {
+  const out = run.map((it) => ({ ...it }));
+  const [, ending, rest] = /^([.,:;!?…]+)(?=[\p{L}\p{N}])(.*)$/su.exec(out[0].str) || [];
+  if (ending) out[0].str = rest;
+  for (const it of out) {
+    if (NUMBERS_ONLY_RE.test(it.str)) it.str = it.str.split(arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/).reverse().join('');
+  }
+  if (ending) out.at(-1).str += ending;
+  return out;
+}
 
 /** Joins laid groups in reading order. Each item is told the room before it: { it, gap, right }. */
 function inOrder(groups, right) {
@@ -800,9 +827,14 @@ function layRight(asc) {
     // The words stand together across spaces and signs; numbers alone only across what is written inside a number.
     let last = i;
     let letters = hasLetter(asc[i]);
+    const arabic = ARABIC_RE.test((asc.slice(i + 1).find(isRtlItem) || asc.findLast(isRtlItem))?.str || '');
     for (let k = i - 1; k >= 0 && !isRtlItem(asc[k]); k--) {
       if (hasWord(asc[k])) {
-        if (letters || hasLetter(asc[k]) || last === k + 1 || asc.slice(k + 1, last).every((it) => NUMBER_SIGN_RE.test(it.str))) {
+        const signs = asc.slice(k + 1, last);
+        const oneNumber = () =>
+          signs.every((it) => NUMBER_SIGN_RE.test(it.str) && !(arabic && /[-+]/.test(it.str))) &&
+          asc.slice(k, last).every((it, n) => touching(it, asc[k + n + 1]));
+        if (letters || hasLetter(asc[k]) || oneNumber()) {
           last = k;
           letters ||= hasLetter(asc[k]);
         } else break;
@@ -813,7 +845,7 @@ function layRight(asc) {
       run.push(asc[i + 1]);
       groups.pop();
     }
-    groups.push(group(run, inOrder(run.map((it) => alone(it, false)), false)));
+    groups.push(group(run, inOrder(asRead(run, arabic).map((it) => alone(it, false)), false)));
     i = last - 1;
   }
   return inOrder(groups, true);
@@ -841,10 +873,35 @@ function layLeft(asc) {
 }
 
 /** The items of a line in the order they are read. */
-function orderLineItems(items) {
+/**
+ * Whether a line that is mostly Latin, with one word from the right at one end, belongs to a paragraph that runs from the
+ * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells, then the full stop at one end; and
+ * where it fills its column, the line before it.
+ */
+function standsRight(asc, room) {
+  if (/^\s*[.!?…]/.test(asc[0].str)) return true;
+  if (/\p{L}.*[.!?…]\s*$|^\s*[.!?…]\s*$/u.test(asc.at(-1).str)) return false;
+  if (!room) return true;
+  const atLeft = leftOf(asc[0]) - room.x0;
+  const atRight = room.x1 - rightOf(asc.at(-1));
+  const height = Math.max(...asc.map((it) => it.height || 0), 8);
+  if (Math.abs(atLeft - atRight) > height * 4) return atLeft > atRight;
+  return Math.max(atLeft, atRight) < height * 4 && room.right;
+}
+
+/** The room the words of a column take, from its left to its right as it stands on the page, and which way its last line ran. */
+function roomOf(items, [from, to]) {
+  const inside = items.filter((it) => hasWord(it) && it.x >= from - 2 && it.x1 <= to + 2);
+  return { x0: Math.min(...inside.map(leftOf)), x1: Math.max(...inside.map(rightOf)), right: true };
+}
+
+function orderLineItems(items, room) {
   const asc = items.slice().sort((a, b) => leftOf(a) - leftOf(b));
   const words = asc.filter(hasWord);
-  if (!words.some(isRtlItem)) return layLeft(asc);
+  if (!words.some(isRtlItem)) {
+    if (room && words.some(hasLetter)) room.right = false;
+    return layLeft(asc);
+  }
   let right = 0;
   let left = 0;
   for (const it of words) {
@@ -852,16 +909,16 @@ function orderLineItems(items) {
     if (isRtlItem(it)) right += len;
     else left += len;
   }
-  // A line that begins and ends with such words runs their way, however much Latin stands between. On a page that is
-  // read from the right one end is enough.
+  // A line that begins and ends with such words runs their way, however much Latin stands between.
   const ends = [words[0], words.at(-1)].filter(isRtlItem).length;
-  const fromRight = right >= left || ends === 2 || (ends === 1 && asc[0].at !== undefined);
+  const fromRight = right >= left || ends === 2 || (ends === 1 && asc[0].at !== undefined && standsRight(asc, room));
+  if (room) room.right = fromRight;
   return fromRight ? layRight(asc) : layLeft(asc);
 }
 
 // Convert a list of items on one visual line into clean text + inline em/strong spans + superscript markers.
-export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
-  const sorted = orderLineItems(items);
+export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds, room = null) {
+  const sorted = orderLineItems(items, room);
   let text = '';
   const emRanges = [];
   const strongRanges = [];
@@ -989,11 +1046,12 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
   if (!bands.length) return { lines: [], gutters: [] };
 
   const gutters = detectColumnGutters(bands, pageW, pageH);
+  const whole = roomOf(rawItems, [0, pageW]);
   if (!gutters.length) {
     const lines = [];
     for (const band of bands) {
       const allItems = band.segments.flatMap((s) => s.items);
-      const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW]);
+      const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW], whole);
       if (line.text) lines.push(line);
     }
     return { lines, gutters };
@@ -1149,15 +1207,16 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
     if (zone.kind === 'full') {
       for (const band of zone.bands) {
         const allItems = band.segments.flatMap((s) => s.items);
-        const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW]);
+        const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW], whole);
         if (line.text) lines.push(line);
       }
     } else {
       for (let ci = 0; ci < zone.cols.length; ci++) {
         const colBands = zone.cols[ci];
         const bounds = [zone.edges[ci], zone.edges[ci + 1]];
+        const room = colBands.length ? roomOf(rawItems, bounds) : null;
         for (const cb of colBands) {
-          const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds);
+          const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds, room);
           if (line.text) lines.push(line);
         }
       }
@@ -1949,7 +2008,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const isIndented = line.x0 - margin.left >= Math.max(8, bodyFontSize * 0.7) &&
       line.x0 - margin.left <= margin.width * 0.35;
     const prevEndedHyphen = prev.endsWithSoftHyphen || (/\p{L}[-\u2010\u2011]$/u.test(prev.text) && !/--$/.test(prev.text));
-    const prevEndedTerminal = /[.!?؟۔]["'”’)\]»]*$/.test(prev.text);
+    const prevEndedTerminal = (RTL_ITEM_CHAR_RE.test(prev.text) ? /[.!?؟۔]["'”’)\]»]*$/ : /[.!?]["'”’)\]]*$/).test(prev.text);
     const startsLower = /^\p{Ll}/u.test(line.text);
 
     let startNewParagraph = false;
