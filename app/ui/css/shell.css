@@ -257,7 +257,7 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .hlog { list-style: none; margin-top: var(--s-3); }
 .he { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-3); padding: var(--s-3) 0; border-top: 1px solid var(--rule); }
 .he .mk-name { font-weight: inherit; } .he .mk-name[data-agent=claude] { font-family: var(--f-claude); } .he .mk-name[data-agent=codex] { font-family: var(--f-codex); } .he .mk-name[data-agent=antigravity] { font-family: var(--f-antigravity); }
-.he .hn { font-size: var(--t-1); line-height: calc(var(--t-3) * var(--l-3)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.he-at { font-size: var(--t-1); line-height: calc(var(--t-3) * var(--l-3)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .he :is(.hr, .hw, .ho) { grid-column: 1 / -1; margin-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-3); color: var(--ink-soft); }
 .he .hw { color: var(--accent); }
 .he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
