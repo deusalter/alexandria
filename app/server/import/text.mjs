@@ -112,7 +112,7 @@ function unwrapProseLines(lines) {
 }
 
 const DANGLING_PROSE_END_RE =
-  /\b(?:the|a|an|my|his|her|its|our|their|your|whose|toward|towards|against|between|among|during|despite|regarding|including|although|because|unless|whether)\s*$/i;
+  /\b(?:the|a|an|my|his|h[e]r|its|our|their|your|whose|toward|towards|against|between|among|during|despite|regarding|including|although|because|unless|whether)\s*$/i;
 
 function classifyNarrowWrappedProse(trimmed, { docNarrowCol = 0 } = {}) {
   const lengths = trimmed.map((l) => l.length);
