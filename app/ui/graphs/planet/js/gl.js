@@ -850,20 +850,22 @@ export async function createRenderer() {
     if (world.Sy && world.Sy.length) sy.set(world.Sy.subarray(0, sy.length));
     R.syT = tex2(4, syH, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST, sy);
     // the globe: a cube-sphere (full 160 cells/face on hardware GPUs; lighter 48 cells/face on software WebGL)
-    const M = budget.globeM;
-    R.globe = gridMesh(M, (vtx, idx) => {
+    const globe = (M) => gridMesh(M, (vtx, idx) => {
       for (let f = 0; f < 6; f++) {
         const [n, s, t] = FACES[f]; const base = vtx.length / 3;
         for (let j = 0; j <= M; j++) for (let i = 0; i <= M; i++) { const u = i / M * 2 - 1, v = j / M * 2 - 1; vtx.push(n[0] + s[0] * u + t[0] * v, n[1] + s[1] * u + t[1] * v, n[2] + s[2] * u + t[2] * v); }
         for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const a = base + i + (M + 1) * j, b = a + 1, c = a + M + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
       }
     });
+    R.globe = globe(budget.globeM);
     // the patch under the eye (full 300x300 on hardware GPUs; 80x80 on software WebGL)
-    const PM = budget.patchM;
-    R.patch = gridMesh(PM, (vtx, idx) => {
+    const patch = (PM) => gridMesh(PM, (vtx, idx) => {
       for (let j = 0; j <= PM; j++) for (let i = 0; i <= PM; i++) vtx.push(i / PM * 2 - 1, j / PM * 2 - 1, 0);
       for (let j = 0; j < PM; j++) for (let i = 0; i < PM; i++) { const a = i + (PM + 1) * j, b = a + 1, c = a + PM + 1, dd = c + 1; idx.push(a, b, c, b, dd, c); }
     });
+    R.patch = patch(budget.patchM);
+    // and both with a fifth of the cells, for a computer that needs it while the globe turns (../../pace.js)
+    let few = null; R.light = false; R.meshes = () => (R.light && !isSoftware ? (few ||= { globe: globe(72), patch: patch(130) }) : R);
     R.lines = quadVAO(LQ, () => { gl.bufferData(gl.ARRAY_BUFFER, 56 * 1024, gl.DYNAMIC_DRAW); attr(1, 4, 56, 0); attr(2, 4, 56, 16); attr(3, 4, 56, 32); attr(4, 2, 56, 48); });
     R.lines.cap = 1024; R.lines.n = 0;
     R.marks = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, 44 * 1024, gl.DYNAMIC_DRAW); attr(1, 4, 44, 0); attr(2, 4, 44, 16); attr(3, 2, 44, 32); attr(4, 1, 44, 40); });
@@ -951,10 +953,10 @@ export async function createRenderer() {
     let sub = false;
     if (C.patchR > 0) {
       gl.uniform1i(T.u.uMode, 1); gl.uniform1f(T.u.uPR, C.patchR);
-      gl.bindVertexArray(R.patch.vao); gl.drawElements(gl.TRIANGLES, R.patch.n, gl.UNSIGNED_INT, 0); sub = true;
+      const { patch } = R.meshes(); gl.bindVertexArray(patch.vao); gl.drawElements(gl.TRIANGLES, patch.n, gl.UNSIGNED_INT, 0); sub = true;
     }
     if (sub) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 16); }
-    gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(R.globe.vao); gl.drawElements(gl.TRIANGLES, R.globe.n, gl.UNSIGNED_INT, 0);
+    const { globe } = R.meshes(); gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(globe.vao); gl.drawElements(gl.TRIANGLES, globe.n, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.CULL_FACE);
   }
 
