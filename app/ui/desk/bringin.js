@@ -22,7 +22,7 @@ export const FILES = '.docx,.md,.markdown,.txt,.zip';
 let kept = null, back = [], at = 0; // a draft half divided, and the way back through it, are still here when you come back
 // o: { host, api, still(), done(manuscript) }
 export function makeBringIn(o) {
-  let d = kept, line = null, busy = false, dead = false, typing = false; const drawn = new WeakMap(), counted = new WeakMap();
+  let d = kept, line = null, busy = false, dead = false, typing = false, put = -1; /* put: where the draft was scrolled to for you, and not by you */ let caret = null; /* the chapter whose name has the keyboard */ const drawn = new WeakMap(), counted = new WeakMap();
   const file = h('input', { type: 'file', hidden: true, accept: FILES, onchange: () => { if (file.files[0]) read(file.files[0]); file.value = ''; } }), choose = () => file.click();
   const root = h('div', { class: 'page bringin even' }), said = h('p', { class: 'bring-said', role: 'status' }); o.host.append(root);
 
@@ -54,11 +54,11 @@ export function makeBringIn(o) {
     const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
     all.forEach((p, i) => {
       if (parts.has(p.part) && p.part !== part) { part = p.part; out.push(h('div', { class: 'bring-part', role: 'presentation' }, parts.get(p.part))); } if (!p.out) n++; const no = p.out ? '' : n;
-      const name = h('input', { type: 'text', value: p.title, placeholder: 'Chapter ' + no, 'aria-label': 'Name of chapter ' + (no || i + 1), autocomplete: 'off', onfocus: () => { typing = false; choose_(i, false); }, oninput: () => { typing = true; p.title = name.value; p.mine = false; const t = drawn.get(p)?.querySelector('h2'); if (t) t.textContent = p.title || 'Chapter ' + no; } });
-      out.push(h('div', { class: 'bring-row' + (i === at ? ' on' : '') + (p.out ? ' out' : ''), role: 'listitem', 'data-i': i, onclick: (e) => { if (!e.target.closest('button, input')) { choose_(i); name.focus({ preventScroll: true }); } } }, h('span', { class: 'bring-n' }, String(no)), name, h('span', { class: 'bring-w' }, many(words(p))), h('i', { class: 'bring-long', style: { width: words(p) / most * 100 + '%' } }),
+      const name = h('input', { type: 'text', value: p.title, placeholder: 'Chapter ' + no, 'aria-label': 'Name of chapter ' + (no || i + 1), autocomplete: 'off', onfocus: () => { typing = false; if (caret !== p) choose_(i, false); caret = p; }, onblur: (e) => { if (root.contains(e.relatedTarget)) caret = null; /* and not when you go to another window, or to Search, and back */ }, onclick: () => choose_(i, false), oninput: () => { typing = true; p.title = name.value; p.mine = false; const t = drawn.get(p)?.querySelector('h2'); if (t) t.textContent = p.title || 'Chapter ' + no; } });
+      out.push(h('div', { class: 'bring-row' + (i === at ? ' on' : '') + (p.out ? ' out' : ''), role: 'listitem', 'data-i': i, onmousedown: (e) => { if (!e.target.closest('button, input')) e.preventDefault(); /* the rows keep still until you let go */ }, onclick: (e) => { if (!e.target.closest('button, input')) { choose_(i); name.focus({ preventScroll: true }); } } }, h('span', { class: 'bring-n' }, String(no)), name, h('span', { class: 'bring-w' }, many(words(p))), h('i', { class: 'bring-long', style: { width: words(p) / most * 100 + '%' } }),
         h('div', { class: 'bring-acts' }, i ? h('button', { type: 'button', onclick: () => change(join(all, i), i - 1) }, 'Join above') : null, h('button', { type: 'button', onclick: () => change(all.map((x) => x === p ? { ...p, out: !p.out } : x), i) }, p.out ? 'Bring back' : 'Leave out'))));
     });
-    list.replaceChildren(...out); let k = 0; const now = all.map((p) => section(p, p.out ? 0 : ++k)), are = new Set(now); for (const el of [...text.children]) if (!are.has(el)) el.remove(); now.forEach((el, i) => { if (text.children[i] !== el) text.insertBefore(el, text.children[i] || null); }); text.scrollTop = top; go.textContent = n === 1 ? 'Bring in' : `Bring in ${n} chapters`; go.disabled = !n; undo.hidden = !back.length; if (focus) list.querySelector('.on input')?.focus({ preventScroll: true });
+    list.replaceChildren(...out); let k = 0; const now = all.map((p) => section(p, p.out ? 0 : ++k)), are = new Set(now); for (const el of [...text.children]) if (!are.has(el)) el.remove(); now.forEach((el, i) => { if (text.children[i] !== el) text.insertBefore(el, text.children[i] || null); }); to(top); go.textContent = n === 1 ? 'Bring in' : `Bring in ${n} chapters`; go.disabled = !n; undo.hidden = !back.length; if (focus) list.querySelector('.on input')?.focus({ preventScroll: true });
   }
   function section(p, no) {
     let el = drawn.get(p); if (!el) {
@@ -68,22 +68,27 @@ export function makeBringIn(o) {
   }
   const change = (next, to = at, scroll = false) => { back.push({ pieces: d.pieces, at }); d.pieces = next; at = to; hide(); pieces(true); if (scroll) show(to); };
   function step() { const was = back.pop(); if (!was) return; d.pieces = was.pieces; at = was.at; hide(); pieces(true); show(at); }
-  function show(i) { const el = text.children[i]; if (el) text.scrollTop = el.offsetTop + (i ? 2 : 0); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+  const to = (y) => { text.scrollTop = y; put = text.scrollTop; };
+  function show(i) { const el = text.children[i]; if (el) to(el.offsetTop + (i ? 2 : 0)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
   function choose_(i, scroll = true) { if (i !== at) { at = i; list.querySelectorAll('.bring-row').forEach((r) => r.classList.toggle('on', +r.dataset.i === i)); show(i); } else if (scroll) show(i); }
 
   // ---- the line that cuts: under the pointer, or moved with the arrows ----
   const hide = () => { line = null; mark.hidden = true; };
   function rule(p) { if (!p?._gap) return hide(); line = p; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(), before = p.previousElementSibling.getBoundingClientRect(); mark.hidden = false; mark.style.top = (before.bottom + r.top) / 2 - v.top + 'px'; mark.style.left = r.left - v.left + 'px'; mark.style.width = r.width + 'px'; }
-  const make = (p) => { const s = p.closest('section'), i = d.pieces.indexOf(s._piece), y = p.getBoundingClientRect().top, had = document.activeElement === text; if (i < 0) return; change(cut(d.pieces, i, p._gap), i + 1); const el = text.children[i + 1]; text.scrollTop += el.getBoundingClientRect().top - y + 40; if (had) text.focus({ preventScroll: true }); };
+  const make = (p) => { const s = p.closest('section'), i = d.pieces.indexOf(s._piece), y = p.getBoundingClientRect().top, had = document.activeElement === text; if (i < 0) return; change(cut(d.pieces, i, p._gap), i + 1); const el = text.children[i + 1]; to(text.scrollTop + el.getBoundingClientRect().top - y + 40); if (had) text.focus({ preventScroll: true }); };
   text.addEventListener('pointermove', (e) => { const p = e.target.closest?.('.bring-piece p') || document.elementFromPoint(text.getBoundingClientRect().left + text.clientWidth / 2, e.clientY)?.closest('.bring-piece p'); if (!p) return; const r = p.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2; rule(up ? p : p.nextElementSibling); });
-  root.addEventListener('pointerleave', hide); text.addEventListener('scroll', () => { if (dead || !root.isConnected) return; if (document.activeElement !== text) hide(); else if (line) rule(line); const i = [...text.children].findLastIndex((s) => s.offsetTop - text.scrollTop < 60); if (i >= 0 && i !== at && !list.contains(document.activeElement)) { at = i; list.querySelectorAll('.bring-row').forEach((r) => { const is = +r.dataset.i === i; r.classList.toggle('on', is); if (is) r.scrollIntoView({ block: 'nearest' }); }); } }, { passive: true });
+  root.addEventListener('pointerleave', hide); text.addEventListener('scroll', () => { if (dead || !root.isConnected) return; if (document.activeElement !== text) hide(); else if (line) rule(line); if (resized() || Math.abs(text.scrollTop - put) < 1) return; put = -1; const i = [...text.children].findLastIndex((s) => s.offsetTop - text.scrollTop < 60); if (i >= 0 && i !== at) { at = i; list.querySelectorAll('.bring-row').forEach((r) => { const is = +r.dataset.i === i; r.classList.toggle('on', is); if (is) r.scrollIntoView({ block: 'nearest' }); }); } }, { passive: true });
   text.addEventListener('keydown', (e) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); const all = [...text.querySelectorAll('.bring-piece p')].filter((p) => p._gap), top = text.getBoundingClientRect().top, i = line ? all.indexOf(line) + by : Math.max(0, all.findIndex((p) => p.getBoundingClientRect().top > top + 40)); const p = all[Math.max(0, Math.min(all.length - 1, i))]; if (!p) return; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(); if (r.top < v.top + 90) text.scrollTop -= v.top + 90 - r.top; else if (r.top > v.bottom - 120) text.scrollTop += r.top - v.bottom + 220; rule(p); }
     else if (e.key === 'Enter' && line) { e.preventDefault(); make(line); } else if (e.key === 'Escape' && line) { e.preventDefault(); e.stopPropagation(); hide(); }
   });
+  const toName = (i) => { const next = list.querySelector(`[data-i="${i}"] input`); if (next && i === at) show(i); next?.focus({ preventScroll: true }); return next; };
+  // Another size of the window moves the words, and you have not. Its scroll may be told before the observer is.
+  let size = ''; const resized = () => { const now = text.clientWidth + ' ' + text.clientHeight; if (now === size) return false; size = now; put = text.scrollTop; return true; };
+  const sized = new ResizeObserver(resized); sized.observe(text);
   list.addEventListener('keydown', (e) => {
     const row = e.target.closest('.bring-row'); if (!row) return; const i = +row.dataset.i, by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (by && !e.altKey) { e.preventDefault(); const next = list.querySelector(`[data-i="${i + by}"] input`); next?.focus({ preventScroll: true }); next?.select(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); list.querySelector(`[data-i="${i + 1}"] input`)?.focus(); } else if (e.key === 'Escape' && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); text.focus({ preventScroll: true }); }
+    if (by && !e.altKey) { e.preventDefault(); toName(i + by)?.select(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); toName(i + 1); } else if (e.key === 'Escape' && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); text.focus({ preventScroll: true }); }
   });
   // Undo goes back through the cuts, unless you have just typed in a name: then it is the typing that is undone.
   function key(e) { const own = e.target.tagName === 'INPUT' && (typing || !list.contains(e.target)); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !e.altKey && d && !busy && back.length && !own) { step(); return true; } return false; }
@@ -95,5 +100,5 @@ export function makeBringIn(o) {
     try { const { manuscript } = await o.api('POST', '/api/drafts/import', { title: d.title.trim() || 'Untitled', subtitle: d.subtitle, byline: d.byline, kind: d.kind, parts: d.parts, chapters }); kept = null; back = []; at = 0; await o.done(manuscript); }
     catch (e) { said.textContent = 'It could not be brought in. ' + e.message; go.disabled = false; } finally { busy = false; root.classList.remove('reading'); }
   }
-  draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; root.remove(); } };
+  draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; sized.disconnect(); root.remove(); } };
 }
