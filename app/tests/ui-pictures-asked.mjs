@@ -200,6 +200,7 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.hover('#toast button'); // it stays while the pointer is on it
     await page.evaluate(() => (location.hash = '#graph'));
     must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'its agent still signs it');
     await page.click('#toast button');
@@ -211,14 +212,18 @@ try {
     await page.click('.mind-menu >> text=Murmuration');
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`).then(() => page.reload());
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
-    await page.waitForFunction(async () => (await import('/ui/js/mind/compositions.js')).known().length);
+    // The app reads them by itself a moment after it has begun. (waitForFunction does not wait for what is promised.)
+    const known = () => page.evaluate(async () => (await import('/ui/js/mind/compositions.js')).known().map(c => c.id));
+    for (const end = Date.now() + 30000; Date.now() < end && !(await known()).length;) await page.waitForTimeout(100);
     await page.waitForTimeout(760);
     await page.keyboard.press('@');
     await page.fill('.dl-line', 'paint my graph like the sea');
     await page.keyboard.press('Enter');
     const { to, state } = await asked(1);
-    const kept = await page.evaluate(async () => (await import('/ui/js/mind/compositions.js')).known().map(c => c.id));
-    must(to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass', `${to}: ${JSON.stringify(state)}, and kept are ${kept}`);
+    must(
+      to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass',
+      `${to}: ${JSON.stringify(state.pictures)}, and kept are ${await known()}`,
+    );
     await says({
       say: 'This one is of the sea.',
       scope: 'shell',
