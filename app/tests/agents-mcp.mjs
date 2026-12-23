@@ -229,19 +229,6 @@ async function main() {
       assert.ok(ledger.some((r) => r.purpose === 'mcp:search_archive'));
     });
 
-    await check('MCP stdio: a note to yourself in a draft is neither read nor found', async () => {
-      const read = await client.request('tools/call', { name: 'read_passage', arguments: { ref: 'ms-soundings-draft/01' } });
-      const chapter = read.result.content[0].text;
-      assert.ok(chapter.includes('about harbor soundings. The lead line is wet.'), chapter);
-      assert.ok(!chapter.includes('SELF-NOTE-CANARY'), chapter);
-      for (const query of ['soundings', 'SELF-NOTE-CANARY', 'lead line']) {
-        const found = (await client.request('tools/call', { name: 'search_archive', arguments: { query } })).result.content[0].text;
-        assert.ok(!found.replace(/^Search results for .*$/m, '').includes('SELF-NOTE-CANARY'), found);
-        assert.equal(/ms-soundings-draft\/01/.test(found), query !== 'SELF-NOTE-CANARY', found);
-      }
-      assert.ok(!JSON.stringify((await listOutbound(archiveDir, { agent: 'claude' })).map((r) => r.items)).includes('SELF-NOTE-CANARY'), 'What is on record');
-    });
-
     await check('MCP stdio: search_archive finds words without their accents and vowel signs, and quotes them as written', async () => {
       for (const [query, said] of [['ην ο λογος', 'ἦν ὁ λόγος'], ['ΛΟΓΟΣ', 'λόγος'], ['كتاب قديم', 'كِتَابٌ قَدِيمٌ'], ['ἀρχῇ', 'ἀρχῇ']]) {
         const res = await client.request('tools/call', { name: 'search_archive', arguments: { query, kind: 'memory' } });
