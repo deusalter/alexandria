@@ -11,6 +11,7 @@ import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
 import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
@@ -1185,7 +1186,9 @@ const byWeight = Array.from({ length: N }, (_, i) => i).sort((a, b) => (roostHub
 const shown = new Map(), pool = [];
 const meas = document.createElement('canvas').getContext('2d');
 const lw = new Float32Array(N);
-const labelText = (i) => { const l = G.nodes[i].label; return l.length > 46 ? l.slice(0, 44).replace(/\s+\S*$/, '') + '…' : l; };
+const labelText = (i) => fitName(G.nodes[i].label, 60);
+let inFull = false;   // while only some things are lit, nothing names the flocks: each has the name of its book with it
+const besideIt = (i) => (inFull ? fitName(G.nodes[i].label, linkEdge >= 0 ? 60 : 48) : fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46));
 function labelClass(i) {
   const t = TYPES[T.nodeType[i]], p = provOf(i);
   return 'lab t-' + t + ' p-' + p + (isReal(i) ? '' : ' gen') + (roostHubs.has(i) ? ' hub' : '');
@@ -1204,7 +1207,7 @@ function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
     const motifExtra = TYPES[T.nodeType[i]] === 'motif' && provOf(i) !== 'human' ? 1.24 : 1.04;
-    lw[i] = Math.ceil(meas.measureText(labelText(i)).width * motifExtra) + 6;
+    lw[i] = Math.ceil(meas.measureText(besideIt(i)).width * motifExtra) + 6;
   }
   return lw[i];
 }
@@ -1292,6 +1295,11 @@ function labelPass() {
       if (reserve(x - tw / 2, y - 10, x + tw / 2, y + 10, -1)) bl.push([b, x, y]);
     }
   }
+  const full = hasAlone() ? (linkEdge >= 0 ? 2 : 1) : 0;
+  if (full !== +inFull) {
+    inFull = full; lw.fill(0); lwDom.fill(0);
+    for (const [i, el] of shown) el.textContent = besideIt(i);
+  }
   if (linkEdge >= 0) {
     tryPlace(T.edges[linkEdge * 2], true); tryPlace(T.edges[linkEdge * 2 + 1], true);
   } else if (focusNode >= 0 && focusInfo) {
@@ -1320,7 +1328,7 @@ function labelPass() {
     if (!el) {
       el = pool.pop() || labelHost.appendChild(document.createElement('span'));
       el.style.display = '';
-      el.textContent = labelText(i);
+      el.textContent = besideIt(i);
       el.className = labelClass(i);
       const [x, y] = toScreen(homeX[i], homeY[i]);
       const gap = ringPad(i), r = Math.max(nodeR(i, rz) * Math.pow(vpScale, 0.55), gap > 5 ? 4.2 : 0), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
