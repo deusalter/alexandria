@@ -15,7 +15,13 @@ const MADE = {
   ],
   murmuration: [
     { sky: { colour: 'mix(#7a1030, #a01840, wave(time * 0.5))' }, bird: { colour: '#ffd080', light: '1' } },
-    { sky: { colour: '#0c6a50' }, bird: { colour: '#101418', size: '1 + age' }, ties: { colour: '#ffffff' } },
+    {
+      colours: { _far__off: '#0c6a50' },
+      names: { __deep: '1 + age', a__b: '__deep' },
+      sky: { colour: '_far__off' },
+      bird: { colour: '#101418', size: 'a__b' },
+      ties: { colour: 'agent ? #ffffff : #c0ffe0', seen: 'strength' },
+    },
   ],
 };
 const SIZE = { width: 420, height: 280 };
@@ -84,7 +90,14 @@ async function wears(name) {
 
     const no = await wear({ sky: { colour: 'wave(' }, pane: { colour: 'wave(' } });
     must(/ends too early/.test(no), `not refused in words: ${no}`);
+    const other = await page.evaluate(m => window.graph.wear(m).catch(e => e.message), { graph: 'nowhere', sky: { colour: '#112233' } });
+    must(/^graph: /.test(other), `not refused as another graph's: ${other}`);
+    must(/says nothing/.test(await wear({ sky: {}, pane: {} })), 'one that says nothing was worn');
     must((await compare(worn, await picture())).apart < 0.5, 'a composition that was refused changed the picture');
+    const some = Object.keys(red)[1];
+    must((await wear({ ...red, [some]: {} })) === true, 'a part with nothing in it');
+    await picture();
+    must((await wear(red)) === true, 'it was not worn again');
 
     const both = await page.evaluate(
       ([a, b]) => Promise.all([window.graph.wear(a), window.graph.wear(b)]),

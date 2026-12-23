@@ -3,7 +3,7 @@ import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
-import { compose, facts } from '../../composed.js';
+import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -718,7 +718,7 @@ function seamGeometry(seams, base) {
     laneOff.set(key, offs.map((o, k) => [u[k], o]));
   }
   const segs = [], studs = [];
-  const pd = R.seamData;
+  const pd = R.seamData, most = ((base === SEAM_BASE.bloom ? W.bloomAgg : W.lotAgg)[0] || { n: 1 }).n;
   seams.forEach((s, si) => {
     const id = base + si;
     const pts = Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
@@ -744,7 +744,7 @@ function seamGeometry(seams, base) {
     }
     const q = id * 8;
     pd[q] = s.style; pd[q + 1] = s.metal; pd[q + 2] = s.width; pd[q + 3] = s.conf;
-    pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = 0;
+    pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = s.n ? strength(s.n, most) : 0.3;
     s.total = cum; s.id = id; s.pts = pts;
     const sr = Math.max(2.2, s.width * 0.95 + 0.8);
     if (s.studTo) { const p = pts[pts.length - 1]; studs.push(p[0], p[1], sr, s.metal, 1); s.studToAt = p; }
@@ -1711,7 +1711,7 @@ function initRestoration() {
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
   window.graph = {
-    wear: async (composition) => { const c = composition && compose({ pane: { colour: 'lch(0.55, 0.12, one)' }, ...composition }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
+    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
