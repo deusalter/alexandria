@@ -89,12 +89,14 @@ try {
   });
 
   await check('where a press cannot connect or take back, the command stands there, and it works', async () => {
-    for (const [id, choice, folder] of [['claude', 'In these projects', thesis], ['codex', 'Everywhere', stranger]]) {
+    for (const [id, choice, folder, second] of [['claude', 'In these projects', thesis, stranger], ['codex', 'Everywhere', stranger]]) {
       refuses(id, { add: 'its settings are locked', remove: 'its settings are locked' }); await press(id, choice); await own(id).getByRole('alert').getByText('its settings are locked').waitFor(); await stands(id, 'Off'); equal(await commands(id), [], 'Commands before you ask');
       await own(id).getByRole('button', { name: 'Connect it yourself' }).click(); await stands(id, choice); await own(id).locator('.own-command').first().waitFor();
       ok(!openArchive(home, id, folder, env), 'something was entered already'); again(id); for (const text of await commands(id)) terminal(text);
       const window = openArchive(home, id, folder, env); ok(window, `the command entered nothing: ${await commands(id)}`); open.push(window); await window.start(); ok(/measuring twice/.test((await window.call('search_archive', { query: 'calm weather surveyors' })).text), 'it finds nothing');
-      await page.reload(); await stands(id, choice); await waitForCondition(async () => !(await commands(id)).length, 'it is asked for again'); // it has worked, so it is not asked for again
+      // Where it has worked it is not asked for again: with two folders, each by itself.
+      if (second) { await page.reload(); await stands(id, choice); await waitForCondition(async () => (await commands(id)).length === 1, 'not one command is left'); ok((await commands(id))[0].includes(second), 'the wrong one is left'); const other = openArchive(home, id, second, env); open.push(other); await other.start(); await other.call('search_archive', { query: 'surveyors' }); }
+      await page.reload(); await stands(id, choice); await waitForCondition(async () => !(await commands(id)).length, 'it is asked for again');
       refuses(id, { remove: 'its settings are locked' }); await press(id, 'Off'); await stands(id, 'Off'); await own(id).getByRole('button', { name: 'Try again' }).waitFor(); ok((await window.call('search_archive', { query: 'surveyors' })).refused, 'it still answers');
       again(id); for (const text of await commands(id)) terminal(text); equal([Object.keys(entriesOf(home, id).user), Object.keys(entriesOf(home, id).folders)], [[], []], `What ${id} still has`);
       await own(id).getByRole('button', { name: 'Done' }).click(); await waitForCondition(async () => !await own(id).locator('.own-under > *').count(), 'something still stands under it');

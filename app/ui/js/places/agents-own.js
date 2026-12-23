@@ -92,9 +92,10 @@ function row(id, el) {
     const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
     if (chooser) chooser(folders().at(-1) || '').then(path => path && add(path)); else { asking = true; typed = ''; draw(); under.querySelector('input').focus(); }
   }
-  // Another window may have changed them since.
-  const add = path => look().then(() => { if (!busy()) connect('projects', [...folders(), path]); });
-  const drop = path => look().then(() => { if (busy()) return; const rest = now.projects.filter(p => p !== path); had.set(id, rest); if (rest.length) connect('projects', rest); else off(); });
+  /** From the folders as they are at this moment: another window may have changed them. */
+  const anew = act => standing().then(got => { if (!going.has(id)) hear(got); }).catch(() => {}).then(() => { if (busy()) draw(); else act(); });
+  const add = path => anew(() => connect('projects', [...folders(), path]));
+  const drop = path => anew(() => { const rest = now.projects.filter(p => p !== path); had.set(id, rest); if (rest.length) connect('projects', rest); else off(); });
   const focus = () => pick.querySelector('[aria-checked=true]').focus({ preventScroll: true });
   function field() {
     const box = h('input', { class: 'see-find', value: typed, placeholder: AS, 'aria-label': 'Folder for ' + name, spellcheck: 'false', autocomplete: 'off' });
