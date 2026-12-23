@@ -15,7 +15,7 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, linesOf, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
+import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -104,7 +104,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
 
   function layout() {
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
-    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + longest(titleOf(w), word => onCover(word, 16 * u)) }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }

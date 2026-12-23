@@ -15,6 +15,10 @@ await runner.check('up to six books all face you', () => { for (const n of [1, 3
 await runner.check('one row while it holds everything, and the chosen book faces you', () => {
   for (const c of ['w0', 'w7', 'w9']) { const p = lay(10, { chosen: c }); ok(p.mode === 'row' && p.rows.length === 1, p.mode); ok(all(p).find((b) => b.id === c).face, c + ' shows its spine'); ok(all(p).some((b) => !b.face), 'some stand'); }
 });
+await runner.check('a book without a picture faces you only where its title has room', () => {
+  const books = shelf(8).map((b, i) => ({ ...b, least: i === 0 || i === 3 ? 110 : 0 })), at = (H) => plan({ books, groups: [{ name: '', ids: books.map((b) => b.id) }], W: 1000, H, caseH: H + 60, u: 1, chosen: 'w0', measure });
+  const low = all(at(300)), high = all(at(420)); ok(!low.some((b) => b.face && ['w0', 'w3'].includes(b.id)), 'its cover is too narrow'); ok(low.some((b) => b.face), 'no other takes its place'); ok(high.find((b) => b.id === 'w0').face, 'there is room, and it shows its spine');
+});
 await runner.check('on the first shelf, choosing a book moves nothing', () => { const a = lay(10, { chosen: 'w1', still: true }), b = lay(10, { chosen: 'w8', still: true }); ok(JSON.stringify(a) === JSON.stringify(b), 'the books moved'); });
 await runner.check('a case fits the window while it can, then scrolls', () => {
   const mid = lay(70), many = lay(500); ok(mid.mode === 'case' && mid.rows.length <= 4 && mid.rows.length * mid.rowH + mid.over <= 560, `${mid.rows.length} rows of ${mid.rowH}`);

@@ -26,7 +26,7 @@ export function linesOf(title, px, length, measure) {
   return n;
 }
 
-/** books: [{ id, title, mm, thick, reading, marks, times, came }]; groups: [{ name, ids }] in order.
+/** books: [{ id, title, mm, thick, reading, marks, times, came, least }], least: how wide its cover has to be to face you, for one without a picture; groups: [{ name, ids }] in order.
     W, H: the room, and caseH: the room for a case, which leaves a smaller strip below it; u: one unit; chosen: an id; still: the chosen book does not change who faces you;
     air: the room above the books, in units; apart: the room between two groups. With little air a case has as many rows as
     let the books be largest; with much, as few as will do.
@@ -86,6 +86,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     const facing = new Set();
     for (const b of [...books].sort((a, c) => use(c) - use(a) || String(c.came || '').localeCompare(String(a.came || '')))) {
       const q = row(new Set([...facing, b.id]));
+      if (b.least && q.rows[0].books.find((x) => x.id === b.id).w < b.least) continue; // its title would be in pieces: on its spine it is whole
       if (q.width > W) break;
       facing.add(b.id); p = q;
     }
@@ -121,6 +122,9 @@ export function standAt(p, i, s, first) {
   const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
   return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
 }
+
+/** The width of the longest word of a title. */
+export const longest = (title, width) => Math.max(...title.split(/\s+/).map(width));
 
 /** Whether a book is seen in a shelf that stands there. */
 export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.some((b) => b.id === id)); return !p.scrolls || i < 0 || standAt(p, i, s) == null; };
