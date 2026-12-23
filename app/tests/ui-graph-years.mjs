@@ -32,8 +32,10 @@ let srv = null,
 try {
   srv = await startRealServer({ archiveDir: dir });
   browser = await launchBrowser();
+  let shown = null; // one graph at a time: five of them are too much for a slow computer
   const open = async name => {
-    const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: 'reduce' });
+    await shown?.close();
+    const ctx = (shown = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: 'reduce' }));
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage(),
       errors = [];
