@@ -245,7 +245,7 @@ try {
     must((await off()) < 8, 'it is not beside its line');
     await page.locator('.sheet .md-block').first().click({ position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
-    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70 && b.offsetHeight), 'the words are not on two lines');
+    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70), 'the words are not on two lines');
     await page.waitForTimeout(100);
     must((await to.count()) === 1 && (await off()) < 8, 'it does not stand beside the line you write in');
     // Written on above it, it goes down with its line; changed itself, it stays.
