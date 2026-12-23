@@ -12,6 +12,8 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
+/** The rules for every linked note there is, and every one to come. */
+const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 
 /** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
 const enqueuePrivacy = (archiveDir, fn) => withArchiveLock(archiveDir, 'privacy', fn);
@@ -170,7 +172,7 @@ export function agentAccess(privacyDoc) {
       if (al) return { allowed: true, matchedRule: al };
     }
 
-    for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
+    for (const scope of SCOPES) {
       if (excludedExact.has(scope)) return { allowed: false, matchedRule: scope };
     }
 
@@ -243,7 +245,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
   const normalized = (Array.isArray(entries) ? entries : []).map((e) => ({
     folder: normalizeFolderPath(e.folder),
     allowAgents: Boolean(e.allowAgents),
-  }));
+  })).sort((a, b) => ancestorFolders(a.folder, true).length - ancestorFolders(b.folder, true).length); // what is inside is asked last
 
   return enqueuePrivacy(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
@@ -261,11 +263,11 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
       if (!allowAgents) {
         itemsMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
       } else {
-        // Check if any ancestor folder or global scope is excluded; if so, add explicit allow override
-        const ancestorExcluded = ancestorFolders(folder, true)
-          .slice(1)
-          .some((anc) => itemsMap.has(folderRef(anc).toLowerCase()));
-        if (ancestorExcluded) {
+        // Opened by name only when what stands over it is private. One that is open with its folder has no rule of its
+        // own: it would stay open when the folder is closed, or when it is moved into a private one.
+        const above = ancestorFolders(folder, true).slice(1).map((anc) => folderRef(anc).toLowerCase());
+        const nearest = [...above, ...SCOPES].find((over) => itemsMap.has(over) || allowMap.has(over));
+        if (nearest && itemsMap.has(nearest)) {
           allowMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
         }
       }
@@ -287,6 +289,42 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     await atomicWriteJson(filePath, next);
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
+  });
+}
+
+/**
+ * Every linked note that comes from now on is private, whoever puts it there. What agents may read of `rels`, the notes
+ * that are there, stays as it is: its topmost folder, or a note in none, is opened by name. When you had opened
+ * everything (`note-folder:.`), that is what is opened by name in its place.
+ */
+export async function closeNotesToCome(archiveDir, rels) {
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    const everything = folderRef('');
+    const closed = doc.items.some((x) => x.ref === everything || SCOPES.includes(x.ref));
+    if (closed && !doc.allow.some((x) => x.ref === everything)) return;
+    const access = agentAccess(doc);
+    const added = todayIso();
+    const open = new Map();
+    for (const rel of rels) {
+      const { allowed, matchedRule } = access(rel);
+      if (!allowed || (matchedRule && matchedRule !== everything)) continue; // private, or opened by a rule that counts before the one for all
+      const top = rel.includes('/') ? rel.slice(0, rel.indexOf('/')) : null;
+      const ref = top === null ? noteRef(rel) : folderRef(top);
+      open.set(ref, { ref, kind: top === null ? 'linked-note' : 'note-folder', label: top ?? rel, added });
+    }
+    const byRef = (a, b) => a.ref.localeCompare(b.ref);
+    const allow = [...doc.allow.filter((x) => x.ref !== everything), ...open.values()].sort(byRef);
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items: closed ? doc.items : [...doc.items, { ref: SCOPES[0], kind: 'scope', label: '', added }].sort(byRef),
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    rulesChanged.emit('change', archiveDir);
   });
 }
 
