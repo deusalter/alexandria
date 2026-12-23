@@ -202,9 +202,11 @@ if (agent === 'claude') {
             prompt: 'Say hello.',
             archiveDir: resolvedArch,
             useMcp: true,
+            quick: true,
             bin: { executable: process.execPath, prefixArgs: [fakeScript] },
           });
           const info = JSON.parse(out);
+          assert.equal(info.argv.includes('--effort'), agent === 'antigravity', `${agent}, asked for a quick answer`);
 
           // 1. cwd must be a fresh temp directory outside archiveDir (empty for claude/codex;
           // only temporary .agents/ guard+plugin for antigravity).
