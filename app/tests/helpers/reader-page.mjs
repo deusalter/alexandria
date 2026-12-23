@@ -114,9 +114,11 @@ await t.together(half([
           const g = flow.geo, wide = (g.spread ? 2 : 1) * (g.measure + g.fold), from = P.col.getBoundingClientRect().left - P.col.scrollLeft, one = document.createRange(), sheet = (n, i) => { one.setStart(n, i); one.setEnd(n, i + 1); const q = [...one.getClientRects()].pop(); return q ? Math.floor((q.left - from + g.fold / 2) / wide) : NaN; };
           const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over.push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
         }
-        flow.setType({ turned: false }); return { over, kept, back: places() === was };
+        // Marked, the paragraph is set again, and the word that went over whole stays whole.
+        const id = flow.active.kept[0]?.el.dataset.block, breaks = () => flow.active.blocks.get(id).el.textContent.split(SHY).length, again = id ? [breaks()] : [0, 0]; if (id) { flow.replaceBlock(flow.active, id); again.push(breaks()); }
+        flow.setType({ turned: false }); return { over, kept, again, back: places() === was };
       });
-      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
+      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
     }
   }),
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
