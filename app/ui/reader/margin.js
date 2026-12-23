@@ -39,21 +39,24 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
     for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
-    const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; } return floor - gap; };
-    measure(); let end = stack();
+    // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.
+    const stack = () => {
+      let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + gap; }
+      if (floor - gap > height) { let ceil = height; for (const it of shown.toReversed()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
+    };
+    measure(); stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again.
-    const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR * z);
+    const crowded = () => (view && shown[0]?._top < Math.min(off, shown[0]._y)) || shown.some((it) => Math.abs(it._top - it._y) > FAR * z);
     if (crowded()) {
       // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
       const may = shown.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
-      let n = 0; do { if (n < may.length) may[n]._h = low[n]; end = stack(); } while (++n < may.length && crowded());
+      let n = 0; do { if (n < may.length) may[n]._h = low[n]; stack(); } while (++n < may.length && crowded());
       may.filter((it, i) => i >= n || whole[i] - low[i] < 12 * z).forEach((it) => fold(it, false));   // a short one folds away nothing: it would only look cut
-      measure(); end = stack();
+      measure(); stack();
     }
-    // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
+    // More than the page holds: they follow each other from its top, and this margin scrolls.
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
     if (brim) { let y = off; for (const it of shown) { it._top = y; y += it._h + gap; } }
-    else if (view && end > height) { let ceil = height; for (const it of [...shown].reverse()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
     for (const it of shown) it.el.style.top = Math.round(it._top - off) / z + 'px';
     P[side].classList.toggle('empty', !shown.length);
   }
