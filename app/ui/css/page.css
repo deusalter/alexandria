@@ -64,7 +64,7 @@ html[data-theme] .book .pn { left: auto; right: calc(100% + 14px); top: 0; width
 html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { opacity: 1; }
 /* A reading printed over words: small, upright, and never part of what you select or copy. */
 .book rt { font-size: .5em; line-height: 1; font-style: normal; font-weight: 400; letter-spacing: 0; text-indent: 0; user-select: none; }
-.book .fnref { font-size: .72em; line-height: 0; letter-spacing: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline: -.08em -.18em; font-variant-numeric: lining-nums; } .book .fnref.near { margin-inline-start: -.24em; } .book .fnref + .fnref { margin-inline-start: .1em; }
+.book .fnref { font-size: .72em; line-height: 0; letter-spacing: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline: -.08em -.18em; font-variant-numeric: lining-nums; } .book .fnref.snug { margin-inline-start: -.24em; } .book .fnref + .fnref { margin-inline-start: .1em; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
 /* Margins */
