@@ -90,7 +90,7 @@ async function take(shot) {
     if (which) await page.evaluate(async (g) => { (await import('/ui/js/store.js')).store.set('graph.' + document.documentElement.dataset.theme, g); (await import('/ui/js/router.js')).go('#graph', { replace: true }); }, which);
     if (await page.evaluate(() => document.documentElement.dataset.light) !== shot.light) notes.push(`${shot.theme} has no ${shot.light}`);
     const ready = async () => {
-      if (graph) { const g = await page.waitForFunction(graphHere, null, { timeout: 75000, polling: 150 }).then((x) => x.jsonValue(), () => ({ no: 'it was not ready after 75 seconds' })); if (g.no) { shot.not = `This graph cannot be drawn without a graphics card: ${g.no}`; throw new Error(shot.not); } }
+      if (graph) for (let still = 0; still < 3; still++) { if (still) await page.waitForTimeout(250); const g = await page.waitForFunction(graphHere, null, { timeout: 75000, polling: 150 }).then((x) => x.jsonValue(), () => ({ no: 'it was not ready after 75 seconds' })); if (g.no) { shot.not = `This graph cannot be drawn without a graphics card: ${g.no}`; throw new Error(shot.not); } }
       if (!await page.evaluate(settle)) notes.push('still changing when it was taken');
     };
     const picture = (file) => page.screenshot({ path: path.join(out, file), timeout: 60000 });

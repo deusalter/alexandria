@@ -59,7 +59,9 @@ export function planOf(line, app) {
   if (all > MOST) throw new Error(`That is ${all} pictures; ${MOST} at once are the most.`);
   got.machines = all > MANY && sheets.length > 1 ? 2 : 1;
   got.columns = several && got.themes.length <= 4 ? got.themes.length : 3;
-  got.sheets = sheets.map((shots, i) => ({ name: `sheet-${i + 1}.png`, shots })).filter((_, i) => i % got.parts === got.part - 1);
+  // The longest sheets first, each to the machine with least to do: a graph takes as long as eight pages.
+  const load = Array(got.parts).fill(0), weigh = (shots) => shots.reduce((sum, s) => sum + (s.place.startsWith('graph') ? 8 : 1), 0);
+  got.sheets = sheets.map((shots, i) => ({ name: `sheet-${i + 1}.png`, shots })).sort((a, b) => weigh(b.shots) - weigh(a.shots)).filter(({ shots }) => { const least = load.indexOf(Math.min(...load)); load[least] += weigh(shots); return least === got.part - 1; });
   return got;
 }
 const nameOf = (s) => `${[s.place.replace(/[^\w-]+/g, '-').replace(/-$/, '').slice(0, 60), s.theme, s.light, s.size, s.archive].filter((x) => x !== 'books').join('.')}.png`;

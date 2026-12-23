@@ -20,7 +20,7 @@ const MARKS = [
   [WALDEN, 10, 'A lake is the landscape’s most beautiful and expressive feature.', ''],
   ['moby-dick', 1, 'whenever it is a damp, drizzly November in my soul', 'The weather is inside him before it is outside.'],
   ['moby-dick', 1, 'meditation and water are wedded for ever', 'Set beside the pond.'],
-  ['essays-by-ralph-waldo-emerson', 3, 'A foolish consistency is the hobgoblin of little minds', 'Everybody leaves out “foolish”.'],
+  ['essays-by-ralph-waldo-emerson', 8, 'A foolish consistency is the hobgoblin of little minds', 'Everybody leaves out “foolish”.'],
   ['phaedrus', 2, 'this discovery of yours will create forgetfulness', 'Said in writing, which is the joke.'],
 ];
 const THOUGHTS = ['Walked to the reservoir before breakfast. The ice has a grain, like wood, and it rings when a stone goes over it.', 'I keep mistaking tiredness for having nothing to say.', 'Read the pond chapter again, aloud this time. The sentences are longer than I remembered, and calmer.', 'What if the second part begins with the thaw, and the first part never says it was winter?', 'Rain all day. Two pages, one of them good.', 'A lake is a poor listener but it does not interrupt.', 'Asked why I write by hand first. Because the hand cannot delete.', 'The chapter wants to be shorter than I want it to be.'];
@@ -32,7 +32,7 @@ const CLAIMS = [
 
 export async function files(dir, app) {
   const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n'); };
-  [0, 1, 2, 4, 5, 9, 12, 13, 20, 31, 33, 47, 60, 75, 90, 101, 130, 160, 200, 240, 300, 380, 420].forEach((ago, i) => put(`memory/yours/${day(ago)}-day.md`, `---\nid: h-${day(ago)}\ndate: ${day(ago)}\ntitle: \nkind: journal\n---\n\n${Array.from({ length: 1 + i % 3 }, (_, k) => THOUGHTS[(i * 3 + k) % THOUGHTS.length]).join('\n\n')}\n`));
+  [0, 1, 2, 4, 5, 9, 12, 13, 20, 31, 33, 47, 60, 75, 90, 101, 130, 160, 200, 240, 300, 380, 420].forEach((ago, i) => put(`memory/yours/${day(ago)}-entry.md`, `---\nid: h-${day(ago)}\ndate: ${day(ago)}\ntitle: \nkind: journal\n---\n\n${Array.from({ length: 1 + i % 3 }, (_, k) => THOUGHTS[(i * 3 + k) % THOUGHTS.length]).join('\n\n')}\n`));
   await (await import(pathToFileURL(path.join(app, 'tests/helpers/notes-graph-fixture.mjs')))).seedNotesGraphFixture(dir);
   for (const d of JSON.parse(fs.readFileSync(path.join(app, 'tests/fixtures/discoveries-starter.json'), 'utf8'))) put(`discoveries/${d.id}.json`, d);
 
