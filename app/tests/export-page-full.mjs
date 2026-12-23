@@ -62,7 +62,8 @@ try {
       const said = rows.map((r) => r.s.trim()).filter((s) => s && !/^\d*\s*(?:addresses|part\s*\d+)?\s*\d*$/i.test(s)); if (/[-a-z\d]$/.test(said.at(-1) || '') && !/ /.test(said.at(-1))) over++; lines.push(...said);
     }
     const spoilt = lines.filter((s) => /[-/=&?_.] [a-z\d]/.test(s)); assert.deepEqual(spoilt, [], 'a space in it');
-    assert.equal(lines.join('').replace(/\s/g, '').split(long).length - 1, all, 'each whole'); assert.ok(over > 1, `over the page: ${over}`);
+    const kept = lines.join('').replace(/\s/g, '').split('canbereadthere,at').slice(1); assert.equal(kept.length, all);
+    assert.deepEqual(kept.filter((s) => !s.startsWith(long + ',hesaid')).map((s) => s.slice(0, long.length + 40)), [], 'not whole'); assert.ok(over > 1, `over the page: ${over}`);
     assert.deepEqual(lines.filter((s) => /(?:https:\/\/|[a-z\d][-/?._])$/.test(s) && !/(?:line|enough)\.$/.test(s)), [], 'the end of a line');
   });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
