@@ -101,10 +101,10 @@ try {
     await page.waitForSelector('#hand:not([hidden])');
     const inHand = await page.evaluate(() => ({
       inside: !!document.activeElement?.closest('#hand'),
-      closeLabel: document.querySelector('#hand .x')?.getAttribute('aria-label') || '',
+      closes: document.querySelector('#hand .hand-head button')?.textContent || '',
     }));
     ok(inHand.inside, 'Opening #hand did not move focus inside the drawer');
-    ok(inHand.closeLabel.length > 0, '#hand close button missing aria-label');
+    ok(inHand.closes === 'Close', 'The first button of #hand is not Close: ' + inHand.closes);
 
     await page.keyboard.press('Escape');
     await page.waitForSelector('#hand[hidden]', { state: 'attached' });
@@ -144,6 +144,7 @@ try {
       document.documentElement.style.fontSize = '32px';
       window.dispatchEvent(new Event('resize'));
     });
+    await page.waitForFunction((size) => parseFloat(getComputedStyle(document.querySelector('.page.reader .blk')).fontSize) >= size * 1.8, before.bodyFont, { timeout: 5000 }).catch(() => {}); // what it is then, is said below
     await page.waitForTimeout(200);
     const after = await page.evaluate(() => {
       const head = document.getElementById('head');

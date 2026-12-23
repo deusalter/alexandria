@@ -26,6 +26,19 @@ try {
     let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]); }, 'the list does not say so'); // the shelf may be drawn again while it is read
     let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
   });
+  await runner.check('an answer that comes late does not stand over what has happened since', async () => {
+    const row = (name) => rows.filter({ hasText: name }), idOf = async (name) => (await queue()).find((x) => x.filename === name).id, later = async (name, how) => page.route('**/api/import/' + await idOf(name), how);
+    const broken = await idOf('broken.epub'); // tried again, it has failed once more before the page hears that it is tried
+    await later('broken.epub', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === broken)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
+    let heard = page.waitForResponse((r) => r.url().endsWith(broken)); await row('broken').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + broken);
+    await reads(/^2 not added/, 'it is tried without end');
+    await files.setInputFiles(path.join(dir, 'Third.md')); await reads(/^3 not added/, 'the third is not asked about'); await page.waitForTimeout(500); // nobody listens to the queue any more
+    const third = await idOf('Third.md'); let go; const held = new Promise((r) => { go = r; }); // you say Replace, it takes long, and you let it go
+    await later('Third.md', async (route) => { if (route.request().postDataJSON().action === 'replace') await held; await route.continue(); });
+    await row('Third.md').getByRole('button', { name: 'Replace' }).click(); await row('Third.md').getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !(await queue()).some((x) => x.id === third), 'it is still in the queue');
+    heard = page.waitForResponse((r) => r.url().endsWith(third) && r.request().postDataJSON().action === 'replace'); go(); ok((await heard).status() === 404, 'it could still be replaced'); await page.waitForTimeout(400); await page.unroute('**/api/import/' + third);
+    ok(await row('Third.md').count() === 0 && /^2 not added/.test(await line.innerText()), 'it is back: ' + await line.innerText());
+  });
   await runner.check('Keep both adds it beside the other; Leave it lets it go; Esc closes the list', async () => {
     await page.keyboard.press('Escape'); ok(await page.locator('.adding-list').isHidden() && await page.evaluate(() => document.activeElement.closest('.adding') !== null), 'Esc'); await page.locator('.adding > .word').first().click();
     await rows.filter({ hasText: 'soundings' }).getByRole('button', { name: 'Keep both' }).click(); await reads(/^1 not added/, 'one is left'); await waitForCondition(async () => (await works()).filter((w) => /Northern Soundings/.test(w.title)).length === 2, 'there are not two');
@@ -33,7 +46,9 @@ try {
   });
   await runner.check('a folder is a collection, folders inside it included, and other files are left alone', async () => {
     put('Sea books/One Sea.md', words('One Sea')); put('Sea books/more/Two Seas.txt', 'Two seas met there.\n\nNobody could say where the one ended.'); put('Sea books/cover.png', 'x'); put('Sea books/.hidden.md', words('Hidden')); put('Sea books/.obsidian/Notes.md', words('Kept by a program')); put('Sea books/node_modules/pkg/README.md', words('Read me'));
-    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(7); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 2, mine.map((w) => w.title).join());
+    put('Sea books/Harbour Article.html', '<!doctype html><html><head><title>Harbour Article</title></head><body><h1>Harbour Article</h1><p>A saved web page about tides and breakwaters.</p></body></html>');
+    put('Sea books/Harbour Article_files/ad-frame.html', '<!doctype html><html><head><title>Ad Frame</title></head><body><p>Tracker subframe that must not become a book.</p></body></html>');
+    await folder.setInputFiles(path.join(dir, 'Sea books')); await on(8); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 3 && !mine.some((w) => /Ad Frame/i.test(w.title)), mine.map((w) => w.title).join());
     await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
   });
   await runner.check('Stop stops, and what was added stays', async () => {

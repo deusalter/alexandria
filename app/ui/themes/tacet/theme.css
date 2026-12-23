@@ -211,6 +211,10 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 html[data-theme=tacet] .page.studio .desk-sides .column {
   box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
 
 html[data-theme=tacet] .column {
   background: var(--leaf);
@@ -234,6 +238,11 @@ html[data-theme=tacet] .page.studio .column {
   border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
+}
+
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .page.studio .text-title {
@@ -979,7 +988,7 @@ html[data-theme=tacet] .t-orn {
 /* an open list reaches as far as the numbers: they step aside for it */
 html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { visibility: hidden; }
 html[data-theme=tacet] .t-brace { opacity: .5; }
-html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
+html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); } html[data-theme=tacet] .book.spread .tethers .no.back { transform: translateX(calc(34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
 html[data-theme=tacet] .book .tethers .no.a-claude { fill: var(--t-claude-t); } html[data-theme=tacet] .book .tethers .no.a-codex { fill: var(--t-codex-t); } html[data-theme=tacet] .book .tethers .no.a-antigravity { fill: var(--t-ag-t); }
 html[data-theme=tacet][data-light=night] .t-brace { opacity: .4; }
 html[data-theme=tacet] .t-furn {

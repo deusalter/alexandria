@@ -38,7 +38,7 @@ export function makeBeside(o) {
   function change() { const to = second.at(), was = P.at(), s = chapterAt(was); if (el.classList.contains('whole')) close(); else { if (s) o.set({ chapter: s.n }); second.go(was); } P.go(to); }
 
   // ---- choosing it ----
-  function choose() {
+  function choose(to = true) {
     leave(); const it = o.get(), all = { books: (o.ctx.A.works || []).filter((w) => (w.chapterCount ?? (w.anchorTexts || []).length) > 0).map((w) => ({ name: w.title, by: w.author || '', find: `${w.title} ${w.author || ''}`, work: w.id })), chapters: chapters().map((s) => ({ name: called(s), by: P.over(s), find: `${P.name(s)} ${P.over(s)}`, chapter: s.n })) };
     let kind = it?.chapter != null || !all.books.length ? 'chapters' : 'books', shown = kind; const WORD = { books: 'Books', chapters: P.essay ? 'Essay' : 'Chapters' }, ways = Object.keys(all).filter((k) => all[k].length);
     const press = ways.map((k) => h('button', { type: 'button', onclick: () => { kind = k; start(); field.focus({ preventScroll: true }); } }, WORD[k])); name.hidden = true; kinds.hidden = false; kinds.replaceChildren(...press);
@@ -49,13 +49,14 @@ export function makeBeside(o) {
     field.addEventListener('input', () => { on = 0; draw(); }); field.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key], next = side && !field.value && ways[ways.indexOf(kind) + side]; if (d) { e.preventDefault(); on = Math.max(0, Math.min(rows.length - 1, on + d)); draw(); } else if (next) { e.preventDefault(); kind = next; start(); } else if (e.key === 'Enter' && rows[on]) { e.preventDefault(); take(rows[on]); } });
     // Of the chapters, first the one before the one you are in.
     function start() { on = 0; if (kind === 'chapters' && !field.value) { const i = all.chapters.findIndex((x) => x.chapter === chapterAt(P.at())?.n); on = i > 0 ? i - 1 : Math.min(1, all.chapters.length - 1); } draw(); const row = list.children[on]; if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2; }
-    place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); start(); field.focus({ preventScroll: true });
+    place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); start(); if (to) field.focus({ preventScroll: true });
   }
   function take(x) { if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter); focus(); } else { o.set({ work: x.work }); read(x.work).then(focus); } }
 
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
-  function show(by) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); if (n || n === 0) { chapter(n); focus(); } else if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(focus); else choose(); }
+  // It takes the keyboard when you open it, not when it opens with the manuscript.
+  function show(by, to = true) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(); }; if (n || n === 0) { chapter(n); then(); } else if (it?.work && o.ctx.A.get(it.work)) read(it.work).then(then); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to) {
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id }); await read(id, to); focus(); if (!to?.end) return;
