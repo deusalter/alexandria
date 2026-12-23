@@ -211,17 +211,21 @@ try {
       }
       const now = page.locator('.sh[data-here][data-id=embers-under-glass] .sh-pic[src^="blob:"]');
       await now.waitFor();
-      const off = await now.evaluate(async (img, kept) => {
-        const seen = async src => {
-          const i = Object.assign(new Image(), { src }),
-            pen = new OffscreenCanvas(64, 40).getContext('2d');
-          await i.decode();
-          pen.drawImage(i, 0, 0, 64, 40);
-          return pen.getImageData(0, 0, 64, 40).data;
-        };
-        const [a, b] = [await seen(img.src), await seen(kept)];
-        return a.reduce((most, v, k) => Math.max(most, Math.abs(v - b[k])), 0);
-      }, `data:image/jpeg;base64,${was}`);
+      // The kept one hangs there first. How far what hangs there now is from it:
+      const far = () =>
+        now.evaluate(async (img, kept) => {
+          const seen = async src => {
+            const i = Object.assign(new Image(), { src }),
+              pen = new OffscreenCanvas(64, 40).getContext('2d');
+            await i.decode();
+            pen.drawImage(i, 0, 0, 64, 40);
+            return pen.getImageData(0, 0, 64, 40).data;
+          };
+          const [a, b] = [await seen(img.src), await seen(kept)];
+          return a.reduce((most, v, k) => Math.max(most, Math.abs(v - b[k])), 0);
+        }, `data:image/jpeg;base64,${was}`);
+      let off = 0;
+      for (const end = Date.now() + 60000; off <= 30 && Date.now() < end; off = await far()) await page.waitForTimeout(400);
       must(off > 30, `the picture is not of today: ${off}`);
       must(fs.readFileSync(file, 'base64') === was, 'the one that is kept was changed');
     },
