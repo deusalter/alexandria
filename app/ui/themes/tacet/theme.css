@@ -296,7 +296,7 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+html[data-theme=tacet] .blk:where(:not(.letter, .blk-quote)) {
   margin-bottom: 0.35em;
 }
 
