@@ -32,7 +32,11 @@ for (const theme of THEMES) await t.runner.check(theme, async () => {
   // Who wants no movement sees where they came to as well: the same light, that is there and then is not.
   equal(await still.evaluate((theme) => {
     Object.assign(document.documentElement.dataset, { theme, light: 'day' });
-    return [...document.querySelectorAll('.flash')].map((el) => { const [a] = el.getAnimations(), at = (ms) => { if (a) a.currentTime = ms; return getComputedStyle(el).backgroundColor; }; a?.pause(); const first = at(1), late = at(1300); a?.finish(); return first === late && first !== getComputedStyle(el).backgroundColor; });
+    return [...document.querySelectorAll('.flash')].map((el) => { // you arrive anew in every theme
+      el.classList.remove('flash'); const bare = getComputedStyle(el).backgroundColor; el.classList.add('flash');
+      const [a] = el.getAnimations(), at = (ms) => { if (a) a.currentTime = ms; return getComputedStyle(el).backgroundColor; };
+      a?.pause(); return at(1) === at(1300) && at(1) !== bare;
+    });
   }, theme), [true, true, true], 'The light without movement');
   for (const light of ['day', 'night']) {
     const [boxed, alike, tight] = await p.evaluate((light) => {
