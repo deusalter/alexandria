@@ -30,7 +30,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  // The app may change the address while we are on the way, and Playwright can take that for the arrival: the reload
+  // then comes back to where we were. So the address is the one asked for before the page is reloaded.
+  const at = async place => {
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    await page.goto(to);
+    await page.waitForURL(to);
+    await page.reload();
+  };
   const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
   const row = (kind, words) => page.locator(kind, { hasText: words }).first();
 
@@ -57,6 +64,59 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.ns-title').value === 'Seen');
     must(has('Garden/Seen.md'), 'the file lost its name');
+  });
+
+  await runner.check('the name on the page is the one its file has', async () => {
+    put('Garden/Low.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Low.md');
+    const says = name => page.waitForFunction(n => document.querySelector('textarea.ns-title').value === n, name);
+    const call = async name => {
+      await page.fill('textarea.ns-title', name);
+      await page.keyboard.press('Enter');
+    };
+    await call('Low: water?');
+    await says('Low water');
+    must(has('Garden/Low water.md'), 'the file has another name');
+    await call('Low water??'); // nothing to rename
+    await says('Low water');
+    await call('???');
+    await says('Low water');
+  });
+
+  await runner.check('a name you give while an earlier one, or the first words, are on their way is the one it gets', async () => {
+    const hold = async url => {
+      let go, asked;
+      const until = new Promise(r => (go = r)),
+        there = new Promise(r => (asked = r));
+      await page.route(url, async r => (asked(), await until, r.continue()), { times: 1 });
+      return { there, go };
+    };
+    const call = async name => {
+      await page.fill('textarea.ns-title', name);
+      await page.keyboard.press('Enter');
+    };
+    const arrives = async (file, name) => {
+      for (let i = 0; i < 80 && !has(file); i++) await page.waitForTimeout(50);
+      must(has(file), file + ' is not there');
+      must((await page.inputValue('textarea.ns-title')) === name, 'the page calls it ' + (await page.inputValue('textarea.ns-title')));
+    };
+    let held = await hold('**/api/notes/move');
+    await call('First name');
+    await held.there;
+    await call('Second name');
+    held.go();
+    await arrives('Garden/Second name.md', 'Second name');
+    held = await hold('**/api/notes/file');
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('They sing at dusk.');
+    await held.there;
+    await call('Frog diary');
+    held.go();
+    await arrives('Garden/Frog diary.md', 'Frog diary');
+    must(read('Garden/Frog diary.md').includes('They sing at dusk.'), 'its words are gone');
   });
 
   let releaseRestore = null;
@@ -259,6 +319,7 @@ try {
     await page.keyboard.type('Said on the shelf.');
     await waitForCondition(() => kept('Said on the shelf.'), 'what you wrote is not kept');
     must(fs.readFileSync(path.join(root, 'Garden/Shelf.md')).equals(latin), 'the other bytes are gone');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('(yours')); // it goes to what it kept
   });
 
   await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
