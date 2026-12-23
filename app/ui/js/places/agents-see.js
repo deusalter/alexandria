@@ -1,28 +1,14 @@
-/* Settings, Agents: what one may be asked while you write, what they may read, what was sent to them, and the command that lets each read the archive. */
+/* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { keyLabel } from '../commands.js';
+import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
-
-// ---------- the command ----------
-/** The command an agent is given once, to read the archive from its own window. */
-export function command(text) {
-  const code = h('code', { class: 'see-command', title: text }, text);
-  const copy = word('Copy', () => {
-    // The desktop window grants no page the clipboard, but lets what is selected be copied.
-    getSelection().selectAllChildren(code);
-    const done = document.execCommand('copy');
-    if (!done) { toast(`It is selected. Press ${keyLabel('Ctrl C')}.`); return; }
-    getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
-  });
-  return h('div', { class: 'see-connect' }, code, copy);
-}
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';
@@ -172,6 +158,23 @@ export function writing(host) {
   whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
+// ---------- discoveries ----------
+const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']];
+export function discoveries(host) {
+  let s = null;
+  const draw = held => {
+    const mode = looks.modeNow(s);
+    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
+    roam(answer, () => {});
+    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
+    if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
+  };
+  const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
+  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; }).catch(e => { toast(e.message, 6000); return read(); }).then(() => draw(id));
+  read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
 // ---------- what was sent ----------
 const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -188,7 +191,7 @@ export function sent(host) {
   }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
     const body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
       h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),

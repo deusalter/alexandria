@@ -1,10 +1,11 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
-import { redraw, replace } from './router.js';
+import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
@@ -69,6 +70,7 @@ function hear(item) {
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+        if (item.highlights.waiting > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
       }
@@ -94,7 +96,8 @@ async function show() {
   if (shown === added.length && !hlDirty) return;
   const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
-  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
+  const from = state.route.arg, leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
+  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
   for (let i = 0; menuOpen() || (i < 20 && document.querySelector('#main :active')); i++) await new Promise(done => setTimeout(done, 150));
@@ -102,8 +105,8 @@ async function show() {
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.activeElement?.classList.contains('adding-url-in')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
-  // What you were on is drawn again too: stay on the same word.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
+  // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {
@@ -131,9 +134,9 @@ function settle() {
     hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
     await drawn;
     const away = !there && !line, left = asked().length;
-    const hlNote = highlightsLine(heard);
+    const hlNote = highlightsLine(heard), wait = heard.waiting;
     const msg = [(away && n) ? `${count(n, 'book')} added.` : '', hlNote, (away && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
-    if (msg) toast(msg, 6000);
+    if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : null);
     tell();
   }, 200);
 }
@@ -176,37 +179,51 @@ export async function addUrl(rawUrl) {
     settle();
   }
 }
-function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
   if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
     tell(); await api('POST', '/api/import/' + item.id, { action });
-  } catch (e) { over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
+    // What was heard meanwhile may be older than this answer, or newer: the queue is asked how it stands now.
+    if (action !== 'dismiss') { clearTimeout(closing); events?.abort(); events = null; listen(); }
+  } catch (e) {
+    if (action !== 'dismiss' && over.has(item.id)) return; // you have let it go meanwhile
+    over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle();
+  }
 }
 /** What was left when the window closed goes on, or is still asked. */
 export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
-const asks = folder => {
-  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: KINDS.join(',') }),
+const asks = (folder, kinds = KINDS) => {
+  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: kinds.join(',') }),
     onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(withoutSavedPageFrames(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden))).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
 const one = asks(false), many = asks(true);
-export const chooseFiles = () => one.click(), chooseFolder = () => many.click();
+export const chooseFiles = () => one.click();
 
-/** Where books come from, besides files: a word with a menu. "A web page" stands after the others. */
+/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
 export function addFrom(onUrl) {
+  let ask = null; // one for each kind of file a reader gives out
+  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
   const open = () => openMenu(word, [
     { label: 'A folder', act: () => many.click() },
-    { label: 'A web page', act: () => onUrl && onUrl(word) },
+    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
+    { label: 'A web page', act: () => onUrl(word) },
   ], { label: 'Add from' });
   word.addEventListener('click', open);
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
+}
+/** How many highlights wait for their book: the last that is known, and told(n) once the server has said. */
+export function howMany(told) {
+  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total)).catch(() => {});
+  return howMany.last || 0;
 }
 
 let open = false, closeUrl = null;

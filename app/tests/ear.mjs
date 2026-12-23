@@ -114,10 +114,10 @@ export async function listen(page) {
   await page.addInitScript(inPage);
   const ear = {
     kept: [],
-    /** What was said since the last time, once nothing more has come for `quiet` ms. first: how long to wait for the first word, where a busy computer may take its time. */
-    async said({ quiet = 160, most = 4000, first = 0 } = {}) {
-      if (first) await page.waitForFunction(() => window.__ear.size(), null, { timeout: first }).catch(() => {});
+    /** What was said since the last time, once nothing more has come for `quiet` ms; `some`: the first of it is waited for. */
+    async said({ quiet = 160, most = 4000, some = false } = {}) {
       const until = Date.now() + most;
+      while (some && !(await page.evaluate(() => window.__ear.size())) && Date.now() < until) await page.waitForTimeout(20);
       let n = -1;
       for (;;) {
         const now = await page.evaluate(() => window.__ear.size());
@@ -138,6 +138,8 @@ export async function listen(page) {
 }
 
 const bare = s => s.replace(/^¶ (\(unheard\) )?/, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Said where reading takes more than a moment. Whether it does depends on the machine, so it belongs to no list of what is said. */
+export const stillReading = line => /^¶ Reading (your notes|the agents’ memory)$/.test(line);
 /** The lines of one step that say again, whole, what another line of it said. */
 export function twice(lines) {
   const said = lines.map(bare), out = [];
