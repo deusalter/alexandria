@@ -66,11 +66,13 @@ try {
     for (const [name, was, now, line, words, want] of [
       ['Two', '# Pilot\n\nAsk at the mill.\n', '# Pilot and much longer\n\nAsk at the mill.\n\nThe end.\n', 'Ask at', 'Ask at the mill.', 'XAsk at the mill.'],
       ['List', '- bread\n- milk\n', '- bread\n- eggs\n- milk\n', 'bread', null, '- Xmilk'],
+      ['Rope', 'We meet the harbour master with the long rope at the old pier.\n', 'We meet the harbour warden with the very long and heavy rope at the old pier.\n\nThe end.\n', 'We meet', 'pier', 'old Xpier'],
+      ['Milk', '- bread\n- [ ] buy milk\n', '- bread\n- [ ] buy eggs\n- [ ] buy milk and two loaves\n', 'buy', 'milk', 'buy Xmilk'],
       ['Wind', 'Fog.\n\nThe wind drops.\n', 'Fog.\n\nThe tide turns.\n\nThe wind drops.\n', 'The wind', 'The wind drops.', 'XThe wind drops.'],
     ]) {
       put(name, was); await at(name); await edit(line);
       await page.evaluate(w => { const b = document.activeElement, i = w ? b.value.indexOf(w) : b.value.indexOf('milk'); b.setSelectionRange(i, i); }, words);
-      put(name, now); await page.waitForFunction(([w, t]) => (document.querySelector('.sheet').innerText + document.activeElement.value).includes(w) && document.activeElement.matches('.md-edit') && t, [{ Two: 'The end.', List: 'eggs', Wind: 'The tide turns.' }[name], true]);
+      put(name, now); await page.waitForFunction(([w, t]) => (document.querySelector('.sheet').innerText + document.activeElement.value).includes(w) && document.activeElement.matches('.md-edit') && t, [{ Two: 'The end.', Rope: 'The end.', Milk: 'eggs', List: 'eggs', Wind: 'The tide turns.' }[name], true]);
       await page.keyboard.type('X'); await waitForCondition(() => is(name).includes('X'), name + ' was not saved');
       must(is(name) === now.replace(want.replace('X', ''), want), name + ': ' + JSON.stringify(is(name)));
     }
@@ -80,6 +82,13 @@ try {
     put('Gone', 'One.\n\nThe ferry did not run.\n\nThree.\n'); await at('Gone'); await edit('The ferry');
     put('Gone', 'One.\n\nThree.\n'); await page.waitForFunction(() => !document.querySelector('.md-edit') && !/ferry/.test(document.querySelector('.sheet').textContent));
     await page.keyboard.type('X'); await page.waitForTimeout(900); must(is('Gone') === 'One.\n\nThree.\n', is('Gone'));
+  });
+  await runner.check('nor into the line after it, and what you are looking at stays', async () => {
+    put('Calls', '- [ ] call Anna\n- [ ] call Omar\n\n' + long(0, 12)); await at('Calls'); await page.getByText('call Anna').click(); await page.waitForSelector('.md-edit:focus'); await page.evaluate(() => { const b = document.activeElement, i = b.value.indexOf('Anna') + 4; b.setSelectionRange(i, i); });
+    const was = await top('Sounding 2:'), now = 'Far more.\n\n'.repeat(5) + '- [ ] call Omar today\n\n' + long(0, 12);
+    put('Calls', now); await page.waitForFunction(() => /Omar today/.test(document.querySelector('.sheet').textContent)); must(!(await box()), 'the cursor went to another');
+    must(Math.abs(await top('Sounding 2:') - was) <= 1, `the page went from ${was} to ${await top('Sounding 2:')}`);
+    await page.keyboard.type('X'); await page.waitForTimeout(900); must(is('Calls') === now, is('Calls').slice(0, 120));
   });
   await runner.check('a page you only read stays at the lines you are at', async () => {
     await at('Log'); await page.evaluate(() => { const s = document.querySelector('.ns.scroller'); s.scrollTop = s.scrollHeight / 2; });
