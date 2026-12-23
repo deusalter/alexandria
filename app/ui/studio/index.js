@@ -74,7 +74,7 @@ export function mount(host, route, ctx) {
     if (telling) return; telling = setTimeout(() => {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const m = draft.meta, t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [];
       if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } if (m.dayTarget) bits.push(`${num(Math.max(0, today()))} of ${num(m.dayTarget)} today`); else today();
-      place.replaceChildren(h('span', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
+      place.replaceChildren(h('bdi', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
@@ -140,7 +140,7 @@ export function mount(host, route, ctx) {
   // ---- keys ----
   const doing = {
     'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'mod+alt+p': () => desk?.pictures.choose(), 'alt+w': () => desk?.near.open(), 'alt+a': () => ctx.ask?.(),
-    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const s = split(st(), draft.newN()); if (s) { view.dispatch(s); view.focus(); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
+    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   function key(e) {
@@ -169,7 +169,7 @@ export function mount(host, route, ctx) {
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }
   const bodyless = (t) => t.replace(/<!--[\s\S]*?-->|\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
-  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
+  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
   // The chapter asked for, or the very place you left.
   function landing(r) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');

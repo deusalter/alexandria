@@ -5,3 +5,22 @@ export {
   buildInvocationMcpConfig,
   prepareIsolatedMcpInvocation,
 } from './setup.mjs';
+export {
+  getExternalMcpConfig,
+  getExternalMcpConfigSync,
+  setExternalMcpConfig,
+  evaluateExternalAccess,
+  ensureStableMcpLauncher,
+  refreshStableMcpLauncher,
+  changeExternalLimits,
+  getStableLauncherPath,
+  resolveStableLauncherDir,
+  summarizeReadableArchive,
+  buildExternalCliArgs,
+  connectExternalAgent,
+  disconnectExternalAgent,
+  disableExternalMcp,
+  getExternalMcpStatus,
+  setExternalMcpExecHook,
+  resetExternalMcpExecHook,
+} from './external.mjs';
