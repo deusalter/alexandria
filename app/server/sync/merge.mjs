@@ -123,14 +123,14 @@ function mergeReplies(a, b) {
 
 const GROWS = new Set(['history', 'revisions', 'replies', 'evidence', 'updated']);
 function mergeAgentMemoryPair(a, b) {
+  // One was changed after the other: it has everything of it, except what was taken away on purpose.
+  if (goesOnFrom(a, b)) return { conflict: false, merged: a };
+  if (goesOnFrom(b, a)) return { conflict: false, merged: b };
   const said = (x) => (x == null || x === '' || (Array.isArray(x) && !x.length) ? null : x);
   const differs = (key) => stableCanonicalJson(said(a[key])) !== stableCanonicalJson(said(b[key]));
   if (String(a.claim ?? '') !== String(b.claim ?? '') || String(a.status ?? '') !== String(b.status ?? '')) {
     return { conflict: true, merged: null };
   }
-  // One was changed after the other: it has everything of it, except what was taken away on purpose.
-  if (goesOnFrom(a, b)) return { conflict: false, merged: a };
-  if (goesOnFrom(b, a)) return { conflict: false, merged: b };
   // Changed on both, or by hand, or nobody can say: never guess which is meant.
   if (Object.keys({ ...a, ...b }).some((key) => !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
   const [stepsA, stepsB] = [stepsOf(a), stepsOf(b)];

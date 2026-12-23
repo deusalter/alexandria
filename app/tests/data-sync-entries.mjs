@@ -56,6 +56,7 @@ try {
   await check('what was done on one computer is not undone by the copy of the other', async () => {
     const later = [
       ['the agent changed it', await entry(), revise({ sure: 0.9, summary: 'All of them do.', note: 'Seen again.' })],
+      ['you answered, so that it is contested', await entry(), answer('No.')],
       ['you answered once more', await entry(answer('No.')), answer('No, only sperm whales.')],
       ['twice', await entry(answer('No.')), async (dir, id) => { await answer('No, only sperm whales.')(dir, id); await answer('And the young ones.')(dir, id); }],
       ['you took your answer back', await entry(answer('A thing I should not have said.')), (dir, id) => contestMemoryEntry(dir, id, { text: '', stance: 'not-so' })],
