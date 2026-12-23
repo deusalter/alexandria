@@ -31,6 +31,7 @@ import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
@@ -707,7 +708,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
-        const body = ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
+        const body = closed(struck(ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : ''), NOTES));   // your notes to yourself stay with you
         await recordOutbound(resolvedArchiveDir, {
           agent: canonicalAgent,
           purpose: 'mcp:read_passage',
