@@ -136,7 +136,7 @@ try {
   const select = async ref => {
     for (const f of page.frames()) {
       if (f === page.mainFrame() || !await f.evaluate(() => !!window.graph).catch(() => false)) continue;
-      await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, kind: 'passage', title: 'A passage', by: 'book', year: null, ties: [] } }, '*'), ref);
+      await f.evaluate(ref => window.parent.postMessage({ type: 'graph.select', node: { id: ref, kind: 'passage', title: 'A passage', by: 'book', year: null, ties: [] } }, '*'), ref);
       break;
     }
     await page.waitForSelector('.gc .mbt.main', { timeout: 5000 });
