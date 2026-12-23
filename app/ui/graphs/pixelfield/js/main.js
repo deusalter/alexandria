@@ -613,7 +613,7 @@ function traceOverlap(q, v, sem) {
 let shore = { of: -1 }, stepped = { of: '', to: [] };
 function landAt(sem) {
   if (shore.of !== R.fields) {
-    const wide = FS2 / 2, m = Math.ceil(bounds[2] / wide) + 2, D = new Float32Array(m * m), reach = 5;
+    const wide = FS2 / 2, m = Math.ceil(bounds[2] / wide) + 2, D = new Float32Array(m * m), reach = 6;
     for (let i = 0; i < N; i++) {
       const gx = (X[i] - bounds[0]) / wide, gy = (Y[i] - bounds[1]) / wide, amp = 0.55 + attr[4 * i + 2] / 255;
       for (let y = Math.max(0, Math.ceil(gy - reach)); y <= Math.min(m - 1, gy + reach); y++) {
@@ -625,7 +625,7 @@ function landAt(sem) {
     }
     shore = { of: R.fields, D, m, cell: wide / 2, side: (m - 1) * 2, tone: 0, sum: null };
   }
-  const L = shore, tone = Math.ceil((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40;   // the first tone the shader prints, in steps
+  const L = shore, tone = Math.max(0.025, Math.floor((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40);   // the first tone the shader prints, in steps
   if (tone !== L.tone) {
     const { D, m, side } = L, far = -Math.log(1 - Math.min(0.99, tone)), sum = new Int32Array((side + 1) * (side + 1));
     for (let y = 0; y < side; y++) for (let x = 0, row = 0; x < side; x++) {
@@ -637,6 +637,8 @@ function landAt(sem) {
   }
   return L;
 }
+// the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
+const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
 // does a box on the sheet lie on land?
 function onLand(q, v, L) {
   const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
@@ -835,26 +837,27 @@ function drawOverlay(v, sem, now) {
       placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
-    // Once all have their place, a title that lies on land steps straight off it to free paper, or to another side of its shape when
-    // there is none that way. No other title moves, and it never comes nearer to the middle of another shape than to its own.
+    // Once all have their place, a title that lies on land steps straight off it to free paper, or else to the nearest there is around
+    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
     const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
-    const land = landAt(sem), settled = [v.P, v.scale, v.cx, v.cy, land.tone, R.fields, ...occ].join(' ');   // the same sheet has the same answer
-    if (settled !== stepped.of) stepped = { of: settled, to: ARR.anim ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
+    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
       if (!onLand(q, v, land)) return null;
       const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
-      const free = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r)
-        && !onLand([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && centers.every(([x, y], k) => k === c.k || away(r, x, y) > away(r, bx, by)) && traceOverlap(r, v, sem) <= red;
-      // the nearest free place, going outward from a corner x, y
-      const off = (ways) => {
-        for (let far = (170 * dpr) / v.pd, s = 1; s <= far; s++) for (const [x, y, sx, sy] of ways) {
-          const r = [x + sx * s, y + sy * s, x + sx * s + w, y + sy * s + h];
-          if (free(r)) return r;
+      const free = (r, most) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r)
+        && !onLand([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && centers.every(([x, y], k) => k === c.k || away(r, x, y) > away(r, bx, by)) && traceOverlap(r, v, sem) <= most;
+      // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
+      const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
+        for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
+          const r = [x, y, x + w, y + h];
+          if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
         }
         return null;
       };
-      const x = Math.round(bx - w / 2), y = Math.round(by - h / 2);
-      return off([...(Math.abs(dy) > h / 2 ? [[q[0], q[1], 0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[q[0], q[1], Math.sign(dx), 0]] : [])])
-        || off([[x, Math.round(by), 0, 1], [x, Math.round(by) - h, 0, -1], [Math.round(bx), y, 1, 0], [Math.round(bx) - w, y, -1, 0]]);
+      const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
+      const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
+      return off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]))
+        || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const { c, placed, bx, by, rr } of laid) {
