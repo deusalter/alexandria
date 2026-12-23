@@ -185,6 +185,10 @@ export function putBack(state, { n, title, text, after = [] }) {
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
   return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
 }
+// Only the names, as they stand in an order that has the same parts and chapters in the same places.
+export function retitle(state, order) {
+  const changes = sections(state).flatMap((s) => { const title = oneLine(order[s.i].title); return title === s.title ? [] : [{ from: s.name, to: s.head, insert: title }]; }); return changes.length ? change(state, changes) : null;
+}
 // The whole manuscript in another order or with other words. The caret keeps its chapter, or goes to the one that stands there now.
 export function replace(state, order, texts) {
   const doc = join(order, texts), head = state.selection.main.head, s = section(state, indexAt(state, head)), now = EditorState.create({ doc, extensions: places }), t = s && (sectionOf(now, s.kind, s.n) || section(now, Math.min(s.i, now.field(places).length - 1)));

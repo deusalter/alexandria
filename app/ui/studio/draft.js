@@ -1,7 +1,7 @@
 // A manuscript as it is loaded and kept. Until the archive has your words, this browser keeps them too. A chapter that
 // was changed somewhere else is never written over: its text becomes a version first.
 import { Transaction } from '../vendor/codemirror/state.js';
-import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, rewrite, sectionOf, sections, structure } from './text.js';
+import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, retitle, rewrite, sectionOf, sections, structure } from './text.js';
 import { packUndo } from './editor.js';
 import { tally } from './tally.js';
 import { claimRecord } from './records.js';
@@ -30,6 +30,9 @@ async function load(id, o, KEY, free, both) {
   const learn = (m) => { for (const c of m.chapters) more.set(c.n, { summary: c.summary || '', target: c.target ?? null }); };
   for (const [key, v] of Object.entries(got.texts)) took(key, v.text, v.rev); learn(meta);
   const words = (texts) => Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, plain(typeof v === 'string' ? v : v.text)])), texts = words(got.texts); let first = orderOf(meta);
+  // The names, the order and the purposes as the archive has them. rev: which state of them this window has seen last.
+  const listOf = (m) => { const by = new Map(m.chapters.map((c) => [c.n, c])); return orderOf(m).map((e) => e.kind === 'part' ? { part: e.n, title: e.title } : { summary: by.get(e.n).summary || '', target: by.get(e.n).target ?? null, n: e.n, title: e.title }); };
+  let orderRev = got.orderRev; const tried = new Set();   // tried: what was sent and perhaps not answered
   const asSent = (list) => JSON.stringify(list.map((e) => e.kind === 'part' ? { part: e.n, title: e.title } : { ...more.get(e.n), n: e.n, title: e.title })); order = asSent(first);
 
   // Words this browser kept because the archive had not taken them when the window closed.
@@ -72,7 +75,7 @@ async function load(id, o, KEY, free, both) {
   // ---- saving ----
   let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
   let wrote = Date.parse(kept?.at) || 0;             // when the last word was written, not when it was last kept
-  let denied = false, elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
+  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
@@ -88,16 +91,18 @@ async function load(id, o, KEY, free, both) {
   }
   async function once() {
     const state = st; if (!state) return true; const words = dirty(state), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; came = []; say(null); journal(); return true; }
-    const whole = came;
+    const whole = came; tried.add(named);
     try {
-      const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
-      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; denied = false; say(null);
+      const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
+      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; orderRev = r.orderRev; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       meta = r.manuscript; o.onMeta?.(meta); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return true;
     } catch (e) {
-      journal(); if (e.status === 409 && e.data?.changed) try { await outside(e.data.changed); again = true; return true; } catch { /* the other text could not be kept yet, so yours waits */ }
+      journal(); if (e.status === 409) tried.delete(named);
+      if (e.status === 409 && (e.data?.reordered ? met++ < 5 : e.data?.changed)) try { await (e.data.reordered ? meet() : outside(e.data.changed)); again = true; return true; } catch { /* the other text could not be kept yet, so yours waits */ }
+      met = 0;
       say(e.status === 404 ? 'This manuscript is no longer in the archive. ' + stay() : e.status === 507 ? 'Not saved: the disk is full. ' + stay() : 'Not saved. ' + stay());
       const refused = e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);   // asking again would not help; what you write next is sent
       denied = refused; if (!dead && (!refused || st.doc !== state.doc)) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
@@ -123,8 +128,27 @@ async function load(id, o, KEY, free, both) {
     if (both.length) { await keepOther(both, (key) => changed[key].rev); for (const key of both) took(key, changed[key].text, changed[key].rev); }
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
   }
+  // Names, order or purposes were changed elsewhere since this window saw them. What was changed here is put into what
+  // the archive has now, and stands here like that too. Where both changed the same, theirs is in a version first.
+  async function meet() {
+    const r = await o.api('GET', url + '/draft'), theirs = listOf(r.manuscript), names = JSON.stringify(theirs), revOf = (key) => r.texts[key]?.rev, moved = (n) => had.get(nn(n))?.rev !== revOf(nn(n)); let m, mine;
+    for (;;) {
+      mine = new Set(dirty(st).map(([key]) => key));
+      m = mergeOrder(tried.has(names) ? theirs : JSON.parse(order), sent(st), theirs, { wrote: (n) => mine.has(nn(n)), changed: moved, whole: true });
+      const named = !!(m.clash.length || m.parts) && names, both = sections(st).filter((s) => mine.has(nn(s.n)) && s.kind === 'chapter' && r.texts[nn(s.n)] && moved(s.n) && bodyOf(st, s) !== plain(r.texts[nn(s.n)].text)).map((s) => nn(s.n)), all = [...new Set([...both, ...m.clash.map(nn)])];
+      if ((!all.length && !named) || markers(all, revOf, named).every((x) => versioned.has(x))) break; await keepOther(all, revOf, named);
+    }
+    const now = sections(st), stay = (s) => s && (mine.has(nn(s.n)) || !moved(s.n)), place = m.order.every((e, i) => now[i] && (e.n != null ? now[i].kind === 'chapter' && now[i].n === e.n : now[i].kind === 'part' && now[i].n === e.part)) && now.length === m.order.length;
+    const texts = Object.fromEntries(m.order.filter((e) => e.n != null).map((e) => { const s = sectionOf(st, 'chapter', e.n); return [nn(e.n), stay(s) || !r.texts[nn(e.n)] ? bodyOf(st, s) : plain(r.texts[nn(e.n)].text)]; }));
+    had = new Map(); for (const [key, v] of Object.entries(r.texts)) took(key, v.text, v.rev);
+    for (const e of m.order) if (e.n != null) { more.set(e.n, { summary: e.summary || '', target: e.target ?? null }); nextN = Math.max(nextN, e.n + 1); }
+    order = names; orderRev = r.orderRev; meta = r.manuscript; nextN = Math.max(nextN, r.nextN);
+    if (place) { for (const s of now) if (s.kind === 'chapter') apply(rewrite(st, s.i, texts[nn(s.n)])); apply(retitle(st, m.order)); } else apply(replace(st, entries(m.order), texts));
+    o.onMeta?.(meta);
+  }
+  const markers = (chapters, revOf, names) => [...chapters.map((key) => [id, key, revOf(key)].join(' ')), ...(names ? [id + ' ' + names] : [])];
   async function keepOther(chapters, revOf, names) {
-    const them = chapters.map((key) => [id, key, revOf(key)].join(' ')); if (names) them.push(id + ' ' + names);
+    const them = markers(chapters, revOf, names);
     if (!them.every((x) => versioned.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) versioned.add(x); }
     o.onOutside?.({ chapters: chapters.map(Number) });
   }
@@ -132,7 +156,7 @@ async function load(id, o, KEY, free, both) {
   async function check(now) {
     if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
     if (dead || busy || !settled(st)) return;        // what is being written now meets the other text when it is saved
-    const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript);
+    const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript); orderRev = r.orderRev;
     if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
     meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
@@ -145,7 +169,7 @@ async function load(id, o, KEY, free, both) {
 
   return {
     id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
+    async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); wrote = Date.now(); later(); },
     async patch(what) { const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },

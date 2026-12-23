@@ -367,6 +367,9 @@ function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, 
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
  * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
+/** Tells one state of the names, the order and the purposes of the chapters from another, as `rev` does for a text. */
+const orderRevOf = (meta) => hashBytes(Buffer.from(JSON.stringify(deriveOrderFromMeta(meta)), 'utf8'));
+
 async function buildDraftResponse(archiveDir, msId) {
   const msDir = manuscriptDir(archiveDir, msId);
   const metaPath = manuscriptMetaPath(archiveDir, msId);
@@ -461,7 +464,7 @@ async function buildDraftResponse(archiveDir, msId) {
   };
   delete manuscript.order;
 
-  return { manuscript, texts, nextN, undo };
+  return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
 /**
@@ -474,8 +477,8 @@ export async function getDraft(archiveDir, msId) {
 
 /**
  * PUT /api/manuscripts/:id/draft
- * Body: `{ base, order, texts }`
- * Answer: `{ manuscript, revs, words, version? }` or 409 `{ error, changed }`.
+ * Body: `{ base, order, texts, orderRev? }`
+ * Answer: `{ manuscript, revs, words, orderRev, version? }` or 409 `{ error, changed, reordered? }`.
  */
 export async function saveDraft(archiveDir, msId, body, options = {}) {
   assertManuscriptId(msId);
@@ -591,7 +594,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    if (Object.keys(changed).length > 0) {
+    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
+    const nextOrderJson = JSON.stringify(normalizedOrder);
+    const hasStructureChange = prevOrderJson !== nextOrderJson;
+    // `order` is the whole list. Sent by one who has not seen the latest, it would take back what another changed.
+    const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
+
+    if (reordered || Object.keys(changed).length > 0) {
       const err = httpError(
         409,
         'One or more chapters changed on disk since you last loaded them.'
@@ -599,6 +608,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       err.payload = {
         error: err.message,
         changed,
+        ...(reordered && { reordered }),
       };
       throw err;
     }
@@ -638,9 +648,6 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
-    const nextOrderJson = JSON.stringify(normalizedOrder);
-    const hasStructureChange = prevOrderJson !== nextOrderJson;
     const hasAnyChange = hasTextChange || hasStructureChange;
 
     // For the record of writing days: each text that changes here, and words that changed since the last save by another hand.
@@ -931,6 +938,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       manuscript: updatedMeta,
       revs,
       words: totalWords,
+      orderRev: orderRevOf(updatedMeta),
       ...(createdVersion ? { version: createdVersion } : {}),
     };
   });
