@@ -115,7 +115,7 @@ What the frame itself draws, and what holds for anyone who adds to it.
 Alexandria, the seven places, and at the right Search, Ask and Settings. The same ten words in the same order, in every theme, on every screen, from 900 wide up.
 
 - The names never change and never carry what is open. Where you left off is kept by the place itself: Reader opens the page you were on.
-- It is one line, 64 high. When there is less room it closes up in steps (`fitHead`, `bar.css`); nobody else sets a size in it.
+- It is one line, 64 high. When there is less room it closes up in steps (`fitHead`, `bar.css`); under 800 wide it is two lines in the same 64, the name and the tools over the places. Nobody else sets a size in it.
 - An agent's change is said here and nowhere else: the agent's name in its ink, how many changes, *Step back*. The name opens the list. The latest agent stands first.
 - While you read down a page or write, the bar goes. It is back when you scroll up or reach for it.
 - A place does not add to the bar. What belongs to a place stands in the place, on the line under the bar: at the left what you are looking at, at the right what you can add.
