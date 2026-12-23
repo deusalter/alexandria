@@ -406,8 +406,11 @@ export async function note(P, at) {
   let again = null;
   const later = () => (clearTimeout(again), (again = setTimeout(keepUp, 100))); // you are in the middle of a press or a word
   const offElsewhere = on('notes:elsewhere', ({ paths }) => P.path && (!paths || paths.has(P.path)) && keepUp());
+  const back = () => P.path && keepUp(); // not every system tells of every change: it looks for itself when you come back to the window
+  addEventListener('focus', back);
   P.stop.push(async () => {
     offElsewhere();
+    removeEventListener('focus', back);
     clearTimeout(again);
     clearTimeout(timer);
     body.close();
