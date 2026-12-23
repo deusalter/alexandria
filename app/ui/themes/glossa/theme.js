@@ -86,8 +86,7 @@ kit.registerTheme({
       });
     },
 
-    // Reading page furniture: nested double Talmudic ring hairlines, quiet concentric rings emblem,
-    // optional monumental faint chapter numeral when margin is clear, and hairline progress rule.
+    // Reading page furniture: nested double Talmudic ring hairlines, and a monumental faint chapter numeral when the margin is clear.
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
@@ -104,10 +103,13 @@ kit.registerTheme({
       const W = pageR.width;
       const H = Math.max(bot + 32, pageR.height);
 
-      // Keep left ring rule close to the agent margin so two-digit paragraph numbers (.pn) stay clear
-      const gutterL = Math.max(0, colR.left - leftR.right);
-      const xLeftRule = leftR.right + Math.max(5, Math.min(18 * z, gutterL * 0.24)) - pageR.left;
-      const xRightRule = (colR.right + rightR.left) / 2 - pageR.left;
+      // Both rules stand as far from the text as each other, and clear of the paragraphs' numbers and of what the margins hold
+      const numbers = P.col.querySelectorAll('.pn'), last = numbers.length ? numbers[numbers.length - 1].getBoundingClientRect() : null;
+      const least = last && last.width && last.right <= colR.left ? colR.left - last.left + 6 * z : 0;
+      const most = Math.min(colR.left - leftR.right, rightR.left - colR.right) - 12 * z;
+      const off = Math.max(8, Math.min(most, Math.max(31 * z, least)));
+      const xLeftRule = colR.left - off - pageR.left;
+      const xRightRule = colR.right + off - pageR.left;
       const cs = getComputedStyle(document.documentElement);
       const ruleCol = cs.getPropertyValue('--rule').trim() || '#BFB8A6';
       const faintCol = cs.getPropertyValue('--gl-faint').trim() || '#DAD5C7';
@@ -136,24 +138,6 @@ kit.registerTheme({
         svg.append(svgEl('line', { x1: (x - cap).toFixed(1), y1: bot.toFixed(1), x2: (x + cap).toFixed(1), y2: bot.toFixed(1), stroke: ruleCol, 'stroke-width': 1 }));
       });
 
-      // Quiet geometric Glossa concentric-rings printer's mark in top-right outer margin when room permits
-      if (W >= 1180 && rightR.width >= 180) {
-        const ex = Math.min(W - 44, rightR.right - pageR.left - 34 * z);
-        const ey = top + 2 * z;
-        const ew = 28 * z, eh = 18 * z;
-        [0, 3 * z, 6 * z].forEach((ins, idx) => {
-          svg.append(svgEl('rect', {
-            x: (ex + ins).toFixed(1),
-            y: (ey + ins * 0.7).toFixed(1),
-            width: Math.max(4, ew - ins * 2).toFixed(1),
-            height: Math.max(4, eh - ins * 1.4).toFixed(1),
-            fill: idx === 2 ? ruleCol : 'none',
-            stroke: idx === 0 ? ruleCol : faintCol,
-            'stroke-width': idx === 0 ? 1 : 0.8,
-          }));
-        });
-      }
-
       el.append(svg);
 
       // Quiet monumental chapter numeral in left margin ONLY when completely clear of any left gloss
@@ -176,21 +160,6 @@ kit.registerTheme({
           el.append(num);
         }
       }
-
-      // Razor-thin hairline progress rule tracking scroll progress
-      const bar = document.createElement('div');
-      bar.className = 'gl-prog-bar';
-      const fill = document.createElement('i');
-      fill.className = 'gl-prog-fill';
-      bar.append(fill);
-      el.append(bar);
-
-      const setProg = p => {
-        const v = Math.max(0, Math.min(1, p || 0));
-        fill.style.width = (v * 100).toFixed(2) + '%';
-      };
-      setProg(ctx.progress || P.progress || 0);
-      P.onProgress = p => setProg(p);
     },
   },
 
