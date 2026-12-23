@@ -14,12 +14,14 @@ export function margin(P, n, scroll, body, written = () => null) {
   let out = [],
     into = [],
     frame = 0,
-    held = false, // the mouse is down here
+    held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
+    waits = false,
     own = 0; // how far it has been turned beyond the end of the page
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
     last = now;
+    if ((waits = held)) return;
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
@@ -228,7 +230,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     const free = () => {
       held = false;
       for (const over of ['pointerup', 'pointercancel']) removeEventListener(over, free);
-      setTimeout(later); // after the press has been taken
+      setTimeout(() => (waits ? say(last) : later())); // after the press has been taken
     };
     for (const over of ['pointerup', 'pointercancel']) addEventListener(over, free);
   });
