@@ -228,6 +228,33 @@ try {
     for (const t of ['One.\n', 'Two, theirs.\n', 'Three.\n', 'Four.\n']) assert.ok(all.includes(t), JSON.stringify([t, all]));
   });
 
+  for (const [title, inVaultStill] of [['1 Year Later', false], ['1 Year Later', true], ['1. The Return', false], ['2', false], ['Gamma', true]]) {
+    await check(`a chapter called "${title}" that was removed stays so${inVaultStill ? ' while the vault has it' : ''}, and what was kept of it is a chapter of its own`, async () => {
+      const m = await other(`Numbers ${title} ${inVaultStill}`, [['01 Alpha', 'One.\n'], ['02 Beta', 'Two.\n'], [`03 ${title}`, 'Three.\n']]);
+      await m.save(() => ({ texts: { '03': 'Three, mine.\n' } }));
+      await m.put(`03 ${title}`, 'Three, theirs.\n');
+      await m.move();
+      assert.equal((await m.pairs()).length, 1);
+      await m.save((d, order) => ({ order: order.filter((c) => c.n !== 3) }));
+      if (!inVaultStill) await m.drop(`03 ${title}`);
+      const all = ['One.\n', 'Three, theirs.\n', 'Two.\n'];
+      for (let i = 0; i < 2; i += 1) {
+        await m.move();
+        assert.deepEqual(await m.pairs(), []);
+        assert.deepEqual((await m.texts()).sort(), all);
+      }
+      if (!inVaultStill) return;
+      // A new chapter gets its number, and it comes back itself once it was written on in the vault.
+      await m.put('04 Delta', 'Four.\n');
+      await m.move();
+      assert.deepEqual((await m.texts()).sort(), ['Four.\n', ...all]);
+      await m.put(`03 ${title}`, 'Three, again.\n');
+      await m.move();
+      assert.deepEqual(await m.pairs(), []);
+      assert.deepEqual((await m.texts()).sort(), ['Four.\n', 'One.\n', 'Three, again.\n', 'Three, theirs.\n', 'Two.\n']);
+    });
+  }
+
   await check('one from an earlier version, whose name ends in 2, is shown too', async () => {
     const file = (await files()).find((n) => /arrival/.test(n));
     await fs.writeFile(path.join(dir, 'manuscripts', ms, file.replace('.md', ' (from Obsidian 2025-06-01) 2.md')), 'The ship did not come.\n');

@@ -1712,10 +1712,17 @@ export async function importObsidianVault(
             }
             chId = allocateChapterId(chNum);
           }
+          const destAbs = safeResolve(msDir, destFile);
+          if (cls.status === 'same' && !prevChMeta && !(await statIfExists(destAbs))) {
+            // You removed it here, and it is as it was in the vault: it stays removed, as a note does. Its number and
+            // its file's name may be another chapter's by now.
+            unchanged += 1;
+            await journalFile(ch.relPath, { ...cls.prev, destRelPath: null, chapterId: null });
+            continue;
+          }
           usedFilenames.add(destFile.toLowerCase());
           usedChapterIds.add(chId);
 
-          const destAbs = safeResolve(msDir, destFile);
           const destRel = `manuscripts/${msId}/${destFile}`;
           const prevImportedTitle = cls.prev?.importedTitle ?? null;
           let nextManifestRec = null;
@@ -1955,8 +1962,9 @@ export async function importObsidianVault(
         const its = copyOfChapter(name, filesBefore)?.matchedSibling || (keptNow ? beside : null);
         const r = its && plannedRenames.find((p) => key(p.oldFile) === key(its));
         if (r) keptMoves.push({ oldFile: name, newFile: keptBeside(r.newFile, name) });
-        // Its chapter is gone, and another one may get that number now: it stays a chapter of its own.
-        else if (!its && /^\d+-./.test(beside)) keptMoves.push({ oldFile: name, newFile: name.replace(/^\d+-/, '') });
+        // Its chapter is gone, and another one may get that number now: it stays a chapter of its own, under a name
+        // without a number, also when its title begins with one.
+        else if (!its && /^\d+-./.test(beside)) keptMoves.push({ oldFile: name, newFile: name.replace(/^\d+-(?=(\d)?)/, (_, digit) => (digit ? 'chapter-' : '')) });
       }
       const keptLeaving = new Set(keptMoves.map((k) => k.oldFile.toLowerCase()));
       for (const [i, k] of keptMoves.entries()) {
