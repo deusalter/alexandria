@@ -9,6 +9,20 @@ import { importTextFile } from './text.mjs';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
 const SKIP_FILES = new Set(['thumbs.db', '.ds_store', 'desktop.ini']);
+const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
+const SAVED_PAGE_ASSETS_DIR_RE =
+  /^(.+?)(?:_files|\.files|-dateien|_fichiers|_archivos|_arquivos|_bestanden|_pliki|_file)$/i;
+
+/**
+ * True when `dirName` is a browser "Save Page As, Complete" companion asset folder
+ * (e.g. `Article_files/` sitting alongside `Article.html`, `Article.htm`, or `Article.xhtml`).
+ */
+export function isSavedPageAssetsDir(dirName, siblingHtmlStems) {
+  if (!dirName || !siblingHtmlStems || siblingHtmlStems.size === 0) return false;
+  const m = SAVED_PAGE_ASSETS_DIR_RE.exec(String(dirName).toLowerCase());
+  if (!m) return false;
+  return siblingHtmlStems.has(m[1]);
+}
 
 const BASE_IMPORTERS = {
   '.epub': importEpubFile,
@@ -96,7 +110,7 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   };
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -115,6 +129,8 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
+    const resolved = [];
+    const siblingHtmlStems = new Set();
     for (const entry of entries) {
       const name = entry.name;
       if (!name || name.startsWith('.')) continue;
@@ -136,9 +152,20 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
         }
       }
 
+      if (isFile) {
+        const ext = path.extname(lower);
+        if (HTML_SAVED_PAGE_EXTS.has(ext)) {
+          siblingHtmlStems.add(lower.slice(0, -ext.length));
+        }
+      }
+      resolved.push({ name, lower, fullPath, relPath, isDir, isFile });
+    }
+
+    for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
 
@@ -147,6 +174,9 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
 
       const ext = path.extname(lower);
       if (!allowedExts.has(ext)) continue;
+      // Inside a browser saved-page companion `*_files/` folder, skip HTML subframes
+      // without silently dropping any real book (e.g. EPUB/PDF/DOCX) placed there.
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
 
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
