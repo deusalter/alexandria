@@ -27,7 +27,7 @@ export function lay(n, open, room, gaps = () => 0, more = () => 0) {
   return Array.from({ length: n }, (_, i) => { if (!tight) y += gaps(i); const is = { y, line: line(i), tall: line(i) + more(i) }; y += is.tall; return is; });
 }
 
-/** items: [{ key, at, words, name? }], newest first; name: one the person gave it, which stands under its line. chosen: a key.
+/** items: [{ key, at, words, name? }], newest first; at: a moment, or a day alone; name: one the person gave it, which stands under its line. chosen: a key.
     choose(key) is called when you choose another: at once, and while a key is held when it rests. now: how many words the page has today, or null.
     Gives { el, choose(key), set(items, now), beneath(el or null), destroy }. What lies beneath the chosen day goes when you choose another.
     Its colours are the ground's; on a leaf set --eg-ink and --eg-soft on anything around it. */
@@ -44,12 +44,12 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
   const probe = h('i', { class: 'eg-unit' }), unit = () => probe.offsetWidth / 100 || 1;
   const el = h('div', { class: 'edge' }, top, list, below, probe);
   function fill(given, today) {
-    days = given.map(x => { const d = new Date(x.at); return { ...x, d, month: d.getFullYear() * 12 + d.getMonth() }; });
+    days = given.map(x => { const d = new Date(x.at.length === 10 ? x.at + 'T12:00' : x.at); return { ...x, d, month: d.getFullYear() * 12 + d.getMonth() }; });
     most = Math.max(1, today || 0, ...days.map(x => x.words || 0));
     rows = days.map((x, i) => {
       const again = i && dayOf(days[i - 1]) === dayOf(x), time = two(x.d.getHours()) + ':' + two(x.d.getMinutes());
       return h('div', { class: 'eg-row' + (again ? ' again' : ''), role: 'option', id: own + i, 'aria-selected': 'false',
-        'aria-label': `${x.d.getDate()} ${MONTHS[x.d.getMonth()]} ${x.d.getFullYear()}, ${time}${x.name ? ', ' + x.name : ''}` },
+        'aria-label': `${x.d.getDate()} ${MONTHS[x.d.getMonth()]} ${x.d.getFullYear()}${x.at.length === 10 ? '' : ', ' + time}${x.name ? ', ' + x.name : ''}` },
       h('b', null, x.d.getDate()), line(x.words, days[i + 1]?.words ?? null), x.name ? h('span', { class: 'eg-name' }, x.name) : null);
     });
     names = days.map((x, i) => (!i || days[i - 1].month !== x.month ? h('span', { class: 'eg-month', 'aria-hidden': 'true' }) : null));
@@ -75,17 +75,20 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
       const { y, tall, line: high } = places[i], mid = (y + high / 2) * u, close = high < 14, named = days[i].name && (i === open || said.has(i));
       const hide = close && mid - slot < 2 && i !== open && !named; // lines that would lie on each other are drawn as one
       if (!hide) slot = mid;
-      r.style.cssText = `top:${y * u}px;height:${(tall - (i === at ? low : 0)) * u}px;grid-template-rows:${high * u}px`;
-      r.className = r.className.replace(/ (close|gone|open|named)\b/g, '') + (hide ? ' gone' : close ? ' close' : '') + (i === open ? ' open' : '') + (named ? ' named' : '');
-      r.setAttribute('aria-selected', String(i === at));
+      // only what has changed is written: there may be a thousand lines, and they are gone through quickly (mind/graph-days.js)
+      const css = `top:${y * u}px;height:${(tall - (i === at ? low : 0)) * u}px;grid-template-rows:${high * u}px`;
+      if (r.laid !== css) r.style.cssText = r.laid = css;
+      const is = r.className.replace(/ (close|gone|open|named)\b/g, '') + (hide ? ' gone' : close ? ' close' : '') + (i === open ? ' open' : '') + (named ? ' named' : '');
+      if (r.className !== is) r.className = is;
+      if ((r.ariaSelected === 'true') !== (i === at)) r.setAttribute('aria-selected', String(i === at));
     });
-    below.style.top = list.offsetTop + (places[at].y + places[at].tall - low) * u + 'px';
+    if (low) below.style.top = list.offsetTop + (places[at].y + places[at].tall - low) * u + 'px';
     // A name for each month where there is room for it: the open one first, then where a year begins, then from the top.
     const taken = [], put1 = i => {
       const y = Math.max(8, Math.min(height() - 8, places[i].y + (i === open ? BIG : Math.min(places[i].line, ROW)) / 2)), s = names[i], year = days[i].d.getFullYear();
-      if (taken.some(t => Math.abs(t - y) < 17)) { s.hidden = true; return; }
-      taken.push(y); s.hidden = false; s.style.top = y * u + 'px';
-      s.textContent = begins(i) ? String(year) : MONTHS[days[i].d.getMonth()].slice(0, 3); s.classList.toggle('year', begins(i));
+      if (taken.some(t => Math.abs(t - y) < 17)) { if (!s.hidden) s.hidden = true; return; }
+      taken.push(y); if (s.hidden) s.hidden = false; if (s.at !== y * u) s.style.top = (s.at = y * u) + 'px';
+      const says = begins(i) ? String(year) : MONTHS[days[i].d.getMonth()].slice(0, 3); if (s.textContent !== says) { s.textContent = says; s.classList.toggle('year', begins(i)); }
     };
     const begins = i => (i > 0 && days[i - 1].d.getFullYear() !== days[i].d.getFullYear()) || (i === 0 && days[i].d.getFullYear() !== new Date().getFullYear());
     const all = names.map((s, i) => (s ? i : -1)).filter(i => i >= 0), mine = all.filter(i => i <= open).pop();

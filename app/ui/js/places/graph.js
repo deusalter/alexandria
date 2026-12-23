@@ -17,6 +17,7 @@ import { openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
+import { DAYS, graphDays } from '../mind/graph-days.js';
 import { picturesPlace } from '../mind/pictures.js';
 import { toast } from '../pieces.js';
 import { PLACES, back, go, redraw } from '../router.js';
@@ -115,6 +116,7 @@ function wire(f) {
 }
 // ---------- what the drawing says ----------
 let card = null,
+  days = null, // on #graph/days
   find = null; // while the place is open
 const tell = message => G.post({ type: 'graph.control', ...message });
 /** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
@@ -126,6 +128,7 @@ export const closeGraphSelection = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
+const speaks = () => (G.ready ? G.api() : null);
 const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: 64 }, gid);
 window.addEventListener('message', ev => {
   const m = ev.data || {};
@@ -229,6 +232,7 @@ async function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
+  days?.ready();
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -274,12 +278,15 @@ function forwardKeys(win) {
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
+    if ((e.key === 'y' || e.key === 'Y') && !e.altKey) { stop(e); go(days ? '#graph' : DAYS); return; }
+    if (days && e.key === ' ' && !e.altKey) { stop(e); if (!e.repeat) days.play(); return; }
+    if (days && e.key === 'Escape') { stop(e); go('#graph'); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();
-      card.stepKey(e.key);
+      along(e.key);
       return;
     }
   }, true);
@@ -305,6 +312,8 @@ G.hide = function () {
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
 // ---------- the place ----------
+/** An arrow goes along the days while nothing is chosen in the graph, else from tie to tie. */
+const along = key => (days && !state.about && /^(ArrowUp|ArrowDown|PageUp|PageDown)$/.test(key) ? days.step(key) : card.stepKey(key));
 /** The bar goes, but for an agent's signature, and the graph has all of the window. */
 function wide(on) {
   document.body.classList.toggle('graph-wide', on);
@@ -341,6 +350,7 @@ hear('archive:changed', () => {
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
   if (open) G.show(open);
+  days?.again();
 });
 
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
@@ -367,9 +377,11 @@ export function mount(main) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
+  const past = state.route.arg === 'days';
+  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
-  main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
+  const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
+  main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
@@ -378,6 +390,13 @@ export function mount(main) {
   find = graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());
   onKey(['p', 'P'], () => go(PICTURES));
+  onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  if (past) {
+    days = graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), from: state.route.query.get('d') });
+    page.append(days.el);
+    onKey([' '], () => days.play());
+    onKey(['Escape'], () => go('#graph'));
+  }
   G.show(gid);
   if (G.ready) {
     room();
@@ -398,13 +417,14 @@ export function mount(main) {
       if (e.key === '0') { tell({ op: 'whole' }); return true; }
       if (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key)) {
         if (t && t.closest?.('#head')) return false;
-        return card.stepKey(e.key);
+        return along(e.key);
       }
       return false;
     },
     destroy() {
       tell({ op: 'clear' });
-      card = find = null;
+      days?.destroy();
+      card = find = days = null;
       wide(false);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph goes on
     },

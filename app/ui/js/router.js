@@ -44,7 +44,7 @@ export function placeName(r) {
     const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
     what = (m && m.title) || '';
   } else if (r.surface === 'agent-memory' && r.arg) what = agentName(r.arg.split('/')[0]);
-  else if (r.surface === 'graph' && r.arg) what = 'Pictures';
+  else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
   else if (r.surface === 'human-memory' && r.arg) { const m = A.get(r.arg); what = m ? date(m.date) : ''; }
   return p.name + (what ? ' · ' + what : '');
 }
