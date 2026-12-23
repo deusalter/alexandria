@@ -591,6 +591,29 @@ try {
     assert.ok(capRes.kept >= 1 && capRes.kept <= 8, `expected 1..8 snapshots under 8 KB cap, got ${capRes.kept}`);
   });
 
+  await check('forget gets past a broken line in a day, and says when a copy stays on the disk', async () => {
+    const dir = path.join(tmpRoot, 'archive-forget-stuck');
+    await ensureArchiveLayout(dir);
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Gone.md'), 'Words to forget.\n', 'utf8');
+    const day = await captureArchiveSnapshot(dir, { auto: true, day: '2026-12-01', machineTag: 'win32-stk001' });
+    const record = path.join(dir, 'history', 'days', `${day.id}.json`);
+    const manifest = JSON.parse(await fs.readFile(record, 'utf8'));
+    await atomicWriteJson(record, { ...manifest, files: [null, ...manifest.files] });
+
+    const unlink = fs.unlink;
+    fs.unlink = async (file) => {
+      if (String(file).includes(`history${path.sep}objects`)) throw Object.assign(new Error('locked'), { code: 'EPERM' });
+      return unlink(file);
+    };
+    try {
+      const done = await forgetHistoryPaths(dir, { relPath: 'memory/notes/Gone.md' });
+      assert.equal(done.removedEntries, 1);
+      assert.equal(done.stuck, 1);
+    } finally {
+      fs.unlink = unlink;
+    }
+  });
+
   // 8. Regression checks for blind-review findings:
   //    (a) live archive > maxBytes keeps named checkpoints & delta history
   //    (b) filenames containing `..` (e.g. `Wait... what.md`) work everywhere while `../` traversal fails

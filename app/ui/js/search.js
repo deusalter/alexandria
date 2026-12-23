@@ -9,7 +9,7 @@ import { fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, isNote, stem, toNote } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
-import { directionOf } from './script.js';
+import { languageOf, runs } from './script.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
@@ -204,7 +204,7 @@ function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
-    const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), dir: directionOf(x.line) }, text(x.line, 150)) : h('span', { class: 'fi-name' }, text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
+    const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, text(x.line, 150)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
     list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line && x.name ? joined([x.name, x.under]) : text(x.under)) : null),

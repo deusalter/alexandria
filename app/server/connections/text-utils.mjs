@@ -1,5 +1,6 @@
 // Pure-JS text normalization, light stemming, boilerplate detection,
 // exact verbatim span extraction, and pair key utilities for Alexandria connections.
+import { realQuote } from '../agents/quotes.mjs';
 
 export const STOP_WORDS = new Set(
   (
@@ -556,7 +557,8 @@ function isWordBoundaryMatch(src, start, end) {
  */
 export function locateVerbatimQuote(sourceText, rawQuote, { wholeWords = false } = {}) {
   const src = String(sourceText || '');
-  const q = String(rawQuote || '').trim();
+  // A quotation of what an agent was sent may hold a link without its name: it stands for the real one.
+  const q = String(realQuote(src, rawQuote) ?? rawQuote ?? '').trim();
   if (!src || !q) return null;
 
   // 1. Exact match (scan all occurrences when wholeWords is required)
