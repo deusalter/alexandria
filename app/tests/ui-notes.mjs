@@ -121,7 +121,7 @@ try {
 
   await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
     await page.setViewportSize({ width: 600, height: 800 });
-    for (const [where, sel] of [['/n/Garden/Diary.md', '.nt-leaf .ns'], ['', '.nt-leaf .db']]) {
+    for (const [where, sel] of [['', '.nt-leaf .db'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
       await at(where); await page.waitForSelector(sel);
       const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
       must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
