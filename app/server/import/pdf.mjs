@@ -735,7 +735,7 @@ export function normalizeArabicLookalikesInPages(pages, language) {
   const letters = count(ARABIC_LETTER_RE);
   if (!letters || !/[ھیک]/.test(all) || count(OTHER_ARABIC_SCRIPT_RE) > letters * 0.01) return;
   const arabic = !/^fa$/i.test(language || '') && count(PERSIAN_RE) <= letters * 0.005 && /[ةيكأإ]/.test(all);
-  const inside = '(?=[\\u064B-\\u065F]*[\\u0621-\\u064Aی])';
+  const inside = '(?=[\\u064B-\\u065F]*[\\u0621-\\u064Aیک])';
   const yeh = new RegExp('ی' + inside, 'g');
   const turnYeh = arabic && count(yeh) >= count(new RegExp('ي' + inside, 'g'));
   const turnKaf = arabic && count(/ک/g) >= count(/ك/g);
@@ -775,7 +775,9 @@ const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
 const hasLetter = (it) => /\p{L}/u.test(it.str || '');
 const NUMBER_SIGN_RE = /^[.,:/%+\-]+$/;
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const NUMBERS_ONLY_RE = /^[\p{Nd}.,:/%+\-–— ]+$/u;
+const NUMBERS_ONLY_RE = /^[\p{Nd}.,:/%+\-–—٪٫٬،؛؟ ]*\p{Nd}[\p{Nd}.,:/%+\-–—٪٫٬،؛؟ ]*$/u;
+/** Runs from the right: what is written so, but no number, whose figures stand from the left in every script. */
+const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '');
 
 /** Whether two things on a line stand next to each other without a space between them. */
 const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.height, b.height) * 0.15);
@@ -787,10 +789,13 @@ const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.hei
  */
 function asRead(run, arabic) {
   const out = run.map((it) => ({ ...it }));
-  const [, ending, rest] = /^([.,:;!?…]+)(?=[\p{L}\p{N}])(.*)$/su.exec(out[0].str) || [];
+  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}])(.*)$/su.exec(out[0].str) || [];
   if (ending) out[0].str = rest;
   for (const it of out) {
-    if (NUMBERS_ONLY_RE.test(it.str)) it.str = it.str.split(arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/).reverse().join('');
+    if (!NUMBERS_ONLY_RE.test(it.str)) continue;
+    // With Arabic figures the PDF's reader has already put what ends the sentence after them.
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*)$/su.exec(it.str);
+    it.str = numbers.split(arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/).reverse().join('') + after;
   }
   if (ending) out.at(-1).str += ending;
   return out;
@@ -820,15 +825,15 @@ const lacks = (run, open) => {
 function layRight(asc) {
   const groups = [];
   for (let i = asc.length - 1; i >= 0; ) {
-    if (isRtlItem(asc[i]) || !hasWord(asc[i])) {
+    if (runsRight(asc[i]) || !hasWord(asc[i])) {
       groups.push(alone(asc[i--], true));
       continue;
     }
     // The words stand together across spaces and signs; numbers alone only across what is written inside a number.
     let last = i;
     let letters = hasLetter(asc[i]);
-    const arabic = ARABIC_RE.test((asc.slice(i + 1).find(isRtlItem) || asc.findLast(isRtlItem))?.str || '');
-    for (let k = i - 1; k >= 0 && !isRtlItem(asc[k]); k--) {
+    const arabic = ARABIC_RE.test((asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight))?.str || '');
+    for (let k = i - 1; k >= 0 && !runsRight(asc[k]); k--) {
       if (hasWord(asc[k])) {
         const signs = asc.slice(k + 1, last);
         const oneNumber = () =>
@@ -855,12 +860,12 @@ function layRight(asc) {
 function layLeft(asc) {
   const groups = [];
   for (let i = 0; i < asc.length; ) {
-    if (!isRtlItem(asc[i])) {
+    if (!runsRight(asc[i])) {
       groups.push(alone(asc[i++], false));
       continue;
     }
     let last = i;
-    for (let k = i + 1; k < asc.length && (isRtlItem(asc[k]) || !hasLetter(asc[k])); k++) if (isRtlItem(asc[k])) last = k;
+    for (let k = i + 1; k < asc.length && (runsRight(asc[k]) || !hasLetter(asc[k])); k++) if (runsRight(asc[k])) last = k;
     const run = asc.slice(i, last + 1);
     if (lacks(run, false) && asc[i - 1]?.str.trim() === '(') {
       run.unshift(asc[i - 1]);
@@ -873,46 +878,69 @@ function layLeft(asc) {
 }
 
 /** The items of a line in the order they are read. */
-/**
- * Whether a line that is mostly Latin, with one word from the right at one end, belongs to a paragraph that runs from the
- * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells, then the full stop at one end; and
- * where it fills its column, the line before it.
- */
-function standsRight(asc, room) {
-  if (/^\s*[.!?…]/.test(asc[0].str)) return true;
-  if (/\p{L}.*[.!?…]\s*$|^\s*[.!?…]\s*$/u.test(asc.at(-1).str)) return false;
-  if (!room) return true;
-  const atLeft = leftOf(asc[0]) - room.x0;
-  const atRight = room.x1 - rightOf(asc.at(-1));
-  const height = Math.max(...asc.map((it) => it.height || 0), 8);
-  if (Math.abs(atLeft - atRight) > height * 4) return atLeft > atRight;
-  return Math.max(atLeft, atRight) < height * 4 && room.right;
+/** How many letters and figures of a line run from the right, how many from the left, and how many of its ends do. */
+function weigh(items) {
+  const words = items.filter(hasWord).sort((p, q) => leftOf(p) - leftOf(q));
+  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(isRtlItem).length : 0 };
+  for (const it of words) w[isRtlItem(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
+  return w;
 }
 
-/** The room the words of a column take, from its left to its right as it stands on the page, and which way its last line ran. */
-function roomOf(items, [from, to]) {
+/** The side a line is set against in its column: 'right', 'left', or null where it fills it or stands in its middle. */
+function sideOf(items, room) {
+  const atLeft = Math.min(...items.map(leftOf)) - room.x0;
+  const atRight = room.x1 - Math.max(...items.map(rightOf));
+  const height = Math.max(...items.map((it) => it.height || 0), 8);
+  if (Math.abs(atLeft - atRight) > height * 4) return atLeft > atRight ? 'right' : 'left';
+  return null;
+}
+
+/** Which way a line runs where its own words leave no doubt. */
+function surely(items, room) {
+  const w = weigh(items);
+  if (!w.right) return w.left ? 'left' : null;
+  if (w.right >= w.left || w.ends === 2) return 'right';
+  return w.ends ? sideOf(items, room) : 'left';
+}
+
+/**
+ * Whether a line that is mostly Latin, with one word from the right at one end, belongs to a paragraph that runs from the
+ * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells. Where it fills its column, the lines
+ * of its own paragraph do: those after it, or those before it that fill the column too. A line alone goes by the edge it
+ * touches, and then by its many words.
+ */
+function standsRight(asc, room) {
+  if (!room) return !/\p{L}.*[.!?…]\s*$/u.test(asc.at(-1).str);
+  const side = sideOf(asc, room);
+  if (side) return side === 'right';
+  const height = Math.max(...asc.map((it) => it.height || 0), 8);
+  const { rows, i } = room;
+  for (const step of [1, -1]) {
+    for (let k = i + step; rows?.[k]?.length && Math.abs(rows[k][0].y - rows[k - step][0].y) < height * 1.75; k += step) {
+      if (step < 0 && sideOf(rows[k], room)) break;
+      const way = surely(rows[k], room);
+      if (way) return way === 'right';
+    }
+  }
+  const atLeft = leftOf(asc[0]) - room.x0;
+  const atRight = room.x1 - rightOf(asc.at(-1));
+  if (atLeft < 2 !== atRight < 2) return atRight < 2;
+  return /^\s*[.!?…،؛؟۔](?!\S)/.test(asc[0].str);
+}
+
+/** The room the words of a column take, from its left to its right as it stands on the page, and the lines in it. */
+function roomOf(items, [from, to], rows) {
   const inside = items.filter((it) => hasWord(it) && it.x >= from - 2 && it.x1 <= to + 2);
-  return { x0: Math.min(...inside.map(leftOf)), x1: Math.max(...inside.map(rightOf)), right: true };
+  return { x0: Math.min(...inside.map(leftOf)), x1: Math.max(...inside.map(rightOf)), rows, i: 0 };
 }
 
 function orderLineItems(items, room) {
   const asc = items.slice().sort((a, b) => leftOf(a) - leftOf(b));
   const words = asc.filter(hasWord);
-  if (!words.some(isRtlItem)) {
-    if (room && words.some(hasLetter)) room.right = false;
-    return layLeft(asc);
-  }
-  let right = 0;
-  let left = 0;
-  for (const it of words) {
-    const len = it.str.replace(/\s+/g, '').length;
-    if (isRtlItem(it)) right += len;
-    else left += len;
-  }
+  if (!words.some(isRtlItem)) return layLeft(asc);
   // A line that begins and ends with such words runs their way, however much Latin stands between.
-  const ends = [words[0], words.at(-1)].filter(isRtlItem).length;
+  const { right, left, ends } = weigh(asc);
   const fromRight = right >= left || ends === 2 || (ends === 1 && asc[0].at !== undefined && standsRight(asc, room));
-  if (room) room.right = fromRight;
   return fromRight ? layRight(asc) : layLeft(asc);
 }
 
@@ -1046,11 +1074,11 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
   if (!bands.length) return { lines: [], gutters: [] };
 
   const gutters = detectColumnGutters(bands, pageW, pageH);
-  const whole = roomOf(rawItems, [0, pageW]);
+  const whole = roomOf(rawItems, [0, pageW], bands.map((band) => band.segments.flatMap((s) => s.items)));
   if (!gutters.length) {
     const lines = [];
     for (const band of bands) {
-      const allItems = band.segments.flatMap((s) => s.items);
+      const allItems = whole.rows[(whole.i = bands.indexOf(band))];
       const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW], whole);
       if (line.text) lines.push(line);
     }
@@ -1206,7 +1234,7 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
   for (const zone of zones) {
     if (zone.kind === 'full') {
       for (const band of zone.bands) {
-        const allItems = band.segments.flatMap((s) => s.items);
+        const allItems = whole.rows[(whole.i = bands.indexOf(band))];
         const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW], whole);
         if (line.text) lines.push(line);
       }
@@ -1214,8 +1242,9 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
       for (let ci = 0; ci < zone.cols.length; ci++) {
         const colBands = zone.cols[ci];
         const bounds = [zone.edges[ci], zone.edges[ci + 1]];
-        const room = colBands.length ? roomOf(rawItems, bounds) : null;
-        for (const cb of colBands) {
+        const room = roomOf(rawItems, bounds, colBands.map((cb) => cb.items));
+        for (const [i, cb] of colBands.entries()) {
+          room.i = i;
           const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds, room);
           if (line.text) lines.push(line);
         }
