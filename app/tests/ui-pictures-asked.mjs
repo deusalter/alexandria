@@ -69,7 +69,8 @@ try {
         document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
       [title, graph],
     );
-    return page.locator('#stamp').innerText();
+    // all of what it says: at 900 pixels the bar may leave out what was done
+    return page.locator('#stamp').evaluate(el => [...el.children].map(c => c.textContent).join('\n'));
   };
   // who painted what the graph wears, at its foot; the bar above says who put it on
   const painter = () => page.locator('.gfoot-which .gn-by').innerText();
