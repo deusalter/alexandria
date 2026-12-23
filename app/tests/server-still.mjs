@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { pass } from './helpers/still-server.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { getPowerStatus, setPowerSource } from '../server/connections/power.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 
@@ -117,6 +118,21 @@ await check('nothing is looked for within the time you asked it to wait', async 
   assert.equal(asked, 1);
   discoveries.stop();
   assert.equal((await pass(24)).times, 0, 'stopped');
+});
+
+await check('in the desktop app no program is started to ask about the battery', async () => {
+  let plugged = false;
+  setPowerSource(() => !plugged);
+  const alone = createDiscoveryScheduler({ archiveDir: looks, runner: async () => { throw new Error('nobody is to be asked'); } });
+  alone.start();
+  const d = await pass(24);
+  alone.stop();
+  assert.ok(d.times > 90, said(d));
+  assert.deepEqual(d.spawned, []);
+  assert.equal((await getPowerStatus()).onBattery, true);
+  plugged = true;
+  assert.equal((await getPowerStatus()).onBattery, false, 'it answers as of now');
+  setPowerSource(null);
 });
 
 for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });

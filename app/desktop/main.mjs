@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
   defaultArchiveDir,
@@ -2349,6 +2349,8 @@ function registerInProcessPdfPrinter() {
 
       registerInProcessPdfPrinter();
       registerIpcHandlers();
+      const { setPowerSource } = await import('../server/connections/power.mjs');
+      setPowerSource(() => powerMonitor.onBatteryPower);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {
