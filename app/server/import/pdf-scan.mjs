@@ -101,7 +101,7 @@ function printedNumbers(tops, feet) {
     else {
       // The first page of a chapter carries no number, and neither does the first of the book.
       for (let j = i - 1; j > last && i - j <= 2; j--) write(j, o);
-      if (last >= 0 && sure[last][0] === 'r' && o[0] === '1' && i - last <= 10) for (let j = last + 1; !labels[j]; j++) write(j, sure[last]);
+      if (last >= 0 && sure[last][0] === 'r' && o[0] === '1' && i - last <= 10) for (let j = last + 1; j < i && !labels[j]; j++) write(j, sure[last]);
     }
     write(i, o);
     last = i;

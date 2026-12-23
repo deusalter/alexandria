@@ -37,10 +37,10 @@ function scan(pages, { title = 'A Made-up Scan', picture = true } = {}) {
 }
 
 const WORDS = 'the keeper of the bridge wrote down each cart that crossed it and what the carter said of the road behind him while the river went by under the stones and nobody in the village asked to see the book until the winter when the ford was closed'.split(' ');
-// Twelve lines of text, no two pages alike.
+// Twelve lines of text that are one paragraph, no two pages alike.
 const body = (n, from = 90) => Array.from({ length: 12 }, (_, k) => {
   const at = (n * 7 + k * 11) % WORDS.length, line = [...WORDS.slice(at), ...WORDS].slice(0, 11).join(' ');
-  return [`${k ? '' : `Leaf ${n} says that `}${line}`.slice(0, 66), from + k * 14, 9.6 + ((n + k) % 3) * 0.3];
+  return [`${k ? '' : `Leaf ${n} says that `}${line}`.slice(0, k === 11 ? 40 : 66) + (k === 11 ? '.' : ''), from + k * 14, 9.6 + ((n + k) % 3) * 0.3, k ? 60 : 74];
 });
 const middle = (text, size) => 200 - (text.length * size * 0.66) / 2;   // in capitals
 const head = (text, size = 12) => [text, 40, size, 60];
@@ -113,6 +113,16 @@ try {
     const { texts } = await read(scan(pages, { title: 'Essays on the Country' }), 'essays.pdf');
     assert.deepEqual(texts.map((t) => t.title), ['Essays on the Country', ...names]);
     assert.ok(!texts.some((t) => t.label), 'no number is made up for them');
+  });
+
+  await check('Small Roman numbers in front, common ones after them', async () => {
+    const roman = ['iii', 'iv', 'v', 'vi', 'Vll', 'viii', '1x', 'x'], pages = [];
+    for (const [i, r] of roman.entries()) pages.push([head(i % 2 ? `${r} THE ROAD NORTH` : `TO THE READER ${r}`), ...body(i + 60)]);
+    for (let n = 1; n <= 50; n++) pages.push([head(n % 2 ? `THE ROAD NORTH ${n}` : `${n} THE ROAD NORTH`), ...body(n)]);
+    const { texts } = await read(scan(pages, { title: 'The Road North' }), 'north.pdf');
+    assert.deepEqual(texts.map((t) => t.title), ['The Road North', 'Pages 1–40', 'Pages 41–50']);
+    const label = (page) => texts.flatMap((t) => t.blocks.flatMap((b) => [b, ...(b.pageBreaks || [])])).find((b) => b.page === page)?.pageLabel;
+    assert.deepEqual([1, 5, 7, 8, 9, 58].map(label), ['iii', 'vii', 'ix', 'x', '1', '50']);
   });
 
   await check('The same pages without their pictures are read as before', async () => {
