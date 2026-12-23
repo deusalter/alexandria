@@ -23,7 +23,7 @@ import { formerFiles } from './manuscripts/former-files.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
-import { takenEntryIds } from './memory/privacy.mjs';
+import { getExclusions, takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -654,9 +654,11 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
 
     let restoredObj = parsed;
     let restoredRaw = entry.raw;
-    if (existing) {
+    const its = idBeside(id, entry.raw);
+    // Its old id may have been opened to agents for another note since, which is gone now.
+    const marked = !existing && (await getExclusions(archiveDir).catch(() => ({ items: [] }))).items.some((x) => x.ref === its);
+    if (existing || marked) {
       // It is named after the id it had, so that it stays private when it was.
-      const its = idBeside(id, entry.raw);
       let freshId = its;
       while (await findAnnotationFile(archiveDir, freshId)) freshId = `${its}-${crypto.randomBytes(3).toString('hex')}`;
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
