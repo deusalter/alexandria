@@ -84,7 +84,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
     want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
-    if (left) el.children[wide.dataset.i].scrollLeft = left;
+    if (left && el.children[wide.dataset.i]) el.children[wide.dataset.i].scrollLeft = left;
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
