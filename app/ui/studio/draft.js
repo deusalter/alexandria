@@ -16,7 +16,7 @@ const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t)
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
-// o: { api(method, url, body), local, record, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
+// o: { api(method, url, body), local, record, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript, whether another window changed it), onKept() }
 // record: only what stands there is sent, and nothing is written there anew (unsent.js).
 export async function openDraft(id, o) {
   let both = null; const { key, free } = o.record ? { key: o.record, free() {} } : await claimRecord(id, o.local, async (record) => (await import('./unsent.js')).sendRecord(record, { ...o, onOutside: (x) => { both = x; } }));
@@ -151,7 +151,7 @@ async function load(id, o, KEY, free, both) {
     for (const e of m.order) if (e.n != null) { more.set(e.n, { summary: e.summary || '', target: e.target ?? null }); nextN = Math.max(nextN, e.n + 1); }
     order = names; orderRev = r.orderRev; saves++; meta = r.manuscript; nextN = Math.max(nextN, r.nextN);
     if (place) { for (const s of now) if (s.kind === 'chapter') apply(rewrite(st, s.i, texts[nn(s.n)])); apply(retitle(st, m.order)); } else apply(replace(st, entries(m.order), texts));
-    o.onMeta?.(meta);
+    o.onMeta?.(meta, true);
   }
   const markers = (chapters, revOf, names) => [...chapters.map((key) => [id, key, revOf(key)].join(' ')), ...(names ? [id + ' ' + names] : [])];
   async function keepOther(chapters, revOf, names) {
@@ -167,7 +167,7 @@ async function load(id, o, KEY, free, both) {
     const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript); orderRev = r.orderRev;
     if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
-    meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
+    meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta, true);
   }
 
   /** Told that it changed. While words are on their way it is looked at after them. own: the server took the change for
