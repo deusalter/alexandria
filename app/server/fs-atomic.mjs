@@ -301,7 +301,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
 // What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
 // marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
 // something else did to a file, a program that stopped while writing perhaps, from what you did here.
-const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/]memory[\\/]notes[\\/]/i;
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts)[\\/]/i;
 const COPY_RE = /[\\/]\.?trash[\\/]/;
 const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
 const written = new Map();
