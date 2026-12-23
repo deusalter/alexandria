@@ -7,6 +7,7 @@ import {
   atomicWriteFile,
   contentRevision,
   copyToTrash,
+  rememberTime,
   readJsonIfExists,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
@@ -1242,6 +1243,7 @@ export async function saveNote(
       writtenMs = Math.max(Date.now(), prevDiskMs + 20);
       const nextDate = new Date(writtenMs);
       await fsp.utimes(absPath, nextDate, nextDate);
+      await rememberTime(absPath);
     }
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });

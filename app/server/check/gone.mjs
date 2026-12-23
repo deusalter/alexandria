@@ -5,7 +5,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { removedFrom, removedMarkName } from '../sync/removed.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
+import { marksIn } from './spoiled.mjs';
 
 const PAGE_RE = /\.(?:md|markdown|txt)$/i;
 const MOST_BYTES = 1024 * 1024;
@@ -53,6 +55,26 @@ function putThere(rel) {
   return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7] || 999}Z`);
 }
 
+/** Whether this is a copy of that file, made before it was written over, or the file itself. */
+const isCopyOf = (stampFor, t, rel) => t.startsWith('.trash/') && Boolean(t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : stampFor(t.slice(7), rel));
+
+/**
+ * What the trash knows of the marks of one book: `removed` are the prints of those you removed, letter for letter, and
+ * `copies` whatever lies there, a mark by itself or the whole file: [when, whether a mark is in it].
+ */
+async function marksTrashed(base, trash, rel, inCloud) {
+  const { trashStampFor } = await import('../history/engine.mjs');
+  const { start } = removedMarkName(path.posix.basename(rel, '.jsonl'));
+  const copies = [];
+  for (const [t, when] of trash) {
+    if (!isCopyOf(trashStampFor, t, rel) && !(t.startsWith('.trash/') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start))) continue;
+    if (isOnlineOnly(await statOrNull(at(base, t)), inCloud)) { copies.push([when, () => true]); continue; } // it is not fetched to be asked
+    const ids = new Set(marksIn(await fs.readFile(at(base, t)).catch(() => Buffer.alloc(0))).map((m) => m.id));
+    copies.push([when, (id) => ids.has(id)]);
+  }
+  return { copies, removed: await removedFrom(base, rel) };
+}
+
 /**
  * Whether the trash says that this file was put there: under its own name, after `after`, when it was last seen in its
  * place. A copy is also made there before a file is written over, and an earlier one of the same name may lie there.
@@ -70,8 +92,7 @@ async function trashKnows(base, trash, inCloud) {
       if (notes.some((e) => (own === e.path || own.startsWith(e.path + '/')) && !(e.at < after))) return true;
     }
     for (const [t, when] of trash) {
-      if (when < after || !t.startsWith('.trash/')) continue;
-      if (t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : trashStampFor(t.slice(7), rel)) return true;
+      if (!(when < after) && isCopyOf(trashStampFor, t, rel)) return true;
     }
     // A file by itself, or one in a folder that was put there: then the folder is one of its own.
     return kept.some(([[area, ...names], when]) => {
@@ -130,7 +151,7 @@ export async function readPast(base, { known = {}, settled = () => false, since 
   let trash = null;
   return { days, since, last, versions, on, trash: () => (trash ||= (async () => {
     const files = await readTrash(base, inCloud);
-    return { files: new Map(files), knows: await trashKnows(base, files, inCloud) };
+    return { files: new Map(files), knows: await trashKnows(base, files, inCloud), marks: (rel) => marksTrashed(base, files, rel, inCloud) };
   })()) };
 }
 
