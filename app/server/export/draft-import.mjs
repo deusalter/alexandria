@@ -1621,11 +1621,12 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const titlePage = readManuscriptTitlePage(paras, coreProps.author);
   if (titlePage) {
     // The page is what you see and may have retyped; the file's properties still say what it was. The page wins,
-    // unless the two differ only in capitals, since the format sets the title in capitals.
-    const newer = (page, kept) => (page && page.toLowerCase() !== String(kept).trim().toLowerCase() ? page : kept);
-    title = newer(titlePage.title, title);
-    subtitle = newer(titlePage.subtitle, subtitle);
-    if (!options.byline?.trim?.() && !options.author?.trim?.()) byline = newer(titlePage.author, byline);
+    // except where its title is only the kept one as the format sets it, in capitals. Compared as the export
+    // writes it: going down from capitals would not give "ß" back.
+    const asSet = (s) => String(s).replace(/\s+/g, ' ').trim().toUpperCase();
+    if (titlePage.title && titlePage.title.replace(/\s+/g, ' ').trim() !== asSet(title)) title = titlePage.title;
+    subtitle = titlePage.subtitle || subtitle;
+    if (!options.byline?.trim?.() && !options.author?.trim?.()) byline = titlePage.author || byline;
     addWarning(warnings, titlePage.other.length
       ? `The title page was read as the title and author. These lines of it were not kept: ${titlePage.other.join(' / ')}`
       : 'The title page was read as the title and author.');

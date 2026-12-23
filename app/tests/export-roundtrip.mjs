@@ -341,6 +341,15 @@ try {
     const retyped = retype(out.buffer, [['THE SALT ROAD', 'THE COAST ROAD'], ['>Clara Fenwick<', '>C. F. Reyes<']]);
     const back = await importDraftBuffer(tmpDir, retyped, out.filename);
     assert.deepEqual([back.manuscript.title, back.manuscript.author], ['THE COAST ROAD', 'C. F. Reyes']);
+
+    // Set in capitals on the page, a title must not come back in them: not every letter survives the way down.
+    for (const title of ['Die Stra\u00dfe', 'The \ufb01eld  Notes', 'Anna\u2019s "Last" Year']) {
+      const { manuscript: m } = await createManuscript(tmpDir, { title, kind: 'novel' });
+      await saveManuscriptChapter(tmpDir, m.id, 1, { title: 'One', text: 'Words.' });
+      const made = await exportManuscriptDocx(tmpDir, m.id, {});
+      const read = await importDraftBuffer(tmpDir, made.buffer, made.filename);
+      assert.equal(read.manuscript.title, m.title);
+    }
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
