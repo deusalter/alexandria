@@ -93,7 +93,8 @@ function settle(list, rows) {
    of yours. A note's path is asked for again before it is shown. */
 export function wasIn(what, before) {
   const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
-  if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].slice(0, 14));
+  let notes = 0; // the two addresses stay, however many notes follow them
+  if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
 }
 export async function lastNotes() {
   const paths = store.get('lately', []).filter(x => x[0] !== '#');
@@ -139,7 +140,9 @@ export function column(P) {
         P.find,
         b('New', () => newNote(P), '', { title: 'New note (N)' }),
       );
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  const here = (state.route.arg || '').split('/')[0],
+    foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
   const entry = n =>
     h(
       'a',
@@ -176,7 +179,7 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
@@ -526,9 +529,12 @@ export async function contents(P) {
 
 // ---------- the trash ----------
 export async function trash(P) {
-  const got = await api('GET', '/api/notes/trash').catch(() => ({ items: [] }));
+  const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
   if (!P.page.isConnected) return;
-  const { items } = got;
+  const items = [
+    ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
+    ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
+  ].sort((a, b) => b.at - a.at);
   P.leaf.append(
     h(
       'div',
@@ -538,11 +544,11 @@ export async function trash(P) {
         h(
           'div',
           { class: 'tr-row' },
-          h('span', null, stem(t.originalPath)),
-          h('i', null, parent(t.originalPath)),
+          h('span', null, t.name),
+          h('i', null, t.from),
           b('Put back', async () => {
             try {
-              await api('POST', '/api/notes/trash/restore', { id: t.id });
+              await api('POST', t.back, { id: t.id });
               forget();
               redraw();
             } catch (e) {
