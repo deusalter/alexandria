@@ -844,8 +844,9 @@ function drawOverlay(v, sem, now) {
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
       if (!landUnder(q, v, land)) return null;
       const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
-      const free = (r, most) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r)
-        && !landUnder([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && centers.every(([x, y], k) => k === c.k || away(r, x, y) > away(r, bx, by)) && traceOverlap(r, v, sem) <= most;
+      const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
+      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => k === c.k || away(r, x, y) > own); };
+      const free = (r, most) => open(r) && !landUnder([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most);
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
@@ -854,12 +855,20 @@ function drawOverlay(v, sem, now) {
         }
         return null;
       };
-      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little.
+      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
+      // squares for as long as its own shape is the nearest. Among many shapes that is soon over, and the title stays where it was.
       const least = () => {
         let most = landUnder(q, v, land) / 4, to = null;
-        for (let y = 2; y <= v.h - 2 - h; y += 4) for (let x = 2; x <= v.w - 2 - w; x += 4) {
-          const r = [x, y, x + w, y + h], much = landUnder(r, v, land);
-          if (much < most && !hit(r, others) && !hitCore(r)) { most = much; to = r; }
+        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
+        for (let s = 0, on = true; on && s <= far; s += 4) {
+          on = false;
+          for (let d = -s; d <= s; d += 4) for (const [x, y] of [[x0 + d, y0 - s], [x0 + d, y0 + s], [x0 - s, y0 + d], [x0 + s, y0 + d]]) {
+            const r = [x, y, x + w, y + h];
+            if (r[0] < 2 || r[1] < 2 || r[2] > v.w - 2 || r[3] > v.h - 2 || !nearest(r)) continue;
+            on = true;
+            const much = landUnder(r, v, land);
+            if (much < most && open(r)) { most = much; to = r; }
+          }
         }
         if (to) to.forEach((n, k) => { q[k] = n; });
         return to;
@@ -3134,7 +3143,8 @@ window.__pf = { R, frame: 0, aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
-  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
+  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
+  shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
 resize();
 $('#nN').textContent = fmt(N); $('#nE').textContent = fmt(E); $('#nC').textContent = C; $('#seed').textContent = String(SEED).padStart(4, '0');
