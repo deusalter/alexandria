@@ -9,14 +9,20 @@ export { equal, ok } from './bare.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dev-archive', 'books');
 
+// Each check closes the copies of the app it opened: kept until the end of the suite they take gigabytes.
+const own = new AsyncLocalStorage();
+function makeRunner() {
+  const runner = createRunner();
+  return { ...runner, check: (name, fn) => runner.check(name, async () => { const mine = []; try { await own.run(mine, fn); } finally { for (const c of mine) await c.close(); } }) };
+}
+
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
 export async function openReader(books = ['w-moby-dick'], beside = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
   for (const b of books) fs.cpSync(path.join(SEED, b), path.join(dir, 'books', b), { recursive: true });
   let srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || createRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
+  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || makeRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
-  const own = new AsyncLocalStorage(); // what the check that is running has opened
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
     async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
@@ -25,8 +31,8 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
-    // Several checks at once, but only a few copies of the app open at a time: each check closes what it opened.
-    async together(checks, most = 4) { const left = checks.slice(); aside = true; try { await Promise.all(Array.from({ length: most }, async () => { while (left.length) { const mine = []; try { await own.run(mine, left.shift()); } finally { for (const c of mine) await c.close(); } } })); } finally { aside = false; } for (const c of browser.contexts()) await c.close(); },
+    // Several checks at once, but only a few copies of the app open at a time.
+    async together(checks, most = 4) { const left = checks.slice(); aside = true; try { await Promise.all(Array.from({ length: most }, async () => { while (left.length) await left.shift()(); })); } finally { aside = false; } for (const c of browser.contexts()) await c.close(); },
     async restart() { srv = await srv.restart(); },
     async finish() { if (errors.length) { console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); } await browser.close(); for (const x of [{ stop: () => srv.stop(false), dir }, ...also]) { await x.stop(); fs.rmSync(x.dir, { recursive: true, force: true }); } process.exit(runner.finish() || errors.length ? 1 : 0); },
   };
