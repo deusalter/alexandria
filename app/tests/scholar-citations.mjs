@@ -720,6 +720,9 @@ await check('Regression pass 4: footnote block interrupters, code blocks after l
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Again.[^b] Three [@m, 7].\n\n[^a]: Mine.\n[^b]: Mine too.\n'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
   assert.deepEqual((await own('Zero [@w]. One.[^a] Two [@m, 7].\n\n[^a]: See [@m, 5].\n')).slice(1, 2), ['Melville (n 2) 7.']);
   assert.deepEqual(await own('A[^none] [@m, 5]. B [@m, 7].'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.'], 'a footnote without its words has a number too');
+  // A footnote inside a footnote is printed in it: it is read there, and what it cites is found under that number
+  const nested = await own('One.[^a] Two [@m, 7].\n\n[^b]: See [@m, 5].\n\n[^a]: Mine.[^b]\n');
+  assert.deepEqual(nested, ['Melville (n 1) 7.', 'Herman Melville Moby-Dick 5.']);
   // Numbers begin again in each chapter: there it is cited in full, and then by the number it has in that chapter
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Two [@w]. Three [@m, 7].\n\n[^a]: Mine.\n', { priorClusters: [{ items: [{ key: 'w' }] }, { items: [{ key: 'm', locator: '1' }] }] }).then((t) => [t[0], t[2]]), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
 
