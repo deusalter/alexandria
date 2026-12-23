@@ -166,7 +166,7 @@ function sha256Buf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function sha256FileStreaming(filePath) {
+export function sha256FileStreaming(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fsSync.createReadStream(filePath, { highWaterMark: 64 * 1024 });
@@ -896,8 +896,8 @@ async function measureHistoryObjects(archiveDir) {
   return { objects, totalBytes };
 }
 
-/** A picture, a recording, or anything too large to be a page: what may make way before a day of words does. */
-const mayMakeWay = (f, size) => !isTextFileName(f.obj) || size > MAX_SINGLE_OBJECT_BYTES;
+/** What may make way before a day of words does: pictures, sound, film and PDFs. A board or a screenplay is words. */
+const MAKES_WAY = /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic|heif|mp3|m4a|wav|ogg|oga|opus|flac|aac|mp4|m4v|mov|webm|mkv|avi|ogv|pdf)$/i;
 
 /** The fewest of `loose` (`{ size, last }`) that free `over` bytes: the largest first, and once one is enough, the one gone longest. */
 function filesToLetGo(loose, over) {
@@ -916,8 +916,8 @@ function filesToLetGo(loose, over) {
 /**
  * Enforce GFS retention (daily / weekly / monthly) and a byte cap (`maxBytes`, counting shared
  * objects across computers ONCE), then garbage-collect unreferenced `history/objects/`. Over the cap,
- * large files that are in no checkpoint and not in the newest day make way first (their days keep the
- * name and hash), and whole days, the oldest first, only when that is not enough.
+ * pictures, recordings and PDFs that are in no checkpoint and not in the newest day make way first (their
+ * days keep the name and hash), and whole days, the oldest first, only when that is not enough.
  */
 export async function pruneHistory(archiveDir, opts = {}) {
   return withHistoryLock(archiveDir, () => pruneHistoryUnlocked(archiveDir, opts));
@@ -1007,11 +1007,12 @@ async function pruneHistoryUnlocked(
   const effectiveCap = cap && Math.max(cap, pinned.bytes + (pinned.bytes >= cap ? Math.max(1024 * 1024, quarter) : quarter));
 
   const droppedObjRefs = new Set();
-  if (effectiveCap > 0 && refInfo.bytes > effectiveCap) {
+  // While a day cannot be read nothing is deleted from `objects/` (below): giving up files or days would gain no room.
+  if (effectiveCap > 0 && refInfo.bytes > effectiveCap && !(manifests._unreadableCount > 0)) {
     const loose = new Map();
     kept.forEach(({ files }, last) => {
       for (const f of files) {
-        if (!f.obj || pinned.refs.has(f.obj) || !mayMakeWay(f, sizeOf(f))) continue;
+        if (!f.obj || pinned.refs.has(f.obj) || !MAKES_WAY.test(f.obj)) continue;
         if (!loose.has(f.obj)) loose.set(f.obj, { obj: f.obj, size: sizeOf(f), last });
       }
     });

@@ -75,8 +75,8 @@ export function mount(main, route, ctx) {
     busy = true; button.disabled = true; page.setAttribute('aria-busy', 'true');
     const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400);
     try {
-      const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [] } = await restore(v.id), day = longDate(dayOf(v));
-      const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash')].filter(Boolean);
+      const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [], notKept = [] } = await restore(v.id), day = longDate(dayOf(v));
+      const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash'), many(notKept, 'file was', 'files were', 'not kept from that day')].filter(Boolean);
       toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: async () => {
         if (busy) return toast('Another day is on its way back. What was there before is kept as a day of its own.', 8000);
         busy = true; page.setAttribute('aria-busy', 'true');

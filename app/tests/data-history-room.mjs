@@ -69,8 +69,8 @@ try {
     const back = await restoreArchiveToDaySafe(dir, idOf(5));
     assert.equal(back.ok, true);
     assert.equal(await fs.readFile(abs(dir, page), 'utf8'), wordsOf(5));
+    assert.deepEqual(back.notKept, [extra]);
     assert.equal(back.warnings.length, 1);
-    assert.match(back.warnings[0], /scan\.png/);
     assert.doesNotMatch(back.warnings[0], /book/i);
   });
 
@@ -86,6 +86,28 @@ try {
       const f = await inDay(dir, n, rel);
       assert.ok(f.obj && await isKept(dir, f), `${rel} is still kept`);
     }
+  });
+
+  await check('a board, a screenplay or a file without an ending is words, and never makes way', async () => {
+    const pages = ['Ideas.canvas', 'Scene.fountain', 'README', 'Letter.docx', 'Plan.svg'].map((x) => `memory/notes/${x}`);
+    const all = (text) => async (d) => { for (const rel of pages) await write(d, rel, text + ' '.repeat(3 * KB)); };
+    const photo = 'memory/notes/photo.png';
+    const dir = await archive('boards', 80, [all('an idea I later rubbed out'), all('blank'), add(photo, 60), remove(photo)], 0);
+    await pruneHistory(dir, { maxBytes: 105 * KB }); // a little over: the pages of the first day alone would do
+    for (const rel of pages) {
+      const f = await inDay(dir, 1, rel);
+      assert.ok(f.obj && await isKept(dir, f), `${rel} is still kept`);
+    }
+    assert.equal((await inDay(dir, 3, photo)).obj, null);
+  });
+
+  await check('while a day cannot be read, no other day gives anything up', async () => {
+    const extra = 'memory/notes/scan.png';
+    const dir = await archive('unreadable', 0, [add(extra, 60), remove(extra), null], 0);
+    await fs.writeFile(path.join(dir, 'history', 'days', '2026-11-30-win32-room02.json'), '{');
+    await pruneHistory(dir, { maxBytes: 20 * KB });
+    for (let n = 1; n <= 3; n++) assert.equal(await wordsThen(dir, n), wordsOf(n));
+    assert.ok(await isKept(dir, await inDay(dir, 1, extra)));
   });
 
   await check('a file that a checkpoint of yours holds never makes way', async () => {
