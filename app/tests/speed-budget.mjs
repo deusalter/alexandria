@@ -66,6 +66,10 @@ try {
     }
   });
 
+  // Only what opening needs is counted. What the app fetches once it is quiet (ui-lazy-startup covers it) would
+  // otherwise join the count on a slow machine.
+  await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+
   const openScriptBefore = await getScriptMs();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(document.querySelector('.page.library .lib-title')?.textContent?.trim()), null, {
