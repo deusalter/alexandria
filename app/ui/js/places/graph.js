@@ -13,7 +13,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
@@ -252,6 +252,7 @@ function forwardKeys(win) {
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
+    if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
       if (askOpen()) { stop(e); backOutOfAsk(); return; }
       if (closeGraphSelection()) { stop(e); return; }
@@ -357,7 +358,7 @@ export function mount(main) {
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
-    h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+    arrow(),
   );
   const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over

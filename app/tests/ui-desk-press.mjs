@@ -67,7 +67,7 @@ const checks = [
     const { p } = await open(); await ready(p, 'pdf'); for (const name of ['Size', 'Face']) {
       const word = p.locator(`.press-ask:has-text("${name}") button`); ok((await word.boundingBox()).height >= 28, name + ' is tall enough to press'); await word.click();
       const x = await p.evaluate(() => { const s = document.querySelector('.press-side'), l = s.querySelector('[role=menu]').getBoundingClientRect(), r = s.getBoundingClientRect(); return { slid: s.scrollLeft, wide: s.scrollWidth - s.clientWidth, over: Math.max(l.right - r.right, r.left - l.left) }; }); equal([x.slid, x.wide], [0, 0], name + ' keeps the column still'); ok(x.over <= 0, name + ' is whole');
-      await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.getAttribute('aria-label') || '')).startsWith(name), name + ' has the focus again');
+      await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.textContent)).startsWith(name), name + ' has the focus again');
     }
   }),
   () => check('close up, the arrows read the left page, then the right, then turn', async () => {
@@ -88,6 +88,10 @@ const checks = [
     const [d2] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('.press-do .primary')]);
     const keptMd = fs.readFileSync(await d2.path(), 'utf8');
     ok(keptMd.includes('<!-- ax-quote id="q-1"'), 'Quote links: Kept preserves ax-quote');
+  }),
+  () => check('Markdown by chapter shows each file on pages of its own', async () => {
+    const { p } = await open({ title: 'Two Files', chapters: [{ n: 1, title: 'One', text: 'The first words.\n' }, { n: 2, title: 'Two', text: 'The second words.\n' }] }); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=markdown]'); await ready(p, 'markdown'); equal((await press(p)).count, 1, 'one file'); await p.click('.press-ask:has-text("Files") button'); await p.click('.press-ask [role=menuitemradio]:has-text("By chapter")'); await ready(p, 'markdown');
+    equal((await press(p)).count, 3, 'three files'); const frame = () => p.frames().find((f) => /format=markdown/.test(f.url()) && /layout=chapters/.test(f.url())), names = await frame().evaluate(async () => { const s = await window.stage.ready; return s.starts.map((x) => x.title); }); ok(names[0] === 'README.md' && names.length === 3 && names.slice(1).every((x) => /\.md$/.test(x)), 'named: ' + names);
   }),
   () => check('a name that could not be kept is said, once, and nothing is saved without it', async () => {
     const { p } = await open(); await ready(p, 'pdf'); let asked = 0, made = 0; await p.route('**/api/manuscripts/**', (r) => r.request().method() === 'PATCH' ? (asked++, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })) : r.continue()); p.on('request', (r) => { if (r.url().includes('/api/export/manuscript/')) made++; });

@@ -206,7 +206,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const prompt =
     before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
-  await recordOutbound(archiveDir, {
+  const sent = await recordOutbound(archiveDir, {
     agent,
     purpose: 'graph:compose',
     place: 'graph',
@@ -234,6 +234,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     enough = new AbortController(); // it says more than anybody could use
   const whole = await streamAgentReply({
     agent,
+    outboundId: sent.id,
     prompt,
     typed: wish,
     archiveDir,
