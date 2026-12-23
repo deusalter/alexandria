@@ -27,6 +27,7 @@ import {
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
 import { isSavedPageAssetsDir } from './folder.mjs';
+import { belongsInFolder, orderInFolder } from './readers.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
@@ -181,14 +182,14 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
       if (SKIP_FILES.has(lower)) continue;
 
       const ext = path.extname(lower);
-      if (!SUPPORTED_EXT_SET.has(ext)) continue;
       if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
+      if (!SUPPORTED_EXT_SET.has(ext) || !(await belongsInFolder(fullPath))) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
 
   await walk(rootDir, '');
-  return discovered;
+  return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
 
 export class ImportQueue extends EventEmitter {
@@ -211,6 +212,7 @@ export class ImportQueue extends EventEmitter {
     this.persistTimer = null;
     this.persistDirtyCount = 0;
     this.pendingUnlinks = [];
+    this.preservedStaging = new Set();
     this.dupIndex = null;
     this.seq = 0;
   }
@@ -241,16 +243,48 @@ export class ImportQueue extends EventEmitter {
   async _loadFromDisk() {
     let raw = null;
     let queueFileTrusted = false;
+    let queueFileCorrupt = false;
     try {
       const txt = await fs.readFile(this.queueFile, 'utf8');
       const parsed = JSON.parse(txt);
       if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
         raw = parsed;
         queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
       }
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    }
+    if (queueFileCorrupt) {
+      // Preserve a copy of the unreadable queue file in .trash/ and remember every existing
+      // staged file so a later enqueue + restart never sweeps uploads from the damaged queue.
+      try {
+        const trashDir = safeResolve(this.archiveDir, '.trash');
+        await ensureDir(trashDir);
+        const backupPath = path.join(trashDir, `import-queue.corrupt-${Date.now()}.json`);
+        await fs.copyFile(this.queueFile, backupPath);
+      } catch {
+        // best-effort backup
+      }
+      try {
+        const stagedEntries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+        for (const e of stagedEntries) {
+          if (e.isFile()) this.preservedStaging.add(e.name.toLowerCase());
+        }
+      } catch {
+        // staging dir may not exist
+      }
+    }
+    if (raw && Array.isArray(raw.preservedStaging)) {
+      for (const name of raw.preservedStaging) {
+        if (typeof name === 'string' && name.trim()) {
+          this.preservedStaging.add(name.trim().toLowerCase());
+        }
       }
     }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
@@ -293,11 +327,12 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
     }
 
-    this.loaded = true;
-    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly
+    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly,
+    // and mark `loaded = true` strictly AFTER sweeping so no concurrent enqueueBuffer can race with the sweep.
     if (queueFileTrusted) {
       await this._sweepOrphanedStaging().catch(() => {});
     }
+    this.loaded = true;
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
@@ -319,6 +354,7 @@ export class ImportQueue extends EventEmitter {
     for (const e of entries) {
       const full = path.resolve(this.stagingDir, e.name);
       if (e.isFile()) {
+        if (this.preservedStaging.has(e.name.toLowerCase())) continue;
         if (!referenced.has(full.toLowerCase())) {
           await safeUnlink(full);
         }
@@ -336,7 +372,7 @@ export class ImportQueue extends EventEmitter {
     return `imp-${Date.now()}-${this.seq}-${crypto.randomBytes(2).toString('hex')}`;
   }
 
-  _persist() {
+  _persist({ allowWhenClosed = false } = {}) {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
@@ -345,6 +381,7 @@ export class ImportQueue extends EventEmitter {
     const toUnlink = this.pendingUnlinks.length > 0 ? this.pendingUnlinks.splice(0) : [];
     const snapshot = {
       version: 1,
+      ...(this.preservedStaging.size > 0 ? { preservedStaging: [...this.preservedStaging] } : {}),
       items: this.records.map((r) => ({
         ...r,
         stagedPath: this._toStoredPath(r.stagedPath),
@@ -353,7 +390,7 @@ export class ImportQueue extends EventEmitter {
       })),
     };
     const write = async () => {
-      if (this.closed) return;
+      if (this.closed && !allowWhenClosed) return;
       await ensureDir(path.dirname(this.queueFile));
       await atomicWriteJson(this.queueFile, snapshot);
       // Unlink staged files strictly AFTER the updated queue state is safely on disk
@@ -631,6 +668,12 @@ export class ImportQueue extends EventEmitter {
     this._emitItem(rec);
     this._kickWorker();
     return toPublicItem(rec);
+  }
+
+  /** The Calibre books that wait here or are being read, by their keys. */
+  async comingFromCalibre() {
+    await this.ensureLoaded();
+    return new Set(this.records.filter((r) => (r.state === 'waiting' || r.state === 'reading') && r.calibreMeta?.calibreKey).map((r) => r.calibreMeta.calibreKey));
   }
 
   async enqueueCalibreEntries(entries) {
@@ -1088,6 +1131,7 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
+          ...Object.fromEntries(['names', 'named', 'fromWaiting', 'noted', 'removed'].filter((k) => res[k]).map((k) => [k, res[k]])),
           works: res.works || [],
         };
       } else {
@@ -1146,6 +1190,10 @@ export class ImportQueue extends EventEmitter {
   }
 
   close() {
+    if (!this.closed && this.persistDirtyCount > 0) {
+      // Flush any debounced state changes from already-completed items before closing
+      this._persist({ allowWhenClosed: true }).catch(() => {});
+    }
     this.closed = true;
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
@@ -1156,6 +1204,8 @@ export class ImportQueue extends EventEmitter {
       this.activeAbort.abort();
     }
     this.removeAllListeners();
+    const pending = [this.activeDonePromise, this.saveChain].filter(Boolean);
+    return pending.length > 0 ? Promise.allSettled(pending).then(() => {}) : Promise.resolve();
   }
 }
 
@@ -1171,11 +1221,38 @@ export function getImportQueue(archiveDir) {
   return q;
 }
 
+/**
+ * Resume persisted waiting/interrupted items in `.alexandria/import-queue.json` on server boot
+ * without instantiating a queue when no pending work exists on disk.
+ */
+export async function resumeImportQueueIfPending(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const queueFile = path.join(key, QUEUE_REL);
+  if (!(await fileExists(queueFile))) return false;
+  let needsLoad = false;
+  try {
+    const parsed = JSON.parse(await fs.readFile(queueFile, 'utf8'));
+    const items = parsed && Array.isArray(parsed.items) ? parsed.items : null;
+    if (!items) {
+      needsLoad = true;
+    } else {
+      needsLoad = items.some((r) => r && (r.state === 'waiting' || r.state === 'reading'));
+    }
+  } catch {
+    needsLoad = true;
+  }
+  if (!needsLoad) return false;
+  const q = getImportQueue(key);
+  await q.ensureLoaded();
+  return true;
+}
+
 export function closeImportQueue(archiveDir) {
   const key = path.resolve(archiveDir);
   const q = activeQueues.get(key);
   if (q) {
-    q.close();
     activeQueues.delete(key);
+    return q.close();
   }
+  return Promise.resolve();
 }

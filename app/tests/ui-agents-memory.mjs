@@ -60,7 +60,12 @@ try {
     await at('agent-memory');
     await page.waitForSelector('.voices[data-empty]');
     await page.waitForSelector('.vc[data-agent=antigravity] .vc-away');
-    await page.click('.vc[data-agent=claude] >> text=Read me');
+    await page.setViewportSize({ width: 600, height: 800 }); // the narrowest window: the buttons stand apart, each with all of its words
+    const all = await page.locator('.vc :is(h2, .big)').evaluateAll(all => all.map(e => ({ ...e.getBoundingClientRect().toJSON(), cut: e.scrollWidth - e.clientWidth })));
+    const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    must(all.length === 5 && all.every((a, i) => a.right <= 600 && a.cut < 2 && all.slice(i + 1).every(b => apart(a, b))), `they lie over each other: ${JSON.stringify(all)}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click('.vc[data-agent=claude] >> text=Let it get to know you');
     must(
       /notes, journal entries and drafts will be sent to Claude Code/.test(await page.textContent('.vc-ask p')),
       'it does not say what is sent',
@@ -89,8 +94,27 @@ try {
     ],
   });
   const guess = await add('claude', 'You may be writing about tides.', 0.4);
+
+  await runner.check('while only one of them knows something, the buttons of the others stay in their columns', async () => {
+    const three = r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: true })) });
+    await page.route(/\/api\/agents$/, three);
+    for (const [place, width] of [['agent-memory', 600], ['agent-memory/claude', 760]]) {
+      await at(place);
+      await page.waitForSelector('.vc[data-agent=antigravity] .vc-read');
+      await page.setViewportSize({ width, height: 800 });
+      const all = await page.locator('.vc-read').evaluateAll(all => all.map(e => [e.closest('.vc').getBoundingClientRect().right - e.getBoundingClientRect().right, e.scrollWidth - e.clientWidth]));
+      must(all.length === 3 && all.every(([room, cut]) => room >= -0.5 && cut < 2), `at ${width} a button leaves its column: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.unroute(/\/api\/agents$/, three);
+  });
+
   const other = await add('codex', 'You read letters before treatises.', 0.7);
-  await add('codex', 'Benchmarks of 1894', 0.5, { kind: 'research', summary: 'They were cut above mean high water.', evidence: [] });
+  const found = await add('codex', 'Benchmarks of 1894', 0.5, {
+    kind: 'research',
+    summary: 'They were cut above mean high water.',
+    evidence: [],
+  });
 
   await runner.check('each agent speaks for itself, louder the surer it is', async () => {
     await at('agent-memory');
@@ -124,6 +148,11 @@ try {
       'wrong sides',
     );
     must((await page.textContent('.cm-side.l .ev-note')) === 'You marked it twice.', 'its own words are missing');
+    const own = await page.evaluate(() => {
+      const { paddingLeft, borderBottomWidth } = getComputedStyle(document.querySelector('.cm-side.l .ev-note'));
+      return [paddingLeft, borderBottomWidth];
+    });
+    must(own.every(x => x === '0px'), `its own words stand like a field to write in: ${own}`);
     must((await page.locator('.claim .threads g').count()) === 3, 'three threads');
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: under the claim
     await page.waitForFunction(() => {
@@ -152,6 +181,36 @@ try {
     }, usual);
     await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.getAttribute('.cm-side.l a', 'href')).endsWith('?at=' + first.ref), 'it leads elsewhere');
+  });
+
+  await runner.check('where it has something from is a link only if that is in your archive', async () => {
+    const { note: kept } = await sent('POST', '/api/notes/file', { title: 'A note you have', content: 'Kept.' });
+    await page.route(/\/api\/agent-memory(\?|$)/, async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const res = await r.fetch(),
+        list = await res.json();
+      for (const x of list.items)
+        if (x.id === found)
+          x.sources = [
+            { title: 'A pilot nobody has', year: 1801, ref: 't-a-pilot-nobody-has-1:2' },
+            { title: 'Yours', ref: first.ref },
+            { title: 'A note you threw away', ref: 'note:Gone/A note you threw away.md' },
+            { title: 'A note you have', ref: 'note:' + kept.path },
+          ];
+      await r.fulfill({ response: res, json: list });
+    });
+    const gone = page.waitForResponse(r => /\/notes\/file\?path=Gone/.test(r.url()));
+    await at('agent-memory/codex/' + found);
+    await (await gone).finished();
+    await until(() => document.querySelectorAll('.cm-from').length === 4 && document.querySelectorAll('.cm-from a').length === 2);
+    const said = await page.locator('.cm-from').evaluateAll(all => all.map(p => [p.textContent, p.querySelectorAll('a').length]));
+    must(said[0][0] === 'A pilot nobody has, 1801' && said.map(x => x[1]).join() === '0,1,0,1', JSON.stringify(said));
+    const leads = await page.locator('.cm-from a').evaluateAll(all => all.map(a => a.getAttribute('href')));
+    must(leads[0].startsWith('#reader/') && leads[1].startsWith('#human-memory/n/'), leads.join());
+    await page.unroute(/\/api\/agent-memory(\?|$)/);
+    await at('agent-memory');
+    await page.click(`.cl[data-id=${sure}] .cl-say`);
+    await page.waitForSelector('.claim .threads g');
   });
 
   await runner.check('you say it is not so in your own words, kept as you typed them, and take it back', async () => {
@@ -258,6 +317,33 @@ try {
     await page.waitForSelector('.claim');
   });
 
+  await runner.check('left before the first list has come, the page shows the memory as it is when you come back', async () => {
+    const id = await add('codex', 'You read at night.', 0.5),
+      held = [],
+      list = /\/api\/agent-memory$/;
+    await page.goto('about:blank'); // no list of the page before is on its way
+    await page.route(list, async r => {
+      const answer = await r.fetch();
+      if (!held.length) await new Promise(done => held.push(done));
+      return r.fulfill({ response: answer }).catch(() => {});
+    });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#agent-memory`);
+    for (let i = 0; i < 100 && !held.length; i++) await page.waitForTimeout(50);
+    must(held.length && !(await page.locator('.cl').count()), 'the first list was not held');
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForSelector('.page.library');
+    // Nobody tells the page of this one either.
+    await sent('DELETE', '/api/agent-memory/' + id);
+    await page.evaluate(() => (location.hash = '#agent-memory'));
+    await page.waitForSelector('.page.minds');
+    held.forEach(done => done());
+    await page.waitForSelector('.voices .cl');
+    must(!(await page.locator('.cl', { hasText: 'You read at night.' }).count()), 'what was forgotten meanwhile is shown');
+    await page.unroute(list);
+    await page.evaluate(id => (location.hash = '#agent-memory/claude/' + id), guess);
+    await page.waitForSelector('.claim');
+  });
+
   await runner.check('answered twice while neither can be kept, a claim goes back to what the archive has', async () => {
     const lost = /\/(reply|restore)$/;
     await page.route(lost, async r => {
@@ -330,7 +416,7 @@ try {
     must(await inSight('.cm-mid .th-acts'), 'it cannot be answered');
     must((await page.textContent('.cm-mid .th-acts .on')) === 'Not so', 'what you said is not shown');
     await page.click('.cm-sure button');
-    must(await page.isVisible('.cm-why >> text=You kept three more in May.'), 'it does not say what changed its mind');
+    must((await page.locator('.cm-why').textContent()) === 'You kept three more in May.', 'it does not say what changed its mind, and only that');
     await page.click('.th-acts >> text=Not so');
     await page.waitForSelector('.cm-slip textarea');
     must(await inSight('.cm-slip .th-acts'), 'your answer cannot be saved');
@@ -392,7 +478,7 @@ try {
         body: frames.map(([k, d]) => `event: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join(''),
       });
     });
-    await page.click('.vc[data-agent=claude] >> text=Have it read you again');
+    await page.click('.vc[data-agent=claude] >> text=Let it look again');
     await page.click('text=Send them');
     await page.waitForSelector('.cl[data-id=cl-u-77]');
     must(body.agent === 'claude', 'another agent was asked');
