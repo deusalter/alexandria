@@ -6,7 +6,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
-import { keeps } from './keeping.js';
+import { comeBack, keeps, leaves } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
@@ -28,14 +28,15 @@ const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks
 /* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
   const moves = movesAhead(); // asked before the note is read: it may be moved meanwhile
-  let n;
+  let n, mine; // mine: what you wrote here a moment ago, when it could not be saved
   const lead = (path, how) => (P.beside ? P.beside.to(path) : go(toNote(path), how));
   // A slow one has its name already.
   const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
-    n = P.path ? (await ask('/api/notes/file', { path: P.path })).note : BLANK;
+    if (P.path) [{ note: n }, mine] = await comeBack(P.path, () => ask('/api/notes/file', { path: P.path }), () => P.page.isConnected);
+    else n = BLANK;
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
@@ -56,13 +57,12 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (P.path) wasIn(P.path);
-  let mtime = n.mtimeMs,
-    rev = n.rev || null,
-    saved = n.content,
+  let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
+    back = null,
     busy = null,
     timer = null,
     given = null, // what a template wrote into a new note: there is no file until you write
-    untitled = !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
+    untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -158,7 +158,7 @@ export async function note(P, at) {
     heading.textContent = title.value.trim() || 'Untitled';
   };
   const body = sheet({
-    text: n.content,
+    text: mine ? mine.text : n.content,
     ctx,
     onChange: () => {
       names.sync();
@@ -508,15 +508,32 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
-  P.stop.push(async () => {
+  P.stop.push(() => {
     clearTimeout(timer);
     body.close();
     body.destroy();
-    await save();
-    if (untitled) await inTurn(rename); // it takes its name from its first line
-    left = true;
-    if (safe()) finish(); // or it goes on trying, and the window waits for it
+    const last = async () => {
+      await save();
+      if (untitled) await inTurn(rename); // it takes its name from its first line
+      left = true;
+      if (safe()) finish(); // or it goes on trying, and the window waits for it
+    };
+    const kept = last();
+    if (P.path)
+      back = leaves(P.path, {
+        still: () => kept.then(() => busy),
+        busy: () => under > 0,
+        give() {
+          clearTimeout(timer);
+          const over = safe() ? null : { text: body.text(), saved, mtime, rev, untitled };
+          saved = body.text();
+          finish();
+          return over;
+        },
+      });
+    return kept;
   });
+  if (mine) save();
   const safe = () => (P.path ? body.text() === saved : blank(body.text()) && !fileName(title.value));
   const done = keeps(() => inTurn(rename).then(named => named !== false && safe()));
   /* The window closes: the last words go with it, or it waits for them. */
@@ -539,6 +556,7 @@ export async function note(P, at) {
   addEventListener('beforeunload', leaving);
   function finish() {
     done();
+    back?.();
     removeEventListener('beforeunload', leaving);
   }
 }

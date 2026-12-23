@@ -7,6 +7,27 @@ export function keeps(flush) {
   all.add(flush);
   return () => all.delete(flush);
 }
+/* Pages you left while their last words were on the way: the place of each → the page. */
+const behind = new Map();
+/** page: { still(): settled when nothing of it is under way; busy(); give(): what is not saved, which it then lets go of, or
+    null }. Returns a way to take it back. */
+export function leaves(place, page) {
+  behind.set(place, page);
+  return () => behind.get(place) === page && behind.delete(place);
+}
+/** What `get` reads of `place`, once no words of yours are on their way there, and those that could not be saved: they are
+    the new page's to save, unless it is gone already. */
+export async function comeBack(place, get, here) {
+  for (;;) {
+    const page = behind.get(place);
+    if (!page) return [await get(), null];
+    await page.still();
+    if (behind.get(place) !== page) continue;
+    const got = await get();
+    if (!here()) return [got, null];
+    if (behind.get(place) === page && !page.busy()) return [got, page.give()];
+  }
+}
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;

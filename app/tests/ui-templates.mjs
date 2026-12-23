@@ -315,12 +315,19 @@ try {
     await page.locator('.ns-body .md-block').first().click();
     await page.keyboard.type(' kept');
     await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
-    await page.locator('.nc-foot a', { hasText: 'Trash' }).click(); // you go elsewhere
-    await page.waitForSelector('.nc-foot a[href$="trash"][aria-current=page]');
+    const elsewhere = async () => {
+      await page.locator('.nc-foot a', { hasText: 'Trash' }).click();
+      await page.waitForSelector('.nc-foot a[href$="trash"][aria-current=page]');
+    };
+    await elsewhere();
+    await page.goBack();
+    await page.locator('.ns-body', { hasText: 'Start kept' }).waitFor(); // your words, not what the file still says
+    await elsewhere();
     await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
     await page.waitForFunction(() => document.documentElement.dataset.keeping === 'failed');
     refuse = false;
     await until(() => read(tpl, 'note', 'Held.md').includes('kept'), 'the words never reached the file');
+    must(list(path.join(tpl, 'note')).filter(f => f.startsWith('Held')).length === 1, 'there are two of it: ' + list(path.join(tpl, 'note')));
     await page.unroute('**/api/templates/file');
     for (const f of list(days)) fs.rmSync(path.join(days, f));
     fs.rmSync(path.join(tpl, 'day'), { recursive: true, force: true });

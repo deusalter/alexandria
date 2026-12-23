@@ -346,6 +346,57 @@ try {
     await page.unroute('**/api/notes/**');
   });
 
+  await runner.check('a note you leave and open again before its last words are saved has them', async () => {
+    put('Garden/Held.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Held.md');
+    let refuse = false,
+      slow = 0;
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      if (refuse) return r.fulfill({ status: 507, json: { error: 'full' } });
+      await new Promise(s => setTimeout(s, slow));
+      await r.continue();
+    });
+    const go = async name => (await row('.nc-note', name).click(), await open('Garden/' + name + '.md'));
+    const write = async words => {
+      await page.locator('.sheet .md-block', { hasText: 'Once.' }).first().click();
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(words);
+    };
+    const says = words => page.waitForFunction(w => document.querySelector('.sheet')?.textContent.trim() === w, words);
+    slow = 900; // it is on its way
+    await write(' Twice.');
+    await go('Seen');
+    await go('Held');
+    await says('Once. Twice.');
+    refuse = true; // and now it cannot be saved
+    await write(' Again.');
+    await go('Seen');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await go('Held');
+    await says('Once. Twice. Again.');
+    refuse = false;
+    const until = async (test, what) => {
+      for (let i = 0; i < 160 && !test(); i++) await page.waitForTimeout(50);
+      must(test(), what + ': ' + fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')));
+    };
+    await until(() => read('Garden/Held.md') === 'Once. Twice. Again.\n', 'they never reached the file');
+    must(fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')).length === 1, 'there are two of it');
+    // It changed elsewhere meanwhile: both are kept.
+    refuse = true;
+    await write(' Mine.');
+    await go('Seen');
+    put('Garden/Held.md', 'Theirs.\n');
+    await go('Held');
+    await says('Once. Twice. Again. Mine.');
+    refuse = false;
+    await until(() => fs.readdirSync(path.join(root, 'Garden')).some(f => f.startsWith('Held (yours') && read('Garden/' + f).includes('Mine.')), 'your words are gone');
+    must(read('Garden/Held.md') === 'Theirs.\n', 'the other version was written over');
+    await page.unroute('**/api/notes/file');
+  });
+
   await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
     fs.mkdirSync(path.join(root, 'Loft'));
     put('Loft/One.md', 'One.\n');

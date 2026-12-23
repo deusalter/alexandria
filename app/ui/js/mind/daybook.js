@@ -123,7 +123,7 @@ addEventListener('beforeunload', e => {
   let safe = true;
   for (const k of new Set(kept.values()))
     if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
-  if (fresh && !fresh.id && fresh.text.trim())
+  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) // emptied while it is on its way, it would come back
     safe =
       !fresh.making &&
       last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
@@ -132,7 +132,7 @@ addEventListener('beforeunload', e => {
   if (!safe) e.preventDefault();
 });
 
-const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));
 keeps(async () => {
   const all = () => [...new Set(kept.values())];
   for (let i = 0; i < 3 && loose(); i++) {

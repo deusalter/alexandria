@@ -96,6 +96,28 @@ try {
     must((await page.locator('.db-day[data-id="h-2025-03-05"] .sheet').count()) === 0, 'a letter you were sent can be written on');
   });
 
+  await runner.check('what you take out of today while its file is being made does not come back', async () => {
+    let go, asked;
+    const until = new Promise(r => (go = r)),
+      there = new Promise(r => (asked = r));
+    await page.route('**/api/memory', async r => (r.request().method() === 'POST' && (asked(), await until), r.continue()));
+    const closes = () => page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.locator('.today .db-write').click();
+    await page.keyboard.type('Never mind.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    must(!(await closes()), 'the window may close, and the words come back');
+    go();
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await file(newest()[0], t => !t.includes('Never mind.'));
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory');
+    fs.unlinkSync(path.join(yours, newest()[0]));
+    for (let i = 0; i < 100 && (await call('GET', '/api/corpus.json')).body.memories.some(m => !/^2025/.test(m.date)); i++) await new Promise(r => setTimeout(r, 100));
+    await at();
+  });
+
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
