@@ -423,6 +423,8 @@ function shape(name, takes, given) {
      lo hi    between which numbers it lies
      slide    how far it can move within one second, leaps not counted
      bends    how often it can turn round within that second
+     kinks    how often it can go faster or slower: two that go the same way, one in steps and one evenly, turn as often
+              when one is taken from the other
      leaps    when it leaps, and how often within that second: two parts that leap at the same moment leap once
      jump     how far all those leaps can go together
      visits   how often it can slide past the same number within that second, where that is known better than from the bends
@@ -436,7 +438,7 @@ const NONE = {};
 const sum = list => list.reduce((a, b) => a + b, 0);
 const once = v => (v > 0 ? Math.max(1, Math.ceil(v * (1 - 1e-6))) : 0),
   even = n => 2 * Math.ceil(n / 2);
-const still = (lo, hi = lo) => ({ kind: 'number', lo, hi, slide: 0, jump: 0, bends: 0, leaps: NONE });
+const still = (lo, hi = lo) => ({ kind: 'number', lo, hi, slide: 0, jump: 0, bends: 0, kinks: 0, leaps: NONE });
 const larger = g => Math.max(Math.abs(g.lo), Math.abs(g.hi)),
   /** How near to nothing it comes. */
   least = g => (g.lo <= 0 && g.hi >= 0 ? 0 : Math.min(Math.abs(g.lo), Math.abs(g.hi))),
@@ -447,7 +449,7 @@ const larger = g => Math.max(Math.abs(g.lo), Math.abs(g.hi)),
   };
 const moves = g => g.slide > 0 || g.jump > 0,
   leapsOf = g => sum(Object.values(g.leaps)),
-  visitsOf = g => (g.slide ? (g.visits ?? leapsOf(g) + (g.bends ? even(g.bends) : 1)) : 0);
+  visitsOf = g => (g.slide ? (g.visits ?? leapsOf(g) + g.bends + 1) : 0);
 /* A tint: [a, b] of a colour (OKLab), somewhere in a box. It has no sign, so its size counts from nothing. */
 const tint = (box, moving = still(0)) => ({ ...moving, box, lo: 0, hi: Math.hypot(...box.map(([lo, hi]) => Math.max(-lo, hi))) });
 const spanOf = g => (g.box ? Math.hypot(...g.box.map(([lo, hi]) => hi - lo)) : g.hi - g.lo),
@@ -464,10 +466,13 @@ function joined(parts) {
   const moving = parts.filter(moves),
     leaps = {};
   for (const g of moving) for (const [k, n] of Object.entries(g.leaps)) leaps[k] = Math.max(n, leaps[k] || 0);
+  const more = Math.max(0, moving.filter(g => g.slide).length - 1),
+    kinks = sum(moving.map(g => g.kinks)) + more;
   return {
     slide: sum(moving.map(g => g.slide)),
     jump: sum(moving.map(g => g.jump)),
-    bends: sum(moving.map(g => g.bends)) + Math.max(0, moving.filter(g => g.slide).length - 1),
+    bends: more ? kinks : sum(moving.map(g => g.bends)),
+    kinks,
     leaps,
     visits: moving.length === 1 ? moving[0].visits : undefined,
   };
@@ -475,8 +480,8 @@ function joined(parts) {
 /** How often it comes to another whole number, when it moves so far. */
 const wholes = (g, slide) => (g.slide ? once(slide) + (g.bends ? even(g.bends) : 0) + leapsOf(g) : 0);
 /** It leaps so often, and does not move between. */
-const steps = (g, n, key) => ({ slide: 0, jump: 0, bends: 0, leaps: n ? { ...g.leaps, [key]: n } : g.leaps });
-const folds = (g, n = visitsOf(g)) => ({ ...g, bends: g.bends + n, visits: undefined, round: undefined });
+const steps = (g, n, key) => ({ slide: 0, jump: 0, bends: 0, kinks: 0, leaps: n ? { ...g.leaps, [key]: n } : g.leaps });
+const folds = (g, n = visitsOf(g)) => ({ ...g, bends: g.bends + n, kinks: g.kinks + n, visits: undefined, round: undefined });
 /** It is turned over at a number: what lies below is as far above. */
 function foldedAt(g, at = 0) {
   if (g.lo >= at || g.hi <= at) return { ...g, round: undefined };
@@ -484,18 +489,23 @@ function foldedAt(g, at = 0) {
   // fract(x) - 0.5 leaps from one half to minus one half: turned over it does not leap, but goes to and fro
   const { [g.round.key]: gone, ...leaps } = g.leaps,
     inner = { ...g, leaps };
-  return folds({ ...inner, jump: g.round.jump }, once((2 * g.slide) / g.round.far) + (g.bends ? even(g.bends) : 0) + leapsOf(inner));
+  return toAndFro(
+    inner,
+    folds({ ...inner, jump: g.round.jump }, once((2 * g.slide) / g.round.far) + (g.bends ? even(g.bends) : 0) + leapsOf(inner)),
+  );
 }
 const repeats = (g, often = 1) => folds(g, g.slide ? once(2 * often * g.slide) + (g.bends ? even(g.bends) : 0) + leapsOf(g) : 0);
-/** It goes round and round: so far in all, and so far each time. */
-function round(g, slide, key, far) {
+/** To and fro alike, again and again: it is past a number as often as it turns, where any other is once more. */
+const toAndFro = (g, by) => (g.slide && !g.bends && !leapsOf(g) ? { ...by, visits: even(by.bends) } : by);
+/** It goes round and round: so far in all, and it leaps so far each time. far: how far it goes each time, where that never changes. */
+function round(g, slide, key, leap, far = leap) {
   const n = wholes(g, slide);
   return {
     ...g,
     leaps: n ? { ...g.leaps, [key]: n } : g.leaps,
-    jump: g.jump + n * far,
+    jump: g.jump + n * leap,
     visits: g.bends || leapsOf(g) ? undefined : n,
-    round: { at: far / 2, far, key, jump: g.jump },
+    round: far ? { at: far / 2, far, key, jump: g.jump } : undefined,
   };
 }
 const power = FUNCTIONS.pow.js;
@@ -548,16 +558,35 @@ const FAR = {
   '/': ([x, y], a, b) => (x + (y * larger(a)) / nearest(b)) / nearest(b),
   '%': ([x, y], a, b) => x + (y * larger(a)) / Math.max(1e-9, least(b)),
 };
+/** How often it goes faster or slower each time what goes in comes past. */
+const KINKS = {
+  min: 1,
+  max: 1,
+  and: 1,
+  or: 1,
+  clamp: 2,
+  smoothstep: 4,
+  hump: 4,
+  line: 4,
+  dist: 1,
+  angle: 1,
+  sqrt: 1,
+  exp: 1,
+  pow: 1,
+  '/': 1,
+};
 /** Several that say together where something is: while each goes one way, so do they. */
 const along = p => ({ ...joined(p), bends: sum(p.map(g => g.bends)) });
 /** What becomes of the bends and leaps of what goes in; those that are not here join them. key: what the leaps go by. */
 const TURNS = {
-  wave: (key, a) => repeats(a),
-  sin: (key, a) => repeats(a, 1 / TAU),
-  cos: (key, a) => repeats(a, 1 / TAU),
+  wave: (key, a) => toAndFro(a, repeats(a)),
+  sin: (key, a) => toAndFro(a, repeats(a, 1 / TAU)),
+  cos: (key, a) => toAndFro(a, repeats(a, 1 / TAU)),
   noise: (key, ...p) => repeats(along(p)),
   clouds: (key, ...p) => repeats(along(p), 3),
   line: (key, ...p) => repeats(joined(p)),
+  // it is (x - from) / (to - from)
+  smoothstep: (key, from, to, x) => TURNS['/'](key, numberOf('-', [x, from]), numberOf('-', [to, from])),
   hump: (key, x, at, wide) => joined([foldedAt(numberOf('-', [x, at])), foldedAt(wide)]),
   abs: (key, a) => foldedAt(a),
   dist: (key, a, b) => joined([foldedAt(a), foldedAt(b)]),
@@ -572,7 +601,13 @@ const TURNS = {
   random: (key, a) => steps(a, wholes(a, 1024 * a.slide), key),
   '%': (key, a, b) => {
     const by = Math.max(1e-9, least(b));
-    return round(joined([a, b]), a.slide / by + (b.slide * larger(a)) / by ** 2, key, Math.max(larger(b), 1e-9));
+    return round(
+      joined([a, b]),
+      a.slide / by + (b.slide * larger(a)) / by ** 2,
+      key,
+      Math.max(larger(b), 1e-9),
+      exact(b) && b.lo > 0 ? b.lo : 0,
+    );
   },
   // where it is divided by nothing it leaps from one end to the other
   '/': (key, a, b) => {
@@ -596,6 +631,7 @@ function made(f, turns, lies, slide, jump) {
   if (!lies.box && !(larger(lies) < HUGE)) wrong(`“${f}” can grow without end here: keep it smaller`);
   const leaps = leapsOf(turns),
     bends = Math.min(1e6, turns.bends),
+    kinks = Math.min(1e6, Math.max(bends, turns.kinks)),
     span = spanOf(lies);
   const g = {
     kind: 'number',
@@ -603,15 +639,18 @@ function made(f, turns, lies, slide, jump) {
     slide: Math.min(slide, (bends + leaps + 1) * span, HUGE),
     jump: Math.min(jump, leaps * span, HUGE),
     bends,
+    kinks,
     leaps: turns.leaps,
     visits: turns.visits,
     round: turns.round,
   };
-  return moves(g) ? g : { ...g, bends: 0, leaps: NONE, visits: undefined, round: undefined };
+  return moves(g) ? g : { ...g, bends: 0, kinks: 0, leaps: NONE, visits: undefined, round: undefined };
 }
 /** What a function makes of numbers. */
 function numberOf(f, got, key = f) {
-  const turns = TURNS[f]?.(key, ...got) || joined(got),
+  const parts = TURNS[f]?.(key, ...got) || joined(got),
+    curved = KINKS[f] && (f !== '/' || moves(got[1])) ? KINKS[f] * visitsOf(joined(got)) : 0,
+    turns = curved ? { ...parts, kinks: parts.kinks + curved } : parts,
     [lo, hi] = LIES[f]?.(...got) || [0, 1],
     far = how =>
       FAR[f]?.(
@@ -627,7 +666,7 @@ function numberOf(f, got, key = f) {
       by = exact(b) ? b.lo : a.lo,
       it = exact(b) ? a.round : exact(a) && f !== '/' ? b.round : undefined;
     if (it) {
-      const k = f === '*' ? by : f === '/' ? 1 / nearest(b) : f === '-' && !exact(b) ? -1 : 1,
+      const k = f === '*' ? by : f === '/' ? (Math.abs(by) > NEAR ? 1 / by : 0) : f === '-' && !exact(b) ? -1 : 1,
         at = f === '+' ? by : f === '-' ? (exact(b) ? -by : by) : 0;
       if (k) g.round = { ...it, at: it.at * k + at, far: it.far * Math.abs(k), jump: it.jump * Math.abs(k) };
     }
@@ -645,7 +684,8 @@ function between(f, t, all, key) {
     step = Math.max(...all.map(next));
   if (f === 'if' || f === 'pick') {
     const leap = f === 'if' ? numberOf('step', [ONE, t], key) : numberOf('floor', [t], key),
-      far = f === 'if' ? step : Math.max(step, apart(all.at(-1), all[0]));
+      // t that leaps itself may pass over many of them at once
+      far = f === 'if' ? step : t.jump ? spanOf(lies) : Math.max(step, apart(all.at(-1), all[0]));
     return made(f, joined([leap, ...all]), lies, of('slide'), of('jump') + leapsOf(leap) * far);
   }
   if (f === 'mix' && !all[0].box && (t.lo < 0 || t.hi > 1)) {
@@ -657,10 +697,11 @@ function between(f, t, all, key) {
   }
   // along several it turns round only at those where the way goes back
   const knots = all.length - 2,
-    back = all.every(g => exact(g) && !g.box)
-      ? all.filter((g, i) => i && i <= knots && (all[i + 1].lo - g.lo) * (g.lo - all[i - 1].lo) < 0).length
-      : knots,
-    at = back ? folds(t, Math.min(back * visitsOf(t), wholes(t, t.slide * (knots + 1)) + visitsOf(t))) : t,
+    ways = all.map((g, i) => (i ? Math.sign(g.lo - all[i - 1].lo) : 0)).filter(Boolean),
+    back = all.every(g => exact(g) && !g.box) ? ways.filter((way, i) => i && way !== ways[i - 1]).length : knots,
+    past = n => Math.min(n * visitsOf(t), wholes(t, t.slide * (knots + 1)) + visitsOf(t)),
+    turned = back ? folds(t, past(back)) : t,
+    at = { ...turned, kinks: t.kinks + past(knots + 2) },
     far = how => of(how) + t[how] * (knots + 1) * step;
   return made(f, joined([at, ...all]), lies, far('slide'), far('jump'));
 }
@@ -704,7 +745,7 @@ function colourOf(f, got, key) {
       both(tint([0, 1].map(() => [-size, size]))),
     );
   }
-  const t = f === 'mix' ? c : a,
+  const t = f === 'mix' ? inside(c) : a,
     all = f === 'mix' ? [a, b] : got.slice(1);
   return coloured(
     ...['light', 'tint'].map(part =>
