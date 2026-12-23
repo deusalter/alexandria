@@ -58,7 +58,27 @@ export function languageOf(text, known = null) {
   if (['ja', 'zh', 'ko', 'yue'].includes(base)) return known;
   return ONLY_SIMPLE.test(t) ? 'zh-Hans' : ONLY_FULL.test(t) ? 'zh-Hant' : 'zh';
 }
+/** A name in capitals says so, whole or with a word of them that is no number: a theme whose names are in black letter
+    sets it in another face, as printers do. Letters that know no capitals are left as they are. */
+const IN_CAPITALS = /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$|(?<!\p{L})(?![IVXLCDM]+(?!\p{L}))\p{Lu}{4,}/u;
+export const capitals = (name) => ({ 'data-capitals': IN_CAPITALS.test(name || '') && !/\p{Lo}/u.test(name) ? '' : null });
 /** Writes the language on an element. Where the letters do not tell it, the page's own stands. */
 export const speak = (el, lang) => { if (lang) el.lang = lang; else el.removeAttribute('lang'); };
+/** Whether one word or two among many is all that runs this way: then the words together run the other. An address is no word. */
+function few(dir, text) { let right = 0, left = 0; for (const c of text.replace(/(?:https?:\/\/|www\.)\S+/gi, '').match(/\p{L}/gu) || []) if (RTL.test(c)) right++; else left++; return dir === 'rtl' ? left > right * 3 : right > left * 3; }
+/** Whether words can run the way that is stored with them: a paragraph in English does not run from the right, whatever its book does. */
+export const canRun = (dir, text) => /\p{L}/u.test(text) && !few(dir, text);
+/** The way of a paragraph: the way of its first letter; but where that is one word or two among many, the way of the others. */
+function runsOn(text) { const first = directionOf(text); return first && few(first, text) ? (first === 'rtl' ? 'ltr' : 'rtl') : first; }
+/** What the paragraphs of a page say of themselves where they differ from it: { dir, lang } for each, or nothing. One
+    without letters runs as the one before it. Latin letters on a page of another script are of no known language. */
+export function differing(texts, page) {
+  const LATIN = !languageOf(SAMPLE[String(page.lang || '').split('-')[0]] || ''); let was = page.dir, east = EAST.test(page.lang || '') ? page.lang : null;
+  const all = texts.map((t) => { was = runsOn(t) || was; return { dir: was, lang: /\p{L}/u.test(t) ? languageOf(t, page.lang) || (LATIN ? null : 'und') : null }; });
+  east ||= all.find((x) => EAST.test(x.lang))?.lang;
+  return all.map(({ dir, lang }) => { if (EAST.test(lang)) east = lang; else if (lang === 'zh' && east) lang = east; return { ...(dir !== page.dir && { dir }), ...(lang && lang !== page.lang && { lang }) }; });
+}
+// One letter of each script a page can be in; a language that is not here is written with Latin letters, or can be.
+const SAMPLE = { ar: 'ع', fa: 'ع', ur: 'ع', ps: 'ع', ckb: 'ع', ug: 'ع', sd: 'ع', he: 'א', yi: 'א', el: 'λ', grc: 'λ', ru: 'ж', uk: 'ж', be: 'ж', bg: 'ж', mk: 'ж', ky: 'ж', mn: 'ж', tg: 'ж', hi: 'क', mr: 'क', ne: 'क', th: 'ก', ko: '한', ja: 'の', zh: '字' };
 /** What to write on an element that shows these words. */
 export const runs = (text, known) => ({ dir: directionOf(text), lang: languageOf(text, known) });
