@@ -118,7 +118,8 @@ async function toldApart(name) {
     same = far(book, again),
     apart = [far(book, yours), far(book, agent), far(yours, agent)];
   must(same < 0.4, `the same thing twice is not drawn alike: ${same}`);
-  must(Math.min(...apart) > 1.5, `book and yours, book and agent, yours and agent: ${apart.map(v => v.toFixed(2))}`);
+  // A mark of seventeen pixels against the same mark filled in every other pixel makes 1.4; nothing at all makes under 0.4.
+  must(Math.min(...apart) > 1.2, `book and yours, book and agent, yours and agent: ${apart.map(v => v.toFixed(2))}`);
 }
 
 try {
