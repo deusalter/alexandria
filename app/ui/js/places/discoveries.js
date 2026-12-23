@@ -12,7 +12,7 @@ import { slashTo } from '../mind/find-key.js';
 import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
-import { closeMenu, openMenu } from '../menu.js';
+import { arrow, closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
@@ -298,6 +298,7 @@ function foot(kind, middle, offered = false) {
       {
         type: 'button',
         class: 'mbt',
+        'aria-describedby': 'fd-what',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
         onclick: e =>
@@ -309,7 +310,7 @@ function foot(kind, middle, offered = false) {
           ]),
       },
       MODES[s.mode],
-      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+      arrow(),
     );
   return h(
     'footer',
@@ -341,6 +342,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
       offered || state.route.arg === 'look' || !known.items.length
         ? null
@@ -458,9 +460,9 @@ function one(page, d) {
         ? h(
             'div',
             { class: 'fd-step' },
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, '←'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, arrow('back')),
             h('a', { class: 'mbt', href: '#discovery/' + d.status, title: 'All of them' }, `${i + 1} of ${same.length}`),
-            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, '→'),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, arrow('on')),
           )
         : null,
     ),
@@ -724,7 +726,7 @@ function choose(page) {
           ),
       },
       agentName(agent),
-      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+      arrow(),
     );
   page.append(
     h(

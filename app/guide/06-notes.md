@@ -1,6 +1,6 @@
 # Notes
 
-Notes are yours alone and in no particular order until you give them one. The daybook is always first in the column, open at today and ready to be written on. The notes you made in books stand there too, on the day you made them, under the passage they belong to.
+Notes are yours alone and in no particular order until you give them one. The daybook is always first in the column, open at today and ready to be written on. The notes you made in books stand there too, on the day you made them, under the passage they belong to. *Marks*, below it, has everything you marked in any book, the newest day first.
 
 *New* starts a note, and its first line is its name. `N` does the same. In a note, two square brackets and a few letters lead to another, and beside the page you see where each of those leads and which notes lead here.
 

@@ -1,6 +1,6 @@
 /* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
-import { addingLine, chooseFiles } from '../adding.js';
+import { addFrom, addingLine, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';
@@ -54,8 +54,9 @@ export function mountClassics(page, app, fitTitle) {
   const shelf = h('div', { class: 'shelf' });
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
-  const line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el);
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, lead), shelf, strip);
+  const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
+  const web = urlLine(() => { if (ctx) draw(); }), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
   page.dataset.empty = '';
 
   const shown = () => [...guide, ...books], chosen = () => shown().find(b => b.id === ctx.selected), here = b => b.workId && A.get(b.workId);
@@ -69,7 +70,7 @@ export function mountClassics(page, app, fitTitle) {
     const b = chosen(), left = books.filter(x => x.offered), mine = yours(), busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
-    strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
+    strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[2]) lead.append(...own('Add books', 'word').reverse());
     const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
     if (!same) strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
