@@ -24,6 +24,12 @@ await check('what you say in the details stands until you read on, also when the
   await p.reload(); await p.waitForSelector('.det-fields'); equal([await says(p), await chosen()], [['read', 100], 'Read'], 'opened again');
   await go(p, '#reader/t-moby-dick-100'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId === 't-moby-dick-100', BOOK); await shelf(p); equal((await says(p))[0], 'reading', 'you read on'); await p.close();
 });
+await check('the shelf shows what you say also when you leave before it is written, and what was before when it cannot be', async () => {
+  const p = await t.page(`#library/${BOOK}/details`, { ready: '.det-fields' }), was = await says(p); equal(was[0], 'reading', 'before'); let let_go; const held = new Promise((r) => { let_go = r; });
+  await p.route('**/api/works/*', async (r) => { if (r.request().method() !== 'PATCH') return r.fallback(); await held; return r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }); });
+  await p.getByRole('radio', { name: 'Not begun', exact: true }).click(); await shelf(p); equal(await says(p), ['unread', 0], 'while it is being written');
+  let_go(); await p.waitForFunction(([id, at]) => { const w = ALEXANDRIA.works.find((x) => x.id === id); return w.status === 'reading' && Math.round(w.progress * 100) === at; }, [BOOK, was[1]]); equal(await p.evaluate((id) => AX.store.get('said.' + id, null)?.status, BOOK), 'read', 'what you had said before'); await p.close();
+});
 await check('a book that something else changes in this window is drawn as it is now', async () => {
   const p = await t.page('#library', { ready: '.shelf [role=option]' }); equal((await says(p))[0], 'reading', 'before');
   equal(await p.evaluate(async (id) => { const { tell } = await import('/ui/js/read.js'), w = ALEXANDRIA.works.find((x) => x.id === id), out = []; AX.store.set('place.' + id, null); AX.store.set('said.' + id, null); for (const has of [{ status: 'read', progress: 1 }, { status: 'abandoned', progress: .3 }, { status: '', progress: 0 }]) { Object.assign(w, has); tell(w); tell(w); out.push([w.status, w.progress]); } return out; }, BOOK), [['read', 1], ['abandoned', .3], ['unread', 0]], 'as it was given'); await p.close();
