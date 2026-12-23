@@ -12,7 +12,7 @@ import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
-import { composeFor, wardrobe, dress, facts, lettering, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -454,9 +454,9 @@ const waterAt = (sky, x, below, time = STILL) => sky.value('colour', { x, y: -0.
 const halo = ({ halo: h, firm }, ...soft) => [...(firm ? [1, 1, 1, 2, 2, 3] : []), ...soft].map((px) => `0 0 ${px}px ${h}`).join(', ');
 /** Names that can be read on this sky, and years that can be read on this water: now, and whenever else it changes. */
 function letter({ parts }) {
-  const sky = parts.sky, moments = sky.uses.has('time') && !REDUCED ? [STILL, 0, 3, 8, 37, 59, 113, 211] : [STILL];
-  const l = lettering(moments.flatMap((t) => spots(60).map(([x, y], i) => skyAt(sky, x, 0.15 + y * 0.8, t, i % Math.max(1, C))))), glow = halo(l, 2, 7, 16);
-  const w = lettering(moments.flatMap((t) => spots(24).map(([x, y]) => waterAt(sky, x, 0.08 + y * 0.05, t)))), shine = halo(w, 3, 9);
+  const sky = parts.sky, when = moments(sky, REDUCED);
+  const l = lettering(when.flatMap((t) => spots(60).map(([x, y], i) => skyAt(sky, x, 0.15 + y * 0.8, t, i % Math.max(1, C))))), glow = halo(l, 2, 7, 16);
+  const w = lettering(when.flatMap((t) => spots(24).map(([x, y]) => waterAt(sky, x, 0.08 + y * 0.05, t)))), shine = halo(w, 3, 9);
   const dusk = [0.24, 0.15].map((most) => shade(waterAt(sky, 0, 0.3), most));   // the water near you, where the lanterns lie
   const ties = tiesOf({ parts }, l.dark ? [0.62, 0.62, 0.6] : [0.05, 0.05, 0.06], l.dark ? 0.5 : 0.55);
   const css = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
