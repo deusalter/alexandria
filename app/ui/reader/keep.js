@@ -3,6 +3,7 @@
 const KEY = 'alexandria.unsaved-notes', QUIET = 8000, ARRIVES = 2500, held = (id) => KEY + ' ' + id;
 const sending = new Set();   // saves on their way, also those of a book you have just left
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
+const ours = new Map();      // the last revision of each note that this window itself has put into the archive
 const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
 let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
@@ -54,6 +55,9 @@ export function makeKeep(ctx) {
     }
     return null;
   }
+  // Of a chapter that is opened again: the new notes of this window that the archive does not have yet.
+  const drafts = (textId) => (local ? Object.values(read()) : []).filter((w) => w.from === me && w.textId === textId && !w.conflict && String(w.id).startsWith('draft-') && w.note?.trim());
+  const arrived = (a) => { if (a?.id && a.rev) ours.set(a.id, a.rev); }, own = (a) => !!a?.rev && ours.get(a.id) === a.rev;   // own: what the archive has came from here, so nothing has changed elsewhere
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
   // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back, and
@@ -74,11 +78,11 @@ export function makeKeep(ctx) {
         let a = was;
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: w.rev ? `${key} ${w.at}` : key })).annotation;
         if (a.note !== w.note) {
-          const patchRev = was ? w.rev : a.rev;
-          const res = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(patchRev ? { rev: patchRev } : {}) });
+          const patchRev = was ? w.rev : a.rev, patch = (rev) => ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(rev ? { rev } : {}) });
+          const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && w.from === me && !w.conflict && own(cur) && read()[key]?.at === w.at) return patch(cur.rev); throw e; });   // its own later words; those of another window wait for you
           a = res.annotation || { ...a, note: w.note, kind: 'note' };
         }
-        ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
+        arrived(a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
         const all = read(); if (all[key]?.at === w.at) { delete all[key]; write(all); }
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) {
@@ -93,5 +97,5 @@ export function makeKeep(ctx) {
     }
     return { done, refused };
   }
-  return { put, drop, find, during, recover, name: mine };
+  return { put, drop, find, drafts, arrived, own, during, recover, name: mine };
 }
