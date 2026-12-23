@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // UI test: on Cloisonné a name stands inside its pane with its words whole, however close you are. A name too wide for its
-// pane waits until you are closer; its last letter never falls to a line of its own.
+// pane waits until you are closer; its last letter never falls to a line of its own, nor its last line under the edge.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const SIZE = { width: 640, height: 480 };
 const FIRST = ['Narrative', 'Estuary', 'Print', 'Shorebird', 'Ocean', 'Whaling', 'Archival', 'Driftwood'],
-  LAST = ['Framing', 'Bars', 'Typography', 'Counts', 'Currents', 'Specimens', 'Introduction'];
+  LAST = ['Framing', 'Bars', 'Typography', 'Counts', 'Currents', 'Specimens', 'Introduction'],
+  LONG = ['Harbour lanterns counting shorebirds', 'Distant lanterns between harbours', 'Winter currents against driftwood', 'Evening whalers without instruments', 'Morning soundings before breakfast', 'Northern stations without keepers', 'Written letters between stations', 'Does injustice correct itself'];
 const runner = createRunner();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -20,7 +21,7 @@ try {
   await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }), 'one.epub');
   const folder = path.join(srv.archiveDir, 'memory', 'notes', 'Harbour');
   fs.mkdirSync(folder, { recursive: true });
-  for (const a of FIRST) for (const b of LAST) fs.writeFileSync(path.join(folder, `${a} ${b}.md`), `${a} ${b}, set down on the quay.\n`);
+  for (const name of [...FIRST.flatMap(a => LAST.map(b => `${a} ${b}`)), ...LONG]) fs.writeFileSync(path.join(folder, `${name}.md`), `${name}, set down on the quay.\n`);
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await authenticateContext(context, srv);
@@ -58,8 +59,10 @@ try {
       const now = await page.evaluate(() => {
         const cut = [],
           all = [...document.querySelectorAll('.ins.on:not(.pin) .tt')];
-        for (const { firstChild: words } of all) {
+        for (const name of all) {
+          const words = name.firstChild;
           let from = 0;
+          if (name.getBoundingClientRect().bottom > name.parentElement.getBoundingClientRect().bottom) cut.push(`the last line of ${words.data}`);
           for (const word of words.data.split(/(?<=[\s—–-])/)) {
             const range = document.createRange();
             range.setStart(words, from);
@@ -76,7 +79,7 @@ try {
     }
     console.log(`     ${names} names looked at`);
     must(names > 30, `only ${names} names were seen`);
-    must(!cut.size, `cut in the middle: ${[...cut].join('; ')}`);
+    must(!cut.size, `cut: ${[...cut].join('; ')}`);
     must(!errors.length, errors.join(' | '));
   });
 } finally {
