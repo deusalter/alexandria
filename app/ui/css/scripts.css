@@ -5,6 +5,9 @@
 .mind .sheet > :is(p, ul, ol, blockquote, .md-callout, .md-edit):is(:lang(ja), :lang(zh), :lang(ko)), .writing-page .cm-line:not(.ed-h, .ed-opening, .ed-part):is(:lang(ja), :lang(zh), :lang(ko)) { font-family: var(--f-you); }
 .book .blk:not(.blk-h):is(:lang(ja), :lang(zh), :lang(ko)) { font-family: var(--f-text); }
 
+/* Signs over and under the letters, and full squares, need room between the lines of a title. */
+html[data-theme] .book .text-title:is(:lang(ja), :lang(zh), :lang(ko)) { line-height: 1.25; } html[data-theme] .book .text-title:is(:lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th)) { line-height: 1.45; }
+
 /* No capitals, so no small ones, and no first line set apart by them. */
 :is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi), :lang(ja), :lang(zh), :lang(ko), :lang(hi), :lang(mr), :lang(ne), :lang(sa), :lang(th))::first-line { font-family: inherit !important; font-size: inherit !important; font-variant-caps: normal !important; letter-spacing: 0 !important; text-transform: none !important; }
 /* Letters that join, or carry signs over each other, are not spread. */
