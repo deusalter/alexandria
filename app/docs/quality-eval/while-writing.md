@@ -83,3 +83,16 @@ The opened second set once more, on 22 December 2026, with Antigravity's own cho
 - The times are from a computer busy with other work, four paragraphs at once, so they are too long rather than too short.
 - So while you write, and only then, the app now asks Antigravity with `--effort low`.
 - One run each. The longest question had 12,520 characters, far below the 32,767 at which Windows ends a command line.
+
+## With Codex, for comparison only
+
+The opened second set once, on 23 December 2026, with Codex 0.179.0 as the app calls it: the model Codex picks by itself, because the app leaves your Codex settings out. Prompts, search and `MIN_FIT` as at the freeze. The starter books had new chapter numbers by then, and so has the set; its words are the same.
+
+| Run | Found | The very passage | Wrong | False alarms | Median | Longest |
+|---|---|---|---|---|---|---|
+| as the app calls it, but three minutes a question | 9 of 16 | 7 | 2 | 0 of 24 | 15 s | 195 s |
+
+- It stays as silent as the others, and finds clearly less. Of the 7 it did not find, 2 were a wrong passage, 3 were silence and 2 had no answer.
+- Those 2 questions, out of 61, never came to an end and were stopped after three minutes. Had both been right, it would have found 11. Every other answer came within 27 seconds, half of them within 7. Why the two hung is not known.
+- Four paragraphs at once, one run.
+- So Codex cannot be chosen for this.
