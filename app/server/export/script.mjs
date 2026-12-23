@@ -12,6 +12,10 @@ const LANGUAGE_MAP = {
   italian: 'it',
   portuguese: 'pt',
   dutch: 'nl',
+  danish: 'da',
+  swedish: 'sv',
+  norwegian: 'no',
+  polish: 'pl',
   latin: 'la',
   greek: 'el',
   russian: 'ru',
@@ -95,11 +99,26 @@ const LATIN = /\p{Script=Latin}+/gu, SCRIPTS = [
 ];
 // Code, tags, and where a link leads.
 const NOT_WORDS = /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]*[ \t]*$|(?![\s\S]))|`[^`\n]*`|<\/?[a-z][^<>\n]*>|(?<=\])\([^()\s]*(?:\s[^()\n]*)?\)|(?:https?:\/\/|www\.)[^\s<>)\]]+/gim;
-/** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script.
+// Latin letters do not tell their language, but its smallest words do. They are counted in a dozen places of the book.
+const SMALL = Object.entries({
+  en: 'the and of to in that was he it his with had not you for she at from', de: 'der die und das nicht ich zu den ist sie ein mit sich auf dem es war von eine',
+  fr: 'le la les et des un une que est dans pas il elle qui du je ne au se', es: 'el la los que y en una por con no se las del un su lo más',
+  it: 'il di che la e un per non una del si della con le i gli era è', pt: 'que o a não uma os do da em com para se um ele ela na no mais',
+  nl: 'de het een en van ik niet dat is te hij zijn op met voor was er aan', da: 'og det at en den til er ikke jeg på med var af han som de der et',
+  sv: 'och att det en som på är av den inte jag med för han var ett till', no: 'og det at en den til er ikke jeg på med var av han som de et',
+  pl: 'i w nie się na to że z do jest jak był ale tak co od po przez', la: 'et in est non ad cum ut qui sed quod esse nec atque ab ex si enim',
+}).map(([lang, words]) => [lang, new Set(words.split(' '))]);
+function toldByWords(texts) {
+  const all = texts.join('\n'), part = Math.max(1500, Math.floor(all.length / 12)), words = Array.from({ length: 12 }, (_, k) => all.slice(k * part, k * part + 1500)).join(' ').normalize('NFC').toLowerCase().match(/\p{L}+/gu) || [];
+  if (words.length < 60) return null;
+  const [best] = SMALL.map(([lang, small]) => [lang, words.filter((w) => small.has(w)).length / words.length]).sort((a, b) => b[1] - a[1]);
+  return best[1] > 0.08 ? best[0] : null;
+}
+/** The language and direction of the whole book: what it is said to be in, or else what its words are in, unless most of its letters are of another script.
     All its words are counted, letters without their signs, so that neither its title nor what its chapters open with nor long quotations decide it. A
     character of the East says more than a letter, and counts for two. */
 export function bookWay(ms) {
-  const said = normalizeBcp47(ms.language), all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || '').replace(NOT_WORDS, ' ')), letters = all.map((t) => t.replace(/\p{M}+/gu, ''));
+  const all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || '').replace(NOT_WORDS, ' ')), said = String(ms.language || '').trim() ? normalizeBcp47(ms.language) : toldByWords(all) || 'en', letters = all.map((t) => t.replace(/\p{M}+/gu, ''));
   const count = (re, weight = 1) => { let n = 0; for (const t of letters) for (const m of t.match(re) || []) n += m.length; return n * weight; };
   const latin = count(LATIN); let most = [latin, null], leftward = 0;
   for (const [re, weight, lang] of SCRIPTS) {

@@ -8,8 +8,9 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
-import { exportManuscriptPdf, TRIM_SIZES } from '../server/export/pdf.mjs';
-import { hyphenateText, hyphenateWord } from '../server/export/hyphenate.mjs';
+import { buildBook, exportManuscriptPdf, TRIM_SIZES } from '../server/export/pdf.mjs';
+import { hyphenateIn, hyphenateText, hyphenateWord } from '../server/export/hyphenate.mjs';
+import { bookWay } from '../server/export/script.mjs';
 import { getExportOptions } from '../server/export/options.mjs';
 
 let failed = 0;
@@ -152,6 +153,20 @@ try {
     const line = hyphenateText('Visit https://example.org/extraordinary for extraordinary measurements.');
     assert.ok(line.includes('https://example.org/extraordinary'), 'URL was corrupted by hyphenation');
     assert.ok(line.includes('ex\u00ADtra\u00ADor'), 'Long prose word was not hyphenated');
+  });
+
+  await check('a book is broken by the rules of the language its words are in, and one without rules is left whole', async () => {
+    const DE = 'Eine wunderbare Heiterkeit hat meine ganze Seele eingenommen, gleich den süßen Frühlingsmorgen, die ich mit ganzem Herzen genieße. Ich bin allein und freue mich meines Lebens in dieser Gegend, die für solche Seelen geschaffen ist wie die meine. Ich bin so glücklich, mein Bester, so ganz in dem Gefühle von ruhigem Dasein versunken, daß meine Kunst darunter leidet. Ich könnte jetzt nicht zeichnen, nicht einen Strich.';
+    const LA = 'Gallia est omnis divisa in partes tres, quarum unam incolunt Belgae, aliam Aquitani, tertiam qui ipsorum lingua Celtae, nostra Galli appellantur. Hi omnes lingua, institutis, legibus inter se differunt. Horum omnium fortissimi sunt Belgae, propterea quod a cultu atque humanitate provinciae longissime absunt, minimeque ad eos mercatores saepe commeant atque ea quae ad effeminandos animos pertinent important, proximique sunt Germanis, qui trans Rhenum incolunt, quibuscum continenter bellum gerunt.';
+    const EN = 'Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. ';
+    const told = (rawText, language) => bookWay({ title: 'A', language, chapters: [{ rawText }] }).lang;
+    assert.deepEqual([told(DE), told(LA), told(EN.repeat(3)), told(EN.repeat(5) + DE + EN.repeat(4)), told('Guten Tag und willkommen'), told(DE, 'en')], ['de', 'la', 'en', 'en', 'en', 'en']);
+    const id = 'ms-print-german', dir = safeResolve(tmpDir, 'manuscripts', id);
+    await atomicWriteJson(safeResolve(dir, 'manuscript.json'), { id, title: 'Werther', kind: 'novel', parts: [], chapters: [{ id: id + '/01', n: 1, title: 'Erstes Buch', file: '01.md' }] });
+    await fs.writeFile(safeResolve(dir, '01.md'), `${DE}\n\nMehr dazu unter https://example.org/straßenbahnhaltestelle steht nichts.`);
+    const { html } = await buildBook(tmpDir, id, {}), plain = html.replaceAll('\u00AD', '-');
+    assert.match(html, /<html lang="de"/); assert.ok(plain.includes('Früh-lings-mor-gen') && plain.includes('ge-schaf-fen'), 'broken as German is'); assert.ok(html.includes('https://example.org/straßenbahnhaltestelle'), 'an address is whole');
+    assert.equal((await hyphenateIn('fi'))('kirjastonhoitaja ja talonpoika'), 'kirjastonhoitaja ja talonpoika'); assert.equal((await hyphenateIn('en-GB'))('extraordinary'), hyphenateText('extraordinary'));
   });
 
   await check('Print PDF (6x9 trade, EB Garamond) renders exact trim MediaBox, recto chapter openings, and footnotes', async () => {
