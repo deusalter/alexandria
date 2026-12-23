@@ -292,7 +292,8 @@ async function letsGo() {
       giveBack() {},
       font: px => px + 'px serif',
     };
-    mine.place(() => still, { after: document.body.firstChild, sched: { nudge() {} } });
+    let where = null;
+    mine.place(notes => ((where = notes), still), { after: document.body.firstChild, sched: { nudge() {} } });
     let lit = null,
       book = -1;
     const nothing = () => {};
@@ -311,6 +312,8 @@ async function letsGo() {
       sched: { isResting: () => true, nudge: nothing, wake: nothing },
     });
     const say = m => new Promise(done => (postMessage({ type: 'graph.control', ...m }, '*'), setTimeout(done, 30)));
+    const taken = [];
+    addEventListener('message', e => e.data.type === 'graph.link' && e.data.link && taken.push(e.data.link.id));
     const seen = [];
     const see = () => seen.push(JSON.stringify([lit, book, mine.held]));
     await say({ op: 'go', id: 'note:a' });
@@ -321,10 +324,20 @@ async function letsGo() {
     await say({ op: 'go', id: 'note:a' });
     app.pressed(-1, 500, 500);
     see();
-    return seen.join(' ');
+    // A long thread is taken anywhere along it.
+    [where.x[0], where.seen[0]] = [2000, 1];
+    let missed = 0;
+    for (let s = 0.2; s < 0.8; s += 0.0137) {
+      await say({ op: 'go', id: 'note:a' });
+      const had = taken.length;
+      app.pressed(-1, 2000 * (1 - s), 2 * s * (1 - s) * 240);
+      await new Promise(done => setTimeout(done, 5));
+      if (taken.length === had) missed++;
+    }
+    return seen.join(' ') + ` missed ${missed}`;
   });
   await page.close();
-  must(told === '[[0],-1,true] [null,1,true] [[1],-1,false]', told);
+  must(told === '[[0],-1,true] [null,1,true] [[1],-1,false] missed 0', told);
 }
 
 export async function hostedSuite(graphs) {
