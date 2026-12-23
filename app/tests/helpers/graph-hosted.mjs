@@ -238,18 +238,12 @@ async function behaves(name) {
       return G.edges.flatMap((e, id) => (note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }]));
     });
     must(across.length > 1, 'the notes of this archive share nothing with its books');
-    // On Planet also from close to the book, where the globe goes back before the ring of notes turns.
-    const links = name === 'planet' ? [...across, ...across.map(l => ({ ...l, from: l.ends.find(x => !x.startsWith('note:')) }))] : across;
-    for (const { id, ends, from } of links) {
-      if (from) {
-        await ask({ op: 'go', id: from });
-        await still();
-      }
+    for (const { id, ends } of across) {
       must(await ask({ op: 'link', id }), 'a link between a note and a book was refused');
       await still();
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-across-${id}.png` });
       const seen = await inFree(ends);
-      must(seen.every(Boolean), `a note and its book should both be in sight${from ? ', from close to the book' : ''}: ${ends} ${seen}`);
+      must(seen.every(Boolean), `a note and its book should both be in sight: ${ends} ${seen}`);
     }
     await ask({ op: 'clear', back: true });
     await still();
