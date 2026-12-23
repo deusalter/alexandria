@@ -565,7 +565,8 @@ try {
   await runner.check('in a folded chapter a question and a note go to words you can see, or open the line they are about', async () => {
     const text = book('The Salt Road').texts[1], ids = text.blocks.map(b => b.id), kept = ids[10];
     const fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
-    const unfold = async () => { await page.evaluate(() => window.alexandria.revert()); await page.waitForFunction(() => !document.querySelector('.shut')); };
+    const until = (what, fn) => page.waitForFunction(fn, null, { timeout: 8000 }).catch(() => { throw new Error('in vain: ' + what); });
+    const unfold = async () => { await page.evaluate(() => window.alexandria.revert()); await until('it opens again', () => !document.querySelector('.shut')); };
     const open = () => page.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block), text.id);
     /** Asks with nothing chosen. The paragraph asked about has its words on the open page, and the question stands in sight. */
     const ask = async () => {
@@ -590,7 +591,7 @@ try {
     await fold(kept);
     must((await ask()) === kept, 'it asks about a line');
     await page.keyboard.press('n');
-    await page.waitForFunction(() => document.activeElement.closest('.note'));
+    await until('a note begins', () => document.activeElement.closest('.note'));
     must(await page.evaluate(id => !!document.querySelector(`[data-block="${id}"] mark[data-a~="${document.activeElement.closest('.note').dataset.a}"]`), kept), 'the note is on a line');
     await page.keyboard.press('Escape');
     must((await open()).join() === kept, 'a line was opened');
@@ -608,10 +609,10 @@ try {
     await at('reader/' + text.id);
     await page.waitForSelector('[data-block]');
     await page.evaluate(() => AX.state.page.flow.setType({ turned: true }));
-    await fold(...ids.filter((_, i) => i % 2));
+    await fold(...ids.filter((_, i) => i % 4));
     await page.locator('.shut').first().waitFor();
     await page.evaluate(() => AX.state.page.flow.turn(1));
-    await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2);
+    await until('the page turns', () => AX.state.page.flow.place().sheet === 2);
     must((await ask()) !== ids[1], 'it asks about the first page');
     await unfold();
     await page.evaluate(() => AX.state.page.flow.setType({ turned: false }));
