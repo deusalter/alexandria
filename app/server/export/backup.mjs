@@ -10,6 +10,7 @@ import {
   atomicWriteJson,
   ensureDir,
   readJsonIfExists,
+  rememberMoved,
   safeResolve,
 } from '../fs-atomic.mjs';
 import { ensureArchiveLayout } from '../archive.mjs';
@@ -207,7 +208,7 @@ function formatTrashStamp(date) {
   const hh = String(date.getUTCHours()).padStart(2, '0');
   const mm = String(date.getUTCMinutes()).padStart(2, '0');
   const ss = String(date.getUTCSeconds()).padStart(2, '0');
-  return `${y}-${m}-${d}T${hh}-${mm}-${ss}`;
+  return `${y}-${m}-${d}T${hh}-${mm}-${ss}-${String(date.getUTCMilliseconds()).padStart(3, '0')}`;
 }
 
 function isValidCalendarDate(dateStr) {
@@ -2552,6 +2553,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         wrapped.cause = err;
         throw wrapped;
       }
+
+      await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
 
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
