@@ -20,7 +20,6 @@ import {
 import { getActiveArchiveIndex } from './archive.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
-import { chapterNameBeside } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
@@ -865,14 +864,11 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     }
 
     const isSameAsExisting = existingPath ? await areSameFile(existingPath, chapterPath) : false;
+    const isRename = Boolean(existingPath && !isSameAsExisting);
 
     // Keep the existing on-disk filename when the target is a case-only match on
-    // a case-insensitive filesystem (e.g. 01-Door.md vs 01-door.md on Windows/macOS),
-    // and when a file of yours has the new name. A sender that says which words it began from is asked instead.
-    const targetFile = isSameAsExisting && existingFile
-      ? existingFile
-      : checkRevision ? newFile : await chapterNameBeside(msDir, newFile, existingFile, Buffer.from(body.text, 'utf8'));
-    const isRename = Boolean(existingPath && targetFile !== existingFile);
+    // a case-insensitive filesystem (e.g. 01-Door.md vs 01-door.md on Windows/macOS).
+    const targetFile = isSameAsExisting && existingFile ? existingFile : newFile;
     const targetPath = safeResolve(msDir, targetFile);
 
     // If renaming to a distinct filename, check whether the destination already exists on disk

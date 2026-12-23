@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A file of yours among the chapters stays where it is, with its words, whatever chapter comes back or is saved.
+// A file of yours among the chapters stays where it is, with its words, whatever chapter comes back.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getDraft, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
-import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { createManuscript } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -108,14 +108,6 @@ try {
     const trash = path.join(d.dir, '.trash');
     const kept = await Promise.all((await fs.readdir(trash)).map((x) => fs.readFile(path.join(trash, x), 'utf8').catch(() => '')));
     assert.ok(kept.includes(YOURS));
-  });
-
-  await check('a program that saves a chapter without saying which words it began from takes no file of yours', async () => {
-    const d = await draft({ second: 'Epilogue.md' });
-    await d.put('02-toll-house.md', YOURS);
-    await saveManuscriptChapter(d.dir, d.id, 2, { text: 'Written by a program.\n' });
-    assert.equal(await d.read('02-toll-house.md'), YOURS);
-    assert.deepEqual(await d.chapter(2), { file: 'Epilogue.md', text: 'Written by a program.\n' });
   });
 
   await check('where nothing is in the way the name is what the title says, and what a save has left behind is no file of yours', async () => {
