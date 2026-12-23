@@ -25,7 +25,7 @@ export function mount(host, route, ctx) {
 
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
-  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-keyshortcuts': 'Alt+' + key, onclick: (e) => fn(e.currentTarget) }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-description': '', 'aria-keyshortcuts': 'Alt+' + key, onclick: (e) => fn(e.currentTarget) }, name);
   const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null, scan = !!file?.scan; if (file && !scan) buttons.original = word('Original', 'O', (b) => original.toggle(b, leafOf(at)));
   const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search), h('div', { class: 'middle' }, place, status), h('div', { class: 'acts far' }, buttons.mark, buttons.original || '', buttons.type));
@@ -157,7 +157,8 @@ export function mount(host, route, ctx) {
 
   // ---- keys ----
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
-  const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || root.contains(now)) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.col.focus({ preventScroll: true }); }); };
+  // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
+  const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.col.focus({ preventScroll: true }); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
 

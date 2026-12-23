@@ -39,7 +39,9 @@ const inPage = () => {
     const dial = aria('valuetext') || aria('valuenow') || '';
     const by = aria('describedby');
     const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
-    const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
+    // What stands over it under the mouse is read out after its name, unless it is the name, or the description is there and empty.
+    const over = !el.hasAttribute('aria-description') && tidy(el.title) !== tidy(el.computedName) ? tidy(el.title) : '';
+    const more = by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : tidy(aria('description')) || over;
     return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, dial, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {

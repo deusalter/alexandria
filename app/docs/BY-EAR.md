@@ -37,13 +37,13 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 
 | You press | You hear |
 | --- | --- |
-| `Alt 3` | main / Studio / Title, textbox |
+| `Alt 3` | Studio / Title, textbox |
 | “Low water” | (nothing) |
 | `Tab` | Kind, radiogroup › Novel, radio, chosen |
 | `→` | Essay, radio, chosen |
 | `←` | Novel, radio, chosen |
 | `Shift Tab` | Title, textbox, Low water |
-| `Enter` | main / Studio · Low water / The manuscript, textbox / The name of Chapter 1 |
+| `Enter` | Studio · Low water / The manuscript, textbox / The name of Chapter 1 |
 
 ## Writing a paragraph
 

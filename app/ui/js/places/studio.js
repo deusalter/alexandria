@@ -74,6 +74,7 @@ const context = shell => ({
 });
 
 export function mount(main, route, shell) {
+  let settling = null; // until the writing, or the title of a new piece, has the caret
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at');
   if (now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
@@ -83,10 +84,11 @@ export function mount(main, route, shell) {
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
     it.studio = openStudio(it.host, route, context(shell));
-    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen()) it.studio.focus(); });
+    settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen()) it.studio.focus(); });
   }
   const it = now;
   return {
+    settling,
     get page() { return it.page; },
     // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
     follow() {

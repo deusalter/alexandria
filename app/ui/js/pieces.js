@@ -112,7 +112,7 @@ export function confMeter(c) {
 export function pick(name, options, chosen, choose) {
   const label = (options.find(o => o[0] === chosen) || options[0])[1];
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
-  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name + ': ' + label }, label);
+  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, h('span', { class: 'sr-only' }, name + ': '), label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
   const root = h('span', { class: 'menu-word' }, button);
   const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => choose(id) })), { within: root, label: name });

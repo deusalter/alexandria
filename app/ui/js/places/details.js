@@ -1,6 +1,7 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
+import { tip } from '../commands.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
@@ -56,7 +57,7 @@ export function mountDetails(page, app, w) {
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back(); else go('#library/' + w.id, { replace: true }); };
   const shelf = h('div', { class: 'shelf', 'aria-hidden': 'true' }), strip = h('section', { class: 'lib-hand' }), fields = h('div', { class: 'det-fields' });
   page.classList.add('details');
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', ...tip('Close', 'Esc'), onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
 
   // ----- keeping -----
   let writing = Promise.resolve(); // one at a time, in the order you made them

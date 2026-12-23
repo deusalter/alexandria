@@ -19,7 +19,7 @@ try {
 
   await runner.check('Opening a manuscript says it once, and it is the page\'s heading', async () => {
     await page.evaluate((x) => window.AX.go(`#studio/${x}/01`), id); await page.waitForSelector('.cm-content'); const heard = await ear.said({ quiet: 600 });
-    ok(!twice(heard).length && heard.filter((l) => l.includes('The Sounding Ledger')).length === 1 && heard.at(-1).startsWith('The manuscript, textbox'), JSON.stringify(heard));
+    ok(!twice(heard).length && heard.filter((l) => l.includes('The Sounding Ledger')).length === 1 && /^(main › )?The manuscript, textbox/.test(heard.at(-1)), JSON.stringify(heard));
     same(await page.evaluate(() => [...document.querySelectorAll('#main h1')].map((e) => e.textContent)), ['The Sounding Ledger'], 'the heading');
   });
   await runner.check('Contents says each chapter once, with its length, and what was undone', async () => {

@@ -1,6 +1,7 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
+import { tip } from '../commands.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
@@ -124,7 +125,7 @@ export function column(P) {
         'div',
         { class: 'nc-top' },
         P.find,
-        b('New', () => newNote(P), '', { title: 'New note (N)' }),
+        b('New', () => newNote(P), '', tip('New note', 'N')),
       );
   P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
   const entry = n =>

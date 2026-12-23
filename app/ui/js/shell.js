@@ -3,7 +3,7 @@
 import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
-import { commands, keyLabel, run } from './commands.js';
+import { commands, run, tip } from './commands.js';
 import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
@@ -38,15 +38,16 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
+const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...tip(p.name, p.key) }, p.name), p.id === (WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
-  b.title = label + ' (' + keyLabel('Alt ←') + ')'; b.setAttribute('aria-label', label);
+  put(b, { ...tip(label, 'Alt ←'), 'aria-label': label });
   const title = placeName(state.route);
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
   drawUnsent();
@@ -96,7 +97,9 @@ function render({ restore = null, keepScroll = false } = {}) {
       let told = false;
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       if (!told) announce(placeName(r));
-      if (!at || at === document.body || !at.isConnected) main.focus({ preventScroll: true });
+      // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
+      const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.isConnected; }, stand = () => { if (lost()) main.focus({ preventScroll: true }); }, mine = state.place;
+      if (mine.settling) mine.settling.finally(() => { if (state.place === mine) stand(); }); else if (lost()) stand();
     } else {
       booted = true;
     }
@@ -115,7 +118,7 @@ function wireHead() {
   const id = x => document.getElementById(x);
   addEverywhere();
   for (const [button, name] of [['back', 'back'], ['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
-  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) id(button).title = id(button).textContent + ' (' + keyLabel(commands().find(c => c.id === name).keys.at(-1)) + ')';
+  for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), tip(id(button).textContent, commands().find(c => c.id === name).keys.at(-1)));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
     document.body.classList.remove('quiet');

@@ -37,7 +37,14 @@ try {
     const named = () => page.evaluate(() => document.getElementById('pp-list').getAttribute('aria-label')); if (await page.evaluate(() => /Bookmarked/.test(document.querySelector('.read-foot').textContent))) await ear.press('Alt+b');
     await ear.press('Alt+b'); await ear.press('Alt+c'); await page.locator('.pp-tabs button', { hasText: 'Bookmarks' }).click(); same(await named(), 'Bookmarks', 'the bookmarks'); await ear.press('Escape'); await ear.press('Alt+b'); await ear.press('Alt+c'); same(await named(), 'Chapters', 'with none left'); await ear.press('Escape');
     same(await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'), el = document.createElement('div'), it = { el, kind: 'book' }; el.setAttribute('role', 'doc-footnote'); const seen = []; for (const yes of [true, true, false]) { fold(it, yes); seen.push(el.getAttribute('role')); } return seen; }), ['group', 'group', 'doc-footnote'], 'the role');
-    await page.evaluate(() => document.querySelector('.book .column').focus()); await page.keyboard.press('Alt+]'); await page.keyboard.press('/'); await page.waitForTimeout(600); ok(await page.evaluate(() => document.activeElement.matches('input')), 'the field in Search kept the focus');
+  });
+  await runner.check('The next chapter takes the keyboard from wherever you asked for it, and not from where you went while it was slow', async () => {
+    const now = () => page.evaluate(() => document.querySelector('.book .column')?.getAttribute('aria-label')), other = async (was) => page.waitForFunction((w) => { const c = [...document.querySelectorAll('.book .column')].map((x) => x.getAttribute('aria-label')); return c.length && !c.includes(w); }, was).catch(() => {});
+    await page.locator('#to-settings').focus(); await ear.said(); const heard = await ear.press('Alt+]'); heard.push(...await ear.said({ quiet: 400 })); ok(heard.length === 1 && /article$/.test(heard[0]), 'from Settings in the bar: ' + JSON.stringify(heard));
+    let held = 0; await page.route('**/api/texts/**', async (r) => { held++; await new Promise((go) => setTimeout(go, 1500)); await r.continue().catch(() => {}); });
+    await page.reload(); await page.waitForSelector('.book .blk'); await page.evaluate(() => document.querySelector('.book .column').focus()); const was = await now();
+    await page.keyboard.press('Alt+['); await page.keyboard.press('Alt+y'); const line = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); await other(was); await page.waitForTimeout(300);
+    const there = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); ok(held > 0, 'the chapter was not slow'); same(there, line, 'the Type line kept the keyboard'); await page.unroute('**/api/texts/**');
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }

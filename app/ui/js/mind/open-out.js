@@ -1,6 +1,7 @@
 /* A conversation opened out over the page: beside what it is about, or, when two agents answered the same question,
    their answers facing each other with what divides them between. */
 import { agentName } from '../archive.js';
+import { tip } from '../commands.js';
 import { h } from '../dom.js';
 import { exchanges, paragraphs } from './dialogue.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from './join.js';
@@ -13,7 +14,7 @@ const settled = o =>
 export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 
 const back = o =>
-  h('button', { type: 'button', class: 'dl-close', 'aria-label': 'Back to the page', title: 'Back (Esc)', onclick: () => o.back() }, '×');
+  h('button', { type: 'button', class: 'dl-close', 'aria-label': 'Back to the page', ...tip('Back', 'Esc'), onclick: () => o.back() }, '×');
 
 export function beside(o) {
   const node = { ref: o.about.blockId, quote: o.about.quote };

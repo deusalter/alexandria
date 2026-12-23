@@ -34,3 +34,6 @@ export function keyName(e) {
 const mac = /mac/i.test(navigator.platform) || (typeof window !== 'undefined' && window.alexandriaDesktop?.platform === 'darwin');
 /** The same, as it is written on this computer's keyboard. */
 export const keyLabel = key => (mac ? String(key).replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);
+const SAID = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', Esc: 'Escape' };
+/** What stands over a button under the mouse, its name and its key. A screen reader has the name from the button: it is given the key, once. */
+export const tip = (name, key) => ({ title: name + ' (' + keyLabel(key) + ')', 'aria-description': '', 'aria-keyshortcuts': key.split(' ').map(k => (k === 'Ctrl' ? (mac ? 'Meta' : 'Control') : SAID[k] || k)).join('+') });
