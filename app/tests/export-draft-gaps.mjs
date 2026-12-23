@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { safeResolve } from '../server/fs-atomic.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
 import { stripHtmlComments } from '../server/export/markdown-ast.mjs';
@@ -56,7 +56,6 @@ try {
     const { manuscript: orig } = await createManuscript(archiveDir, {
       title: 'Tides of Winter',
       kind: 'novel',
-      byline: 'Clara Fenwick',
     });
     await saveManuscriptChapter(archiveDir, orig.id, 1, {
       title: 'The Pier',
@@ -66,6 +65,11 @@ try {
       title: 'The Sound',
       text: 'At dawn the fog lifted above the breakwater.\n\n### Watchtower\n\nA bell rang twice.',
     });
+    const metaPath = safeResolve(archiveDir, 'manuscripts', orig.id, 'manuscript.json');
+    const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+    meta.byline = 'Clara Fenwick';
+    meta.subtitle = 'A Harbour Chronicle';
+    await atomicWriteJson(metaPath, meta);
 
     const exported = await exportManuscriptMarkdown(archiveDir, orig.id, { layout: 'chapters' });
     assert.equal(exported.contentType, 'application/zip');
@@ -73,6 +77,7 @@ try {
 
     const imported = await importDraftBuffer(archiveDir, exported.buffer, exported.filename);
     assert.equal(imported.manuscript.title, 'Tides of Winter');
+    assert.equal(imported.manuscript.subtitle, 'A Harbour Chronicle');
     assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.kind, 'novel');
     assert.equal(imported.chapters.length, 2);
