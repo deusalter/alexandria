@@ -196,6 +196,13 @@ async function run() {
     await check('front matter: a list over several lines, and one inside a property, are whole', () => {
       const { data } = parseFrontMatter('---\r\ntags: [tide, # the first\r\n  "low, water",\r\n  rope]\r\ncrew:\r\n  names:\r\n    - Ada\r\n    - Bo\r\n  port: Sund\r\nwords: |\r\n  a: [b\r\nbroken: [c\r\nafter: d\r\n---\r\n');
       assert.deepEqual(data, { tags: ['tide', 'low, water', 'rope'], crew: { names: ['Ada', 'Bo'], port: 'Sund' }, words: 'a: [b', broken: '[c', after: 'd' });
+      const people = parseFrontMatter('---\ncrew:\n  hands:\n    - name: Cy\n      role: mate\n    - name: Di\n      role: cook\n  port: Sund\nstate: [WIP\nmy boat: Heron]\n---\n').data;
+      assert.deepEqual(people.crew, { hands: ['name: Cy', 'name: Di'], port: 'Sund' });
+      assert.equal(people.state, '[WIP');
+      const since = performance.now();
+      parseFrontMatter('---\n' + 'a b: [\n'.repeat(4000) + '---\n');
+      parseFrontMatter('---\n' + '  a: [x,\n'.repeat(4000) + '---\n');
+      assert.ok(performance.now() - since < 3000, 'a list without an end takes ' + Math.round(performance.now() - since) + ' ms');
     });
 
     await check('rejects path traversal, drive letters, hidden dotfiles, and reserved Windows names', async () => {
