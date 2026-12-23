@@ -58,6 +58,10 @@ await runner.check('of a download only pictures are taken over, and only its own
 });
 
 const draw = (...line) => new Promise((done) => { let said = ''; const p = spawn(process.execPath, ['scripts/look.mjs', ...line], { cwd: APP }); for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { said += d; }); p.on('close', (code) => done({ code, said })); });
+await runner.check('a line without a script is drawn, over one app for all of it, with a sheet', async () => {
+  const to = box();
+  try { const { code, said } = await draw('library', 'settings', 'empty', `out=${to}`); assert.equal(code, 0, said); assert.match(said, /2 of 2 pictures/); assert.deepEqual(fs.readdirSync(to).sort(), ['library.mordant.day.1280x800.empty.png', 'said.txt', 'settings.mordant.day.1280x800.empty.png', 'sheet-1.png']); } finally { gone(to); }
+});
 await runner.check('one picture that fails does not take the others with it, and every failure is said', async () => {
   const one = box(), two = box(), file = path.join(two, 'a-file'); fs.writeFileSync(file, '');
   try {

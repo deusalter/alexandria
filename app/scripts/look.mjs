@@ -102,7 +102,7 @@ async function take(shot) {
     await picture(shot.file); shot.taken = true;
     if (graph && await blank(shot.file)) { shot.taken = false; shot.not = 'This graph came out empty without a graphics card.'; fs.rmSync(path.join(out, shot.file)); notes.push(shot.not); }
     notes.push(...await strangers(page));
-  } catch (err) { shot.not ||= String(err?.message || err).split('\n')[0].slice(0, 300); notes.push(shot.not); } finally { await context?.close().catch(() => {}); await done?.().catch((err) => notes.push(`its app did not close: ${err.message}`)); }
+  } catch (err) { shot.not ||= String(err?.message || err).split('\n')[0].slice(0, 300); notes.push(shot.not); } finally { await context?.close().catch(() => {}); try { await done?.(); } catch (err) { notes.push(`its app did not close: ${err.message}`); } }
   say(`${shot.taken ? 'ok  ' : 'FAIL'} ${shot.file.slice(0, -4)}  ${((Date.now() - t) / 1000).toFixed(1)} s${[...new Set(notes)].map((n) => `\n       ${n}`).join('')}`);
 }
 /** Whether the middle of a picture is one flat colour. */
