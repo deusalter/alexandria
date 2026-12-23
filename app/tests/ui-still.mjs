@@ -98,6 +98,15 @@ try {
     await app.page.keyboard.press('Escape');
     await shows(app, 'The harbour at low water');
     await app.quiet('Notes, after it was shown');
+    // What you did last ends a little after you did it: a field that goes when it is saved. It is not missed.
+    await app.page.evaluate(() => { document.getElementById('main').append(document.createElement('textarea')); });
+    await elsewhere(app, 'The ebb began early');
+    await app.quiet('Notes with a field open');
+    await app.page.evaluate(() => {
+      const key = () => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }));
+      key(); window.__later(key, 900); window.__later(() => document.querySelector('#main > textarea').remove(), 1200);
+    });
+    await shows(app, 'The ebb began early');
     await app.context.close();
   });
 
