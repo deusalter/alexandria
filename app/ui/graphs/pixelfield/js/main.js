@@ -543,6 +543,15 @@ function stepDust(t, dt) {
   }
   R.setDust(dust, DUSTN);
 }
+/** Where nothing drifts the motes stand still over what is in view, and those that are left behind are set down in it again. */
+let dustOver = '';
+function standDust() {
+  const over = [cam.x, cam.y, cam.logZ].map((v) => v.toFixed(3)).join();
+  if (over === dustOver) return;
+  dustOver = over; const z = zoom(), hw = Wc / z * 0.62, hh = Hc / z * 0.62;
+  for (let k = 0; k < DUSTN; k++) if (Math.abs(dust[3 * k] - cam.x) > hw || Math.abs(dust[3 * k + 1] - cam.y) > hh) respawn(k);
+  R.setDust(dust, DUSTN);
+}
 
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
@@ -1929,6 +1938,7 @@ function frame(now, dt, wind) {
 
   // decoration clock (12 fps steps)
   tickAcc += dt * wind; if (tickAcc > 1 / 12) { const n = Math.floor(tickAcc * 12); tickAcc -= n / 12; tick += n; if (state.deco) stepDust(decoTime, n / 12); }
+  if (state.deco && (REDUCED || !R.dustCount)) standDust();
 
   // render
   const sem = semantics(state.loaded ? r : 1, shownP);

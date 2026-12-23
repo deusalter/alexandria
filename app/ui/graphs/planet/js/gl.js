@@ -1069,7 +1069,7 @@ export async function createRenderer() {
       return pr;
     }
     let foldSum = 0; for (let i = 0; i < 48; i++) foldSum += S.mf[i];
-    const key = `${R.made ? R.made.n : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
+    const key = `${R.made ? R.made.n + ':' + Math.floor((S.decoTime || 0) / 2) : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
     if (pr.ready && pr.key === key) return pr;
     pr.pendKey = key;
     gl.bindFramebuffer(gl.FRAMEBUFFER, pr.f);
