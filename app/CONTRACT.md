@@ -44,7 +44,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
   dictionaries/<language>/             your own dictionaries, read where you put them and never written: StarDict or tab-separated (see app/docs/DICTIONARY.md)
   imports/obsidian.json                Obsidian vault import state (content hashes for incremental sync) and saved import reports
-  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
+  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides. When two computers wrote it before they met, private on either is private and open is only what is open on both: so it is read as soon as the other file lies beside it, and the sync makes one file of the two
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
