@@ -413,7 +413,7 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   if (!installed) {
     return {
       code: 'not_installed',
-      message: `${name} is not installed on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+      message: `${name} is not installed on this computer. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
     };
   }
   if (timedOut) {
@@ -428,7 +428,7 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   if (/(enoent|not recognized as an internal or external command|command not found|no such file)/i.test(combined)) {
     return {
       code: 'not_installed',
-      message: `${name} could not be found on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+      message: `${name} could not be found on this computer. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
     };
   }
 

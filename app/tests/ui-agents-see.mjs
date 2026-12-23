@@ -105,12 +105,12 @@ try {
 
   await check('what was refused and what never left are said as that', async () => {
     const never = await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: 'Twelve fathoms.' }] });
-    await markUnsent(dir, never.id, 'Codex is not installed on this machine.');
+    await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
     await recordOutbound(dir, { agent: 'claude', source: 'external-mcp', tool: 'search_archive', query: 'lamps', excluded: [{ ref: 'search_archive', matchedExclusion: 'off', reason: 'Access is off.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
     await sent.nth(0).click(); equal(await page.locator('.see-sent:visible').innerText(), 'Access is off.', 'Refused'); await sent.nth(0).click();
-    await sent.nth(1).click(); ok(/^Codex is not installed on this machine\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
+    await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
   });
 
   await check('the command is copied whole, for an agent that is here', async () => {
