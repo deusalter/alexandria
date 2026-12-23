@@ -239,6 +239,47 @@ function parseYamlScalar(raw) {
   return v;
 }
 
+/** A list in brackets that goes on over several lines, brought onto one. (The page reads it the same way: ui/js/mind/markdown.js) */
+function wholeLists(lines) {
+  const open = s => {
+    let depth = 0, quote = null;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quote) {
+        if (quote === '"' && c === '\\') i++;
+        else if (c === quote) quote = null;
+      } else if ((c === '"' || c === "'") && /[[,\s]/.test(s[i - 1] || ' ')) quote = c;
+      else if (c === '[') depth++;
+      else if (c === ']') depth--;
+    }
+    return depth > 0;
+  };
+  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
+  const deep = s => s.length - s.trimStart().length;
+  const out = [];
+  let prose = -1; // how far in the property stands whose lines are prose
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
+      out.push(line);
+      continue;
+    }
+    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
+    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
+      const from = s => s.slice(s.indexOf('[', s.indexOf(':')));
+      let z = i;
+      while (z - i < 1000 && open(from(line)) && z + 1 < lines.length && !/^[^\s:#[\]'",]+:([ \t]|$)/.test(lines[z + 1])) {
+        const next = lines[++z].trim();
+        if (next && !next.startsWith('# ')) line = bare(line) + ' ' + bare(next);
+      }
+      if (open(from(line))) line = lines[i]; // it never ends: read as it stands
+      else i = z;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
 /**
  * Parse YAML front matter without ever mutating the original text.
  */
@@ -272,8 +313,9 @@ export function parseFrontMatter(text) {
   }
 
   const data = {};
-  const lines = match[1].split(/\r?\n/);
+  const lines = wholeLists(match[1].split(/\r?\n/));
   let currentListKey = null;
+  let nestedKey = null;
   let currentBlockKey = null;
   let currentBlockLines = [];
   let blockIndent = 0;
@@ -308,8 +350,15 @@ export function parseFrontMatter(text) {
 
     const listMatch = /^\s*-\s+(.*)$/.exec(line);
     if (listMatch && currentListKey) {
-      if (!Array.isArray(data[currentListKey])) data[currentListKey] = [];
       const val = parseYamlScalar(listMatch[1]);
+      const held = data[currentListKey];
+      if (held && !Array.isArray(held) && nestedKey) {
+        // A list inside a property inside this one
+        if (!Array.isArray(held[nestedKey])) held[nestedKey] = [];
+        if (val !== null && val !== '') held[nestedKey].push(val);
+        continue;
+      }
+      if (!Array.isArray(held)) data[currentListKey] = [];
       if (val !== null && val !== '') data[currentListKey].push(val);
       continue;
     }
@@ -322,6 +371,7 @@ export function parseFrontMatter(text) {
         if (rest === '') {
           data[key] = [];
           currentListKey = key;
+          nestedKey = null;
         } else {
           currentListKey = null;
           currentBlockKey = key;
@@ -341,6 +391,7 @@ export function parseFrontMatter(text) {
         const subKv = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
         if (subKv) {
           data[currentListKey][subKv[1]] = parseYamlScalar(subKv[2]);
+          nestedKey = subKv[2].trim() ? null : subKv[1];
         }
       }
     }

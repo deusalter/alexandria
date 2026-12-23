@@ -184,7 +184,7 @@ const INLINE = new RegExp(
     /!\[(?<alt>[^\]\n]*)\]\((?<img>[^)\n]+)\)/,
     /\[(?<text>[^\]\n]+)\]\((?<href>[^)\n]+)\)/,
     /\[\^(?<foot>[^\]\n]+)\]/,
-    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|[^\]\n])+)\]/,
+    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|\[[^[\]\n]*\]|[^\]\n])+)\]/,
     /%%(?<hidden>[\s\S]*?)%%/,
     /(?<!\\)\$\$(?<dmath>[^$\n]+?)\$\$/,
     /(?<!\\|\$)\$(?!\s)(?<math>(?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/,
@@ -354,7 +354,13 @@ function list(src, ctx, base) {
   return root.kids.length ? draw(root.kids) : h('p', null, src);
 }
 function table(src, ctx) {
+  // A line of a cell's own ends it, also between two backticks. Only a row that would have too many cells then is read
+  // with the lines inside its code as part of the code.
   const cells = l => {
+    const plain = split(l, false);
+    return plain.length > cols ? split(l, true) : plain;
+  };
+  const split = (l, code) => {
     const trimmed = l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
     const out = [];
     let cur = '',
@@ -366,7 +372,7 @@ function table(src, ctx) {
         i++;
         continue;
       }
-      if (ch === '`') {
+      if (code && ch === '`') {
         if (inCode || trimmed.indexOf('`', i + 1) >= 0) inCode = !inCode;
         cur += ch;
         continue;
@@ -382,10 +388,11 @@ function table(src, ctx) {
     return out;
   };
   const [top, rule, ...rows] = src.split('\n');
+  let cols = split(rule, false).length;
   const headCells = cells(top);
   const bodyRows = rows.map(cells);
-  const cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const align = cells(rule).map(c => (/^:.*:$/.test(c) ? 'center' : /:$/.test(c) ? 'right' : null));
+  cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const row = (tag, pre) => l => {
     const list = pre || l;
     const padded = Array.from({ length: cols }, (_, i) => (i < list.length ? list[i] : ''));
@@ -444,6 +451,47 @@ function splitYamlInlineList(raw) {
   return out;
 }
 
+/** Front matter in which a list in brackets that goes on over several lines is on one. (The server reads it the same way.) */
+function wholeLists(lines) {
+  const open = s => {
+    let depth = 0, quote = null;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quote) {
+        if (quote === '"' && c === '\\') i++;
+        else if (c === quote) quote = null;
+      } else if ((c === '"' || c === "'") && /[[,\s]/.test(s[i - 1] || ' ')) quote = c;
+      else if (c === '[') depth++;
+      else if (c === ']') depth--;
+    }
+    return depth > 0;
+  };
+  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
+  const deep = s => s.length - s.trimStart().length;
+  const out = [];
+  let prose = -1; // how far in the property stands whose lines are prose
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
+      out.push(line);
+      continue;
+    }
+    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
+    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
+      const from = s => s.slice(s.indexOf('[', s.indexOf(':')));
+      let z = i;
+      while (z - i < 1000 && open(from(line)) && z + 1 < lines.length && !/^[^\s:#[\]'",]+:([ \t]|$)/.test(lines[z + 1])) {
+        const next = lines[++z].trim();
+        if (next && !next.startsWith('# ')) line = bare(line) + ' ' + bare(next);
+      }
+      if (open(from(line))) line = lines[i]; // it never ends: read as it stands
+      else i = z;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
 function propTypeOf(key, item) {
   if (/^tags?$/i.test(key)) return 'tags';
   if (/^alias(es)?$/i.test(key)) return 'aliases';
@@ -459,13 +507,12 @@ function propTypeOf(key, item) {
 
 /** Front matter as structured properties: tags, scalars, dates, booleans, lists, links, and nested mappings. */
 function front(src, ctx) {
-  const lines = src.split('\n').slice(1, -1);
+  const lines = wholeLists(src.split('\n').slice(1, -1).map(l => l.replace(/\r$/, '')));
   const props = [];
   let cur = null;
   let blockMode = null;
 
-  for (const raw of lines) {
-    const line = raw.replace(/\r$/, '');
+  for (const line of lines) {
     if (blockMode && cur) {
       if (!line.trim()) {
         cur.blockLines.push('');
@@ -484,8 +531,9 @@ function front(src, ctx) {
     // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
     const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
     if (seq) {
-      const val = unquoteYaml(seq[1]);
-      if (val) cur.list.push(val);
+      const val = unquoteYaml(seq[1]),
+        under = cur.nested.at(-1); // a list inside a property inside this one
+      if (val) (under && !under.value ? under.list : cur.list).push(val);
       continue;
     }
 
@@ -507,13 +555,19 @@ function front(src, ctx) {
     }
 
     if (!cur) continue;
-    const sub = /^[ \t]+([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
+    const sub = /^([ \t]+)([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (sub) {
+      const [, { length: deep }, key, rest] = sub,
+        under = cur.nested.at(-1),
+        more = `, ${unquoteYaml(key)}: ${unquoteYaml(rest)}`;
       if (cur.list.length > 0) {
         // Continuation property of the last object inside a list (e.g. `- name: Ada\n  role: lead`)
-        cur.list[cur.list.length - 1] += `, ${unquoteYaml(sub[1])}: ${unquoteYaml(sub[2])}`;
+        cur.list[cur.list.length - 1] += more;
+      } else if (under?.list.length && deep > under.deep) {
+        under.list[under.list.length - 1] += more;
       } else {
-        cur.nested.push({ key: unquoteYaml(sub[1]), value: unquoteYaml(sub[2]) });
+        const inline = /^\[(?!\[).*\]$/.test(rest.trim());
+        cur.nested.push({ key: unquoteYaml(key), deep, value: inline ? '' : unquoteYaml(rest), list: inline ? splitYamlInlineList(rest.trim()) : [] });
       }
     }
   }
@@ -552,7 +606,7 @@ function front(src, ctx) {
             { class: 'md-prop-val' },
             item.nested.flatMap((n, idx) => [
               idx > 0 ? ', ' : null,
-              h('span', { class: 'md-prop-sub' }, h('i', null, n.key), ': ', inline(n.value, ctx)),
+              h('span', { class: 'md-prop-sub' }, h('i', null, n.key), ': ', inline(n.list.join(', ') || n.value, ctx)),
             ]),
           ),
         );

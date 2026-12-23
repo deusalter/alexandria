@@ -334,6 +334,61 @@ try {
     must(rows[1][0] === '5` tall' && rows[1][1] === 'two', 'unpaired backtick merged table cells: ' + JSON.stringify(rows[1]));
     must(!errors.length, errors.join(' | '));
   });
+
+  await runner.check('lists over several lines or inside a property, brackets in a footnote, and backticks in two cells are all read', async () => {
+    fs.writeFileSync(
+      path.join(root, 'Several.md'),
+      [
+        '---',
+        'tags: [tide, # the first',
+        '  "low, water",',
+        '  # not one of them',
+        '  rope]',
+        'aliases: [Ebb,',
+        'Flood]',
+        'crew:',
+        '  names:',
+        '    - Ada',
+        '    - Bo',
+        '  boats: [Heron,',
+        '    Tern]',
+        '  hands:',
+        '    - name: Cy',
+        '      role: mate',
+        '  port: Sund',
+        'words: |',
+        '  as said: [not a list',
+        '  but prose]',
+        'broken: [never closed',
+        'after: still here',
+        '---',
+        '',
+        'One^[see [b] and [^1] too] two.',
+        '',
+        '| One | Two | Three |',
+        '| --- | --- | --- |',
+        '| a ` b | c ` d | e |',
+        '| `x \\| y` | `p | q` | z |',
+        '',
+        '[^1]: Named.',
+        '',
+      ].join('\n'),
+    );
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Several.md`);
+    await page.waitForSelector('.md-prop[data-prop-key="crew"]');
+    const is = (got, want) => must(JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+    const says = key => page.locator(`.md-prop[data-prop-key="${key}"] .md-prop-val`).textContent();
+    is(await page.locator('.md-props .md-tag').allTextContents(), ['#tide', '#low, water', '#rope']);
+    is(await says('aliases'), 'Ebb, Flood');
+    is(await page.locator('.md-prop-sub').allTextContents(), ['names: Ada, Bo', 'boats: Heron, Tern', 'hands: name: Cy, role: mate', 'port: Sund']);
+    must((await says('words')).includes('as said: [not a list'), 'prose was read as a list: ' + (await says('words')));
+    is([await says('broken'), await says('after')], ['[never closed', 'still here']);
+    await page.locator('.md-fn-inline').click();
+    is(await page.locator('.md-fn-inline-body').evaluate(el => el.innerText.replace(/\s+/g, ' ').trim()), 'see [b] and 1 too');
+    const cells = await page.locator('.md-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)));
+    is(cells, [['a ` b', 'c ` d', 'e'], ['x | y', 'p | q', 'z']]);
+    must(!errors.length, errors.join(' | '));
+  });
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

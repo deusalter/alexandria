@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
+import { parseFrontMatter, parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
 import {
   getNotesTree,
   listNotes,
@@ -193,6 +193,11 @@ async function run() {
     });
 
     // 3. Path validation & security
+    await check('front matter: a list over several lines, and one inside a property, are whole', () => {
+      const { data } = parseFrontMatter('---\r\ntags: [tide, # the first\r\n  "low, water",\r\n  rope]\r\ncrew:\r\n  names:\r\n    - Ada\r\n    - Bo\r\n  port: Sund\r\nwords: |\r\n  a: [b\r\nbroken: [c\r\nafter: d\r\n---\r\n');
+      assert.deepEqual(data, { tags: ['tide', 'low, water', 'rope'], crew: { names: ['Ada', 'Bo'], port: 'Sund' }, words: 'a: [b', broken: '[c', after: 'd' });
+    });
+
     await check('rejects path traversal, drive letters, hidden dotfiles, and reserved Windows names', async () => {
       for (const bad of ['../escape.md', 'a/../../b.md', 'C:/windows/win.ini', '.obsidian/config.json', 'folder/.hidden.md', 'CON.md', 'a/nul.txt', 'bad|name.md']) {
         await assert.rejects(
