@@ -42,6 +42,7 @@ function syncLive(force = false) {
   emit('manuscripts:changed', { id });
 }
 on('search:open', () => syncLive());
+on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
