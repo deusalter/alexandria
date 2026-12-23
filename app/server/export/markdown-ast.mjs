@@ -910,13 +910,14 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, openerQuoted) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
-    if (!isBlockComment && isInlineCommentBoundary(line)) return false;
+    // A comment begun in your own paragraph does not reach into a quotation below it.
+    if (!isBlockComment && (isInlineCommentBoundary(line) || (!openerQuoted && /^ {0,3}>/.test(line)))) return false;
     const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
       if (!inFence) {
@@ -952,7 +953,7 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
  * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
  *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
- *   `>`-only quote breaks, headings, lists, or scene breaks).
+ *   `>`-only quote breaks, into a quotation, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
@@ -1033,7 +1034,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
         if (sameLineEnd !== -1) {
           if (isScholar) res += line.slice(i, sameLineEnd + 3);
           i = sameLineEnd + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, /^\s*>/.test(line))) {
           inComment = true;
           inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;

@@ -925,6 +925,13 @@ try {
     assert.ok(!openingQuote.text.startsWith('\u201C\u201C'), `Double-wrapped opening quote: ${openingQuote.text}`);
   });
 
+  await check('a stray <!-- in a paragraph takes none of the quotation below it', async () => {
+    const { stripHtmlComments } = await import('../server/export/markdown-ast.mjs');
+    const stray = 'Type <!-- to open one.\n> A quotation.\n> It ends -->';
+    assert.equal(stripHtmlComments(stray), stray);
+    assert.equal(stripHtmlComments('> Said <!-- aside\n> more --> here.').replace(/\s+/g, ' '), '> Said here.');
+  });
+
   await check('stray <!-- before arrow, later comment, or code --> never deletes prose; stray backtick and bare % URL handled', async () => {
     const { manuscript: m3 } = await createManuscript(tmpDir, { title: 'Comment Guards', kind: 'essay' });
     const body = [
