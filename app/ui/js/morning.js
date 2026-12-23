@@ -147,9 +147,11 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   }
   return next.length ? { before: count(before) <= most ? before.trim() : '', next } : null;
 }
-/** One very long sentence ends at a clause, or else at a word, and nothing is put in the place of the rest. */
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
+  const whole = sentences(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
+  if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
   return s.slice(0, last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
