@@ -27,12 +27,15 @@ import { look } from './versions.js';
 function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
-  delete html.dataset.hangs;
+  delete html.dataset.hangs; delete html.dataset.lines;
   html.style.removeProperty('--bar-h');
-  const fits = () => last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1;
+  const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
+  const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
   if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
   if (textZoom() > 1.25) {
+    delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
   }
@@ -40,11 +43,16 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
+let drawnFor = null; // the address the bar was last drawn for
 function drawHead() {
+  // Drawn again where you are, the keyboard stays on the place in the bar it was on. When you go somewhere, it goes to the page.
+  const on = drawnFor === state.route.hash && document.activeElement?.closest?.('#places a')?.getAttribute('href');
+  drawnFor = state.route.hash;
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
     here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
+  if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -187,9 +195,10 @@ function wireHead() {
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
-export function start() {
+export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
+  const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -200,7 +209,7 @@ export function start() {
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
-  startRouter({ fresh, first: opensHere() ? '#morning' : null });
+  startRouter({ fresh, first });
   startUnsent();
   goOnAdding();
   look();

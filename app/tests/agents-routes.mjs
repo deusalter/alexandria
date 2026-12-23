@@ -88,6 +88,9 @@ async function seedArchive(archiveDir) {
     kind: 'note',
     note: 'I return to dawn water scenes whenever drafting an opening.',
   });
+  // The checks name it by the id that notes had before.
+  const notes = path.join(archiveDir, 'notes', 'w-sea-log.jsonl');
+  await fs.writeFile(notes, (await fs.readFile(notes, 'utf8')).replace(/"id":"a-001-[0-9a-f]+"/, '"id":"a-001"'));
   await createManuscript(archiveDir, { title: 'Harbor Essay', kind: 'essay' });
   await saveManuscriptChapter(archiveDir, 'ms-harbor-essay', 1, {
     title: 'Opening',
