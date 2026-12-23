@@ -29,8 +29,8 @@ export function makeDays(o) {
   }
   function draw() {
     if (!open) return; const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
-    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), slim = W < 1000 * o.scale(), R = Math.max(90, Math.min(W * (slim ? .4 : .43) - 34 * k, H - 172 * k)); const css = getComputedStyle(el), own = (n) => Number(css.getPropertyValue(n)) || undefined; place = { x: W / 2, y: H - 92 * k, R, k, slim, bend: own('--leaf-bend'), pen: own('--leaf-pen') || 1 };
-    colours = ink(); el.style.setProperty('--k', k); over.setAttribute('viewBox', `0 0 ${W} ${H}`); words.style.top = place.y + 26 * k + 'px'; said.style.top = place.y + 56 * k + 'px'; el.classList.toggle('slim', slim); frame();
+    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), slim = W < 1000 * o.scale(), R = Math.max(90, Math.min(W * (slim ? .4 : .43) - 34 * k, H - 172 * k)); const css = getComputedStyle(el), own = (n) => Number(css.getPropertyValue(n)) || undefined; place = { x: W / 2, y: H - 92 * k, R, k, slim, under: W < 1200 * o.scale(), bend: own('--leaf-bend'), pen: own('--leaf-pen') || 1 };
+    colours = ink(); el.style.setProperty('--k', k); over.setAttribute('viewBox', `0 0 ${W} ${H}`); words.style.top = place.y + 26 * k + 'px'; said.style.top = place.y + 56 * k + 'px'; el.classList.toggle('under', place.under); frame();
   }
   function frame() { paint(); edge(el.clientWidth); choose(on); }
   const turn = (a) => 90 + (a - 90) * spread;
@@ -72,7 +72,7 @@ export function makeDays(o) {
   function choose(i) {
     if (!data?.days.length) { on = -1; if (data) tell('No days yet.'); const dot = over.querySelector('.days-tip'); if (dot) spot(leafAt(place, 90).at(STUB)).forEach((n, i) => dot.setAttribute(['cx', 'cy'][i], n)), dot.setAttribute('r', 5 * place.k); return; } i = Math.max(0, Math.min(data.days.length - 1, i)); list.children[on]?.setAttribute('aria-selected', 'false'); list.children[i].setAttribute('aria-selected', 'true'); list.setAttribute('aria-activedescendant', list.children[i].id); on = i;
     const d = data.days[i], t = held(d), whole = t.hand || t.came, line = over.querySelector('.days-on'), mine = book.leaves.filter((l) => l.i === i); if (line) { line.setAttribute('d', mine.map((l) => path(upon(l), l.kind === 'cut' ? torn(l) + (whole ? .01 : .08) : 1) + (l.kind === 'cut' ? '' : 'L' + spot(beyond(l)))).join('')); const apart = (book.days[i].from - book.days[i].to) / Math.max(1, mine.length) * Math.PI / 180 * place.R; line.setAttribute('stroke-width', Math.max(1.1, mine.length > 1 ? Math.min(1.7, apart / place.k * .45) : 2.2) * place.k); const long = mine.filter((l) => !whole || l.kind !== 'cut'), l = long[long.length >> 1], p = !l ? leafAt(place, turn(book.days[i].at)).at(STUB) : whole ? beyond(l) : upon(l).at(torn(l) + .08), dot = over.querySelector('.days-tip'); dot.setAttribute('cx', p[0]); dot.setAttribute('cy', p[1]); dot.setAttribute('r', 5 * place.k); }
-    words.textContent = d.began?.words || ''; words.setAttribute('aria-hidden', 'true'); const line2 = [long(d.day), told(d).join('  ·  ')]; said.textContent = line2.join('  ·  '); if (place?.slim) o.foot('', ''); else o.foot(...line2);
+    words.textContent = d.began?.words || ''; words.setAttribute('aria-hidden', 'true'); const line2 = [long(d.day), told(d).join('  ·  ')]; said.textContent = line2.join('  ·  '); if (place?.under) o.foot('', ''); else o.foot(...line2);
   }
   const tell = (text) => { words.textContent = text; words.removeAttribute('aria-hidden'); }, step = (n) => { moved = true; choose(on + n); };
   function month(n) { const l = data.days, key = l[on].day.slice(0, 7); let i = on; while (l[i + n] && l[i].day.slice(0, 7) === key) i += n; if (n < 0) while (l[i - 1]?.day.slice(0, 7) === l[i].day.slice(0, 7)) i--; step(i - on); }

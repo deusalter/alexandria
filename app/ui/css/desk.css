@@ -48,6 +48,7 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 /* With a book beside it the foot has half the room: its words stand closer, and what is said takes the place of those on the right. */
 .desk-host.tight .read-foot { padding-inline: var(--s-4); } .desk-host.tight .read-foot .acts { gap: 0; } .desk-host.tight .read-foot button { padding-inline: calc(6.5 * var(--u, 1px)); } .desk-host.tight .read-foot .acts, .desk-host.tight .read-foot .acts.far { margin-inline: calc(-6.5 * var(--u, 1px)); }
 .desk-host.tight .read-foot:not(.saying) { grid-template-columns: auto auto; justify-content: space-between; } .desk-host.tight .read-foot:not(.saying) .middle { display: none; } .desk-host.tight .read-foot.saying { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); } .desk-host.tight .read-foot.saying .far { display: none; } .desk-host.tight .read-foot.saying .middle { justify-items: end; } .desk-host.tight .read-status { white-space: normal; line-height: 1.2; text-align: end; }
+.desk-host .read-place { display: flex; } .desk-host .read-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .desk-host .read-n { flex: none; }   /* a long name gives way, a number is never cut */
 .desk-host.closer .read-foot button { padding-inline: calc(4 * var(--u, 1px)); } .desk-host.closer .read-foot .acts, .desk-host.closer .read-foot .acts.far { margin-inline: calc(-4 * var(--u, 1px)); } .desk-host.few .read-foot .writes { display: none; }
 
 /* An open panel stands where agents' remarks do: they wait behind it. */
@@ -130,5 +131,5 @@ html body.only-page .page.writing-page::before, html body.only-page .page.writin
 [data-theme=zwischenraum] .desk-days, [data-theme=engine] .desk-days { --leaf-bend: 1; } [data-theme=proof] .desk-days { --leaf-bend: .7; } [data-theme=tacet] .desk-days { --leaf-bend: .2; --leaf-pen: .6; }
 .days-names { font-family: var(--f-display); font-style: italic; } .days-names text { fill: var(--ink); } .days-names path { stroke: var(--ink-soft); }
 .days-words { position: absolute; left: 0; right: 0; margin: 0 auto; max-width: min(90%, 46em); text-align: center; font-family: var(--f-you); font-size: calc(20px * var(--k, 1)); line-height: 1.4; color: var(--ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.days-said { display: none; font-size: calc(15px * var(--k, 1)); } .slim .days-said { display: block; }
+.days-said { display: none; font-size: calc(15px * var(--k, 1)); } .under .days-said { display: block; }
 .days-list { position: absolute; inset: 0; opacity: 0; overflow: hidden; pointer-events: none; } .days-tip { fill: var(--leaf); stroke: var(--accent); stroke-width: 2; opacity: 0; } .desk-days:has(.days-list:focus-visible) .days-tip { opacity: 1; } .days-list:focus-visible { outline: none !important; box-shadow: none !important; } .desk-host.dayed .read-name { display: inline; }

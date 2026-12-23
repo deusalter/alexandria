@@ -53,7 +53,7 @@ export function mount(host, route, ctx) {
   function roomy() {
     if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void (small && root.classList.add('tight'));
     root.classList.remove('closer', 'few'); root.classList.toggle('tight', small); const [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
-    for (const more of ['tight', 'closer', 'few']) { const css = getComputedStyle(foot); if (wide(near) + wide(far) + 12 * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) return; root.classList.add(more); }
+    for (const more of ['tight', 'closer', 'few']) { const css = getComputedStyle(foot); if (wide(near) + wide(far) + (root.classList.contains('tight') ? 12 : 120) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) return; root.classList.add(more); }
   }
   const full = new ResizeObserver(() => { if (!dead) roomy(); }); full.observe(foot.children[0]); full.observe(far);
   function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
@@ -183,7 +183,7 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (!only && desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return true; } return false; }
+    if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (aloud?.line.open) { aloud.line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && desk?.near.hush(e.target)) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return true; } return false; }
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
@@ -194,7 +194,7 @@ export function mount(host, route, ctx) {
   function speaking() {
     const { voice } = ctx, [near, , far] = foot.children; if (!voice) return; const text = draftVoice = draftText({ id: ms.id, title: draft.meta.title || ms.title, lang: ms.lang, store, voice }); text.open(view);
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
-    const listen = voicePage.begin; voicePage.begin = () => { uncover(); return listen(); };   // it reads where you can follow it
+    const { free } = voicePage; voicePage.free = () => { if (!voice.now?.on) uncover(); free(); };   // begun or gone on with, it reads where you can follow it
     aloud = makeReading({ voice, text, say, page: voicePage, key: 'Alt R', root, near, far, refocus, onLine() { shut(null); wake(); } });
   }
 
