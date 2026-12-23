@@ -10,6 +10,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { lookup, release, sizes, sources } from '../server/dictionary/english.mjs';
 import { languageOf, passageLanguage, spellings } from '../server/dictionary/lookup.mjs';
+import { system } from '../server/dictionary/open-folder.mjs';
 import { pack, unpack } from '../server/dictionary/packed.mjs';
 
 let failed = 0;
@@ -191,6 +192,10 @@ try {
   await book('w-plain', '', [{ blocks: [{ text: 'A plain book.' }] }]);
   await book('w-three', 'eng', [{ lang: 'und', blocks: [{ text: 'A book marked in three letters.' }] }]);
   await book('w-crowd', 'English', [{ blocks: Array.from({ length: 30 }, () => ({ text: 'A gimlet on the bench.' })) }, { blocks: [{ text: 'The gimlet again.' }] }]);
+  await book('w-thicket', 'English', [{ blocks: Array.from({ length: 250 }, () => ({ text: 'A bramble in the lane.' })) }]);
+  await book('w-hedge', 'English', [{ blocks: [{ text: 'One bramble by the gate.' }] }]);
+  await fs.mkdir(safeResolve(archiveDir, 'memory', 'notes'), { recursive: true });
+  await fs.writeFile(safeResolve(archiveDir, 'memory', 'notes', 'walk.md'), 'I tore my sleeve on a bramble today.\n');
 
   await check('the language is the passage’s: its block, then its chapter, then its book', async () => {
     const at = (workId, n, block) => passageLanguage(archiveDir, { workId, textId: `t-${workId.slice(2)}-${n}`, blockId: block && `t-${workId.slice(2)}-${n}:${block}` });
@@ -238,6 +243,27 @@ try {
   await check('the chapter you are reading cannot crowd out the other places', async () => {
     const { body } = await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-1');
     assert.deepEqual(body.places.map((p) => p.textId), ['t-crowd-2']);
+    assert.equal(body.more, undefined);
+  });
+
+  await check('a chapter is given one place; all the places are there for the asking', async () => {
+    const few = (await get('lookup?word=gimlet&workId=w-lantern&textId=t-lantern-1')).body;
+    assert.deepEqual([few.places.length, few.more], [2, true], 'one for each chapter, and word that there are more');
+    const one = (await get('lookup?word=bench&workId=w-lantern&textId=t-lantern-1&places=0')).body;
+    assert.equal(one.more, undefined);
+    const single = (await get('lookup?word=door&workId=w-pain&textId=t-pain-1')).body;
+    assert.deepEqual([single.places.length, single.more], [1, undefined], 'one place is all there is');
+    const all = (await get('lookup?word=gimlet&workId=w-lantern&textId=t-lantern-1&places=all')).body;
+    assert.deepEqual([all.places.length, all.more], [31, undefined]);
+    assert.deepEqual(all.places.map((p) => p.blockId), [...Array.from({ length: 30 }, (_, i) => `t-crowd-1:${i + 1}`), 't-crowd-2:1'], 'every paragraph, in the order of the book');
+  });
+
+  await check('a long book cannot crowd your notes and other books out of all the places', async () => {
+    const { places, more } = (await get('lookup?word=bramble&places=all')).body;
+    assert.deepEqual([places.length, more], [200, true]);
+    const others = places.filter((p) => p.workId !== 'w-thicket');
+    assert.ok(others.some((p) => p.workId === 'w-hedge'), JSON.stringify(others));
+    assert.ok(others.some((p) => p.kind !== 'passage'), 'the note is there: ' + JSON.stringify(others));
   });
 
   await check('a word cut at a line end keeps its hyphen only if it needs one', async () => {
@@ -251,6 +277,24 @@ try {
     assert.equal((await get('lookup?word=%E2%80%94')).status, 400);
     assert.equal((await get(`lookup?word=${'a'.repeat(200)}`)).status, 400);
     assert.ok([401, 403].includes((await get('lookup?word=go', null)).status));
+  });
+
+  await check('the folder for your dictionaries of a language is made and shown, and no other folder', async () => {
+    const opened = [], open = system.open;
+    system.open = async (dir) => { opened.push(dir); return true; };
+    const ask = (body, token = server.token) => fetch(`${base}/api/dictionary/folder`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { 'X-Alexandria-Token': token }) }, body: JSON.stringify(body) });
+    try {
+      const made = await (await ask({ language: 'de' })).json();
+      assert.deepEqual([made.folder, made.opened], ['dictionaries/de', true]);
+      assert.ok((await fs.stat(path.join(archiveDir, 'dictionaries', 'de'))).isDirectory());
+      assert.deepEqual(opened, [made.path]);
+      assert.equal((await ask({ language: 'de' })).status, 200, 'and again, when it is already there');
+      for (const body of [{ language: '../..' }, { language: 'de/../../x' }, { language: '' }, {}]) assert.equal((await ask(body)).status, 400, JSON.stringify(body));
+      assert.ok([401, 403].includes((await ask({ language: 'fr' }, null)).status), 'not without the token');
+      assert.equal(opened.length, 2);
+    } finally {
+      system.open = open;
+    }
   });
 
   await check('the list names each dictionary, its licence and its language', async () => {
