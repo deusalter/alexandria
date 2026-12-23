@@ -11,13 +11,13 @@ and `ui-comes-back` (round all places again and again: nothing is left behind).
 | The five graphs (`graphs/rest.js`) | every picture | 20 seconds after you last moved, and at once when the window is hidden |
 | Pixelfield's pictures that come and go | 12 a second | when the picture is there |
 | The name on the veil of the Graph | every picture | when the drawing is there |
-| What another program wrote, while your hands are on something (`live.js`) | not at all | it waits for you to do something, and looks a second later |
-| A file that needs a look, while you write (`check.js`) | not at all | the same, two seconds later |
+| What another program wrote, while your hands are on something (`live.js`) | not at all | it waits for you to do something, and looks when you have been still for a second |
+| A file that needs a look, while you write (`check.js`) | not at all | the same, after two seconds |
 | Marks of work under way (Ask, a backup, an export, a draft or a source being read) | every picture | when the work is done |
 | The stream of changes (`live.js`) | open all day, silent | when the window closes |
 | A second stream while an archive is read for the first time (`archive.js`) | with every book read | with the first change after the reading is done |
 
-Whatever must wait for you uses `whenYouDo` (`js/bus.js`), never a timer that looks again.
+Whatever must wait for you uses `afterYou` (`js/bus.js`), never a timer that looks again.
 
 ## The server
 
