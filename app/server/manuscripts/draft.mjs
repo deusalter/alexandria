@@ -833,7 +833,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           await cacheChapterStat(targetPath, chRev, chWords);
           if (trashed) {
             written.push({ n, before: '', after: buf.toString('utf8') });
-            came.push({ how: 'restored', words: wordsIn(buf.toString('utf8')) });
+            came.push({ how: 'restored', words: wordsIn(buf.toString('utf8')), kept: true });
           }
           editedNow = true;
         }
