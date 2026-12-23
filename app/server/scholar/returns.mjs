@@ -8,6 +8,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
+import { answersIn } from './answers.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
 import { createMemoryEntry, getState } from '../writes.mjs';
@@ -30,6 +31,7 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LIMIT = 3;
 const MAX_LIMIT = 5;
+const MOST_IN_A_CHAPTER = 2;
 const DEFAULT_UNSEEN_DAYS = 14;
 const PASSIVE_COOLDOWN_DAYS = 7;
 const KEEP_REST_SCHEDULE_DAYS = [45, 60, 90, 120];
@@ -852,6 +854,17 @@ function markLinksToTarget(mark, workId, textId) {
   return false;
 }
 
+/** The paragraph of a chapter that a mark of yours is linked to, or null. A link to the book alone names no place. */
+function linkedPlace(mark, chapter) {
+  const blocks = Array.isArray(chapter.blocks) ? chapter.blocks : [];
+  for (const link of Array.isArray(mark.links) ? mark.links : []) {
+    const block = typeof link === 'string' && link.startsWith(`${chapter.id}:`) ? blocks.find((b) => b?.id === link) : null;
+    const text = block ? blockTextOf(block) : '';
+    if (text.trim()) return { blockId: block.id, start: 0, end: text.length, words: [] };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Public API: getReturningMarks (for=today and for=chapter)
 // ---------------------------------------------------------------------------
@@ -865,7 +878,6 @@ export async function getReturningMarks(archiveDir, options = {}) {
   if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > MAX_LIMIT) {
     throw httpError(400, `limit must be an integer between 1 and ${MAX_LIMIT}.`);
   }
-  const limit = rawLimit;
 
   const rawUnseenDays = options.unseenDays != null ? Number(options.unseenDays) : DEFAULT_UNSEEN_DAYS;
   const unseenDays = Number.isFinite(rawUnseenDays) && rawUnseenDays >= 1 ? rawUnseenDays : DEFAULT_UNSEEN_DAYS;
@@ -876,6 +888,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
   if (!ALLOWED_SURFACES.has(surface)) {
     throw httpError(400, 'for must be "today" or "chapter".');
   }
+  const limit = surface === 'chapter' ? Math.min(rawLimit, MOST_IN_A_CHAPTER) : rawLimit;
 
   if (options.textId != null && String(options.textId).trim() !== '' && !isSafeId(String(options.textId).trim())) {
     throw httpError(400, 'Invalid textId.');
@@ -941,7 +954,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
         textId: readingCtxLoaded.chapter.id,
         chapterTitle: readingCtxLoaded.chapter.title || '',
         route: makeReaderRoute(readingCtxLoaded.chapter.id, null),
-        text: summarizeChapterText(readingCtxLoaded.chapter),
+        text: surface === 'chapter' ? '' : summarizeChapterText(readingCtxLoaded.chapter),
       }
     : null;
 
@@ -954,20 +967,25 @@ export async function getReturningMarks(archiveDir, options = {}) {
     };
   }
 
-  // For `for=chapter`, find open questions that directly resonate with the open chapter
-  // (using only open questions and active non-let-go text).
-  const chapterQuestions = surface === 'chapter' && readingCtx && readingCtx.text
-    ? openQuestions.filter((q) => comparePassages(readingCtx.text, q.text, corpusStats).matched)
-    : openQuestions;
+  // Beside a chapter only what one of its paragraphs answers, or what you linked to one yourself.
+  const isResting = (st) => {
+    const until = st?.restUntil ? parseIsoMs(st.restUntil) : NaN;
+    return Number.isFinite(until) && nowMs < until;
+  };
+  const answers = surface === 'chapter'
+    ? await answersIn(
+        archiveDir,
+        { ...readingCtxLoaded.chapter, author: readingCtxLoaded.meta?.author || '' },
+        activeMarks.filter((m) => m.textId !== readingCtx.textId && !isResting(logState.byMark.get(m.key))),
+        { model: options.model }
+      ).catch(() => new Map())
+    : null;
 
   // Filter marks eligible right now (never resting, never let-go, never accumulating overdue debt)
   const eligible = [];
   for (const mark of activeMarks) {
     const st = logState.byMark.get(mark.key) || null;
-    if (st && st.restUntil) {
-      const restMs = parseIsoMs(st.restUntil);
-      if (Number.isFinite(restMs) && nowMs < restMs) continue;
-    }
+    if (isResting(st)) continue;
     // Never echo a mark from the exact chapter currently open in front of you
     if (readingCtx && mark.textId && mark.textId === readingCtx.textId) {
       if (surface === 'chapter') continue;
@@ -976,54 +994,25 @@ export async function getReturningMarks(archiveDir, options = {}) {
     let bestCandidate = null;
 
     if (surface === 'chapter') {
-      // 1. Echoes or links to this chapter
-      const linked = markLinksToTarget(mark, readingCtx.workId, readingCtx.textId);
-      const cmp = readingCtx.text ? comparePassages(readingCtx.text, mark.combinedText, corpusStats) : { matched: false, weight: 0, sharedWords: [] };
-      if (cmp.matched || linked) {
+      const answer = answers.get(mark.key) || null;
+      const linked = linkedPlace(mark, readingCtxLoaded.chapter);
+      if (answer || linked) {
         const sameBook = mark.workId === readingCtx.workId;
         bestCandidate = {
           mark,
           state: st,
           tier: sameBook ? 2 : 1,
-          weight: (cmp.weight || 0) + (linked ? 3 : 0),
+          weight: (answer?.score || 0) + (linked ? 3 : 0),
+          at: linked || answer.at,
           reason: {
             kind: 'reading',
             label: sameBook ? 'Earlier in this book' : 'Echoes this chapter',
             ref: readingCtx.textId,
             title: readingCtx.chapterTitle || readingCtx.workTitle,
             route: readingCtx.route,
-            ...(cmp.sharedWords.length > 0 ? { sharedWords: cmp.sharedWords } : {}),
+            ...(answer && !linked ? { sharedWords: answer.sharedWords } : {}),
           },
         };
-      }
-
-      // 2. Shares an open question tied to this chapter
-      if (!bestCandidate && chapterQuestions.length > 0) {
-        let bestQ = null;
-        for (const q of chapterQuestions) {
-          const qCmp = comparePassages(q.text, mark.combinedText, corpusStats);
-          if (qCmp.matched && (!bestQ || qCmp.weight > bestQ.weight)) {
-            bestQ = { q, cmp: qCmp };
-          }
-        }
-        if (bestQ) {
-          bestCandidate = {
-            mark,
-            state: st,
-            tier: 3,
-            weight: bestQ.cmp.weight,
-            reason: {
-              kind: 'question',
-              label: `Shares your open question “${bestQ.q.title}”`,
-              ref: `${bestQ.q.projectId}/${bestQ.q.questionId}`,
-              projectId: bestQ.q.projectId,
-              questionId: bestQ.q.questionId,
-              title: bestQ.q.title,
-              route: bestQ.q.route,
-              ...(bestQ.cmp.sharedWords.length > 0 ? { sharedWords: bestQ.cmp.sharedWords } : {}),
-            },
-          };
-        }
       }
     } else {
       // surface === 'today' (morning page)
@@ -1207,6 +1196,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
         work: resolved.work,
         chapter: resolved.chapter,
         place: resolved.place,
+        ...(cand.at ? { at: cand.at } : {}),
         reason: cand.reason,
         history: {
           lastShownAt: cand.state?.lastShownAt || null,
