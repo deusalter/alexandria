@@ -254,6 +254,12 @@ try {
       await page.keyboard.press(']'); // there is nothing after it
       await page.keyboard.press('[');
       await why(stops[1].why);
+      // Read on into the chapter of another stop: you are there. The Reader says so by the address alone.
+      const now = await page.evaluate(() => location.hash);
+      await page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), '#reader/' + book('Letters to a Tide').texts[0].id);
+      await why(stops[2].why);
+      await page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), now);
+      await why(stops[1].why);
       await page.click('.pa-bead >> nth=0');
       await why(stops[0].why);
       await signed();
@@ -379,6 +385,22 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
+      // The window was closed in between: the book still comes back, though not over the draft where there is no room for both.
+      const again = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${two}`); await page.waitForSelector('.cm-content'); };
+      for (const width of [1280, 900]) {
+        await direct('desk.set', { chapter: two, beside: [road.id] });
+        await page.waitForSelector('.dk', { state: 'attached' });
+        await page.setViewportSize({ width, height: 800 });
+        await again();
+        await page.waitForSelector('.dk', { state: 'attached' });
+        must(!(await seen('.desk-beside')), 'the book stands there with the desk');
+        await page.evaluate(() => window.alexandria.stepBack());
+        await page.waitForSelector('.dk', { state: 'detached' });
+        if (width < 1000) must(!(await seen('.desk-beside')), 'the book lies over the draft');
+        await page.setViewportSize({ width: 1280, height: 800 });
+        if (width < 1000) await again();
+        await page.waitForSelector('.desk-beside [data-block]');
+      }
       // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);

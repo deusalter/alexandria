@@ -132,8 +132,10 @@ export function mount(host, route, ctx) {
   // ---- a book beside it ----
   const beside = ctx.reader && makeBeside({ host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(...a) { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
-  // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything.
-  function stand(yes) { if (!view || !beside || beside.open === yes) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
+  // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything. A small
+  // window has no room for both, as when the Studio opens: then the book stands there the next time. The room is measured
+  // around the Studio: what the book comes back for still takes some of it.
+  function stand(yes) { if (!view || !beside || beside.open === yes || (yes && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
   function next(by) { if (!view) return; if (beside.open) return beside.close(); shut(null); wake(); beside.show(by); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
