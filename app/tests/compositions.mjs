@@ -298,6 +298,8 @@ try {
       assert.equal(guard('read_file', { Path: picture.path, ImageOptions: { Detail: 'high', Page: 1 } }), 'allow');
       for (const [name, args] of [
         ['read_file', { Path: picture.path, ImageOptions: { Detail: path.join(dir, 'state.json') } }],
+        ['read_file', { Path: picture.path, ImageOptions: { Detail: ['state.json'] } }],
+        ['read_file', { Path: picture.path, ImageOptions: 'state.json' }],
         ['read_file', { ImageOptions: { Detail: 'high' } }],
         ['read_file', { Path: path.join(dir, 'state.json') }],
         ['read_file', { Path: path.join(work, '..', 'graph.jpg') }],

@@ -679,7 +679,7 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .sh-draft[data-look="2"] { filter: blur(calc(7 * var(--u))); scale: 1.02; }
 .gfoot-which { gap: var(--s-2); }
 .gfoot .gn-by { font-size: var(--t-1); }
-@media (prefers-reduced-motion: reduce) { .sh-draft { transition: none; animation: none; } .sh-wash i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sh-pic, .sh-foot { animation: none; } .sh-draft { transition: none; animation: none; } .sh-wash i { animation: none; } }
 
 /* ---------- asking ---------- */
 /* A dialogue in the margin: your words in your hand on the bare paper, an agent's as the theme marks them. */
