@@ -1193,11 +1193,14 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       return `<img src="${escapeHtmlAttr(absUrl)}"${alt ? ` alt="${escapeHtmlAttr(alt)}"` : ''} />`;
     }
 
-    // Unwrap single-column 1990s layout tables (no <th>, max 1 cell per row, containing long prose)
-    // so essays laid out in <table><tr><td>...<br><br>...</td></tr></table> extract as paragraphs rather than one giant table cell.
+    // Unwrap 1990s/2000s layout tables (no <th>, either single-column prose OR multi-column layout with
+    // nested tables / long prose cells) so classic essays (e.g. nav | spacer | essay with inline links
+    // and <br><br> paragraphs) extract as paragraphs instead of being skipped as link-grid tables.
     if (t === 'table') {
       let hasTh = false;
       let maxCols = 0;
+      let hasNestedTable = false;
+      let maxCellTextLen = 0;
       const walkTable = (n) => {
         if (!n || !n.children) return;
         for (const ch of n.children) {
@@ -1207,14 +1210,21 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
           else if (ct === 'tr') {
             const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
             if (cells.length > maxCols) maxCols = cells.length;
-            if (cells.some((c) => tagName(c) === 'th')) hasTh = true;
+            for (const c of cells) {
+              if (tagName(c) === 'th') hasTh = true;
+              const txtLen = collapseProseWhitespace(extractPlainTextSimple(c)).length;
+              if (txtLen > maxCellTextLen) maxCellTextLen = txtLen;
+              if (findFirstTag(c, 'table')) hasNestedTable = true;
+            }
           } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
             walkTable(ch);
           }
         }
       };
       walkTable(node);
-      if (!hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300) {
+      const isSingleColProseTable = !hasTh && maxCols <= 1 && maxCellTextLen > 300;
+      const isMultiColLayoutTable = !hasTh && maxCols >= 2 && (hasNestedTable || maxCellTextLen > 500);
+      if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
           if (!n || !n.children) return;
@@ -1222,9 +1232,19 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
             if (!isElement(ch)) continue;
             const ct = tagName(ch);
             if (ct === 'td') {
+              if (isMultiColLayoutTable) {
+                const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
+                const nonLink = st.totalChars - st.linkChars;
+                if (st.totalChars === 0 && !findFirstTag(ch, 'img')) continue;
+                if (st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
+              }
               let cellHtml = '';
-              for (const c of ch.children || []) cellHtml += walk(c, false, true);
-              unwrapped += `<p>${cellHtml}</p>`;
+              for (const c of ch.children || []) cellHtml += walk(c, false, insideArticle, inCode);
+              const trimmedCell = cellHtml.trim();
+              if (trimmedCell) {
+                const hasBlock = /<(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)\b/i.test(trimmedCell);
+                unwrapped += hasBlock ? trimmedCell : `<p>${trimmedCell}</p>`;
+              }
             } else if (ct === 'tr' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
               collectCells(ch);
             }
@@ -1447,8 +1467,13 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     throw httpError(422, 'This page appears to require signing in or a subscription to read.');
   }
 
-  // Script shell with an empty SPA mount (#root/#app) and <noscript> warning (even if legal/footer prose exists)
-  if (meta.signals.noscriptJsRequired && meta.signals.hasEmptyAppRoot && !meta.signals.hasSemanticArticleProse) {
+  // Script shell with an empty SPA mount (#root/#app) and <noscript> warning (even if short legal/footer prose exists)
+  if (
+    meta.signals.noscriptJsRequired &&
+    meta.signals.hasEmptyAppRoot &&
+    !meta.signals.hasSemanticArticleProse &&
+    proseWords < 500
+  ) {
     throw httpError(422, 'This page needs scripts to load its text and could not be saved.');
   }
 

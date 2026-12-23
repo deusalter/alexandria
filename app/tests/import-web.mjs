@@ -850,6 +850,50 @@ async function main() {
         }),
         /list of links|readable text/i
       );
+
+      // 14. Classic multi-column layout-table essay (e.g. nav | spacer | nested prose table with links & <br><br> & scripts)
+      //     extracts cleanly as paragraphs (not skipped as a TOC link table -> 0 words -> "needs scripts")
+      const pgParagraph = (i) =>
+        `Paragraph ${i}: If you collected lists of techniques for doing great work across many different fields, what would the intersection look like? See <a href="#f${i}">note ${i}</a> for historical examples and follow-up details.`;
+      const pgLayoutHtml = `<html><head><title>How to Do Great Work</title></head><body>
+        <table border="0"><tr valign="top">
+          <td><a href="/index.html">Home</a><br><a href="/articles.html">Essays</a><br><a href="/faq.html">FAQ</a><br><a href="/side.html">SIDENAVLINK</a></td>
+          <td></td>
+          <td>
+            <table border="0" width="435"><tr><td><font size="2" face="verdana">
+              July 2023<br><br>
+              ${Array.from({ length: 20 }, (_, i) => pgParagraph(i + 1)).join('<br><br>')}
+            </font></td></tr></table>
+          </td>
+        </tr></table>
+        <script>var a=1;</script><script>var b=2;</script><script>var c=3;</script>
+      </body></html>`;
+      const rPg = await importWebPage(dir, 'https://example.org/greatwork.html', {
+        _prefetchedHtmlBuffer: Buffer.from(pgLayoutHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/greatwork.html',
+      });
+      const chPg = JSON.parse(await fs.readFile(path.join(dir, 'books', rPg.work.id, 'text', '001.json'), 'utf8'));
+      const txtPg = chPg.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(chPg.blocks.length >= 10, `Expected multi-column layout-table essay to split into paragraphs, got ${chPg.blocks.length}`);
+      assert.ok(txtPg.includes('Paragraph 1:') && txtPg.includes('Paragraph 20:'), 'All essay paragraphs must be preserved');
+      assert.ok(!txtPg.includes('SIDENAVLINK'), 'Pure navigation sidebar cell in layout table should be dropped');
+
+      // 15. Long essay without <article>/<main> that happens to include a comment widget #app + <noscript> still saves,
+      //     and real compact data tables inside articles are NOT unwrapped
+      const longWithWidgetHtml = `<!doctype html><html><head><title>Long Plain Essay</title></head><body>
+        <div>
+          ${repeatP(25)}
+          <table><tr><td>Alpha</td><td>10.5</td></tr><tr><td>Beta</td><td>22.0</td></tr></table>
+        </div>
+        <div id="app"></div>
+        <noscript>Please enable JavaScript to view comments.</noscript>
+      </body></html>`;
+      const rWidget = await importWebPage(dir, 'https://example.org/long-plain-widget', {
+        _prefetchedHtmlBuffer: Buffer.from(longWithWidgetHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/long-plain-widget',
+      });
+      const chWidget = JSON.parse(await fs.readFile(path.join(dir, 'books', rWidget.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chWidget.blocks.some((b) => b.type === 'table'), 'Compact multi-column data table must stay a table block');
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));
