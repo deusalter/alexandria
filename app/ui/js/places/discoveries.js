@@ -6,6 +6,7 @@
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { errandsLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -342,6 +343,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
       offered || state.route.arg === 'look' || !known.items.length

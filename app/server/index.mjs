@@ -33,7 +33,8 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
-import { closeErrands } from './agents/errands.mjs';
+import { closeErrands, forgetErrands } from './agents/errands.mjs';
+import { closeTwo, forgetTwo } from './agents/two.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -82,6 +83,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
+  if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
   // Templates are not indexed: saving or filling one in must not rescan the archive.
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
@@ -400,7 +402,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -416,6 +418,8 @@ export async function startServer({
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
         } finally {
+          forgetErrands(resolvedArchiveDir);
+          forgetTwo(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);
