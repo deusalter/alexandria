@@ -120,14 +120,15 @@ export function makeNotes(o) {
       const extra = { id: fresh(), draft: true, note: '', block: m.block, start: m.start, end: m.end, quote: m.quote };
       add(page, extra);
       try { await create(page, extra, mine); } catch (e) { m.choosing = false; discard(page, extra); o.say(why(e, 'Your note could not be saved. It is still here.')); return; }
-      const late = written(), typing = document.activeElement === m._words;
+      const late = written(), typing = document.activeElement === m._words, spot = typing ? caretIn(m._words) : null;
       flow().add(page, 'right', item(page, extra)); m.choosing = false; useNewer();
-      if (!late?.trim() || late === mine) return;
-      // Written while your copy was on its way: it goes on in the copy, and so do you.
-      extra._words.textContent = late;
-      extra._keepKey = safe.put(extra.id, { ...text(extra), textId: page.id, note: late, ...(extra.rev ? { rev: extra.rev } : {}) });
-      save(page, extra, late, true);
-      if (typing) begin(page, extra);
+      // Written while your copy was on its way: it goes on in the copy, and so do you, from where you were.
+      if (late?.trim() && late !== mine) {
+        extra._words.textContent = late;
+        extra._keepKey = safe.put(extra.id, { ...text(extra), textId: page.id, note: late, ...(extra.rev ? { rev: extra.rev } : {}) });
+        save(page, extra, late, true);
+      }
+      if (typing) begin(page, extra, late.trim() ? spot : null);
     };
     const replaceMine = () => { if (m.choosing) return; m.baseRev = null; clearConflict(m); save(page, m, m._words.innerText.replace(/\n$/, ''), true); };
     hostEl.append(h('div', { class: 'note-conflict', role: 'region', 'aria-label': 'Changed elsewhere' },
@@ -298,11 +299,17 @@ export function makeNotes(o) {
     const old = (page.chapter.marks || []).find((m) => m.block === part.block && m.start === part.start && m.end === part.end);
     begin(page, old || make(page, part));
   }
-  function begin(page, m) {
+  // How many letters stand before the caret in a note.
+  function caretIn(el) {
+    const s = getSelection(); if (!s.rangeCount || !el.contains(s.focusNode)) return null;
+    const r = document.createRange(); r.setStart(el, 0); r.setEnd(s.focusNode, s.focusOffset); const before = r.cloneContents(); for (const br of before.querySelectorAll('br')) br.replaceWith('\n'); return before.textContent.length;
+  }
+  // at: how many letters stand before the caret; without it you are at the end.
+  function begin(page, m, at = null) {
     let it = page.items.right.find((x) => x.id === m.id);
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
     it.open = true; flow().settle(page); m._words.focus({ preventScroll: true });
-    const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    const r = document.createRange(), first = m._words.firstChild; if (at !== null && first?.nodeType === 3) r.setStart(first, Math.min(at, first.length)); else r.selectNodeContents(m._words); r.collapse(at !== null && first?.nodeType === 3); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
   async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
