@@ -3,6 +3,7 @@
 import { offer } from '../js/mind/templates.js';
 import { h } from '../reader/set.js';
 import { lay, mark } from './rows.js';
+import { writeIn } from './blank.js';
 import { add, bodyOf, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sections } from './text.js';
 
 // o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onClose(from) }
@@ -25,9 +26,8 @@ export function makeContents(o) {
     empty: () => { const s = chapter(); return !!s && !bodyOf(st(), s).trim(); },
     vars: () => ({ chapter: chapter()?.title.trim(), manuscript: o.meta().title }),
     give: (text, at, own) => {
-      const s = chapter(), written = text.replaceAll('\r\n', '\n'); if (!s) return;
-      const to = Math.min(written.length, text.slice(0, at).replaceAll('\r\n', '\n').length);
-      view.dispatch({ changes: { from: s.body, to: s.end, insert: written }, selection: { anchor: s.body + to }, scrollIntoView: false, userEvent: 'input.template' });
+      const s = chapter(); if (!s) return;
+      const to = writeIn(view, s, text, at);
       const now = chapter(); wrote = now && { n: now.n, to, text: bodyOf(st(), now) };
       draw(rows[on].key); if (!own) list.focus({ preventScroll: true });
     },

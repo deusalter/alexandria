@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// PDFs in Arabic, Hebrew and Persian: words, brackets, paragraphs and columns come in as they are read.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildLineFromItems, importPdfBuffer, normalizeArabicLookalikesInPages } from '../server/import/pdf.mjs';
+import { createRunner } from './ui-harness.mjs';
+
+const { check, finish } = createRunner(), W = 600, H = 800, SIZE = 12, STEP = 6; // every letter is as wide as every other
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-pdf-right-'));
+fs.mkdirSync(path.join(dir, 'books'), { recursive: true });
+
+/** A PDF whose font has no shapes, only the names of its letters. ops: { x, y, str, size } with str as it stands on the page. */
+function pdf(pages) {
+  const hex = (s) => [...s].map((c) => c.codePointAt(0).toString(16).padStart(4, '0')).join('');
+  const stream = (s) => `<< /Length ${s.length} >>\nstream\n${s}\nendstream`;
+  const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0000> <FFFF> <0000> endbfrange endcmap end end';
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${6 + i * 2} 0 R`).join(' ')}] >>`,
+    '<< /Type /Font /Subtype /Type0 /BaseFont /A /Encoding /Identity-H /DescendantFonts [4 0 R] /ToUnicode 5 0 R >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /A /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /FontDescriptor << /Type /FontDescriptor /FontName /A /Flags 4 /FontBBox [0 0 500 700] /ItalicAngle 0 /Ascent 700 /Descent -200 /CapHeight 700 /StemV 80 >> >>', stream(cmap)];
+  for (const ops of pages) {
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F 3 0 R >> >> /Contents ${objs.length + 2} 0 R >>`);
+    objs.push(stream(ops.map((o) => `BT /F ${o.size || SIZE} Tf ${o.x} ${H - o.y} Td <${hex(o.str)}> Tj ET`).join('\n')));
+  }
+  let out = '%PDF-1.4\n'; const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; }), x = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((p) => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
+
+const RIGHT = /[\u0590-\u08ff]/, MIRROR = { '(': ')', ')': '(', '[': ']', ']': '[', '«': '»', '»': '«' };
+/** Draws a line as a page has it. right: its right end. Each piece is a run of one way; Latin and numbers stand from the left. */
+function line(pieces, right, y, apart = false) {
+  let x = right; const ops = [];
+  for (const p of pieces) {
+    const rtl = RIGHT.test(p) || !/[\p{L}\p{N}]/u.test(p), drawn = rtl ? [...p].reverse().map((c) => MIRROR[c] || c).join('') : p;
+    x -= p.length * STEP;
+    if (!p.trim()) continue;
+    if (apart && rtl) [...drawn].forEach((c, i) => c === ' ' || ops.push({ x: x + i * STEP, y, str: c })); else ops.push({ x, y, str: drawn });
+  }
+  return ops;
+}
+/** Draws an English line with Hebrew words in it, from the left. As on real pages those come from another font (here: another size), and so apart. */
+function fromLeft(text, y) {
+  let x = 80; const ops = [];
+  for (const p of text.match(/[A-Za-z][A-Za-z :.]*|[\u05d0-\u05ea]+| +|\./g)) { if (p.trim()) ops.push(RIGHT.test(p) ? { x, y, str: [...p].reverse().join(''), size: SIZE - .1 } : { x, y, str: p }); x += p.length * STEP; }
+  return ops;
+}
+/** Breaks a text into runs: words with their spaces, brackets, Latin words and numbers. */
+const pieces = (s) => s.match(/[A-Za-z][A-Za-z ]*[A-Za-z]|\d+|[()[\]«»]| +|[^\s()[\]«»A-Za-z\d]+/g);
+const page = (texts, o = {}) => texts.flatMap((t, i) => line(pieces(t), 520, 80 + i * 60, o.apart));
+let n = 0;
+async function read(pages) {
+  const { work } = await importPdfBuffer(dir, pdf(pages), `from-right-${++n}.pdf`), at = path.join(dir, 'books', work.id, 'text');
+  return fs.readdirSync(at).sort().flatMap((f) => JSON.parse(fs.readFileSync(path.join(at, f), 'utf8')).blocks).map((b) => b.text);
+}
+
+const HE = 'ספינה חוף הרוח גלים מלח שמיים בלילה הדייג רשתות נמל אבן מגדלור אור רחוק קול הים'.split(' '), AR = 'السفينة الشاطئ الريح أمواج الملح السماء ليلا الصياد شباك ميناء حجر منارة ضوء بعيد صوت البحر'.split(' ');
+const paragraph = (words, count, k) => Array.from({ length: count }, (_, i) => words[(i * 7 + k * 3 + (i * i) % 5) % words.length]).join(' ') + '.';
+/** Sets paragraphs in a column, uneven at its left as such pages are. */
+function set(paras, { right, width, y = 80, indent = 0, gap = 0, foot = H - 80, next = null }) {
+  const ops = [], most = Math.floor(width / STEP); let at = y, edge = right;
+  for (const p of paras) {
+    let words = p.split(' '), first = true;
+    while (words.length) {
+      const room = most - (first ? indent : 0); let l = words.shift(); while (words.length && l.length + 1 + words[0].length <= room) l += ' ' + words.shift();
+      if (at > foot) { assert.ok(next !== null, 'The text is longer than its page'); at = y; edge = next; next = null; }
+      ops.push(...line(pieces(l), edge - (first ? indent * STEP : 0), at)); at += 16; first = false;
+    }
+    at += gap;
+  }
+  return ops;
+}
+
+try {
+  await check('brackets, numbers and Latin words among Arabic and Hebrew stand as they are read', async () => {
+    const said = ['قال الرجل (وكان شيخا) إن الكتاب [الأول] قد ضاع في البحر.', 'ولد سنة (1911) في الدار، وتوفي عام 2006 (عن 95 عاما).', 'وجد كتابه «القديم» في البيت.', 'اقرأ كتاب (War and Peace) قبل النوم.', 'اقرأ War and Peace مرة أخرى في الدار.', 'האיש (הזקן) אמר כי הספר [הראשון] אבד בים.', 'הוא נולד בשנת (1911) בעיר, ונפטר בשנת 2006 (בגיל 95).'];
+    for (const apart of [false, true]) assert.deepEqual(await read([page(said, { apart })]), said);
+  });
+  await check('a bracket that closes on the next line, and one in a PDF that names what was meant', async () => {
+    const long = 'הספינה יצאה מן הנמל (ביום שבו פסקה הרוח וכל הדייגים כבר חזרו אל החוף עם הרשתות) ולא חזרה.';
+    assert.deepEqual(await read([set([long, 'השמיים היו בהירים.'], { right: 520, width: 240, gap: 20 })]), [long, 'השמיים היו בהירים.']);
+    const plain = (s, y) => ({ x: 520 - s.length * STEP, y, str: [...s].reverse().join('') });
+    assert.deepEqual(await read([[plain('האיש (הזקן) אמר כן.', 80), plain('א) ראה גם (בעמוד', 140)]]), ['האיש (הזקן) אמר כן.', 'א) ראה גם (בעמוד']);
+  });
+  await check('an Arabic word in an English line is not turned round', async () => {
+    // Its letters come one by one from many programs, in the order they stand on the page.
+    let x = 80; const at = (str, dir) => ({ str, dir, x, x1: (x += str.length * STEP), width: str.length * STEP, y: 80, height: SIZE, fontName: 'f' });
+    const items = [at('The word (', 'ltr'), ...[...'باتك'].map((c) => at(c, 'rtl')), at(') means ', 'ltr'), ...[...'مايألا'].map((c) => at(c, 'rtl')), at(' 1929 in the other language.', 'ltr')];
+    assert.equal(buildLineFromItems(items, new Map(), 1, 0, [0, W]).text, 'The word (كتاب) means الأيام 1929 in the other language.');
+  });
+  await check('an English line on a page of Hebrew keeps its order, though one of the words at its ends is Hebrew', async () => {
+    const he = paragraph(HE, 60, 1), said = ['The first word is שמים', 'שמים is the name used here.', 'Now learn the word for heaven: שמים', 'The word for earth is ארץ and it is feminine.', 'הספר The Old Man and the Sea', 'The Old Man and the Sea הוא ספר ישן'];
+    const ops = [...set([he], { right: 520, width: 440 }), ...said.flatMap((t, i) => (i < 4 ? fromLeft(t, 400 + i * 40) : line(pieces(t), 520, 400 + i * 40)))];
+    assert.deepEqual((await read([ops])).slice(1), said);
+  });
+  await check('an English paragraph that fills its lines on a page of Hebrew keeps its order in each', async () => {
+    const words = 'the word שמים stands at the end or at the start of a line in a book for learners and'.split(' '), text = 'Here ' + Array.from({ length: 90 }, (_, i) => words[i % words.length]).join(' ') + ' so on.';
+    let l = '', y = 480; const ops = set([paragraph(HE, 130, 1)], { right: 520, width: 440 });
+    const draw = () => { ops.push(...fromLeft(l, y)); y += 16; };
+    let ends = 0; for (const w of text.split(' ')) { if (l.length + 1 + w.length > 73) { if (RIGHT.test(l.split(' ')[0]) || RIGHT.test(l.split(' ').at(-1))) ends++; draw(); l = w; } else l += (l ? ' ' : '') + w; } draw();
+    assert.ok(ends, 'no line begins or ends with the word'); assert.equal((await read([ops])).at(-1), text);
+  });
+  await check('wherever a Hebrew word stands in an English paragraph after a Hebrew one, at the end of a line too, and the other way round', async () => {
+    const en = 'is the very first word of the book and it stands at the opening of the text and goes on over the next line as any other word of it would'.split(' '), wrong = [];
+    for (const space of [16, 34]) for (let at = 0; at <= en.length; at++) {
+      const text = [...en.slice(0, at), 'בראשית', ...en.slice(at)].join(' ') + '.', ops = set([paragraph(HE, 110, 1)], { right: 520, width: 440 }); let l = '', y = Math.max(...ops.map((o) => o.y)) + space;
+      for (const w of text.split(' ')) if (l.length + 1 + w.length > 73) { ops.push(...fromLeft(l, y)); y += 16; l = w; } else l += (l ? ' ' : '') + w;
+      ops.push(...fromLeft(l, y)); const got = await read([ops]); if (!got.join(' ').endsWith(text)) wrong.push(space + ' ' + at + ': ' + got.at(-1).slice(0, 90));
+    }
+    // A Hebrew paragraph whose lines are mostly the English names of books.
+    const he = 'הדייג קרא בלילה ההוא את The Old Man and the Sea by Ernest Hemingway and Other Tales'.split(' ');
+    for (let at = 1; at < 6; at++) { const text = [...HE.slice(0, 10 + at), ...he, ...HE.slice(0, 12), 'סוף.'].join(' '), got = await read([set([paragraph(HE, 60, 1), text, paragraph(HE, 60, 2)], { right: 520, width: 440, gap: 14 })]); if (got[1] !== text) wrong.push('Hebrew ' + at + ': ' + got[1]); }
+    assert.deepEqual(wrong, []);
+  });
+  await check('an English paragraph keeps its order where paragraphs are set in and no room is between them', async () => {
+    const he = [paragraph(HE, 50, 1), paragraph(HE, 50, 2)], wrong = [];
+    for (const [lines, gap] of [
+      [['בראשית is the very first word of the book and it stands at the opening.'], 16],
+      [['This page explains how the opening verses of the text work and why', 'בראשית stands at the opening of the text and governs the whole sense.'], 16],
+      [['בראשית is the very first word of the book and stands at its opening', 'and goes on over the next line of it.'], 26],
+      [['בראשית is what a reader of the book in its own tongue meets before', 'השמיים'], 16],
+    ]) {
+      const ops = set([he[0]], { right: 520, width: 440, indent: 4 }), put = () => Math.max(...ops.map((o) => o.y)); let y = put() + 16;
+      lines.forEach((l, i) => ops.push(...fromLeft(l, y + i * gap).map((o) => (i ? o : { ...o, x: o.x + 24 }))));
+      ops.push(...set([he[1]], { right: 520, width: 440, indent: 4, y: put() + 16 }));
+      const got = (await read([ops])).join(' '); if (!got.includes(lines.join(' '))) wrong.push(got.slice(he[0].length, -he[1].length));
+    }
+    assert.deepEqual(wrong, []);
+  });
+  await check('Arabic figures: a range with a short dash, a date, and signs after them', () => {
+    // As the PDF's reader gives them: in order already, but for a long dash between two.
+    const said = (...parts) => { let x = 80; return buildLineFromItems(parts.map(([str, dir]) => ({ str, dir, x, x1: (x += str.length * STEP), width: str.length * STEP, y: 80, height: SIZE, fontName: 'f' })), new Map(), 1, 0, [0, W]).text; };
+    const after = (n) => said([n, 'rtl'], [' ', 'ltr'], ['الحرب', 'rtl']);
+    assert.deepEqual(['١٢-١٥.', '٢٠٢٤-٠١-١٥.', '١٩١٨–١٩١٤.', '١٩١٨–١٩١٤!', '١٩١٨–١٩١٤. ', '١٩١٤ – ١٩١٨'].map((n) => after(n).trim()), ['الحرب ١٢-١٥.', 'الحرب ٢٠٢٤-٠١-١٥.', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤–١٩١٨!', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤ – ١٩١٨']);
+    assert.equal(said(['The note says ', 'ltr'], ['١٩١٤', 'rtl'], [' ', 'ltr'], ['سنة', 'rtl'], [' on page 2.', 'ltr']), 'The note says سنة ١٩١٤ on page 2.');
+  });
+  await check('years, ranges and the full stop after a number or a Latin word', async () => {
+    // As a browser draws them: what ends the sentence before the number, and a range from the right.
+    const drawn = (words, last, y) => { const w = words.length * STEP; return [{ x: 520 - w, y, str: [...words].reverse().join('') }, { x: 520 - w - STEP - last.length * STEP, y, str: last }]; };
+    const he = [['הוא נולד בשנת', '.1911', '1911.'], ['האם זה היה בשנת', '?1948', '1948?'], ['הוא קרא את', '.Hamlet', 'Hamlet.'], ['המלחמה הגדולה', '.1918–1914', '1914–1918.'], ['השנים', '1945 - 1939', '1939 - 1945'], ['עמודים', '12-15', '12-15'], ['המחיר ירד אל', '.50%', '50%.'], ['ביום', '12/3/1911', '12/3/1911']];
+    const ar = [['ولد في سنة', '.1911', '1911.'], ['الحرب', '1918–1914', '1914–1918'], ['الصفحات', '15-12', '12-15'], ['الثمن', '3.50', '3.50'], ['الحرب', '.١٩١٨–١٩١٤', '١٩١٤–١٩١٨.'], ['هل قرأ كتاب', '؟Hamlet', 'Hamlet؟']];
+    for (const list of [he, ar]) assert.deepEqual(await read([list.flatMap(([w, l], i) => drawn(w, l, 80 + i * 60))]), list.map(([w, , l]) => w + ' ' + l));
+  });
+  await check('a Persian line in an Arabic book keeps its letters, where the font names the Arabic ones rightly', () => {
+    const pages = [{ lines: [...Array(300).fill('كتاب كبير في بيت قديم'), 'گفت که بیا'].map((text) => ({ text })) }]; normalizeArabicLookalikesInPages(pages, 'ar'); assert.equal(pages[0].lines.at(-1).text, 'گفت که بیا');
+  });
+  for (const [name, words] of [['Hebrew', HE], ['Arabic', AR]]) {
+    await check(`${name}: a paragraph stays one, with room between or a first line set in, and columns are read from the right`, async () => {
+      const six = Array.from({ length: 6 }, (_, k) => paragraph(words, 40 + k * 7, k));
+      assert.deepEqual(await read([set(six, { right: 520, width: 420, gap: 14 })]), six, 'room between');
+      assert.deepEqual(await read([set(six, { right: 520, width: 420, indent: 4 })]), six, 'the first line set in');
+      const many = Array.from({ length: 7 }, (_, k) => paragraph(words, 46 + k * 4, k));
+      assert.deepEqual(await read([set(many, { right: 540, width: 220, gap: 12, next: 280 })]), many, 'two columns');
+    });
+  }
+  await check('letters that only look alike are put right in Arabic and Persian, and left in Urdu and Kurdish', async () => {
+    const now = (text, language = '') => { const pages = [{ lines: [{ text }] }]; normalizeArabicLookalikesInPages(pages, language); return pages[0].lines[0].text; };
+    assert.equal(now('ھذه ھي الكتب التي وجدھا في بیته علی الطاولة'), 'هذه هي الكتب التي وجدها في بيته علی الطاولة');
+    assert.equal(now('در خانھ پدرم کتابی بود و گفت چیزی نیست'), 'در خانه پدرم کتابی بود و گفت چیزی نیست');
+    assert.equal(now('إلیکم کتاب الشریک في المدينة'), 'إليكم كتاب الشريك في المدينة');
+    const urdu = 'یہ کتاب میرے گھر میں تھی اور وہ بھی گم ہو گئی', kurdish = 'ئەم کتێبە لە ماڵی ئێمە بوو ھەروەھا';
+    assert.equal(now(urdu), urdu); assert.equal(now(kurdish), kurdish);
+    const long = 'كتب الرجل إلى أخيه في المدينة البعيدة '.repeat(12); assert.equal(now(long + 'عن گوته وكتابھ'), long + 'عن گوته وكتابه', 'one foreign name does not make it Persian');
+  });
+} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+process.exit(finish() ? 1 : 0);

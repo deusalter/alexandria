@@ -110,7 +110,7 @@ try {
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],
       ['by year', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // an EPUB's own date is not the book's year: none is known
-      ['by date added', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // all three came today: by title then
+      ['by date added', 'The Northern Soundings | Almanac of Tides | Harbour Lights'], // all three came today: in the order they came
     ]) { await choose(name); const got = await order(); if (got !== want) throw new Error(`${name}: ${got}`); }
   });
 
