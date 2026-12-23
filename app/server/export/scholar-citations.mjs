@@ -167,6 +167,22 @@ function captionEnd(text, pos) {
 // The "!" that opens a picture is not one of them.
 const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013\uE000]))?(?:(?:[.,;:?]|!(?!\[))+["'\u201D\u2019)\]]*)?/;
 
+// In a note of yours a citation stands by itself at the start of the note or after a full stop, and after "See", a comma or
+// a bracket it is part of what you say. After any other word of yours it is an aside, and takes brackets.
+const ALONE = /(?:^[*_]*|\[[^\]\n]*@[^\]\n]*\]|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
+const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|and|or|cites?|quotes?|quoting|citing|following))[*_]*\s*$/iu;
+function inNote(before) {
+  const said = before.split(/\n[ \t]*\n/).at(-1).split(/^[ \t]*\[\^[^\]\s]+\]:/m).at(-1).replace(/^[ \t]*(?:>[ \t]*)+/gm, '').split(/^[ \t]*(?:[-+*]|\d{1,3}[.)])[ \t]+/m).at(-1).replace(/\s+/g, ' ').trimStart();
+  return LED_TO.test(said) ? 'led' : ALONE.test(said) ? 'alone' : 'aside';
+}
+// An address keeps its own brackets; one that only closes after it is not its own.
+const ADDRESS = /((?:https?:\/\/|www\.|doi:\s?|\b10\.\d{4,}\/)(?:[^\s()]|\([^\s()]*\))+)/i;
+function asAside(runs) {
+  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '').split(ADDRESS).map((t, i) => (i % 2 ? t : t.replace(/\(/g, '[').replace(/\)/g, ']'))).join('') }));
+  const last = all.findLast((x) => x.text); if (last && !SHORTENED.test(all.map((x) => x.text).join('').trimEnd())) last.text = last.text.replace(/\.$/, '');
+  return [{ text: '(' }, ...all, { text: ')' }];
+}
+
 const GOES_ON = /^(?:[,;:!?\])\u201D\u2019"']|[ \t]*(?:\r?\n[ \t]*)?(?:[\u2014\u2013(]|--|[*_]*\p{Ll}))/u;
 const SHORTENED = /(?:^|[^\p{L}])(?:ibid|id|al|n\.d|n\.p|etc|jr|sr|inc|ltd|co)\.$/iu;
 
@@ -264,6 +280,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         const shown = (c.runs || []).map((r) => r.text || '').join('').trimEnd();
         // Before a stop the citation's own always goes; before more of your sentence it stays on "Ibid." and its like.
         entry.trimTrailingPeriod = next.startsWith('.') || (GOES_ON.test(next) && !SHORTENED.test(shown));
+        const stands = c.inText ? 'alone' : inNote(out.slice(0, c.start));
+        if (stands !== 'alone' && /^Ibid\b/.test(shown)) entry.runs = c.runs.map((x, i) => (i === c.runs.findIndex((y) => y.text) ? { ...x, text: x.text.replace(/^Ibid/, 'ibid') } : x));
+        if (stands === 'aside') { entry.runs = asAside(entry.runs || []); entry.trimTrailingPeriod = false; }
       }
       out = out.slice(0, c.start) + token + out.slice(c.end);
     }
@@ -301,7 +320,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
   }
 
   // Pass 2: render chapters sequentially carrying priorClusters for Ibid. / subsequent-note state,
-  // while resetting note numbers to 1 at the start of each chapter.
+  // while resetting note numbers to 1 at the start of each chapter, unless the notes are numbered through.
   const priorClusters = [];
   const chapterPlans = new Map();
   let styleMeta = null;
@@ -314,7 +333,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
       sources,
       styleId,
       styleXml,
-      firstNote: 1,
+      firstNote: options.notesThrough ? 1 + priorClusters.filter((c) => !c.inFootnote).length : 1,
       priorClusters,
       allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
     });

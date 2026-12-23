@@ -136,7 +136,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
     const runs = () => {
-      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split(b.kind === 'text' || b.kind === 'quote' ? /\n[>\s]*\n/ : '\n').map(x => directionOf(x)).filter(Boolean);
+      const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split('\n').map(x => directionOf(x)).filter(Boolean);
       box.dir = ways[0] || over(box);
       speak(box, !CODE.has(b.kind) && languageOf(box.value));
       box.classList.toggle('both', new Set(ways).size > 1);
