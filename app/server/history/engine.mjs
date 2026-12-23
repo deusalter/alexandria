@@ -16,6 +16,7 @@ import {
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { parseConflictFilename } from '../sync/names.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -118,17 +119,6 @@ async function getDeclaredChapterInfo(archiveDir, relPath) {
   const ch = meta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === fileName);
   if (!ch || !Number.isFinite(Number(ch.n))) return null;
   return { msId, chNum: Number(ch.n) };
-}
-
-/** The file of the chapter that once had the name `relPath`, or null. A chapter keeps its number when its title changes. */
-async function chapterNowNamed(archiveDir, relPath) {
-  const m = /^manuscripts\/([^/]+)\/(\d+)(?:-[^/]*)?\.md$/i.exec(normalizePosix(relPath));
-  if (!m || (await safeReadBuf(safeResolve(archiveDir, ...normalizePosix(relPath).split('/'))))) return null;
-  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, m[1]), null).catch(() => null);
-  const ch = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c && Number(c.n) === Number(m[2])) : null;
-  if (typeof ch?.file !== 'string' || !/^[^/\\]+\.md$/i.test(ch.file)) return null;
-  const now = `manuscripts/${m[1]}/${normalizePosix(ch.file)}`;
-  return (await safeReadBuf(safeResolve(archiveDir, ...now.split('/')))) ? now : null;
 }
 
 async function getSnapshotDeclaredChapterPath(archiveDir, manifest, msId, chNum) {
@@ -1416,6 +1406,7 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     // Only redirect a missing manuscript chapter file if a historical snapshot's manuscript.json
     // actually declared that exact filename as chapter `n` and current manuscript.json retitled it.
     // Never redirect an existing file or an undeclared sibling such as a sync conflict copy.
+    // A name it had only between two days is in none of them: then its number says which chapter it was.
     const parts = clean.split('/');
     if (parts.length === 3 && parts[0] === 'manuscripts' && parts[2].toLowerCase().endsWith('.md')) {
       const liveSt = await safeStat(safeResolve(base, ...parts));
@@ -1440,6 +1431,12 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
                 if (cur && cur.file) return normalizePosix(`manuscripts/${msId}/${cur.file}`);
               }
             } catch {}
+          }
+          const n = /^(\d+)(?:-[^/]*)?\.md$/i.exec(parts[2]);
+          const cur = n && meta.chapters.find((c) => c && Number(c.n) === Number(n[1]) && typeof c.file === 'string');
+          if (cur && !parseConflictFilename(parts[2], [cur.file], { allowAmbiguous: true })) {
+            const now = normalizePosix(`manuscripts/${msId}/${cur.file}`);
+            if (!hasPathTraversal(now) && (await safeStat(safeResolve(base, ...now.split('/'))))?.isFile()) return now;
           }
         }
       }
@@ -1620,8 +1617,7 @@ async function listManuscriptChapterVersions(archiveDir, relPath, declaredChapte
  */
 export async function listPageHistory(archiveDir, { relPath = null, ref = null } = {}) {
   const base = path.resolve(archiveDir);
-  const asked = await resolveRefToArchivePath(base, { relPath, ref });
-  const resolvedPath = (await chapterNowNamed(base, asked)) || asked;
+  const resolvedPath = await resolveRefToArchivePath(base, { relPath, ref });
   const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;

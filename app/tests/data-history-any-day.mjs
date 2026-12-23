@@ -411,14 +411,21 @@ try {
       const { manuscript } = await createManuscript(archiveDir, { title: 'Renamed', kind: 'novel' });
       const list = async () => (await fs.readdir(path.join(archiveDir, 'manuscripts', manuscript.id))).filter((f) => f.endsWith('.md'));
       await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Quay', text: 'By the water.' });
-      const [was] = await list();
-      await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'Under the old name' });
-      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Harbour', text: 'By the water, later.' });
+      const [first] = await list();
+      await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'Under the first name' });
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Pier', text: 'By the water, later.' });
+      const [between] = await list(); // no day knows this name
+      await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Harbour', text: 'By the water, last.' });
       const [now] = await list();
-      assert.notEqual(now, was);
-      const { json } = await apiJson(srv, 'GET', `/api/history/page?path=manuscripts/${manuscript.id}/${was}`);
-      assert.deepEqual([json.path, json.title, json.currentExists], [`manuscripts/${manuscript.id}/${now}`, `${manuscript.id} · ${now.replace('.md', '')}`, true]);
-      assert.ok(json.versions.some((v) => v.name === 'Under the old name'), 'The day under the old name is among them');
+      assert.equal(new Set([first, between, now]).size, 3);
+      for (const was of [first, between]) {
+        const { json } = await apiJson(srv, 'GET', `/api/history/page?path=manuscripts/${manuscript.id}/${was}`);
+        assert.deepEqual([json.path, json.title, json.currentExists], [`manuscripts/${manuscript.id}/${now}`, `${manuscript.id} · ${now.replace('.md', '')}`, true]);
+        assert.ok(json.versions.some((v) => v.name === 'Under the first name'), 'The day under the first name is among them');
+      }
+      const copy = `${now.replace('.md', '')} (Other's conflicted copy 2026-01-02).md`;
+      const { json } = await apiJson(srv, 'GET', `/api/history/page?path=${encodeURIComponent(`manuscripts/${manuscript.id}/${copy}`)}`);
+      assert.equal(json.path, `manuscripts/${manuscript.id}/${copy}`, 'A copy from a sync is no name of the chapter');
     });
 
     await check('forgetting a page removes it from every snapshot manifest and purges its objects', async () => {
