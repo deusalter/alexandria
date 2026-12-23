@@ -16,6 +16,7 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: 1.35em; text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
+.book:not(.ragged) :is(p.blk, .blk-quote) { word-spacing: var(--close, 0em); }   /* flow.js: a full line sets the words apart again */
 /* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
 .book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl), html .book p.first:dir(rtl)::first-line { letter-spacing: 0 !important; }
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }

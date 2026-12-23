@@ -5,6 +5,7 @@ import { SHY, hyphenatorFor } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
+import { makeLines } from './lines.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -17,7 +18,7 @@ export function makeFlow(scroller, o) {
   const order = o.chapters.map((c) => c.id), info = new Map(o.chapters.map((c) => [c.id, c]));
   const before = []; let total = 0; for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
   let type = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false, ...o.type };
-  let geo = null, active = null, sheet = 0, dead = false, moving = 0;
+  let geo = null, active = null, sheet = 0, dead = false, moving = 0, came = 0; const lines = makeLines();
 
   // ---- geometry: the measure is counted in real characters of the face on the page ----
   function geometry() {
@@ -25,7 +26,8 @@ export function makeFlow(scroller, o) {
     const read = Math.round(type.size * scale * 2) / 2, line = Math.round(read * type.leading);
     const probe = h('span', { style: 'position:absolute;visibility:hidden;white-space:nowrap;left:0;top:0' }, SAMPLE);
     const box = h('div', { class: 'book even', style: `--read:${read}px;position:absolute` }, h('div', { class: 'column' }, probe));
-    scroller.append(box); const avg = probe.getBoundingClientRect().width / SAMPLE.length; box.remove();
+    const wide = (s) => { probe.textContent = s; return probe.getBoundingClientRect().width; };
+    scroller.append(box); const avg = wide(SAMPLE) / SAMPLE.length, close = clamp(.205 - (wide('n n') - wide('nn')) / read, -.06, 0), face = getComputedStyle(probe).fontFamily; box.remove();   // close: words stand a little nearer than the face is made for, since a full line sets them apart again
     let gutter = Math.round((W < 1200 ? 30 : 46) * scale), measure = Math.round(avg * type.chars), chars = type.chars;
     const css = getComputedStyle(scroller), rail = Math.max(parseFloat(css.getPropertyValue('--rail-l')) || 0, parseFloat(css.getPropertyValue('--rail-r')) || 0) * scale;   // what the theme draws at the window's edge
     const least = 188 * scale, edge = 24 * scale + rail;
@@ -40,21 +42,29 @@ export function makeFlow(scroller, o) {
     // Under a page there is more room than over it, as in a book; what is too little for a line is shared out between the two.
     const over = (type.turned ? 34 : 0) * scale, foot = 56 * scale + (type.turned ? Math.min(40 * scale, H * .045) : 0);
     const pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line), top = Math.round(over + (type.turned ? Math.max(0, H - over - foot - pageH) * .35 : 0));
-    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH };
+    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, close, setting: [face, read, avg, close, measure, came].join() };
   }
   function dress(P) {
-    divide(P);
-    const g = geo, s = P.page.style; s.removeProperty('--sink');
+    const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');
     s.setProperty('--margin-w', g.margin + 'px'); s.setProperty('--gutter', g.gutter + 'px'); s.setProperty('--open-w', g.open + 'px');
     s.setProperty('--fold', g.fold + 'px'); s.setProperty('--page-h', g.pageH + 'px');
     const c = P.page.classList;
     c.toggle('turned', type.turned); c.toggle('scrolled', !type.turned); c.toggle('spread', g.spread); c.toggle('narrow', g.narrow);
     c.toggle('ragged', type.edge === 'ragged'); c.toggle('numbered', !!type.numbers);
-    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) fill(P);
+    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) { fill(P); compose(P); }
     // The opening takes whole lines, so facing pages keep one set of baselines.
     const head = P.col.querySelector('.text-head'); head.style.paddingBottom = ''; if (P.page.isConnected) { const r = head.getBoundingClientRect().height % g.line; if (r) head.style.paddingBottom = `calc(${getComputedStyle(head).paddingBottom} + ${r < 1 ? -r : g.line - r}px)`; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
+
+  // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. The opening one is not, whose
+  // first line has letters of its own. What keepWhole() took out comes back first, and what lines.js did lies over it.
+  function compose(P) {
+    const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
+    const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.setting, todo = P.setting === setting ? all.filter((el) => el._held === undefined || split.has(el)) : all; P.setting = setting;
+    if (setting) set(P, todo); else lines.free(all);
+  }
+  const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && !el.classList.contains('first') && el.dir !== 'rtl'), geo.setting);
 
   // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.
@@ -133,6 +143,7 @@ export function makeFlow(scroller, o) {
   function updateChapter(P, nextChapter, { fromScan = false } = {}) {
     if (!P || dead) return;
     const apply = () => {
+      lines.free([...P.blocks.values()].map((x) => x.el)); divide(P); P.setting = null;
       P.chapter = nextChapter;
       const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
       const titleNorm = normHead(P.title);
@@ -187,7 +198,7 @@ export function makeFlow(scroller, o) {
       }
       P.blocks = nextMap; tie(P);
       if (fromScan || !P.col.querySelector('.first')) markOpening(els);
-      syncColophon(P);
+      syncColophon(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);
       if (inf) {
@@ -233,7 +244,8 @@ export function makeFlow(scroller, o) {
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: x.way?.lang ? plain : P.soften, way: x.way, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
-    x.el.replaceWith(el); x.el = el;
+    x.el.replaceWith(el); for (const at of new Set((P.kept || []).filter((k) => k.el === x.el).map((k) => k.off))) whole(P, el, at); P.kept = P.kept?.filter((k) => k.el !== x.el); x.el = el;
+    if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }
 
@@ -290,8 +302,9 @@ export function makeFlow(scroller, o) {
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
   const PIECE = 7;
   function divide(P) { for (const { node, at } of (P.kept || []).reverse()) if (at <= node.length) node.insertData(at, SHY); P.kept = []; }
+  function whole(P, el, off) { const r = rangeOf(el, off, off + 1), node = r.startContainer, at = r.startOffset, word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(at + i, 1); P.kept.push({ el, off, node, at: at + i }); } }
   function keepWhole(P) {
-    divide(P); if (rtl(P)) return;
+    if (P.kept?.length) compose(P); if (rtl(P)) return;
     for (let pass = 0; pass < 4; pass++) {
       const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, sheetOf = (r) => Math.floor((r.left - from + geo.fold / 2) / stride()), found = [];
       for (const { el } of P.blocks.values()) {
@@ -299,11 +312,11 @@ export function makeFlow(scroller, o) {
         for (let i = 1; i < parts.length; i++) if (parts[i] > parts[i - 1]) {
           let a = 0, b = el._text.length - 1; while (a < b) { const m = (a + b) >> 1, r = rangeOf(el, m, m + 1); if (sheetOf(headOf(r)) >= parts[i]) b = m; else a = m + 1; }   // the first letter after the turn
           const r = rangeOf(el, a, a + 1), n = r.startContainer, at = r.startOffset; if (n.nodeType !== 3 || n.data[at - 1] !== SHY) continue;
-          const start = n.data.slice(0, at).search(/\S+$/), word = /^\S+/.exec(n.data.slice(start))[0]; if (n.data.slice(start, at).replaceAll(SHY, '').length <= PIECE) found.push([n, start, word]);
+          const start = n.data.slice(0, at).search(/\S+$/); if (n.data.slice(start, at).replaceAll(SHY, '').length <= PIECE) found.push([el, offsetAt(el, n, start)]);
         }
       }
       if (!found.length) return;
-      for (const [node, start, word] of found.reverse()) for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(start + i, 1); P.kept.push({ node, at: start + i }); }
+      const els = [...new Set(found.map(([el]) => el))]; lines.free(els); for (const [el, off] of found) whole(P, el, off); if (P.setting) set(P, els);
     }
   }
   // The first page of a chapter ends on the same line as the page that faces it: what is left under it goes over the title.
