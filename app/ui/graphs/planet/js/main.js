@@ -3,7 +3,7 @@
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
-import { buildWorld, KIND, PROV_NAMES, TYPE_NAMES } from './layout.js';
+import { buildWorld, KIND, KIND_NAMES, PROV_NAMES, TYPE_NAMES } from './layout.js';
 import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
 import { createCamera, D_ORBIT } from './camera.js';
