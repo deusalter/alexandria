@@ -24,7 +24,7 @@ export function open(place, o) {
   let seen = true;
   const say = () => {
     if (!page.isConnected) return; // something else stands there by now
-    const name = P.path ? stem(P.path) : P.called || 'New note';
+    const name = P.path ? stem(P.path).replace(/\.pdf$/i, '') : P.called || 'New note'; // as its title says
     o.says(seen ? P.folder.split('/').pop() || 'Notes' : name, name);
   };
   const sight = new IntersectionObserver(all => ((seen = all.at(-1).isIntersecting), say()));
