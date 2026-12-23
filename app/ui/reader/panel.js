@@ -23,7 +23,7 @@ export function makePanel(o) {
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
     else if (tab === 'contents') { list.append(...o.book.chapters.map(chapterRow)); const i = o.book.chapters.findIndex((c) => c.id === here?.textId); if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); } }
-    else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, x.note) : null, h('span', { class: 'pp-q', ...runs(x.quote) }, x.quote)) : head(x)));
+    else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, x.note) : null, h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang))) : head(x)));
     o.highlight(q);
   }
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
@@ -34,12 +34,13 @@ export function makePanel(o) {
     const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=\d)))?(\d{1,5}|[ivxlc]+)$/i.exec(q);
     if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
   }
+  const foundLine = (x) => { const own = x.before + x.hit + x.after, line = printed(own, o.book.lang), at = x.before.length, to = at + x.hit.length; return h('span', { class: 'pp-line', ...runs(own) }, line.slice(0, at), h('b', null, line.slice(at, to)), line.slice(to)); };
   function find(q) {
     const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
-    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, x.quote || q)));
+    for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))));
     list.append(...names.map(chapterRow));
-    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('span', { class: 'pp-line', ...runs(x.before + x.hit + x.after) }, x.before, h('b', null, x.hit), x.after)) : head(x)));
+    for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', foundLine(x)) : head(x)));
     count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 

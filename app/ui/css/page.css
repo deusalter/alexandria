@@ -116,7 +116,7 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(var(--line) * 3); }
-.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned:not(.verse) .stanza .line.quoted { text-indent: -2.4em; }   /* a hanging quotation mark would be cut at the edge */
+.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned .stanza .line.quoted { text-indent: -2.4em; } .book.turned.verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
 .book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 

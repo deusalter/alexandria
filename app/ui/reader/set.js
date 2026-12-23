@@ -27,27 +27,29 @@ export const wordsOf = (b) => textOf(b).trim() ? textOf(b) : [b.headers, b.rows,
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data, as }, `points` are { at, el } put between letters.
 // as: what is drawn in place of those words. They stay behind it without any width, and are counted, so every mark keeps its place.
 // readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
+// Of the spans, those that hold (a dash with its letter) are never cut: what else begins or ends in them stands inside.
 function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
-  readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans, { s, e }];
+  readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans.filter((q) => !q.holds || q.e <= s || q.s >= e || (q.s >= s && q.e <= e)), { s, e }];
   const cuts = new Set([from, to]);
   for (const x of spans) { if (x.s > from && x.s < to) cuts.add(x.s); if (x.e > from && x.e < to) cuts.add(x.e); }
   for (const p of points) if (p.at > from && p.at < to) cuts.add(p.at);
   const at = [...cuts].sort((a, b) => a - b);
-  let over = null;                                   // the reading these words stand under
-  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; (over?.el || parent).append(p.el); });
+  let over = null, held = null;                      // the reading these words stand under, and the dash they stand with
+  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; (held?.el || over?.el || parent).append(p.el); });
   // Words are broken over the whole stretch first, so a mark that ends inside a word does not change where it breaks.
   const soft = soften(text.slice(from, to));
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
-    const on = spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
+    const on = spans.filter((q) => q.tag && !q.holds && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
     // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
     let node = document.createTextNode(on.some((x) => x.cls === 'sc' || x.cls === 'says') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
-    (over?.el || parent).append(node); if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
+    const d = spans.find((q) => q.holds && q.s === s); if (d) (over?.el || parent).append((held = { el: h(d.tag, { class: d.cls }), d }).el);
+    (held?.el || over?.el || parent).append(node); if (held?.d.e === e) held = null; if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
   }
 }
 
@@ -98,9 +100,9 @@ const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
 const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(t); return !m ? '' : /[‘']/.test(m[1]) ? ' quoted one' : ' quoted'; };
 
 // A dash ends a line and does not begin one: it stands with the word before it. One that brings in a name (… upon the sea. —Hackluyt)
-// stands with the name, and in a note also one that follows a quotation (“… our own wealth.”—EMERSON).
-const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+/gu;
-const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', rank: 0 }));
+// stands with the name, and in a note also one that follows a quotation (“… our own wealth.”—EMERSON). From one year to another is one word.
+const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
+const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
@@ -108,7 +110,7 @@ export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
-  spans.push(...dashes(text));
+  spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
@@ -128,7 +130,7 @@ export function setBlock(b, o = {}) {
     if (b.attribution) el.append(h('footer', { class: 'attribution', 'data-x': '' }, as(b.attribution)));
   } else if (kind === 'speech') {
     el = h('p', { class: 'blk speech' });
-    if (b.speaker) el.append(h('span', { class: 'speaker', 'data-x': '' }, b.speaker + ' '));
+    if (b.speaker) el.append(h('span', { class: 'speaker', 'data-x': '' }, as(b.speaker) + ' '));
     put(el);
   } else if (kind === 'letter') {
     el = h('div', { class: 'blk letter' });
@@ -149,7 +151,7 @@ export function setBlock(b, o = {}) {
     const room = b.width > 0 && b.height > 0 ? `--pic-w:${b.width}px;--pic-form:${(b.width / b.height).toFixed(4)}` : null;
     el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? h('figcaption', { 'data-x': '' }, as(b.caption)) : null);
   } else if (kind === 'table') {
-    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, c)));
+    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, typeof c === 'string' ? as(c) : c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
       b.caption ? h('caption', { 'data-x': '' }, as(b.caption)) : null,
       b.headers?.length ? h('thead', null, b.headers.map((r) => row(r, 'th'))) : null,
@@ -216,11 +218,12 @@ export function markOpening(blocks) {
 
 // A footnote, beside its line or under it.
 export function setNote(f, o = {}) {
-  const paras = f.paragraphs || [f.text || ''], page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
+  const paras = f.paragraphs || [f.text || ''], as = (t, lang) => o.lang ? printed(t, lang || o.lang) : t, page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
   return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote', ...own },
     paras.map((p, i) => { const el = h('p', { class: 'fpara', ...ways[i] });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
-      runsInto(el, o.lang ? printed(p, ways[i]?.lang || own.lang || o.lang) : p, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(p, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      const shown = as(p, ways[i]?.lang || own.lang);
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
