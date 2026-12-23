@@ -8,7 +8,7 @@ import { alsoCalled, areOne, areTwo, isA, noName, same } from './said.js';
 const KINDS = ['people', 'places', 'threads'], ONE = { people: 'Person', places: 'Place', threads: 'Thread' }, PITCH = 27, ROOM = 194, TOP = 88, FOOT = 18;
 const bare = (s) => s.replace(/^The (?=\p{Lu})/u, ''), clean = (t) => t.replace(/<!--[\s\S]*?(?:-->|$)|\[\^[^\]]*\]|\[[^[\]\n]*@[^[\]\n]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ');
 
-// o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), go(pos, how), nameOf(section), num(n), say(text, act), onClose(from) }
+// o: { page, view, draft, essay, api, id, store, scale(), slot(name, el, ctx, plain), go(pos, how), nameOf(section), num(n), say(text, act), hush(), onClose(from) }
 export function makePeople(o) {
   const st = () => o.view.state, url = `/api/manuscripts/${encodeURIComponent(o.id)}/people`, KEPT = 'people.' + o.id; let open = false, from = null, asked = 0, data = null, rows = [], on = null, stop = 0, drawn = new Set(o.store.get(KEPT, [])), whole = null, geo = null, typed = '', typing = 0, told = false; const before = [];
   const rule = shape('svg', { class: 'pl-rule', 'aria-hidden': 'true' }), list = h('div', { class: 'pl-list', role: 'listbox', tabindex: '0', 'aria-label': 'People, places and threads' }), tie = shape('svg', { class: 'pl-tie', 'aria-hidden': 'true' }), more = h('div', { class: 'pl-more', hidden: true });
@@ -19,17 +19,31 @@ export function makePeople(o) {
     const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say('people.json could not be read.'); } if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
-  // What you say is shown at once as far as it can be, and counted properly after.
-  async function tell(said, what, undoing, fresh) {
+  // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
+  // back: when people.json has been changed since by another hand, that stands.
+  let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
+  async function keep(said, what, undoing, fresh) {
     const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); load(); return; }
-    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push(was); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
+    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } else if (before.length) before.at(-1).rev = r.rev; count(mine, fresh);
   }
-  function back() { const was = before.pop(); if (was) tell(was, '', true); list.focus({ preventScroll: true }); }
+  async function count(mine, fresh) {
+    try { const now = await o.api('GET', url + '?now=1'); if (mine === asked && open) { data = now; if (fresh && !now.lines.some((l) => l.name === fresh && hitsOf(l).length)) o.say(`“${fresh}” is not in the text yet.`); draw(); } } catch { /* the lines stay as they are until the next time */ }
+  }
+  function back() {
+    turn = turn.then(() => { const step = before.pop(); if (!step) return; o.hush(); if (step.rev === data.rev) return keep(step.was, '', true); before.length = 0; o.say('This was changed somewhere else.'); }); list.focus({ preventScroll: true });
+  }
+
+  // The name that is open is never cut short: smaller where the page is narrow, then over two lines.
+  function entire(r) {
+    const u = geo.u, e = r.label, may = r.x[0] - 14 * u - geo.edge, big = parseFloat(getComputedStyle(e).fontSize), wide = e.scrollWidth + 2, size = (px) => { e.style.fontSize = px + 'px'; }; e.style.maxWidth = may + 'px';
+    if (wide <= may) return; if (big * may / wide >= 26 * u || !/[\s-]/.test(r.l.name)) { size(Math.max(geo.name, big * may / wide)); if (e.scrollWidth <= may + 1) return; }
+    const lines = document.createRange(); lines.selectNodeContents(e); e.classList.add('two'); for (let px = 26 * u; ; px -= u) { size(Math.max(geo.name, px)); if (px <= geo.name) { e.style.overflowWrap = 'anywhere'; return; } if ((e.scrollWidth <= may + 1 && lines.getClientRects().length < 3)) return; }
+  }
 
   // ---- where everything goes ----
   function measure() {
     const W = o.page.clientWidth, H = o.page.clientHeight, u = o.scale(), chapters = data.chapters.filter((c) => sectionOf(st(), 'chapter', Number(c.n))), all = chapters.reduce((n, c) => n + Math.max(1, c.size), 0); let at = 0; const start = new Map(); for (const c of chapters) { start.set(c.n, { from: at / all, long: Math.max(1, c.size) / all }); at += Math.max(1, c.size); }
-    geo = { W, H, u, chapters, start, right: W - (W < 760 * u ? 20 : 52) * u, edge: (W < 760 * u ? 20 : 52) * u, ink: document.createElement('canvas').getContext('2d') };
+    geo = { W, H, u, chapters, start, right: W - (W < 760 * u ? 42 : 52) * u, edge: (W < 760 * u ? 42 : 52) * u, ink: document.createElement('canvas').getContext('2d') };
   }
   const place = (n, offset) => { const c = geo.start.get(n), size = Math.max(1, geo.chapters.find((x) => x.n === n).size); return c.from + c.long * Math.min(1, offset / size); }, X = (f) => geo.left + f * (geo.right - geo.left);
   const wideIn = (cls) => { const x = h('span', { class: cls }, 'M'); list.append(x); const s = getComputedStyle(x), font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, probe = h('span', { class: cls }, 'Hamburgefonstiv'); list.append(probe); geo.ink.font = font; const by = probe.getBoundingClientRect().width / Math.max(1, geo.ink.measureText('Hamburgefonstiv').width); x.remove(); probe.remove(); return (t) => { geo.ink.font = font; return geo.ink.measureText(t).width * by; }; };
@@ -57,9 +71,9 @@ export function makePeople(o) {
     const sigma = (geo.right - geo.left) * (geo.chapters.length > 6 ? .0061 : .011); let most = 0; for (const r of lines) { r.x = r.hits.map((x) => X(x.f)); r.dens = thickness(r.x, sigma); for (let x = r.x[0]; x <= r.x.at(-1); x += 4 * u) most = Math.max(most, r.dens(x)); } const gain = Math.max(1.25, Math.min(3.1, 6.2 / Math.pow(Math.max(1, most), .62))) * u;
     list.replaceChildren(); let i = 0; for (const r of rows) {
       if (r.run) { drawRun(r, runs[r.run], small, across); continue; } r.half = (x) => Math.min(6.4 * u, gain * Math.pow(r.dens(x), .62)); r.stops = stops(r.x, r.dens, 15 * u); r.label = h('span', { class: 'pl-name' }, r.l.name); const svg = shape('svg', { class: 'pl-strand', 'aria-hidden': 'true' }), g = shape('g'); svg.append(g);
-      r.el = h('div', { class: 'pl-line is-' + r.kind, role: 'option', id: 'pl-' + i++, 'aria-selected': 'false', 'aria-label': inWords(r) }, r.label, svg); r.el._r = r; r.label.style.maxWidth = r.x[0] - 10 * u - geo.edge * .5 + 'px'; list.append(r.el); o.slot('strand', g, { from: r.x[0], to: r.x.at(-1), hits: r.x, half: r.half, seed: seedOf(r.l.name), unit: u, kind: r.kind, scale: u }, yarn);
+      r.el = h('div', { class: 'pl-line is-' + r.kind, role: 'option', id: 'pl-' + i++, 'aria-selected': 'false', 'aria-label': inWords(r) }, r.label, svg); r.el._r = r; list.append(r.el); o.slot('strand', g, { from: r.x[0], to: r.x.at(-1), hits: r.x, half: r.half, seed: seedOf(r.l.name), unit: u, kind: r.kind, scale: u }, yarn);
     }
-    if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
+    if (lines.length) geo.name = parseFloat(getComputedStyle(lines[0].label).fontSize); if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
   }
   const seedOf = (s) => { let n = 7; for (const c of s) n = (n * 31 + c.codePointAt(0)) % 997; return n; };
   function drawRun(r, high, small, across) {
@@ -70,7 +84,7 @@ export function makePeople(o) {
     if (!items.length) r.el.style.paddingLeft = geo.left + 'px'; r.high = Math.max(high, 1); list.append(r.el);
   }
   // Something that is no line yet becomes a thread, because you say so.
-  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } tell(isA(data.said, { name, also: [], kind: 'threads' }, 'threads'), '', false, name); list.focus({ preventScroll: true }); }
+  function take(name) { const there = data.lines.find((l) => [l.name, ...l.also].some((n) => same(n, name))); on = there ? there.name : name; drawn.add(on); if (there) { draw(); list.focus({ preventScroll: true }); return; } tell((said) => isA(said, { name, also: [], kind: 'threads' }, 'threads'), '', name); list.focus({ preventScroll: true }); }
 
   const no = (n) => geo.chapters.findIndex((c) => c.n === n) + 1;
   function ruler() {
@@ -82,7 +96,7 @@ export function makePeople(o) {
   function settle() {
     const u = geo.u, lines = rows.filter((r) => !r.run), opened = lines.find((r) => r.l.name === on), runs = opened ? 0 : rows.filter((r) => r.run).reduce((n, r) => n + (r.high * 24 + 6) * u, 0), gaps = 16 * u * Math.max(0, new Set(lines.map((r) => r.kind)).size - 1), room = geo.H - (TOP + FOOT) * u - runs - gaps, pitch = Math.max(PITCH * u, Math.min((lines.length < 9 ? 62 : 40) * u, opened ? (room - ROOM * u) / Math.max(1, lines.length - 1) : room / Math.max(1, lines.length))); const air = opened ? Math.max(0, Math.min(20 * u, room - (ROOM + 12) * u - pitch * (lines.length - 1))) : 0; let y = TOP * u, last = null; list.classList.toggle('one', !!opened);   // air: what is open stands clear of the next line where the page has room
     for (const r of rows) { const kind = r.kind || r.run; if (last && kind !== last) y += 16 * u; last = kind; if (r === opened) y += 12 * u; r.y = y; r.el.style.transform = `translateY(${y.toFixed(1)}px)`; if (r.run) { r.el.toggleAttribute('inert', !!opened); if (!opened) y += (r.high * 24 + 6) * u; continue; } r.el.classList.toggle('on', r === opened); r.label.style.right = geo.W - r.x[0] + (r === opened ? 14 : 10) * u + 'px'; r.el.setAttribute('aria-selected', String(r === opened)); y += r === opened ? ROOM * u + air : pitch; }
-    for (const r of lines) { r.label.style.fontSize = ''; if (r === opened) { const wide = r.label.scrollWidth, may = parseFloat(r.label.style.maxWidth); if (wide > may) r.label.style.fontSize = Math.max(17, parseFloat(getComputedStyle(r.label).fontSize) * may / wide) + 'px'; } }
+    for (const r of lines) { Object.assign(r.label.style, { fontSize: '', overflowWrap: '', maxWidth: r.x[0] - 10 * u - geo.edge * .5 + 'px' }); r.label.classList.remove('two'); if (r === opened) entire(r); }
     if (opened) { list.setAttribute('aria-activedescendant', opened.el.id); detail(opened); } else { list.removeAttribute('aria-activedescendant'); more.hidden = true; tie.replaceChildren(); }
   }
 
@@ -99,14 +113,14 @@ export function makePeople(o) {
     const jump = (n) => { const i = r.stops.findIndex((s) => r.hits[s].n === n); if (i >= 0) stop = i; else { r.stops = [...r.stops, r.hits.findIndex((x) => x.n === n)].sort((a, b) => a - b); stop = r.stops.findIndex((s) => r.hits[s].n === n); } settle(); list.focus({ preventScroll: true }); }, num = (i) => h('button', { type: 'button', tabindex: '-1', class: i === k ? 'here' : '', onclick: () => jump(geo.chapters[i - 1].n) }, String(i));
     const index = h('div', { class: 'pl-index' }, ...(geo.chapters.length > 1 ? runsOf(r).flatMap(([a, b], i, all) => { const comma = i < all.length - 1 ? ',' : ''; return b > a + 1 ? [h('span', null, num(a), '–', num(b), comma), ' '] : b > a ? [h('span', null, num(a), ','), ' ', h('span', null, num(b), comma), ' '] : [h('span', null, num(a), comma), ' ']; }) : [])); const inside = runsOf(r).some(([a, b]) => k > a && k < b); if (inside) index.append(' ', h('span', { class: 'here' }, `(${k})`));
     const title = p ? o.nameOf(p.s) : '', words = p && h('button', { type: 'button', class: 'pl-passage', title: 'Go there (Enter)', onclick: () => leave(p) }, h('span', { class: 'pl-where' }, o.essay || title === 'Chapter ' + k ? title : k + '  ' + title), h('span', { class: 'pl-words', dir: 'auto' }));
-    const kinds = h('div', { class: 'pl-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, ...KINDS.map((kind) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === l.kind), onclick: () => { if (kind !== l.kind) { on = l.name; drawn.add(on); tell(isA(data.said, l, kind), `${l.name}: a ${ONE[kind].toLowerCase()}.`); } } }, ONE[kind])));
+    const kinds = h('div', { class: 'pl-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, ...KINDS.map((kind) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === l.kind), onclick: () => { if (kind !== l.kind) { on = l.name; drawn.add(on); tell((said) => isA(said, l, kind), `${l.name}: a ${ONE[kind].toLowerCase()}.`); } } }, ONE[kind])));
     const add = h('input', { type: 'text', class: 'pl-add', 'aria-label': 'Also called', placeholder: 'Also called', autocomplete: 'off', maxlength: '120', onkeydown: (e) => { if (e.key !== 'Enter' || !add.value.trim()) return; e.preventDefault(); e.stopPropagation(); joined(l, add.value.trim()); } });
-    const maybe = data.perhaps.filter((x) => x.includes(l.name)).map((x) => x.find((n) => n !== l.name)), also = h('div', { class: 'pl-also' }, ...l.also.map((n) => h('span', { class: 'pl-other' }, n, h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell(areTwo(data.said, l, n), `${n} is not ${l.name}.`) }, '×'))), ...maybe.map((n) => h('span', { class: 'pl-other maybe' }, h('button', { type: 'button', class: 'yes', 'aria-label': `${n} is ${l.name}`, title: 'The same', onclick: () => joined(l, n) }, n + '?'), h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell(areTwo(data.said, l, n), `${n} is not ${l.name}.`) }, '×'))), add);
-    const never = h('button', { type: 'button', class: 'pl-never', onclick: () => { on = null; tell(noName(data.said, l), `${l.name} is left out.`); list.focus({ preventScroll: true }); } }, 'Not a name'), acts = h('div', { class: 'pl-acts' }, also, kinds, never);
+    const maybe = data.perhaps.filter((x) => x.includes(l.name)).map((x) => x.find((n) => n !== l.name)), also = h('div', { class: 'pl-also' }, ...l.also.map((n) => h('span', { class: 'pl-other' }, n, h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), ...maybe.map((n) => h('span', { class: 'pl-other maybe' }, h('button', { type: 'button', class: 'yes', 'aria-label': `${n} is ${l.name}`, title: 'The same', onclick: () => joined(l, n) }, n + '?'), h('button', { type: 'button', 'aria-label': `${n} is not ${l.name}`, title: 'Not the same', onclick: () => tell((said) => areTwo(said, l, n), `${n} is not ${l.name}.`) }, '×'))), add);
+    const never = h('button', { type: 'button', class: 'pl-never', onclick: () => { on = null; tell((said) => noName(said, l), `${l.name} is left out.`); list.focus({ preventScroll: true }); } }, 'Not a name'), acts = h('div', { class: 'pl-acts' }, also, kinds, never);
     more.replaceChildren(index, words || '', acts); more.hidden = false; const set = (e, s) => Object.assign(e.style, s); set(index, { left: geo.edge + 'px', top: y + 34 * u + 'px', width: Math.max(90 * u, geo.left - geo.edge + 14 * u) + 'px' }); index.classList.toggle('many', index.scrollHeight > 139 * u); if (words) set(words, { left: px + 'px', top: y + 38 * u + 'px', width: wide + 'px' }); const text = words && words.lastChild; for (let most = 190; words; most -= 20) { text.replaceChildren(p.pre, h('u', null, p.word), p.post); if (text.offsetHeight < 84 * u || most < 60) break; p = passage(l, at, most - 20); } set(acts, { left: geo.left + 40 * u + 'px', top: y + (ROOM - 48) * u + 'px', right: geo.W - geo.right + 'px' });
     tie.setAttribute('width', geo.W); tie.setAttribute('height', geo.H); tie.replaceChildren(...(words ? [shape('path', { d: `M${x.toFixed(1)} ${y + 9 * u}C${x.toFixed(1)} ${y + 32 * u} ${px.toFixed(1)} ${y + 20 * u} ${px.toFixed(1)} ${y + 46 * u}V${y + 38 * u + words.offsetHeight}` })] : []));
   }
-  function joined(l, name) { const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, name))); on = l.name; drawn.add(on); if (other) tell(areOne(data.said, l, other), `${other.name} is ${l.name}.`); else tell(alsoCalled(data.said, l, name), ''); list.focus({ preventScroll: true }); }
+  function joined(l, name) { const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, name))); on = l.name; drawn.add(on); if (other) tell((said) => areOne(said, l, other), `${other.name} is ${l.name}.`); else tell((said) => alsoCalled(said, l, name), ''); list.focus({ preventScroll: true }); }
   function leave(p) { close(true); o.go(p.pos, { to: p.pos + p.long }); }
   // The same in words: “Ahab, from chapter 28 to the end, most in 36 to 48”.
   function inWords(r) {
