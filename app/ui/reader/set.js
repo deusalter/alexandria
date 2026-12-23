@@ -89,7 +89,7 @@ export function setBlock(b, o = {}) {
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' caps' : '') }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -139,12 +139,15 @@ export function setBlock(b, o = {}) {
   return el;
 }
 
+// Words set wholly in capitals, as old books name their chapters: they are given room between the letters, and a smaller size (.caps).
+export const capitals = (text) => /\p{Lu}[^\p{L}]*\p{Lu}/u.test(text) && !/[\p{Ll}\p{Lo}]/u.test(text);
+
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
 export function setOpening({ label, title }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' }, title || label || ''));
+    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' caps' : '') }, title || label || ''));
 }
 
 // The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.

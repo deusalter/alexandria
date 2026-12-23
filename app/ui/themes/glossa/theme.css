@@ -262,6 +262,7 @@ html[data-theme=glossa] .text-head {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--gl-faint);
 }
+html[data-theme=glossa] .book.verse .text-head { padding-inline-start: 0; }
 html[data-theme=glossa] .running {
   margin-bottom: 14px;
   color: var(--gl-pale);

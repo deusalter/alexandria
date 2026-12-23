@@ -43,6 +43,18 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 
+await check('a name wholly in capitals is smaller, with room between its letters; every other name is left as it is', async () => {
+  const { capitals, setOpening, setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); document.documentElement.dataset.theme = 'none'; book.className = 'book'; document.body.append(book);
+  const how = (title) => { const o = setOpening({ title }); book.append(o); const c = getComputedStyle(o.lastElementChild); return [parseFloat(c.fontSize), parseFloat(c.letterSpacing) > 0, o.textContent]; }, a = how('SELF-RELIANCE'), b = how('Self-Reliance'), h3 = setBlock({ id: 'h', kind: 'h', level: 3, text: 'BOOK II' }); book.remove(); delete document.documentElement.dataset.theme;
+  return [['INFERNO', 'XIV', 'ON THE ORIGIN, 1859', 'A', 'I', 'O. Henry', 'McTEAGUE', 'NHK 日本', '2666', 'السيرة', 'ΑΡΧΗ ΤΟΥ ΛΟΓΟΥ'].map(capitals), a[0] < b[0], a[1], b[1], a[2], h3.className];
+}, [[true, true, true, false, false, false, false, false, false, false, true], true, true, false, 'SELF-RELIANCE', 'blk blk-h caps']);
+
+await check('in Glossa the name over verse stands in the middle of the page', async () => {
+  const { setOpening } = await import('/ui/reader/set.js'), css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/themes/glossa/theme.css' }), page = document.createElement('section'), col = document.createElement('article'); await new Promise((r) => { css.onload = r; document.head.append(css); });
+  document.documentElement.dataset.theme = 'glossa'; page.className = 'page reading reader book verse'; page.style.setProperty('--verse', '90px'); col.className = 'column'; col.style.width = '600px'; col.append(setOpening({ title: 'INFERNO' })); page.append(col); document.body.append(page);
+  const g = document.createRange(); g.selectNodeContents(col.querySelector('.text-title')); const r = g.getBoundingClientRect(), c = col.getBoundingClientRect(), off = Math.abs((r.left + r.right) / 2 - (c.left + c.right) / 2); page.remove(); css.remove(); delete document.documentElement.dataset.theme; return off < 3 || off;
+}, true);
+
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {
   const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
   return [f("don't", 'I don’t'), f('cafe', 'the Café'), f('mast-head', 'the mast–head'), f('a b', 'a\nb'), f('c++ (x)', 'in C++ (x)'), pattern('   ')];
