@@ -170,15 +170,16 @@ export function beside(p, id, by) {
 export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, nameWide = () => 0 }) {
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const n = sets.reduce((a, g) => a + g.ids.length, 0), top = (head + (sets.length > 1 ? 24 : 0)) * u, gy = down * u, over = 10 * u;
-  let gx = across * u;
+  // What is left over goes between the columns, up to a limit.
+  const gap = (c, w) => (n > c && c > 1 ? Math.max(across * u, Math.min(w * .7, (W - c * w) / (c - 1))) : across * u), gx = across * u;
   // Where each group begins, counted in cells, with c columns this wide. A name has room: a group whose name would run over
   // the edge begins the next row, and the next group does not begin under the name.
   const long = sets.map((g) => (sets.length > 1 && g.name ? nameWide(g.name) : 0));
   function begin(c, w) {
-    const cells = (px) => Math.min(c, Math.max(1, Math.ceil(px / (w + gx)))), from = []; let at = 0;
+    const between = gap(c, w), cells = (px) => Math.min(c, Math.max(1, Math.ceil(px / (w + between) - .001))), from = []; let at = 0;
     sets.forEach((g, j) => {
-      const left = c - at % c; if (cells(long[j] + gx) > left) at += left;
-      from.push(at); at += Math.max(g.ids.length, Math.min(cells(long[j] + 14 * u), c - at % c));
+      const left = c - at % c; if (cells(long[j] + between) > left) at += left;
+      from.push(at); at += Math.max(g.ids.length, Math.min(cells(long[j] + 8 * u), c - at % c));
     });
     return { from, count: Math.ceil((from.at(-1) + sets.at(-1).ids.length) / c) };
   }
@@ -213,11 +214,9 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
   }
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), { from, count } = begin(at.c, at.w), rows = [];
-  // What is left over goes between the rows and the columns, up to a limit.
-  if (n > at.c && at.c > 1) gx = Math.max(gx, Math.min(at.w * .7, (W - at.c * at.w) / (at.c - 1)));
   const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
   sets.forEach((g, j) => g.ids.forEach((id, k) => {
-    const i = from[j] + k, x = (i % at.c) * (at.w + gx);
+    const i = from[j] + k, x = (i % at.c) * (at.w + gap(at.c, at.w));
     if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0 });
     const r = rows.at(-1);
     if (k === 0 && g.name) r.names.push({ x, name: g.name });
