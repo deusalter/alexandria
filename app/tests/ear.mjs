@@ -134,6 +134,8 @@ export async function listen(page) {
 }
 
 const bare = s => s.replace(/^¶ (\(unheard\) )?/, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Said where reading takes more than a moment. Whether it does depends on the machine, so it belongs to no list of what is said. */
+export const stillReading = line => /^¶ Reading (your notes|the agents’ memory)$/.test(line);
 /** The lines of one step that say again, whole, what another line of it said. */
 export function twice(lines) {
   const said = lines.map(bare), out = [];
