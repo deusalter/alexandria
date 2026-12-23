@@ -17,6 +17,15 @@ await check('each language is broken by its own rules, and a German noun like an
   for (const [lang, s] of Object.entries(said)) { const soft = (await hyphenatorFor(lang)).soften(s); out[lang] = soft.replaceAll(SHY, '') === s ? soft.replaceAll(SHY, '-') : 'lost: ' + soft; } return out;
 }, { 'de-DE': 'Die Stra-ßen-bahn-hal-te-stelle und der Schmet-ter-ling. Und dann', fr: 'L’homme s’en-tre-te-nait au-jour-d’hui d’ap-par-te-ments. Et puis', es: 'Extra-or-di-na-ria-mente la ca-ba-lle-ría, co-ra-zo-nes. Ya está', it: 'Dell’ar-chi-tet-tura straor-di-na-ria. Così sia', pt: 'Os co-ra-ções de-sen-vol-viam con-ver-sa-ções. Fim ali', nl: 'Een bui-ten-ge-wone on-af-han-ke-lijk-heid. Tot dan', da: 'En usæd-van-lig selv-stæn-dig-hed. Slut her', pl: 'Nadzwy-czajne opo-wia-dała hi-sto-rie. No tak', el: 'Στις αν-θρώ-πι-νες πο-λι-τείες. Τέλος εδώ', la: 'Quousque tan-dem abu-tere pa-tien-tia. Finis hic' });
 
+await check('a book that says its language by name is broken by the rules of that language', async () => {
+  const { openBook } = await import('/ui/reader/book.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js'), whole = [];
+  for (const language of ['Danish', 'German', 'Greek', 'English', 'Spanish', 'French', 'Italian', 'Latin', 'Dutch', 'Polish', 'Portuguese']) {
+    const work = { id: 'w', language }, text = { id: 't', workId: 'w', title: 'One' }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] };
+    const c = await openBook({ A, chapter: async () => ({ ...text, blocks: [{ id: 'b', kind: 'p', text: 'One.' }] }) }, 't').load('t'), hy = await hyphenatorFor(c.lang); if (c.lang.length !== 2 || (language !== 'Greek' && !hy.breaks('extraordinariamente').length)) whole.push(language + ' ' + c.lang);
+  }
+  return whole;
+}, []);
+
 await check('words in small capitals are left whole', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
   return [el.querySelector('.sc').textContent, el.textContent.replaceAll(SHY, '-')];

@@ -82,5 +82,5 @@ export function openBook(ctx, id) {
   }
   return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
-const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi' })[String(name || '').toLowerCase()] || name || 'en';
+const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';
