@@ -45,7 +45,7 @@ export function mount(host, route, ctx) {
   const flow = makeFlow(scroller, {
     chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)),
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
-    items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
+    items(P) { notes.items(P); voices(P); },
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
     onChapter(P) { P.flow = flow; setTimeout(notes.left); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); store.set('last.reader', P.id); store.set(KEY.last, P.id); if (trail.length && trail.at(-1).to !== P.id) trail = []; paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
@@ -53,6 +53,18 @@ export function mount(host, route, ctx) {
     onSet() { panel.resize(); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
+  // What the agents say, at the left. When the archive was read again, what is new comes in and what is gone goes; what the
+  // archive has as before is not touched, for you may have it open. True if anything changed.
+  function voices(P) {
+    const come = (ctx.glosses?.(P) || []).filter((g) => P.blocks.has(g.target)); let moved = false; for (const g of come) g.is = g.target + g.el.outerHTML;
+    const put = (g, anchor) => { moved = true; return Object.assign(flow.add(P, 'left', { el: g.el, anchor: anchor?.isConnected ? anchor : P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }), { is: g.is }); };
+    for (const it of P.items.left.filter((x) => x.is || x.summons)) {
+      const i = come.findIndex((g) => it.summons ? g.summons === it.summons : g.is === it.is), g = i < 0 ? null : come.splice(i, 1)[0];
+      if (!it.is || g?.is === it.is) { if (g) it.is = g.is; continue; }   // a conversation you closed a moment ago is as you saw it
+      const at = it.el.contains(document.activeElement); flow.drop(P, it.el); moved = true; const now = g && put(g, it.anchor); if (at) (now?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
+    }
+    for (const g of come) put(g); return moved;
+  }
 
   // ---- where you are ----
   function tellPlace() {
@@ -218,8 +230,8 @@ export function mount(host, route, ctx) {
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); tellPlace(); paint(); if (flow.active) ctx.opened?.(flow.active); },
-    // The archive was read again: marks made, changed or taken away elsewhere are followed on the pages that are here.
-    follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); },
+    // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
+    follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
     destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },

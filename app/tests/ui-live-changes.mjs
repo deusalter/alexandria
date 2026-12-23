@@ -147,6 +147,37 @@ try {
     await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30), 'The page moved');
   });
 
+  await check('what an agent says about the chapter you read comes into the margin, changes there and goes, and what you opened stays open', async () => {
+    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), talks = path.join(srv.archiveDir, 'summons'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
+    const reading = (n, text) => ({ id: 'cl-i-' + n, agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: `${one}:${n}`, title: 'Reading ' + n, text });
+    const says = async (...all) => { fs.mkdirSync(mind, { recursive: true }); fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), all.map(x => JSON.stringify(x) + '\n').join('')); };
+    const glosses = page.locator('.page.reader .margin.left .gloss, .page.reader .gloss.under'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    await start('#reader/' + one);
+    await page.waitForSelector('.page.reader [data-block]');
+    await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; document.querySelector('.page.reader [data-block]').kept = true; });
+    await says(reading(2, long));
+    await has('Reading 2');
+    const first = glosses.filter({ hasText: 'Reading 2' });
+    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await first.evaluate(e => { e.yours = true; });
+    await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
+    await has('arms held out');
+    equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], 'What you opened stays open, with the keyboard on it');
+    fs.mkdirSync(talks, { recursive: true });
+    const talk = answer => fs.writeFileSync(path.join(talks, 's-9100.json'), JSON.stringify({ id: 's-9100', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:3`, quote: 'twelve fathoms' } }));
+    talk('Twelve fathoms, at low water.');
+    await has('at low water');
+    talk('Fourteen, when the tide is in.');
+    await has('when the tide is in'); await has('at low water', 0);
+    await says(reading(2, long), reading(4, 'Fathoms are ropes let down.'));
+    await has('ropes let down'); await has('arms held out', 0);
+    await says(reading(2, long));
+    await has('Reading 4', 0); await has('Reading 2');
+    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
+    await says(); fs.rmSync(path.join(talks, 's-9100.json'));
+    await has('Reading 2', 0); await has('when the tide is in', 0);
+  });
+
   await check('a note made, changed and removed elsewhere is followed beside its words, and the page is not set again', async () => {
     await page.evaluate(() => { window.__line = document.querySelector('.page.reader [data-block$=":1"]'); });
     const { annotation } = await send('POST', '/api/annotations', { textId: one, block: 3, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'From the other window' });
