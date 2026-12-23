@@ -111,8 +111,8 @@ const SMALL = Object.entries({
   en: 'the and of to in that was he it his with had not you for she at from', de: 'der die und das nicht ich zu den ist sie ein mit sich auf dem es war von eine',
   fr: 'le la les et des un une que est dans pas il elle qui du je ne au se', es: 'el la los que y en una por con no se las del un su lo más',
   it: 'il di che la e un per non una del si della con le i gli era è', pt: 'que o a não uma os do da em com para se um ele ela na no mais',
-  nl: 'de het een en van ik niet dat is te hij zijn op met voor was er aan', da: 'og det at en den til er ikke jeg på med var af han som de der et',
-  sv: 'och att det en som på är av den inte jag med för han var ett till', no: 'og det at en den til er ikke jeg på med var av han som de et',
+  nl: 'de het een en van ik niet dat is te hij zijn op met voor was er aan', da: 'og det at en den til er ikke jeg på med var af han som de der et mig sig blev efter fra nu op ud hvad havde',
+  sv: 'och att det en som på är av den inte jag med för han var ett till', no: 'og det at en den til er ikke jeg på med var av han som de der et å meg seg ble etter fra nå opp ut hva hadde ikkje eg dei',
   pl: 'i w nie się na to że z do jest jak był ale tak co od po przez', la: 'et in est non ad cum ut qui sed quod esse nec atque ab ex si enim',
 }).map(([lang, words]) => [lang, new Set(words.split(' '))]);
 function toldByWords(texts) {

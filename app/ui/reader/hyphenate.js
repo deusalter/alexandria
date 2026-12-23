@@ -43,11 +43,11 @@ export function makeHyphenator(patterns, lang = 'en') {
     return b;
   };
   // A capitalised word is most often a name: it is left whole unless it is long, and then broken well inside it.
-  // In German every noun has a capital, and is broken like any other word.
+  // In German every noun has a capital, and is broken like any other word, but not UNESCO.
   // A text that carries its own soft hyphens is left alone, or they could not be told apart from ours.
-  // The last word is left whole too: half a word is a poor last line.
-  const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
-    const name = lang !== 'de' && w[0] !== w[0].toLowerCase(); if (w.length < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
+  // The last word is left whole too: half a word is a poor last line. goesOn: these are not the last words of the paragraph.
+  const soften = (text, goesOn = false) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
+    const name = w[0] !== w[0].toLowerCase() && (lang !== 'de' || w === w.toUpperCase()); if (w.length < (name ? LONG : MIN_WORD) || (!goesOn && text.length - at - w.length < 3)) return w;
     let b = breaks(w); if (name) b = b.filter((i) => i >= INSIDE && w.length - i >= INSIDE); if (!b.length) return w;
     let out = '', last = 0;
     for (const i of b) { out += w.slice(last, i) + SHY; last = i; }

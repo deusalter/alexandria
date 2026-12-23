@@ -2100,7 +2100,7 @@ em:lang(zh) { text-emphasis-position: under right; }
 p.body-para:not(.first-para, .cont-para):lang(ja) { text-indent: 1em; }
 p.body-para:not(.first-para, .cont-para):lang(zh) { text-indent: 2em; }
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: there they keep the common form */
-:is(.rh-center, .tp-author, .part-num, .ch-num, h2.flow-heading, span.lead-in, span.sc):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
+:is(.rh-center, .tp-author, .es-author, .part-num, .ch-num, h2.flow-heading:not(.section-title), span.lead-in, span.sc):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 `;
 
   const script = buildPaginatorScript({
