@@ -139,4 +139,5 @@ try {
 } finally {
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+console.log(`failed: ${failed}`);
 if (failed) process.exitCode = 1;
