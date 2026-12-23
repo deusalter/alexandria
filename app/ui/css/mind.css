@@ -8,10 +8,10 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .mbt { font: var(--t-2)/1 var(--f-label); height: var(--control-h); padding: 0 var(--s-3); color: inherit; white-space: nowrap; display: inline-flex; align-items: center; text-decoration: none; }
 .mbt:hover { background: var(--wash-1); }
 .mbt:active, .mbt[aria-expanded=true] { background: var(--wash-2); }
-.mbt.main { background: var(--ground-ink); color: var(--ground); padding: 0 var(--s-4); }
-.mbt.main:hover { background: color-mix(in srgb, var(--ground-ink) 86%, var(--ground)); }
-.nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
-.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
+.mbt.main { background: var(--act, var(--ground-ink)); color: var(--on-act, var(--ground)); padding: 0 var(--s-4); }
+.mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ground-ink)) 86%, var(--ground)); }
+.nt-leaf .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); }
+.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
@@ -628,7 +628,7 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .gc-head { display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
 .mind .gc-head h2 { font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
-.gc-head .mbt.main { background: var(--ink); color: var(--leaf); margin-top: var(--s-2); }
+.gc-head .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); margin-top: var(--s-2); }
 .gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
 .gc-ties button { display: grid; grid-template-columns: calc(64 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
