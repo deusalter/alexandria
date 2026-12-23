@@ -49,11 +49,12 @@ kit.registerTheme({
       const x0 = Math.min(marginRight + padIn, pageR.width - padOut);
       const sway = Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
       const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z;
-      const g = svg('svg', { class: 'm-vine', width: pageR.width, height: top + H + 40 });
+      // It ends with its chapter: the next one has a flower of its own at its head.
+      const end = top + H + (P.page.classList.contains('scrolled') ? 0 : 40), g = svg('svg', { class: 'm-vine', width: pageR.width, height: end });
       const R = rnd(42);
       // in a book it grows down from its flower, which stands at the head of each chapter
-      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), step = 140 * z; let d = `M${x0},${head}`;
-      for (let y = head; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
+      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), bends = Math.max(1, Math.round((end - head) / (140 * z))), step = (end - head) / bends; let d = `M${x0},${head}`;
+      for (let i = 0, y = head; i < bends; i++, y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
       const vine = x0, foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
