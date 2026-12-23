@@ -4,6 +4,7 @@ import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
@@ -62,9 +63,9 @@ const remarks = id => answersFor(to => {
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, local: window.localStorage, api, voice, remarks, go,
+  A, store, local: window.localStorage, api, voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
@@ -91,6 +92,7 @@ const context = shell => ({
 });
 
 export function mount(main, route, shell) {
+  let settling = null; // until the writing, or the title of a new piece, has the caret
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at');
   if (now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
@@ -103,10 +105,11 @@ export function mount(main, route, shell) {
     it.studio = openStudio(it.host, route, context(shell));
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
-    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
+    settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   return {
+    settling,
     get page() { return it.page; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.

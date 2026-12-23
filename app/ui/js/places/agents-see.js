@@ -57,7 +57,7 @@ const LIMIT = 12, MORE = 200; // how many stand there at first, and how many com
 
 export function mayRead(host) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
   let rules = null, vaults = new Set(), files = null;
   const upTo = { all: LIMIT, found: LIMIT };

@@ -5,7 +5,7 @@
    logged. window.alexandria is the same thing from outside. */
 import { A, agentName } from './archive.js';
 import { on } from './bus.js';
-import { command } from './commands.js';
+import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
@@ -788,7 +788,7 @@ function drawStamp() {
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
   if (hand.holding) { s.append(h('span', null, 'As it was')); stampWas = at; return; }
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
-  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), ...keyed('H', 'What the agents changed') }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what', title: sentence(last.d) }, pull && pull.label ? pull.label : brief(last.d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
