@@ -249,6 +249,25 @@ try {
     await p.waitForFunction(() => /Laid for\./.test(document.querySelector('.read-status')?.textContent || ''));
   });
 
+  await check('what you wrote beside a passage and did not lay is there again, also after a reload; laid, it is gone', async () => {
+    const at = `${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, pick = async (words = SECOND_WORDS) => { await selectInReader(p, SECOND_BLOCK, words); await p.keyboard.press('e'); await p.waitForSelector('.ev-row.ev-q'); }, shut = () => p.waitForSelector('.ev-pick', { state: 'detached' }), holds = async () => [await p.inputValue('.ev-note'), await p.inputValue('.ev-new'), await p.getAttribute('.ev-side[data-side="contradicts"]', 'aria-checked')];
+    await p.goto(at, { timeout: 45000 }); await pick(); equal(await holds(), ['', '', 'false'], 'nothing to begin with');
+    await p.click('.ev-note'); await p.keyboard.type('Half a thought'); await p.click('.ev-side[data-side="contradicts"]'); await p.click('.ev-new'); await p.keyboard.type('And a ques'); await p.mouse.click(5, 400); await shut();
+    await pick(); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'after a click beside it'); await p.keyboard.press('Escape'); await shut();
+    await pick(SECOND_WORDS.slice(0, 14)); equal(await holds(), ['', '', 'false'], 'another passage has its own'); await p.keyboard.press('Escape'); await shut();
+    await waitForCondition(() => { try { return fs.readFileSync(path.join(root, 'state.json'), 'utf8').includes('And a ques'); } catch { return false; } }, 'kept on disk', 10000); await p.reload(); await pick(); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'after a reload');
+    await p.fill('.ev-new', ''); await p.click('.ev-row.ev-q:has-text("Why build harbors?")'); await shut(); ok(notesOnDisk().some((f) => f.includes('Half a thought') && f.includes('contradicts')), 'laid as it was written');
+    await pick(); equal(await holds(), ['', '', 'false'], 'laid, it is gone'); await p.keyboard.press('Escape'); await shut();
+  });
+
+  await check('a passage laid without a note can have one later in Questions, and lose it again', async () => {
+    await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#questions/ms-essay`, { timeout: 45000 }); await p.waitForSelector('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-q:has-text("Did they fear writing?")');
+    const one = '.ask-contradicts .ask-one', field = one + ' textarea', onDisk = (x) => waitForCondition(() => notesOnDisk().some((f) => f.includes('title: ' + x)), x, 10000), press = async () => { await p.hover(one); await p.click(one + ' .ask-off:text-is("Note")'); await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'A note'); };
+    await p.waitForSelector(one); equal(await p.locator(field).count(), 0); await press(); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s), field); ok(await p.evaluate(() => document.activeElement.textContent === 'Note'), 'left empty it goes, and the keyboard is where it was');
+    await p.keyboard.press('Enter'); await p.keyboard.type('Old age forgets'); await p.keyboard.press('Enter'); await onDisk('Old age forgets'); await p.reload(); await p.click('.ask-q:has-text("Did they fear writing?")'); await p.waitForSelector(field); equal(await p.inputValue(field), 'Old age forgets'); ok((await p.textContent(one + ' blockquote')).includes(SECOND_WORDS), 'the passage stands under it');
+    await p.fill(field, ''); await p.keyboard.press('Enter'); await onDisk(SECOND_WORDS); await p.waitForFunction((s) => !document.querySelector(s), field); ok(await p.isVisible(one + ' .ask-off:text-is("Note")'), 'and there can be one again');
+  });
+
   await check('with no draft in the archive, laid evidence opens in Questions from the confirmation and Ctrl+K, and links back to the Reader', async () => {
     const noDraftRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ev-nodraft-'));
     fs.cpSync(SEED, path.join(noDraftRoot, 'books', 'w-phaedrus'), { recursive: true });

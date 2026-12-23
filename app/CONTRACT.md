@@ -254,7 +254,8 @@ Sources stand against your project's questions in one table projected directly f
 - **`POST /api/scholar/projects/:projectId/table/cells`** (`{ rowKey?, sourceId?, workId?, questionId, claimId?, textId?, blockId?, start?, end?, quote?, page?, title?, body?, relation? }`) — Example answer (`201`):
   `{ "note": { "id": "rn-003", "kind": "evidence", "status": "verified", "proposedBy": null, "parentId": "rn-001", "links": [{ "ref": "rn-001", "relation": "supports", "sourceId": "plato-phaedrus", "workId": "w-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "quote": "this discovery of yours will create forgetfulness" }] }, "entry": { "noteId": "rn-003", "shortCitation": "Plato, Phaedrus, 275a", "status": "verified" } }`
 - **`POST /api/scholar/projects/:projectId/table/cells/:noteId/keep`** — Example answer:
-  `{ "note": { "id": "rn-004", "kind": "evidence", "status": "verified", "proposedBy": "claude", "title": "Memory aid" } }`
+  `{ "note": { "id": "rn-004", "kind": "evidence", "status": "verified", "proposedBy": "claude", "proposedTitle": "Memory aid", "title": "Memory aid" } }`
+  `proposedTitle` is what the agent wrote beside the passage it found (empty when it wrote nothing). It is written down once. When `title` says something else, here or in the file, the note is yours: the table gives its entry `"reworded": true` and the exports no longer put the agent's name before it. Whose find the passage was stays in `proposedBy`.
 - **`DELETE /api/scholar/projects/:projectId/table/checks?rowKey=&questionId=`** — Example answer:
   `{ "ok": true, "rowKey": "plato-phaedrus", "questionId": "rn-001" }`
 - **`POST /api/scholar/projects/:projectId/table/propose/preview`** (`{ agent, cells: [{ rowKey, questionId }] }`) — Example answer:
