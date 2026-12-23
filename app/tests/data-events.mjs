@@ -377,6 +377,19 @@ async function run() {
     });
 
     // 4b. External files written into the same folder while live saves are running are never missed
+    await check('a file in a folder made since the start is told of again after a save replaced it, and so is a folder made anew', async () => {
+      const dir = path.join(tmpArchive, 'memory', 'notes', 'Tides'), file = path.join(dir, 'Ebb.md'), rel = 'Tides/Ebb.md';
+      const told = async (doing) => { const from = sse2.events.length; await doing(); await sse2.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.relPath === rel), 15_000, from); };
+      const settled = () => new Promise((r) => setTimeout(r, 400)); // whatever is still told of the last one
+      nodeFs.mkdirSync(dir); await told(() => nodeFs.writeFileSync(file, 'First.\n'));
+      for (const n of [1, 2]) {
+        await settled(); await told(() => atomicWriteFile(file, `Replaced ${n}.\n`));
+        await settled(); await told(() => nodeFs.writeFileSync(file, `Written into it ${n}.\n`));
+      }
+      await settled(); nodeFs.rmSync(dir, { recursive: true }); nodeFs.mkdirSync(dir); await told(() => nodeFs.writeFileSync(file, 'Anew.\n'));
+      await settled(); await told(() => atomicWriteFile(file, 'Anew, replaced.\n')); await settled(); await told(() => nodeFs.writeFileSync(file, 'Anew, written into.\n'));
+    });
+
     await check('external files written beside live saves are always indexed, and watcher errors recover', async () => {
       const yoursDir = path.join(tmpArchive, 'memory', 'yours');
       await fs.mkdir(yoursDir, { recursive: true });
@@ -559,15 +572,15 @@ async function run() {
       const watchers = [];
       let writeBeforeNextWatch = false;
       let writtenInGap = false;
-      // On Linux, Node watches a folder tree by calling fs.watch again for each folder: heed the outer call only.
+      // On Linux every folder has a watcher of its own (watch-tree.mjs): heed that of the outer one.
       nodeFs.watch = (...args) => {
-        if (args[1]?.recursive && writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
+        if (writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
           writeBeforeNextWatch = false;
           nodeFs.writeFileSync(path.join(gapNotes, 'InTheGap.md'), '# In the gap\n');
           writtenInGap = true;
         }
         const w = origWatch.apply(nodeFs, args);
-        if (args[1]?.recursive && path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
+        if (path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
         return w;
       };
       try {

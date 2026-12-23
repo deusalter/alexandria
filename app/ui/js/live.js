@@ -8,7 +8,8 @@ import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
 
-// What the page holds. Remembered settings are not part of it, and the files of your notes folder are told of apart: the open one follows by itself (mind/note.js).
+// What the page holds. Remembered settings and the files of your notes folder are not part of it. The note and the
+// manuscript you have open follow their own files: they are told of every change at once ('elsewhere').
 const HELD = new Set(['work', 'text', 'annotation', 'manuscript', 'memory', 'agent-memory', 'summons', 'discovery']);
 const GATHER = 250; // one saving often touches several files
 
@@ -21,13 +22,18 @@ let timer = null, revision = null, reached = false; // reached: the server is th
 function busy() {
   if (askOpen() || searching()) return true;
   const { surface } = state.route;
-  if (surface === 'studio') return false; // only what agents said beside it is followed: it has its words from the server, not from what is read here (studio/draft.js)
+  if (surface === 'studio') return inHand('.desk-beside'); // the manuscript has its words from the server, not from what is read here (studio/draft.js)
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
     || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement || !t.matches('.days .db-write, .days .md-edit'))); // those two keep your words when the page is drawn again (mind/daybook.js)
+}
+/** Words chosen, or a note open, in the book beside a manuscript. */
+function inHand(where) {
+  const el = document.querySelector(where), sel = getSelection();
+  return !!el && !el.hidden && ((sel && !sel.isCollapsed && el.contains(sel.anchorNode)) || [...el.querySelectorAll('textarea')].some(t => t.checkVisibility()));
 }
 /** Notes is open at your days, and not at a note or a folder. */
 const days = () => document.querySelector('#main .page.days');
@@ -66,18 +72,9 @@ async function read() {
   }
   timer = setTimeout(read, 1000);
 }
-/** Notes that were written elsewhere, by their paths, or any of them. Many at once are told of once. */
-let notes = new Set(), telling = null;
-function tellNotes(paths) {
-  if (!paths) notes = null; else if (notes) for (const p of paths) notes.add(p);
-  telling ||= setTimeout(() => { const paths = notes; telling = null; notes = new Set(); emit('notes:elsewhere', { paths }); }, GATHER);
-}
-/** A second version of a page came, or went. */
-let differs = null;
-const tellSync = () => { differs ||= setTimeout(() => { differs = null; emit('sync'); }, GATHER); };
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 
-let heard = null;  // the last change told of: which run of the server, and its number there
+let heard = window.ALEXANDRIA?.meta?.heard || null;  // the last change told of, first the last one before this page was made: which run of the server, and its number there
 let pause = 1000;
 
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
@@ -94,17 +91,16 @@ export async function listen() {
   told('ready', (r, id) => {
     pause = 1000; reached = true;
     if (heard === null) heard = id;
-    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); tellNotes(null); tellSync(); }
+    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); emit('elsewhere', { changes: null }); }
     revision = r.revision;
   });
   told('change', (c, id) => {
     heard = id; revision = c.revision;
-    if (c.clientId === WINDOW) return;
-    const free = c.changes.filter(x => x.kind === 'note-doc' && x.relPath);
-    if (free.length) tellNotes(free.map(x => x.relPath));
-    if (c.changes.some(x => x.kind === 'sync')) tellSync();
+    const own = c.clientId === WINDOW;
+    emit('elsewhere', { changes: c.changes, own });
+    if (own) return;
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); tellNotes(null); tellSync(); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); });
 }

@@ -109,7 +109,7 @@ export function mount(main, route, ctx) {
     if (page.querySelector('.tw')) page.querySelector('.tw').scrollTop = top;
     if (had >= 0) (all()[had] || page.querySelector('a, button'))?.focus({ preventScroll: true });
   }
-  const stops = [on('sync', follow), on('notes:elsewhere', follow), on('archive:changed', follow)];
+  const stops = [on('elsewhere', ({ own }) => own || follow()), on('archive:changed', follow)];
   async function read() {
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }

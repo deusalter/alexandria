@@ -45,8 +45,6 @@ export function sheet({ text, ctx, onChange, complete }) {
   let composing = false; // a word is being put together by a keyboard that needs several keys for it
   el.addEventListener('compositionstart', () => (composing = true));
   for (const over of ['compositionend', 'focusout']) el.addEventListener(over, () => (composing = false));
-  /** Some of the words are selected, to copy them. */
-  const holds = () => { const s = getSelection(); return !!s && !s.isCollapsed && el.contains(s.anchorNode); };
   let pressing = false,
     stale = false,
     painted = src,
@@ -68,7 +66,10 @@ export function sheet({ text, ctx, onChange, complete }) {
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
     const had = new Map();
     for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
-    const want = blocks.map((b, i) => {
+    const want = [];
+    blocks.forEach((b, i) => {
+      if (open && b.end > open.start && b.start < open.end) return; // under your hands
+      if (open && b.start >= open.end && !want.includes(open.box)) want.push(open.box);
       const reads = b.kind + src.slice(b.start, b.end);
       let d = had.has(reads) && had.get(reads).shift();
       if (!d) {
@@ -77,12 +78,17 @@ export function sheet({ text, ctx, onChange, complete }) {
         d.reads = reads;
       }
       d.dataset.i = i;
-      return d;
+      want.push(d);
     });
+    if (open && !want.includes(open.box)) want.push(open.box);
     want.push(end);
     const stays = new Set(want);
     for (const d of [...el.children]) if (!stays.has(d)) d.remove();
-    want.forEach((d, i) => el.children[i] !== d && el.insertBefore(d, el.children[i] || null));
+    want.forEach((d, i) => {
+      // The block under your hands is never moved itself, since that would take the caret out of it.
+      if (d === open?.box) while (el.children[i] !== d) el.append(el.children[i]);
+      else if (el.children[i] !== d) el.insertBefore(d, el.children[i] || null);
+    });
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
@@ -93,12 +99,15 @@ export function sheet({ text, ctx, onChange, complete }) {
     'aria-label': 'Write at the end',
     onclick: atEnd,
   });
+  /** What stands between the words there are and new ones at the end. */
+  const gap = s => (!s || s.endsWith('\n\n') ? '' : s.endsWith('\n') ? '\n' : '\n\n');
   function atEnd() {
     close();
     const was = src;
-    if (src && !src.endsWith('\n\n')) src += src.endsWith('\n') ? '\n' : '\n\n';
+    src += gap(src);
     edit({ start: src.length, end: src.length, kind: 'text' }, 0, el.lastChild);
     open.was = was; // nothing written there: nothing changed
+    open.gap = src.slice(was.length);
   }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
@@ -115,6 +124,64 @@ export function sheet({ text, ctx, onChange, complete }) {
     open = null;
     hide();
   };
+
+  /** Where the block under your hands stands in the page as it is now elsewhere; null when that cannot be told. */
+  function placeIn(now) {
+    const size = open.end - open.start,
+      most = Math.min(src.length, now.length);
+    let same = 0,
+      rest = 0;
+    while (same < most && src[same] === now[same]) same++;
+    while (rest < most - same && src.at(-1 - rest) === now.at(-1 - rest)) rest++;
+    let start = -1;
+    if (same >= open.end) start = open.start;
+    else if (src.length - rest <= open.start) start = open.start + now.length - src.length;
+    else {
+      // Changed above and below it, or moved: found by its words, where they stand once.
+      const once = s => (s.indexOf(open.box.value) === s.lastIndexOf(open.box.value) ? s.indexOf(open.box.value) : -1);
+      if (open.box.value.trim() && once(src) >= 0) start = once(now);
+    }
+    if (start < 0) return null;
+    // It has to be whole blocks there too, or something would stand in the file that the page does not show.
+    const cut = at => blocksOf(now).some(b => b.start < at && b.end > at);
+    return cut(start) || cut(start + size) ? null : { start, end: start + size };
+  }
+
+  /** Before the page is drawn from what was written elsewhere: gives what puts it back to where you were looking. The block
+      you write in holds still, or else the first one in view that is still there. */
+  function steady(moves) {
+    const view = el.closest('.scroller');
+    if (!view) return () => {};
+    const edge = view.getBoundingClientRect().top, box = open?.box, was = box?.getBoundingClientRect().top;
+    const seen = [...el.children].flatMap((d, i) => {
+      const r = d.getBoundingClientRect();
+      return d === end || d === box || !blocks[i] || r.bottom <= edge + 1 || r.top >= innerHeight ? [] : [{ d, first: i === 0, top: r.top, to: moves(moved(blocks[i].start)) }];
+    });
+    return () => {
+      const x = open ? { d: open.box, top: was } : seen.find(x => x.d.isConnected || x.to !== null);
+      if (!x || (x.first && x.top >= edge)) return; // at the very top you see what is new there
+      const now = x.d.isConnected ? x.d : el.children[blockAt(x.to)];
+      view.scrollTop += now.getBoundingClientRect().top - x.top;
+    };
+  }
+  const blockAt = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
+  /** The change is in the block under your hands, and all you wrote is saved: it is opened again as it is now, with your
+      caret at the word it was at. When that word is gone it is let go: what you type must not land in another. */
+  function reopen(now, crlfNow, moves) {
+    const { box, start } = open, [a, z] = [box.selectionStart, box.selectionEnd].map(x => moves(x + start)), back = steady(moves);
+    src = told = now;
+    crlf = crlfNow;
+    before.length = after.length = 0;
+    open = null;
+    hide();
+    paint();
+    if (a !== null && blocks.length) {
+      const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
+      edit(b, within(a), el.children[i]);
+      open.box.setSelectionRange(within(a), within(z ?? a));
+    } else el.focus({ preventScroll: true });
+    back();
+  }
 
   /* Opens a stretch of the source for editing in place of `at`. */
   function edit(b, caret, at) {
@@ -403,37 +470,42 @@ export function sheet({ text, ctx, onChange, complete }) {
       hide();
       paint();
     },
-    /** The same page as it was written elsewhere: only what differs is drawn anew, and your cursor and what you are looking
-        at stay where they were. Not while held() says that you are in the middle of something. */
-    held: () => pressing || composing || (!open && holds()),
-    take(t) {
-      const box = open?.box;
-      const room = bare(), sel = box && !room && [box.selectionStart, box.selectionEnd].map(x => x + open.start);
-      if (room) shut();
-      const next = plain(t), moves = samePlace(src, next),
-        place = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
-      // what holds still: the lines you write in, or the first block in view
-      const view = el.closest('.scroller'), edge = view?.getBoundingClientRect().top ?? 0,
-        seen = [...el.children].map((d, i) => ({ d, i, r: d.getBoundingClientRect() })).filter(x => x.d !== end && x.d !== box && blocks[x.i] && x.r.bottom > edge + 1 && x.r.top < innerHeight)
-          .map(({ d, i, r }) => ({ d, top: r.top, first: i === 0, to: moves(moved(blocks[i].start)) })),
-        was = box?.getBoundingClientRect().top,
-        focus = el.contains(document.activeElement);
+    /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
+        caret; false when a press is under way, or a word being put together, and nothing was done. */
+    follow(t) {
+      if (pressing) return false;
+      const now = plain(t),
+        moves = samePlace(bare() ? open.was : src, now);
+      let next = now;
+      if (bare()) {
+        open.was = now;
+        open.gap = gap(now);
+        next += open.gap;
+        open.start = open.end = next.length;
+      } else if (open) {
+        const mine = placeIn(now);
+        if (!mine) return !composing && (reopen(now, ends(t), moves), true);
+        if (open.was != null) {
+          // begun at the end: this is the page again when you take your words out
+          const above = now.slice(0, mine.start),
+            below = now.slice(mine.end);
+          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        }
+        open.start = mine.start;
+        open.end = mine.end;
+      }
+      const back = steady(moves);
       src = next;
+      told = now;
       crlf = ends(t);
-      told = src;
-      before.length = after.length = 0; // taking back would take back what was written elsewhere
-      open = null;
-      hide();
+      before.length = after.length = 0; // going back would take away what the other wrote
+      if (open) {
+        editedAt = open.start;
+        before.push(bare() ? src : src.slice(0, open.start) + open.first + src.slice(open.end));
+      }
       paint();
-      const [a, z] = sel ? sel.map(moves) : [];
-      if (room) atEnd();
-      else if (sel && a != null && blocks.length) {
-        const i = place(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
-        edit(b, within(a), el.children[i]);
-        open.box.setSelectionRange(within(a), within(z ?? a));
-      } else if (focus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
-      const hold = open ? { d: open.box, top: was } : seen.find(x => x.d.isConnected || x.to != null);
-      if (view && hold && (open || !hold.first || hold.top < edge)) view.scrollTop += (hold.d.isConnected ? hold.d : el.children[place(hold.to)]).getBoundingClientRect().top - hold.top;
+      back();
+      return true;
     },
     destroy() {
       hide();

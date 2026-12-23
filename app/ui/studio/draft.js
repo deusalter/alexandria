@@ -54,7 +54,9 @@ async function load(id, o, free) {
     const out = []; for (const s of sections(state)) { if (s.kind !== 'chapter') continue; const key = nn(s.n), was = had.get(key); if (was && !touched.has(s.n)) continue; const body = bodyOf(state, s); if (!was || was.body !== body) out.push([key, body, was?.end || '\n', was?.tail || '']); }
     return out;
   }
-  const sent = (state) => structure(state, more), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
+  // A chapter made here is told in full, as the archive tells it: then it is the same structure when it comes back.
+  const known = (state) => { for (const s of sections(state)) if (s.kind === 'chapter' && !more.has(s.n)) more.set(s.n, { summary: '', target: null }); return more; };
+  const sent = (state) => structure(state, known(state)), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
@@ -131,13 +133,16 @@ async function load(id, o, free) {
     meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
   }
 
+  /** Told that it changed elsewhere. While words are on their way it is looked at after them. */
+  const follow = () => { if (busy) elsewhere = true; else check(true); };
+
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
   const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
   const ask = (e) => { if (nowhere && !settled(st)) e.preventDefault(); }; addEventListener('beforeunload', ask);
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
