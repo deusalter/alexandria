@@ -5,7 +5,8 @@
 //   - Exact UTF-16 offsets for the quote in its source and for the sentence in the paragraph
 //   - The agent path (a stand-in runner): search terms, local shortlist, one passage or none
 //   - Nothing invented is shown; a doubtful choice is silence
-//   - Mode, battery, ceiling, exclusions on the draft and every passage, outbound log, Off in flight
+//   - Yes, No and not answered yet; its own daily ceiling; one question at a time, never twice the same
+//   - Exclusions on the draft and every passage, outbound log, No while a question is under way
 //   - POST /api/connections/while-writing, and speed with 500 books
 
 import assert from 'node:assert/strict';
@@ -26,18 +27,22 @@ import { listOutbound, setAllowance, setExclusion } from '../server/memory/priva
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import {
   getDiscoverySettings,
+  reserveUsageSlot,
   updateDiscoverySettings,
 } from '../server/connections/store.mjs';
 import {
   findWhileWriting,
   forgetWhileWritingAnswers,
-  MIN_FIT,
+  forgetWhileWritingTrouble,
   parseDraftParagraph,
+  whileWritingTrouble,
 } from '../server/connections/while-writing.mjs';
+import { MIN_FIT } from '../server/connections/bearing.mjs';
 import {
   resetConnectionsTestHooks,
   setConnectionsTestHooks,
 } from '../server/routes/connections.mjs';
+import { printOf, recallAsked, rememberAsked } from '../server/connections/while-writing-asked.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 
 let failed = 0;
@@ -474,7 +479,6 @@ async function run() {
     });
 
     // 8. The agent path, with a stand-in for the CLI
-    const mains = async () => ({ onBattery: false, source: 'test' });
     const IDEA = 'Keeping a notebook has made my mind sharper, not slacker. What I have put on paper stays with me for years afterwards.';
     const SEARCH = JSON.stringify({
       idea: true,
@@ -496,27 +500,60 @@ async function run() {
       };
       return { runner, prompts };
     };
-    const ask = (agent, extra = {}) => {
-      forgetWhileWritingAnswers();
-      return findWhileWriting(tmpArch, { paragraph: IDEA, manuscriptId: 'ms-essay', chapterId: 'ms-essay/01', judge: true, powerProbe: mains, runner: agent.runner, ...extra });
+    const again = (agent, extra = {}) =>
+      findWhileWriting(tmpArch, { paragraph: IDEA, manuscriptId: 'ms-essay', chapterId: 'ms-essay/01', runner: agent.runner, ...extra });
+    const ask = async (agent, extra = {}) => {
+      await forgetWhileWritingAnswers(tmpArch);
+      return again(agent, extra);
     };
+    const usedToday = async () => (await getDiscoverySettings(tmpArch)).whileWriting.usedToday;
 
-    await check('never asks the agent when discoveries are off, only on request, on battery, or at the ceiling', async () => {
+    await check('nothing goes out before a yes: it says when it would have asked, and only then', async () => {
       const a = agentThat();
-      assert.equal((await ask(a, { asked: true })).agentSkippedReason, 'mode-off');
-      await updateDiscoverySettings(tmpArch, { mode: 'ask', ceiling: 10 });
-      assert.equal((await ask(a)).agentSkippedReason, 'unasked-disallowed');
-      await updateDiscoverySettings(tmpArch, { mode: 'daily', respectBattery: true });
-      assert.equal((await ask(a, { powerProbe: async () => ({ onBattery: true, source: 'test' }) })).agentSkippedReason, 'battery');
-      await updateDiscoverySettings(tmpArch, { ceiling: 1 });
-      assert.equal((await ask(a)).agentSkippedReason, 'ceiling', 'One call left is not enough for a paragraph');
+      const res = await ask(a);
+      assert.deepEqual([res.asks, res.silent, res.judged], [true, true, false]);
+      assert.equal((await ask(a, { paragraph: 'Bread, milk and eggs.' })).asks, undefined, 'Too short to be a thought');
+      assert.equal((await ask(a, { paragraph: 'We build monuments hoping our names survive, yet the iniquity of oblivion blindly scattereth her poppy over every ambition.' })).asks, undefined, 'Answered without anybody');
+      assert.equal((await ask(a, { manuscriptId: undefined })).agentSkippedReason, 'no-draft');
+      assert.equal((await ask(a, { manuscriptId: 'ms-other' })).agentSkippedReason, 'no-draft', 'A chapter of another draft');
+      await setExclusion(tmpArch, 'ms-essay', true, { label: 'Working Essay' });
+      assert.equal((await ask(a)).asks, undefined, 'A private draft is no place to ask');
+      await setExclusion(tmpArch, 'ms-essay', false);
+      await setAllowance(tmpArch, 'ms-essay', true);
+      await updateDiscoverySettings(tmpArch, { mode: 'daily', ceiling: 100 });
+      assert.equal((await ask(a)).asks, true, 'A yes to discoveries is no yes to this');
+      await updateDiscoverySettings(tmpArch, { mode: 'off', ceiling: 10, whileWriting: { allowed: false } });
+      const no = await ask(a);
+      assert.deepEqual([no.asks, no.agentSkippedReason], [undefined, 'off'], 'After a no it is never asked again');
       assert.equal(a.prompts.length, 0);
-      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, 0);
-      await updateDiscoverySettings(tmpArch, { ceiling: 100 });
+      assert.equal(await usedToday(), 0);
+      assert.equal((await listOutbound(tmpArch, { limit: 10 })).length, 0);
+    });
+
+    await check('its day is its own: 60 calls, changeable, apart from the discoveries\' ten', async () => {
+      const a = agentThat({ words: null });
+      await updateDiscoverySettings(tmpArch, { whileWriting: { allowed: true } });
+      const date = '2026-01-01';
+      const day = () => getDiscoverySettings(tmpArch, { date });
+      assert.deepEqual((await day()).whileWriting, { allowed: true, ceiling: 60, usedToday: 0, remainingToday: 60 });
+      for (let i = 0; i < 10; i++) assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, true);
+      assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, false, 'The ten are used up');
+      assert.equal((await ask(a, { date })).judged, true, 'and that changes nothing here');
+      assert.equal((await day()).usedToday, 10);
+      assert.equal((await day()).whileWriting.usedToday, 2);
+      await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 3 } });
+      assert.equal((await day()).whileWriting.allowed, true, 'Changing the number is no answer to the question');
+      assert.equal((await ask(a, { date })).agentSkippedReason, 'ceiling', 'One call left is not enough for a paragraph');
+      assert.equal(a.prompts.length, 2);
+      for (const bad of [{ allowed: 'yes' }, { allowed: null }, { ceiling: 0 }, { ceiling: 2.5 }, null]) {
+        await assert.rejects(updateDiscoverySettings(tmpArch, { whileWriting: bad }), { statusCode: 400 });
+      }
+      await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 200 } });
     });
 
     await check('shows the one passage the agent picks, in the source\'s own words, and logs both calls', async () => {
       const a = agentThat();
+      const logged = (await listOutbound(tmpArch, { limit: 100 })).length;
       const res = await ask(a);
       assert.equal(res.judged, true);
       assert.equal(res.items.length, 1);
@@ -530,9 +567,26 @@ async function run() {
       assert.ok(!a.prompts[0].includes('Writing is not a remedy'), 'The first call carries the paragraph and nothing from the archive');
       assert.ok(!a.prompts[1].includes('Chronometric escapements'), 'Drafts are not offered');
       const sent = (await listOutbound(tmpArch, { limit: 10 })).filter((r) => r.purpose === 'while-writing' && r.place === 'studio');
-      assert.equal(sent.length, 2);
+      assert.equal(sent.length - logged, 2);
       assert.ok(JSON.stringify(sent).includes('t-phaedrus-1:1'), 'The log names the passages that were sent');
-      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, 2);
+      assert.equal(await usedToday(), 2);
+    });
+
+    await check('the sentence is counted in the raw paragraph, and is null when it can\'t be told', async () => {
+      const raw = 'Keeping a notebook[^1] has made my mind\nsharper. <!-- check. --> What *I* have put on paper [@plato] stays with me for years afterwards.  ';
+      const { sentence } = (await ask(agentThat(), { paragraph: raw })).items[0];
+      const said = raw.slice(sentence.start, sentence.end);
+      assert.ok(said.endsWith('What *I* have put on paper [@plato] stays with me for years afterwards.'), said);
+      assert.equal(said, said.trim());
+      for (const lost of ['Words that stand nowhere in it', null]) {
+        assert.equal((await ask(agentThat({ sentence: lost }))).items[0].sentence, null);
+      }
+    });
+
+    await check('a plain sentence of common words is still a thought', async () => {
+      const a = agentThat();
+      await ask(a, { paragraph: 'We only really love the people we are afraid of losing, and nobody else at all.' });
+      assert.equal(a.prompts.length, 2);
     });
 
     await check('a paragraph that holds no idea ends after one call', async () => {
@@ -561,15 +615,102 @@ async function run() {
       }
     });
 
-    await check('the same paragraph is not paid for twice, and a dismissed passage stays away', async () => {
+    await check('never twice about the same paragraph, unless it changed in substance', async () => {
       const a = agentThat();
-      await ask(a);
-      const again = await findWhileWriting(tmpArch, { paragraph: IDEA, manuscriptId: 'ms-essay', chapterId: 'ms-essay/01', judge: true, powerProbe: mains, runner: a.runner });
+      const first = (await ask(a)).items[0];
+      assert.deepEqual((await again(a)).items[0], first);
+      const touched = `So: ${IDEA.replace('for years', 'for many years')}`;
+      const same = (await again(a, { paragraph: touched })).items[0];
+      assert.equal(same.ref, first.ref);
+      assert.equal(touched.slice(same.sentence.start, same.sentence.end).trim(), 'What I have put on paper stays with me for many years afterwards.');
       assert.equal(a.prompts.length, 2);
-      assert.equal(again.items[0].ref, 't-phaedrus-1:1');
+
+      await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 2 } });
+      assert.equal((await again(a)).items[0].ref, first.ref, 'What was answered is shown when the day is used up');
+      await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 200 } });
+      const cache = await fs.readFile(path.join(tmpArch, '.alexandria', 'while-writing.json'), 'utf8');
+      assert.ok(!/notebook|sharper|slacker|What I have put/.test(cache), 'The cache holds none of the draft\'s words');
+
+      assert.equal((await again(a, { dismissedRefs: [first.ref] })).silent, true, 'Not this: nothing else comes in its place');
+      await setExclusion(tmpArch, 'w-phaedrus', true, { label: 'Phaedrus' });
+      assert.equal((await again(a)).silent, true, 'Private since');
+      await setExclusion(tmpArch, 'w-phaedrus', false);
+      await setAllowance(tmpArch, 'w-phaedrus', true);
+      assert.equal(a.prompts.length, 2);
+
+      await again(a, { paragraph: IDEA.replace('has made', 'has not made') });
+      assert.equal(a.prompts.length, 4, 'A not turns it round');
+      await again(a, { paragraph: IDEA.replace('sharper, not slacker', 'slower, not steadier') });
+      assert.equal(a.prompts.length, 6, 'Other words in their place can turn it round');
+      await again(a, { paragraph: `${IDEA} My father kept none, and by sixty he had lost whole summers, the names of two dogs and the house where he was born.` });
+      assert.equal(a.prompts.length, 8, 'More was said');
+      const none = agentThat({ search: '{"idea": false}' });
+      await ask(none);
+      assert.equal((await again(none)).silent, true);
+      assert.equal(none.prompts.length, 1, 'Silence is remembered too');
+    });
+
+    await check('two paragraphs in any script are two paragraphs', async () => {
+      for (const [one, two, mended] of [
+        ['Я много лет веду записную книжку, и думаю, что она сделала мой ум острее, а не ленивее.', 'Осенью море становится серым и тяжёлым, и старые рыбаки молча чинят свои сети у самой воды.', 'Я много лет веду записную книжку, и думаю, что она сделала мой ум гораздо острее, а не ленивее.'],
+        ['Κρατώ σημειωματάριο εδώ και χρόνια και πιστεύω ότι έκανε το μυαλό μου πιο κοφτερό.', 'Το φθινόπωρο η θάλασσα γίνεται γκρίζα και οι ψαράδες μπαλώνουν σιωπηλά τα δίχτυα τους.', null],
+      ]) {
+        const a = agentThat();
+        await ask(a, { paragraph: one });
+        const { length } = a.prompts;
+        assert.ok(length > 0);
+        await again(a, { paragraph: one });
+        if (mended) await again(a, { paragraph: mended });
+        assert.equal(a.prompts.length, length, 'The same one is known again');
+        await again(a, { paragraph: two });
+        assert.ok(a.prompts.length > length, 'The other one is not taken for it');
+      }
+      const known = async (text) => Boolean(await recallAsked(tmpArch, printOf('ms-x', text)));
+      await forgetWhileWritingAnswers(tmpArch);
+      await rememberAsked(tmpArch, printOf('ms-x', '秋になると海は灰色になり、年老いた漁師たちは黙って網を繕う。'), null);
+      await rememberAsked(tmpArch, printOf('ms-x', '...'), null);
+      assert.equal(await known('長年ノートをつけてきたおかげで、私の頭は鋭くなったと思う。'), false);
+      assert.equal(await known('秋になると海は灰色になり、年老いた漁師たちは黙って網を繕う。'), true);
+      assert.equal(await known('!!!'), false);
+    });
+
+    await check('a draft made private while its question is under way is not sent again', async () => {
+      const a = agentThat();
+      const res = await ask({ runner: async (call) => {
+        const raw = await a.runner(call);
+        await setExclusion(tmpArch, 'ms-essay', true, { label: 'Working Essay' });
+        return raw;
+      } });
+      assert.deepEqual([a.prompts.length, res.silent, res.agentSkippedReason], [1, true, 'excluded']);
+      await setExclusion(tmpArch, 'ms-essay', false);
+      await setAllowance(tmpArch, 'ms-essay', true);
+    });
+
+    await check('one question at a time, and nothing waits', async () => {
+      const a = agentThat();
+      await forgetWhileWritingAnswers(tmpArch);
+      const all = await Promise.all([again(a), again(a), again(a, { paragraph: 'The more I have the less I want, and the less I have the more I want it all.' })]);
+      assert.equal(a.prompts.length, 2);
+      assert.deepEqual(all.map((r) => r.agentSkippedReason || 'answered').sort(), ['answered', 'busy', 'busy']);
+    });
+
+    await check('an agent that fails is said in a word, is left alone for a while, and costs no error', async () => {
+      let calls = 0;
+      const broken = { runner: async () => { calls++; throw new Error('Claude is signed out.'); } };
+      assert.equal((await ask(broken)).agentSkippedReason, 'failed');
+      assert.equal(whileWritingTrouble(tmpArch), 'Claude is signed out.');
+      assert.equal((await again(broken, { paragraph: 'The more I have the less I want, and the less I have the more I want it all.' })).agentSkippedReason, 'failed');
+      assert.equal(calls, 1);
+      forgetWhileWritingTrouble(tmpArch);
+      assert.equal((await again(agentThat())).items.length, 1, 'A failure is not an answer: the paragraph is asked about again');
+      assert.equal(whileWritingTrouble(tmpArch), null);
+    });
+
+    await check('a dismissed passage is not even offered', async () => {
       const b = agentThat();
       await ask(b, { dismissedRefs: ['t-phaedrus-1:1'] });
-      assert.ok(b.prompts.every((p) => !p.includes('Writing is not a remedy')), 'A dismissed passage is not even offered');
+      assert.equal(b.prompts.length, 2);
+      assert.ok(b.prompts.every((p) => !p.includes('Writing is not a remedy')));
     });
 
     await check('very nearly the same words are shown without asking anybody', async () => {
@@ -624,19 +765,17 @@ async function run() {
         quote: 'Harbor pilots trusted hemp depth lines coated in tallow to read mud',
         relation: 'agrees',
       });
-      const top = (await ask(a, { asked: true })).items[0];
+      const top = (await ask(a)).items[0];
       assert.equal(top.ref, 'note:reading/soundings.md');
       assert.equal(publicLinkedRaw.slice(top.start, top.end), top.quote);
       assert.ok(!/xylophone_quartz|hidden_comment_token|obsidian_hidden_token/.test(a.prompts.join('\n')));
     });
 
     await check('a runner that never starts gives its place in the day back', async () => {
-      const before = (await getDiscoverySettings(tmpArch)).usedToday;
-      forgetWhileWritingAnswers();
-      await assert.rejects(findWhileWriting(tmpArch, {
-        paragraph: IDEA, judge: true, powerProbe: mains, runner: async () => { throw Object.assign(new Error('not installed'), { dispatched: false }); },
-      }));
-      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, before);
+      const before = await usedToday();
+      const res = await ask({ runner: async () => { throw Object.assign(new Error('not installed'), { dispatched: false }); } });
+      assert.equal(res.agentSkippedReason, 'failed');
+      assert.equal(await usedToday(), before);
     });
 
     // 8b. Hostile FTS5 punctuation, operators, accents, and non-Latin input never throw
@@ -653,8 +792,18 @@ async function run() {
       }
     });
 
-    // 10. HTTP route POST /api/connections/while-writing validation & live isolation guard
-    await check('POST /api/connections/while-writing serves offline results, validates inputs, and rejects unisolated live agents', async () => {
+
+    await check('a page of brackets doesn\'t hold the server up', async () => {
+      for (const odd of ['[['.repeat(9_999), '['.repeat(20_000), '[a]('.repeat(5_000), '<!--'.repeat(5_000)]) {
+        const t0 = performance.now();
+        parseDraftParagraph(odd);
+        const took = performance.now() - t0;
+        assert.ok(took < 400, `${odd.slice(0, 4)}: ${Math.round(took)} ms`);
+      }
+    });
+
+    // 10. The HTTP route
+    await check('POST /api/connections/while-writing serves offline results, validates inputs, and stops at a no', async () => {
       srv = await startServer({ archiveDir: tmpArch, port: 0, quiet: true });
       const base = `http://${srv.host}:${srv.port}`;
 
@@ -674,19 +823,7 @@ async function run() {
       });
       assert.equal(badRes.status, 400);
 
-      // Unisolated agent rejected when live judging (no test runner)
       resetConnectionsTestHooks();
-      const codexRes = await authedFetch(srv, `${base}/api/connections/while-writing`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paragraph: 'The inhabitants of oceanic islands generally bear the closest affinity to those of the nearest mainland continent because colonists migrated across narrow sea barriers.',
-          judge: true,
-          agent: 'codex',
-        }),
-      });
-      assert.equal(codexRes.status, 400);
-
       // Valid offline request
       const okRes = await authedFetch(srv, `${base}/api/connections/while-writing`, {
         method: 'POST',
@@ -702,18 +839,21 @@ async function run() {
       assert.equal(body.items.length, 1);
       assert.equal(body.items[0].workId, 'w-origin');
 
-      // Valid judged request with injected test runner (enable daily mode on mains power)
-      await authedFetch(srv, `${base}/api/discoveries/settings`, {
+      // The yes, given over HTTP, with a stand-in for the agent
+      const put = async (whileWriting) => (await authedFetch(srv, `${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'daily', ceiling: 100 }),
-      });
-      forgetWhileWritingAnswers();
+        body: JSON.stringify({ whileWriting }),
+      })).json();
+      const yes = await put({ allowed: true });
+      assert.equal(yes.whileWriting.allowed, true);
+      assert.equal(yes.whileWriting.trouble, null);
+      assert.equal(yes.mode, 'off', 'Discoveries stay as they were');
+      await forgetWhileWritingAnswers(tmpArch);
       const online = agentThat();
       setConnectionsTestHooks({
         // Slower than the request's body: the connection staying open is what counts.
         runner: async (call) => { await new Promise((r) => setTimeout(r, 60)); return online.runner(call); },
-        powerProbe: mains,
       });
       const judgedHttp = await authedFetch(srv, `${base}/api/connections/while-writing`, {
         method: 'POST',
@@ -721,8 +861,6 @@ async function run() {
         body: JSON.stringify({
           paragraph: IDEA,
           manuscriptId: 'ms-essay',
-          judge: true,
-          agent: 'claude',
         }),
       });
       assert.equal(judgedHttp.status, 200);
@@ -730,13 +868,12 @@ async function run() {
       assert.equal(judgedBody.judged, true);
       assert.equal(judgedBody.items[0].relation, 'contradicts');
 
-      forgetWhileWritingAnswers();
-      // Choosing Off while a while-writing judge call is in flight aborts it cleanly without claiming contradicts
+      await forgetWhileWritingAnswers(tmpArch);
+      // A no while a question is under way stops it, without claiming anything
       let signalAborted = false;
       let releaseRunner = null;
       const runnerStarted = new Promise((resolve) => {
         setConnectionsTestHooks({
-          powerProbe: async () => ({ onBattery: false, source: 'test' }),
           runner: ({ signal }) => new Promise((resRun, rejRun) => {
             resolve();
             signal?.addEventListener('abort', () => {
@@ -756,24 +893,17 @@ async function run() {
         body: JSON.stringify({
           paragraph: IDEA,
           manuscriptId: 'ms-essay',
-          judge: true,
-          agent: 'claude',
         }),
       });
       await runnerStarted;
-      const offHttp = await authedFetch(srv, `${base}/api/discoveries/settings`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'off' }),
-      });
-      assert.equal(offHttp.status, 200);
+      assert.equal((await put({ allowed: false })).whileWriting.allowed, false);
       if (releaseRunner) releaseRunner();
       const abortedRes = await inFlight;
       assert.equal(abortedRes.status, 200);
       const abortedBody = await abortedRes.json();
-      assert.equal(signalAborted, true, 'Switching mode to Off must abort an in-flight while-writing judge call');
+      assert.equal(signalAborted, true, 'A no must stop the question under way');
       assert.equal(abortedBody.judged, false);
-      assert.equal(abortedBody.agentSkippedReason, 'mode-off');
+      assert.equal(abortedBody.agentSkippedReason, 'off');
       assert.notEqual(abortedBody.items[0]?.relation, 'contradicts');
 
       resetConnectionsTestHooks();
