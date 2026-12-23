@@ -122,7 +122,7 @@ try {
     next = { text: 'It says that a coast is a decision.' };
     await page.keyboard.press('@');
     await page.waitForSelector('.margin.left .dl-who button');
-    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex', 'the agents on this computer');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,Both', 'the agents on this computer');
     await ask('What is this about?');
     await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
     await rests();
@@ -374,6 +374,7 @@ try {
     await said.filter({ hasNotText: 'Should not stay' }).waitFor().catch(async () => {
       must(false, `refused follow-up stayed in reopened thread: ${await said.innerText()}`);
     });
+    must((await line.inputValue()) === 'Should not stay.', 'the words that were refused are gone');
 
     // 2. Closing with × while a follow-up is answering, going to Library, and returning restores the live turn and Stop.
     let finishLive;
@@ -396,6 +397,88 @@ try {
   });
 
   const card = async () => { await page.locator('.margin.left .gloss button').click(); await slip.waitFor(); };
+  const says = what => page.waitForFunction(what => document.querySelector('.dl-said')?.innerText.includes(what), what);
+  await runner.check('a reply that was refused can be tried again: it is that one which is asked', async () => {
+    await card();
+    slow = 1;
+    next = { text: 'It was only the wind.' };
+    await ask('Who knocked?');
+    await page.waitForSelector('.dl-failed');
+    await page.click('.dl-again button');
+    await says('It was only the wind.');
+    await rests();
+    must(asked.at(-1).prompt === 'Who knocked?' && !asked.at(-1).retry, 'it asked ' + JSON.stringify(asked.at(-1)));
+  });
+
+  await runner.check('closed while its answer comes and opened again beside the same words, it goes on, and stays when it has all come', async () => {
+    let end;
+    next = { text: 'It is told in three evenings, and this is the first of them.', ends: new Promise(done => (end = done)) };
+    try {
+      await ask('How long is it?');
+      await says('It is told');
+      await page.click('.dlg .dl-close');
+      await slip.waitFor({ state: 'detached' });
+      await card();
+      const said = await page.locator('.dl-said').innerText();
+      must(/How long is it\?/.test(said) && /It is told/.test(said), 'what had come is not there: ' + said);
+      must((await page.locator('.dl-foot >> text=Stop').count()) === 1 && !(await line.isVisible()), 'it is not shown as still coming');
+    } finally {
+      end();
+    }
+    await says('the first of them.');
+    await rests();
+    next = { text: 'Only that.' };
+    await ask('And the last?');
+    await says('Only that.');
+    await rests();
+    must((await slip.count()) === 1 && (await page.locator('.margin.left .gloss').count()) === 0, 'it stands there twice, or not at all');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('a reply refused because an answer is coming in another window is yours again once that has come, though the server failed for a moment', async () => {
+    const id = asked.at(-1).threadId;
+    let end, release, failing = 2;
+    next = { text: 'Somebody asked this elsewhere, and here is what was said.', ends: new Promise(done => (end = done)) };
+    const held = new Promise(done => (release = done));
+    const hold = async route => { await held; await (failing-- > 0 ? route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: 'Not now.' } }) : route.continue()).catch(() => {}); };
+    const elsewhere = fetch(`http://127.0.0.1:${port}/api/summon`, { method: 'POST', body: JSON.stringify({ agent: 'claude', prompt: 'And from elsewhere?', threadId: id, place: 'reader' }) }).then(r => r.text());
+    try {
+      for (let i = 0; i < 100 && kept(id).turns.at(-1).status !== 'streaming'; i++) await page.waitForTimeout(50);
+      await page.route('**/api/conversations/*', hold);
+      await card();
+      await ask('These are my own words.');
+      release();
+      await page.waitForSelector('.dl-foot >> text=Stop');
+      must(!/my own words/.test(await page.locator('.dl-said').innerText()), 'it stands there as if it had been asked');
+      end();
+      await says('here is what was said.');
+      await rests();
+      must((await line.inputValue()) === 'These are my own words.', 'your words are gone: ' + (await line.inputValue()));
+    } finally {
+      release();
+      end();
+      await elsewhere;
+      await page.unroute('**/api/conversations/*', hold);
+    }
+    await line.fill('');
+  });
+
+  await runner.check('closed, opened again and stopped, it stays open with what had come', async () => {
+    next = { text: 'There were nine of them at the table, and one was late.', hold: true };
+    await ask('How many?');
+    await says('There were nine');
+    await page.click('.dlg .dl-close');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await page.waitForSelector('.dl-again button');
+    must(/There were nine/.test(await page.locator('.dl-said').innerText()), 'what had come is gone');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('an answer you left and came back to can be stopped, and asked for once more', async () => {
     await card();
     next = { text: 'It would take the whole evening to tell, and then some.', hold: true };
@@ -436,8 +519,15 @@ try {
     const id = asked.at(-1).threadId, c = kept(id);
     await page.reload();
     await page.locator('.margin.left .gloss button').waitFor(); // the page's list has an older answer in this place
+    const question = c.turns.at(-2).text;
     Object.assign(c.turns.at(-1), { status: 'streaming', text: '' });
+    Object.assign(c, { turns: c.turns.slice(-2), prompt: question, response: [], followups: [] });
     fs.writeFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), JSON.stringify(c));
+    await card();
+    await page.waitForSelector('.dl-again button');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await page.locator('.margin.left .gloss', { hasText: question }).waitFor(); // no word of an answer had come: what you asked stays all the same
     await card();
     next = { text: 'Here it is after all.' };
     await page.click('.dl-again button');
@@ -471,6 +561,91 @@ try {
     must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
   });
 
+  await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {
+    const on = () => page.evaluate(() => { const e = document.activeElement; return e.closest('.gloss') ? 'gloss' : e.id || e.className.split(' ')[0] || e.tagName; });
+    const opened = async how => {
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await how();
+      await slip.waitFor();
+    };
+    const closed = async (how, where, what) => {
+      await how();
+      await slip.waitFor({ state: 'detached' });
+      must((await on()) === where, `${what}: the keyboard is at ${await on()}`);
+    };
+    const esc = () => page.keyboard.press('Escape'), x = () => page.click('.dlg > .dl-close');
+    await page.locator('.reader .column').first().focus();
+    await opened(() => page.keyboard.press('@'));
+    await closed(esc, 'column', 'Esc, on the page');
+    await opened(() => page.keyboard.press('@'));
+    await closed(x, 'column', '×, on the page');
+    await opened(() => page.click('#ask'));
+    await closed(esc, 'column', 'opened with the pointer'); // on the button, Space would open it again instead of turning the page
+    await page.keyboard.press('Tab');
+    await page.locator('#ask').focus();
+    await opened(() => page.keyboard.press('Enter'));
+    await closed(esc, 'ask', 'from the bar');
+    await page.locator('.margin.left .gloss button').first().focus();
+    await opened(() => page.keyboard.press('Enter'));
+    await closed(esc, 'gloss', 'from an answer in the margin');
+    // Another question asked from there: back to the answer you were on, not to the new one.
+    const mine = await page.locator('.margin.left .gloss').count();
+    await page.evaluate(() => { window.was = document.activeElement; });
+    next = { text: 'A second thing.' };
+    await opened(() => page.keyboard.press('@'));
+    await ask('And what else?');
+    await rests();
+    await closed(esc, 'gloss', 'after another question');
+    must((await page.locator('.margin.left .gloss').count()) === mine + 1, 'the second answer is not in the margin');
+    must(await page.evaluate(() => document.activeElement === window.was), 'the keyboard is on the new answer');
+  });
+
+  await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
+    await page.locator('.margin.left .gloss button').first().click();
+    await slip.waitFor();
+    await page.click('.dl-foot >> text=Open out');
+    await page.locator('.dl-out').waitFor();
+    await page.evaluate(() => document.getElementById('main').focus());
+    await page.keyboard.press('Escape');
+    await page.locator('.dl-out').waitFor({ state: 'detached' });
+    must((await slip.count()) === 1, 'it closed altogether');
+    must(await page.evaluate(() => !!document.activeElement.closest('.dlg')), 'the keyboard is not in it');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('while an agent arranges you go on writing, and one Esc closes its card', async () => {
+    let answer = null;
+    await page.route('**/api/arrange', r => { answer = () => r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify({ say: 'Nothing here to change.', do: [], refused: [] })}\n\n` }); });
+    const made = await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'The Sounding Ledger', kind: 'essay' }) }).then(r => r.json());
+    await at('studio/' + (made.manuscript || made).id);
+    const text = page.locator('.cm-content').first(), card = page.locator('.live-arrange-card'), writing = () => page.evaluate(() => !!document.activeElement.closest('.cm-content'));
+    await text.click();
+    const request = async () => { answer = null; await page.click('#ask'); await page.waitForSelector('.dl-who button'); await ask('make the text bigger'); await card.waitFor(); };
+    await request();
+    must(await writing(), 'the caret is not in the text while the agent works');
+    await page.keyboard.type('Low water.');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc while it works: the card is there, or the caret is not');
+    await request();
+    while (!answer) await page.waitForTimeout(20);
+    await answer();
+    await card.filter({ hasText: 'Nothing here to change.' }).waitFor();
+    must(await writing(), 'its answer took the caret away');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc after its answer: the card is there, or the caret is not');
+    // The button you are on goes with the answer: you are on the one that closes the card.
+    await request();
+    await card.locator('.ans-cancel').focus();
+    while (!answer) await page.waitForTimeout(20);
+    await answer();
+    await card.filter({ hasText: 'Nothing here to change.' }).waitFor();
+    must(await page.evaluate(() => document.activeElement.matches('.live-arrange-card .ans-close')), 'the keyboard is not on the card any more');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc on the card does not lead back to the text');
+    await page.unroute('**/api/arrange');
+  });
+
   await runner.check('where there is no margin it is about the thing in hand, also with a single agent', async () => {
     here = ['claude'];
     await at('library');
@@ -479,6 +654,7 @@ try {
     await page.keyboard.press('@');
     await line.fill('What is this book about?');
     must((await page.textContent('.dl-dock .dl-title')) === book.title, 'it does not say what it is about');
+    must(await page.locator('.dl-dock').evaluate(e => getComputedStyle(e).borderTopStyle === 'solid' && e.offsetHeight > e.clientHeight), 'it has no edge, and the books under it look cut off');
     await page.click('.dl-send');
     await page.waitForFunction(() => /about charts/.test(document.querySelector('.dl-dock')?.innerText || ''));
     must(asked.at(-1).anchor.ref === book.work, `anchor ${JSON.stringify(asked.at(-1).anchor)}`);

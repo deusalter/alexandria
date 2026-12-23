@@ -50,6 +50,15 @@ try {
   });
   await large.close();
 
+  // Before the pages below: they are drawn eight times as sharp, side by side, and where there is no graphics card
+  // another page does not answer until they are done.
+  await runner.check('a scrollbar has no track of its own, and none lies along the foot of what Search shows', async () => {
+    const page = await open(1280, 800); await page.waitForSelector('.page.library');
+    for (const light of ['day', 'night']) for (const hash of ['settings/keys', 'library', 'studio']) { await page.evaluate(([l, h]) => { document.documentElement.dataset.light = l; location.hash = h; }, [light, hash]); await page.waitForFunction((h) => document.documentElement.dataset.surface === h.split('/')[0], hash);
+      const bad = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && !/rgba\(0, 0, 0, 0\)$/.test(getComputedStyle(e).scrollbarColor)).map((e) => e.className)); ok(!bad.length, `${light} ${hash}: ${bad.join(', ')}`); }
+    await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-see', { state: 'attached' }); ok(await page.evaluate(() => getComputedStyle(document.querySelector('.fi-see')).overflowX) === 'hidden', 'Search scrolls sideways'); await page.close();
+  });
+
   /** How high the ink stands in the corner of the page, in pixels. */
   const inkHeight = async (page) => {
     const png = (await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 60 } })).toString('base64');
@@ -101,12 +110,6 @@ try {
     const [label, ...fields] = [...d.children].map((e) => getComputedStyle(e)); const root = getComputedStyle(document.documentElement);
     const out = { t, want: root.getPropertyValue('--label-case').trim(), case: label.textTransform, by: label.fontSizeAdjust, fields: fields.map((f) => f.fontSizeAdjust), display: root.getPropertyValue('--f-display').trim() };
     d.remove(); return out; }); }, themes);
-  await runner.check('a scrollbar has no track of its own, and none lies along the foot of what Search shows', async () => {
-    const page = await open(1280, 800); await page.waitForSelector('.page.library');
-    for (const light of ['day', 'night']) for (const hash of ['settings/keys', 'library', 'studio']) { await page.evaluate(([l, h]) => { document.documentElement.dataset.light = l; location.hash = h; }, [light, hash]); await page.waitForFunction((h) => document.documentElement.dataset.surface === h.split('/')[0], hash);
-      const bad = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && !/rgba\(0, 0, 0, 0\)$/.test(getComputedStyle(e).scrollbarColor)).map((e) => e.className)); ok(!bad.length, `${light} ${hash}: ${bad.join(', ')}`); }
-    await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-see', { state: 'attached' }); ok(await page.evaluate(() => getComputedStyle(document.querySelector('.fi-see')).overflowX) === 'hidden', 'Search scrolls sideways'); await page.close();
-  });
   await runner.check('labels are in capitals only in the themes that ask for it', () => {
     for (const x of inThemes) ok(x.case === x.want && x.by === (x.want === 'uppercase' ? 'cap-height 0.62' : '0.47'), `${x.t} asks for ${x.want}, gets ${x.case} sized by ${x.by}`);
     ok(new Set(inThemes.map((x) => x.want)).size === 2, 'both kinds of theme are tried');

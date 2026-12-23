@@ -206,7 +206,7 @@ export async function authenticateContext(ctx, srv) {
 
 const serverTokensByBaseUrl = new Map();
 
-export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
+export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
@@ -215,6 +215,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let chosenPort = port;
   const proc = spawn(process.execPath, [SERVER_ENTRY, '--archive', dir, '--port', String(chosenPort)], {
     cwd: REPO_ROOT,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -265,7 +266,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive });
+          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
@@ -293,6 +294,27 @@ async function bePatient(browser) {
   return browser;
 }
 
+// A refusal set up while a page is open is in force only when the page's own process has heard of it, and a busy page hears
+// late: what it asks for at once still goes to the server, and the check then waits for something that never comes. So
+// page.route() returns when a question of ours no longer reaches the server.
+const inForce = new WeakSet(), PROBE = '/ui/index.html?is-it-in-force';
+async function routeInForce(browser) {
+  const page = await browser.newPage(), kind = Object.getPrototypeOf(page), plain = kind.route, all = kind.unrouteAll;
+  await page.close();
+  if (plain.inForce) return browser;
+  kind.route = async function (...args) {
+    const done = await plain.apply(this, args);
+    if (inForce.has(this) || !/^http/.test(this.url())) return done;
+    inForce.add(this);
+    await plain.call(this, (u) => u.href.endsWith(PROBE), (r) => r.fulfill({ status: 204 }));
+    await this.evaluate(async (probe) => { while ((await fetch(probe)).status !== 204) await new Promise((r) => setTimeout(r, 10)); }, PROBE);
+    return done;
+  };
+  kind.route.inForce = true;
+  kind.unrouteAll = function (...args) { inForce.delete(this); return all.apply(this, args); };   // ours goes with the rest
+  return browser;
+}
+
 export async function launchBrowser({ args = [] } = {}) {
   const browser = await chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge', // there, the small browser ci.yml installs
@@ -303,6 +325,7 @@ export async function launchBrowser({ args = [] } = {}) {
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
   });
+  await routeInForce(browser);
   return process.env.CI ? bePatient(browser) : browser;
 }
 
