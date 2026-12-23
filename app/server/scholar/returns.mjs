@@ -1166,10 +1166,10 @@ export async function getReturningMarks(archiveDir, options = {}) {
   const usedIds = new Set([leadChoice.mark.key]);
   const usedWorks = new Set([leadChoice.mark.workId]);
 
-  // First pass: prefer distinct books so one book never dominates
+  // First pass: prefer distinct books so one book never dominates, except over what you linked yourself
   for (const cand of eligible) {
     if (selected.length >= limit) break;
-    if (usedIds.has(cand.mark.key) || usedWorks.has(cand.mark.workId)) continue;
+    if (usedIds.has(cand.mark.key) || (cand.tier !== 0 && usedWorks.has(cand.mark.workId))) continue;
     selected.push(cand);
     usedIds.add(cand.mark.key);
     usedWorks.add(cand.mark.workId);

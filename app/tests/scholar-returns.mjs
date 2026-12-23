@@ -404,6 +404,10 @@ await check('for=chapter: what you linked to a paragraph stands beside it, two a
     assert.deepEqual([own.items.length, own.items[0].annotationId, own.items[0].reason.label], [2, 'a-own', 'Elsewhere in this book']);
     const later = new Date(now.getTime() + 30 * 864e5);
     assert.equal((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now: later })).items[0].annotationId, 'a-own');
+    // Two from one book, both linked here by you, come before an echo from another
+    const link = (id) => marked(id, 'w-walden', 't-walden-2', 'An iron stove and an axe ' + id, { links: ['t-walden-1:2'] });
+    await writeNotesFile(dir, 'w-walden', [link('a-own'), link('a-own-2')]);
+    assert.deepEqual(await ids(), ['a-own', 'a-own-2']);
   });
 });
 
