@@ -158,10 +158,9 @@ try {
 
   await runner.check('today, emptied again: the first letters are kept when the window closes at once, or its file is gone', async () => {
     const name = newest()[0],
-      head = read(name).split('\n---\n')[0] + '\n---\n\n',
+      { id } = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date)),
       empty = async () => {
-        put(name, head + '\n'); // empty, with the line end another program leaves
-        await heard(m => !/^2025/.test(m.date) && !(m.text || []).join('').trim());
+        must((await call('PUT', '/api/memory/' + id, { body: '\n' })).status === 200, 'it cannot be emptied'); // with the line end another program leaves
         await at();
         await page.waitForSelector('.today .db-write');
       };
