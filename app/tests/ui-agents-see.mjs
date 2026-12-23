@@ -77,8 +77,16 @@ try {
     await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
     await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
     await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
-    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor(); ok(!/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
     equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
+  });
+
+  await check('a no is said at once, and taken back only when it could not be kept', async () => {
+    const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.see-writing'), yes = () => line.getByRole('radio', { name: 'Yes' }), no = () => line.getByRole('radio', { name: 'No' }); await yes().click(); await line.getByText(/Claude Code may read/).waitFor();
+    let on; const held = new Promise(r => { on = r; }); await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }); });
+    await no().click(); const said = await line.innerText(), at = await page.evaluate(() => document.activeElement.dataset.id); on(); ok(/may Claude Code read/.test(said) && !/Claude Code may read/.test(said), 'the agent still may: ' + said); equal(at, 'no', 'The focus');
+    await line.getByText(/Claude Code may read/).waitFor(); equal((await kept()).allowed, true, 'What is kept'); await page.unrouteAll({ behavior: 'wait' });
+    await no().click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor();
   });
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {

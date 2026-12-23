@@ -153,8 +153,9 @@ export function writing(host) {
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
-  let last = null;
-  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); return whileWriting().then(now => { last = now; }).catch(() => {}).then(() => draw(last, held)); }); };   // another agent may have been chosen since
+  let last = null, going = Promise.resolve();   // one after another: what you pressed last is what is kept
+  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; if (change.allowed === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
+    return going = going.then(() => setWhileWriting(change)).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); return whileWriting().then(now => { last = now; }).catch(() => {}).then(() => draw(last, held)); }); };   // another agent may have been chosen since
   whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
