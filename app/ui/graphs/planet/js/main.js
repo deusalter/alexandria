@@ -11,7 +11,8 @@ import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
-import { HOSTED, ORNAMENT } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -1092,8 +1093,8 @@ function labelSet() {
   const out = []; const yk = yIdx(); const a = arr();
   const focus = S.selected >= 0 ? S.selected : alone() ? -1 : S.hover;
   const seen = (d, e) => { const P = lp(d, e ?? eFast(W, d)); if (C.lift > 0.3 && proj(P)[2] / C.dist > 2.8) return false; return C.visible(P, d); };
-  const showAllCounts = S.legend || scrubbing || !!S.yearAnim;
-  // orbit: the continents named; record counts appear only on hover, selection, legend or year scrub
+  const showAllCounts = scrubbing || !!S.yearAnim;
+  // orbit: the continents named; record counts appear only on hover, selection or year scrub
   if (S.mode === 'orbit') for (const m of W.massifs) {
     const cnt = W.massifYear[m.c][yk]; if (!cnt || a.fold[m.c]) continue;
     if (!seen(m.top.top, m.top.e)) continue;
@@ -1318,54 +1319,17 @@ function updateChrome() {
   if (S.legend) buildLegend();
 }
 function buildLegend() {
-  const el = $('#legend'); const a = arr();
-  const kinds = KIND_NAMES.map((k, i) => `<div class="row">${lineSample(i, i === KIND.inferred ? 2 : 1)}<span>${k}</span></div>`).join('');
-  const eg = a.exag !== 1 && a.exagBy ? agentOf(a.exagBy) : null;
-  const strataCopy = `<p><b>The rock is elevation.</b> Hypsometric relief bands rise from oxblood along the shoreline through amber and ochre to pale bone on the highest crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>coast</span><span>slopes</span><span>highland</span><span>crown</span></div>`;
-  el.innerHTML = `<button type="button" class="shut" aria-label="Close">×</button>
-  <h3>How to read the planet</h3>
-  <p class="stats">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} massifs</p>
-  <p class="honesty">Land is records and its height their count; the bands are elevation; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>${ORNAMENT}</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
-  <p><b>Land is records.</b> Every record raises the ground where it lies, by its relations (1 + ½·relations<sup>0.62</sup>), smoothed over a league, a furlong and a chain. Where nothing has been written the ground falls below the sea. A massif is a work or collection; its place on the globe is set by its relations, so related subjects are neighbours.</p>
-  ${strataCopy}
-  <p class="${eg ? 'changed' : ''}" ${eg ? `style="--ac:${eg.col}"` : ''}><b>Height</b> is √(records ÷ the 98.5th-percentile height). ${eg ? `<span class="ch" style="color:${eg.col}">The land is now stood up ×${a.exag} by ${eg.name}: the order of heights is unchanged, their proportions are not.</span>` : 'Shown true (×1): the land stands taller as you come down (a globe from orbit, a landscape at the ground), the same for every massif.'}</p>
-  <p><span class="tri">△</span> <b>Spot heights</b> stand on true summits; the number is the records on that summit’s slopes (for a massif, all its records).</p>
-  <div class="row">${routeSample()}<span><b>Roads</b> between massifs keep to high ground and cross at the lowest real pass; width = relations between them.</span></div>
-  <h4>Relations, close up: pattern is the kind</h4><div class="kinds">${kinds}</div>
-  <h4>and colour is the hand</h4>
-  <div class="hands">${['book', 'your own', 'Claude', 'Codex', 'Antigravity'].map((n, p) => `<div class="row">${lineSample(KIND.echoes, p)}<span>${n}${p >= 2 ? ' (open stroke)' : ''}</span></div>`).join('')}</div>
-  <p class="small">An agent’s <i>reading</i> (a relation it proposes) is drawn open, or as a chain of rings sparser as its confidence falls.</p>
-  <h4>An agent’s arrangement</h4>
-  <div class="row">${inkSample()}<span>An <b>expedition</b> inked by an agent: a hairline threaded with open lozenges, in its colour, only along real roads.</span></div>
-  <p class="small">Names of seas and ranges, notes and sheets set by an agent are lettered in its colour with its siglum (<span style="color:#a87805">Cl</span> Claude, <span style="color:#264fad">Cx</span> Codex, <span style="color:#753399">Ag</span> Antigravity). Agents may shift light, atmosphere (alpenglow, nocturne, polar frost, eclipse) or cartographic plate (vellum, portolan, copperplate) without altering heights, positions or year strata. <b>U</b> shows the untouched record<span class="alone">; <b>E</b> lists every directive and <b>Backspace</b> steps back</span>.</p>
-  <h4>Survey marks</h4>
-  <div class="marks">${TYPE_NAMES.map((t, k) => `<span>${markSample(k, true)}${t}</span>`).join('')}</div>
-  <h4>Decoration (${ORNAMENT})</h4>
-  <p class="small">The air at the limb and over the distance, the stars, the grain, and on the night side the warm lights of recent writing. Nothing decorative is drawn as a line between two marks; no height or layer moves when decoration goes.</p>
-  <h4 class="alone">Keys</h4>
-  <dl class="keygrid alone">
-    <dt>Drag</dt><dd>turn the world</dd>
-    <dt>Wheel / + -</dt><dd>descend or climb</dd>
-    <dt>Click</dt><dd>descend into a continent, open a record, or fly to a pass</dd>
-    <dt>/</dt><dd>find a record, work or massif</dd>
-    <dt>R</dt><dd>commission an agent</dd>
-    <dt>E</dt><dd>errata and survey record</dd>
-    <dt>Backspace</dt><dd>step back last agent request</dd>
-    <dt>U</dt><dd>untouched record</dd>
-    <dt>B</dt><dd>live agent brief</dd>
-    <dt>L</dt><dd>this legend</dd>
-    <dt>D</dt><dd>decoration on/off</dd>
-    <dt>A</dt><dd>ambient tour</dd>
-    <dt>Y</dt><dd>replay years</dd>
-    <dt>O</dt><dd>globe / unrolled Lambert sheet</dd>
-    <dt>0 / Home</dt><dd>back to orbit</dd>
-    <dt>Arrows</dt><dd>turn</dd>
-    <dt>P</dt><dd>timing HUD</dd>
-    <dt>Esc</dt><dd>close / back</dd>
-  </dl>`;
+  const land = `<span class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</span>`;
+  writeKey(W.g, {
+    name: 'Planet',
+    things: [[land, 'more things, higher land']],
+    thing: (t) => markSample(TYPE_NAMES.indexOf(t), true),
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return markSample(2, true, k) + lineSample(KIND.echoes, k, 34); },
+    ties: [[routeSample(), 'many ties together']],
+    tie: (k) => lineSample(KIND[k], k === 'inferred' ? 2 : 1),
+  });
 }
-function routeSample() { return `<svg class="ls" width="54" height="14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
-function inkSample() { return `<svg class="ls" width="54" height="14"><line x1="2" y1="7" x2="52" y2="7" stroke="#a87805" stroke-width="1.2"/>${[10, 27, 44].map((x) => `<path d="M${x - 6} 7 L${x} 3 L${x + 6} 7 L${x} 11 Z" fill="none" stroke="#a87805" stroke-width="1.3"/>`).join('')}</svg>`; }
+function routeSample() { return `<svg class="ls" width="54" height="14" viewBox="0 0 54 14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
 
 // ------------------------------------------------------------------ leaves: legend, errata, brief, commission, proposal
 const LEAVES = ['legend', 'errata', 'brief', 'commission'];

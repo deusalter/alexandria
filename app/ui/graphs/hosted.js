@@ -36,8 +36,6 @@ import { pictureOf } from './picture.js';
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
-/** The key that takes the ornament away, as the legends name it. */
-export const ORNAMENT = HOSTED ? 'Shift D' : 'D';
 const clean = kind => String(kind || '').replaceAll('_', ' ');
 
 /* Inside the app the page's own keys are silent. The app's come first (it listens while the key goes down
@@ -52,7 +50,6 @@ const legend = () => {
 };
 const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
-  for (const key of document.querySelectorAll('[data-hosted]')) key.textContent = key.dataset.hosted;
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
     e.stopImmediatePropagation();

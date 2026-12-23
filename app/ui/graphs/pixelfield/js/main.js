@@ -4,6 +4,7 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
@@ -1359,7 +1360,6 @@ function toggleDeco() {
   state.deco = !state.deco;
   if (!state.deco) state.dustHLUntil = performance.now() + 1100;   // the leaving dust is shown once, in red, so you see what was ornament
   $('#decoState').textContent = state.deco ? 'ON' : 'OFF';
-  const db = $('#legend [data-leg="deco"]'); if (db) db.textContent = `DECORATION: ${state.deco ? 'ON' : 'OFF'}`;
   document.body.classList.toggle('nodeco', !state.deco);
   flash(state.deco ? 'DECORATION ON' : 'DECORATION OFF — DUST LEAVES IN RED; ONLY DATA REMAINS');
 }
@@ -1373,7 +1373,6 @@ function applyPalette(old) {
   const p = pal(), r = document.documentElement.style;
   r.setProperty('--paper', p.paper); r.setProperty('--ink', p.ink); r.setProperty('--field', p.field); r.setProperty('--red', p.red); r.setProperty('--agent', p.agent);
   document.body.classList.toggle('dark', p.dark); document.body.classList.toggle('cyan', p.id === 'cyan');
-  const ib = $('#legend [data-leg="ink"]'); if (ib) ib.textContent = `INK: ${p.name}`;
   bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   if (old && state.deco && !REDUCED) { state.palOld = old; state.wipeT = performance.now(); }
   else state.palOld = null;
@@ -1617,13 +1616,17 @@ function toggleLegend(force) {
   develop($('#legend'), state.legend, 320);
 }
 $('#helpBtn').addEventListener('click', () => toggleLegend());
-$('#legend').addEventListener('click', (e) => {
-  if (e.target.closest('[data-close="legend"]')) { toggleLegend(); return; }
-  const act = e.target.closest('[data-leg]'); if (!act) return;
-  if (act.dataset.leg === 'ink') cyclePalette();
-  else if (act.dataset.leg === 'deco') toggleDeco();
-  else if (act.dataset.leg === 'ambient') { toggleLegend(false); toggleAmbient(); }
-});
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
+{
+  const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
+  writeKey(g, {
+    name: 'Pixelfield',
+    things: [[sign('tone'), 'more things, darker'], [sign('station'), 'discoveries in a book']],
+    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 21),
+    hand: (p) => sign('g0_' + PROVS.indexOf(p), 21),
+    ties: [[sign('current'), 'many ties together'], [sign('trace'), 'discoveries between books'], [sign('solid'), 'by a book or you'], [sign('inf'), 'supposed by an agent'], [sign('bridge'), 'one discovery']],
+  });
+}
 function drawLegend() {
   const p = pal(), S = 3;
   document.querySelectorAll('#legend canvas[data-m]').forEach((cv) => {
@@ -1633,14 +1636,11 @@ function drawLegend() {
     const ord = [0, 4, 2, 6, 1, 5, 3, 7];
     if (m === 'solid') for (let k = 2; k < w - 2; k++) px(k, Math.round(h / 2 + (k - w / 2) * 0.18), p.ink);
     if (m === 'inf') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.45) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
-    if (m === 'inf9') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.9) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
     if (m === 'bridge') for (let k = 2; k < w - 2; k++) if (((k % 6) + 6) % 6 < 4) px(k, Math.round(h / 2 + (k - w / 2) * 0.1), p.red);
     if (m === 'tone') { const L = [0, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1]; for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const t = L[Math.min(6, Math.floor(xx / w * 7))]; if ((BAYER8[yy & 7][xx & 7] + 0.5) / 64 < t) px(xx, yy, p.field); } }
     if (m === 'current') { for (let cx = 0; cx < w; cx += 4) for (let cy = 0; cy < h; cy += 4) { const t = Math.exp(-((cy + 2 - h / 2) ** 2) / 18) * (0.35 + 0.65 * cx / w); const sd = Math.round(Math.sqrt(t) * 4); const o = (4 - sd) >> 1; for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) if (cx + o + xx < w && cy + o + yy < h) px(cx + o + xx, cy + o + yy, p.field); } }
     if (m === 'trace') { const y1 = 4, y2 = h - 4, xm = 11; for (let k = 2; k <= xm; k++) if (k % 12 < 10) px(k, y1, p.red); for (let yy = y1; yy <= y2; yy++) px(xm, yy, p.red); for (let k = xm; k < w - 2; k++) if (k % 12 < 10) { px(k, y2, p.red); px(k, y2 - 1, p.red); } }
     if (m === 'station') { for (const [cx2, sd] of [[5, 3], [14, 5]]) for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) px(cx2 + xx, Math.floor(h / 2 - sd / 2) + yy, p.red); }
-    if (m === 'gen') { for (const [cx2, gen] of [[5, 0], [15, 1]]) for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (!gen || ((xx + yy) & 1) === 0) px(cx2 + xx, Math.floor(h / 2) + yy, p.ink); }
-    if (m === 'dust') { const r = mulberry(3); for (let k = 0; k < 14; k++) px(Math.floor(r() * w), Math.floor(r() * h), p.dust); }
     if (m.startsWith('g')) { // glyph sample: g<type>_<prov>
       const [t, pv] = m.slice(1).split('_').map(Number), r = 3, cx = Math.floor(w / 2), cy = Math.floor(h / 2);
       for (let yy = -r; yy <= r; yy++) for (let xx = -r; xx <= r; xx++) {
@@ -2149,7 +2149,7 @@ function setList(list, ms, opts = {}) {
   if ((st.ink ? st.ink.id : null) !== prevInk) applyPalette(opts.instant ? null : oldCols);
   if (st.develop && !ARR.devT0.has(st.develop.id)) ARR.devT0.set(st.develop.id, opts.instant ? performance.now() - 20000 : performance.now());
   for (const c of CL) c.lastPlace = null;
-  renderStamp(); renderPress(); renderLegendArr();
+  renderStamp(); renderPress(); drawLegend();
 }
 function stepArrangement(now) {
   const a = ARR.anim; if (!a || state.original) return;
@@ -2769,12 +2769,6 @@ function schedulePressCollapse() {
   }, 7000);
 }
 $('#press').addEventListener('pointermove', () => { if (!$('#press').hidden && !ARR.pressCollapsed) schedulePressCollapse(); });
-function renderLegendArr() {
-  const el = $('#legArr'); if (!el) return; const notes = encNotes(ARR.st);
-  el.hidden = !notes.length; el.innerHTML = notes.length ? `<div class="sec">CHANGED BY AN AGENT — HOLD ${HOSTED ? 'U' : 'O'} FOR ORIGINAL</div>${notes.map((t) => `<div class="row"><span style="grid-column:1/3">${esc(t.toUpperCase())}</span></div>`).join('')}` : '';
-  drawLegend();
-}
-
 // --- the press log: narrower, collapsible to a strip, and shifts the plate beside it when open
 const VERB_WORDS = { gather: 'gathered', part: 'parted the others from', promote: 'promoted', fold: 'folded away', sort: 're-sorted the field by', ink: 're-inked the plate', screen: 'changed the screen to', plate: 'finished the plate with', develop: 'developed', mask: 'masked all but', frame: 'framed', note: 'annotated', look: 'looked at', keep: 'kept the view', clear: 'cleared' };
 function plainWords(d) {

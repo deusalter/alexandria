@@ -3,7 +3,8 @@ import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
-import { HOSTED, hosted, ORNAMENT } from '../../hosted.js';
+import { HOSTED, hosted } from '../../hosted.js';
+import { writeKey } from '../../key.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
@@ -1440,45 +1441,21 @@ function relight() {
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
-  const a = W.adjacency;
-  const notes = rest.cur && !rest.untouched ? rest.cur.notes : [];
-  const nearNote = notes.find((n) => n.enc === "nearness");
-  const changed = notes.length ? `<div class="changed">${notes.map((n) => `<p style="border-color:${AGC[n.agent]}"><span class="foil f${n.agent}"></span><b class="a${n.agent}c">Changed by ${AGN[n.agent]}</b> — ${esc(n.text)}</p>`).join("")}</div>` : "";
-  const pct = (x) => (Number.isFinite(x) ? (x * 100).toFixed(0) : '0') + '%';
-  const rows = [
-    ['sec', 'Gold — relations, and nothing else'],
-    [seamSample(KIND.contains, 0), '<i>contains, wrote</i> — heavy wire'],
-    [seamSample(KIND.cites, 0), '<i>cites, annotates</i> — fine wire'],
-    [seamSample(KIND.echoes, 1), '<i>echoes, recalls, drafts</i> — beaded wire'],
-    [seamSample(KIND.bridges, 1), '<i>bridges</i> — twisted cable: a discovery across blooms'],
-    [seamSample(KIND.inferred, 2), '<i>inferred</i> by an agent — broken white gold; the gaps widen as its confidence falls'],
-    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', 'who made the link: yellow gold a book, red gold you, white gold an agent (always broken, so it reads without colour)'],
-    [seamSample('agg', 0), 'far and middle distance: one cable per pair of blooms or lots, as thick as the relations between them; an agent strand runs beside it, broken'],
-    ['<span class="stud"></span>', 'a stud: the seam ends in that cell'],
-    ['sec', 'Glass — what a thing is and who made it'],
-    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it'],
-    ['<span class="leads"><b></b><b></b><b></b></span>', 'lead: heavy between blooms, medium between lots, fine between cells'],
-    ['<span class="chip area"></span>', 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)'],
-    ['<span class="pearl big"></span>', 'a pearl: a record with text behind it'],
-    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', 'the glass is cut by who made the thing: clear (a book), rippled (you), seeded (Claude), reeded (Codex), fractured (Antigravity)'],
-    ['<span class="chip dark"></span>', 'plain dark glass: no record — it fills the window between blooms'],
-    ['<span class="chip unlit"></span>', 'unglazed: not yet in the archive at the year on the scale'],
-    ['<span class="chip matt"></span>', 'pewter nameplates soldered into the leading carry each bloom’s name cleanly across every glass colour; inscriptions sit on compact smoked-glass grounds'],
-    ['sec', 'The agents’ hand — restorations, always marked'],
-    ['<span class="foil f1"></span><span class="foil f2"></span><span class="foil f3"></span>', 'panes an agent changed are set in foil instead of lead: copper for Claude, tin for Codex, verdigris for Antigravity. Whole-window refires or reorders use a lighter foil edge and are declared on the plaque. Foil stays when ' + ORNAMENT + ' puts decoration out'],
-    ['<span class="lozenge a1c"></span><span class="lozenge a2c"></span><span class="lozenge a3c"></span>', 'the restorer’s lozenge, etched low in each pane an agent touched (seen close to)'],
-    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it and the agent (name); never gold, never on the lead'],
-    ['<span class="chip" style="background:#141110"></span>', 'dark plating: glass an agent folded away. It is still there; <b>' + (HOSTED ? 'U' : 'O') + '</b> shows the window as it was'],
-    ['sec', 'Nearness'],
-    ...(nearNote ? [['<span class="foil f' + nearNote.agent + '"></span>', '<b>' + esc(nearNote.text) + '</b>']] : []),
-    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their work. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
-    ['sec', `Decoration — not data, ${ORNAMENT} removes it`],
-    ['<span class="chip deco"></span>', 'the sun behind the window and its slow travel, light through the glass, bevels, glints, the jewel rims, opal fire, bloom, dust'],
-  ];
-  $('#legend').innerHTML = `<button type="button" class="shut" aria-label="Close">×</button><h3>The glazier’s key</h3>${changed}<div class="cnt">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} blooms · ${W.L} lots · ${fmt(W.V)} panes of plain glass</div>
-    <div class="rule">Colour is work; area is relation count; only gold is a real relation — solid where a book or you made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>${ORNAMENT}</b> puts them out.</div>
-    <table>${rows.map((r) => r[0] === 'sec' ? `<tr><td colspan="2" class="sec">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
-    <div class="keys alone"><b>drag</b> / <b>wheel</b> pan and zoom · <b>arrows</b> pan · <b>+ −</b> zoom · <b>0</b> whole window · <b>/</b> find · <b>click</b> hold a cell · <b>Enter</b> open its page · <b>Esc</b> back · <b>D</b> decoration · <b>T</b> relight by year · <b>H</b> hour of the light · <b>R</b> conservation record · <b>O</b> as it was · <b>A</b> ambient · <b>L</b> this key · <b>P</b> timing</div>`;
+  const wire = (k) => (k === 'bridges' ? seamSample(KIND.bridges, 1) : k === 'inferred' ? seamSample(KIND.inferred, 2) : seamSample([KIND.contains, KIND.cites, KIND.echoes][kindStyle(KIND[k])[0]], 0));
+  const foils = rest.cur && !rest.untouched ? [...new Set((rest.cur.notes || []).map((n) => n.agent))] : [];
+  writeKey(W.g, {
+    name: 'Cloisonné',
+    things: [
+      ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
+      ['<span class="chip area"></span>', 'more ties, larger'],
+      ['<span class="pearl big"></span>', 'has words to read'],
+      ['<span class="chip dark"></span>', 'nothing'],
+    ],
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw" style="background:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },
+    ties: [[seamSample('agg', 0), 'many ties together']],
+    tie: wire,
+  });
+  if (foils.length) $('#legend .signs > ul').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
 }
 $('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 // the year scale

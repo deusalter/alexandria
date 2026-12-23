@@ -262,24 +262,35 @@ async function behaves(name) {
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, mine.id);
 
-    // The legend ends above what the app shows at the foot. The keyboard is on it, its keys scroll it, and those it names work here.
+    // The legend ends above what the app shows at the foot. The keyboard is on it.
     await ask({ op: 'clear', back: false });
     await still();
     const before = await view();
     await ask({ op: 'room', ...ROOM, bottom: 64 });
     must(await ask({ op: 'legend', on: true }), 'the legend was refused');
     await until(() => graph().graph.legend() && graph().document.activeElement?.id === 'legend');
-    await page.keyboard.press('PageDown');
-    await until(() => graph().document.getElementById('legend').scrollTop > 0);
     const legend = await page.evaluate(() => {
       const l = graph().document.getElementById('legend');
-      return { ends: l.getBoundingClientRect().bottom, words: l.innerText };
+      return {
+        ends: l.getBoundingClientRect().bottom,
+        over: l.scrollHeight - l.clientHeight,
+        names: [...l.querySelectorAll('li')].map(x => x.innerText.trim()),
+        letters: Math.min(...[...l.querySelectorAll('li')].map(x => parseFloat(getComputedStyle(x).fontSize))),
+        blank: [...l.querySelectorAll('canvas')].filter(c => {
+          const d = c.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          return !d || d.every((v, i) => v === d[i % 4]);
+        }).length,
+      };
     });
     must(legend.ends <= SIZE.height - 64 + 0.5, `the legend ends at ${legend.ends} of ${SIZE.height}`);
-    const dead = legend.words.match(/ambient|timing|errata|backspace|\bjson\b|\bwasd\b/i);
-    must(!dead, `the legend speaks of “${dead}”, and the app has no such key`);
-    must(/shift d/i.test(legend.words), 'the legend does not say how to take the ornament away');
-    must(near(await view(), before), 'the keys that scroll the legend moved the graph');
+    // It is a key and not a text: signs, each with its name.
+    must(legend.names.length > 4, `the legend names ${legend.names.length} signs`);
+    const long = legend.names.filter(x => !x || x.replace(/,/g, '').split(/\s+/).length > 4);
+    must(!long.length, `more than four words, or none: ${JSON.stringify(long)}`);
+    must(legend.letters >= 15, `its letters are ${legend.letters} px`);
+    must(!legend.blank, `${legend.blank} signs are not drawn`);
+    must(SIZE.height < 736 || legend.over <= 0, `the legend is ${legend.over} px too long`);
+    must(near(await view(), before), 'the legend moved the graph');
     if (name === 'planet')
       await until(() => {
         const l = graph().document.getElementById('legend').getBoundingClientRect(); // its names stand beside it
