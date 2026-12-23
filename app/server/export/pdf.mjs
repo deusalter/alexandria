@@ -16,6 +16,8 @@ import {
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
+import { around, facesFor } from '../../ui/js/faces.js';
+import { bookWay, hasCapitals, lineWay, setChapterWays, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -121,6 +123,9 @@ const FONT_CATALOG = {
   ],
 };
 
+// These have no accented Greek: the whole word comes from another face, not some of its letters (as in ui/fonts/fonts.css).
+const WITHOUT_GREEK = new Set(['Crimson Pro', 'Source Serif 4', 'Libre Caslon Text']);
+
 function buildFontFaceCss(fontName) {
   const faces = FONT_CATALOG[fontName] || FONT_CATALOG['EB Garamond'];
   const actualName = FONT_CATALOG[fontName] ? fontName : 'EB Garamond';
@@ -130,7 +135,7 @@ function buildFontFaceCss(fontName) {
     if (!fsSync.existsSync(absPath)) continue;
     const url = pathToFileURL(absPath).href;
     rules.push(
-      `@font-face { font-family: ${JSON.stringify(actualName)}; font-style: ${face.style}; font-weight: ${face.weight}; font-display: block; src: url(${JSON.stringify(url)}) format(${JSON.stringify(face.format)}); }`
+      `@font-face { font-family: ${JSON.stringify(actualName)}; font-style: ${face.style}; font-weight: ${face.weight}; font-display: block; src: url(${JSON.stringify(url)}) format(${JSON.stringify(face.format)});${WITHOUT_GREEK.has(actualName) ? ' unicode-range: U+0-36F, U+400-1EFF, U+2000-10FFFF;' : ''} }`
     );
   }
   // Mono face for code snippets
@@ -157,7 +162,7 @@ function toRoman(num) {
   return out;
 }
 
-function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null }) {
+function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {} }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
   let imageAltCount = 0;
@@ -174,6 +179,7 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
     smartTypography,
     hyphenate,
     space,
+    book,
     footnotes,
     usedFootnoteLabels,
     markImageAlt: () => { imageAltCount += 1; },
@@ -268,6 +274,7 @@ function applySmallCapsLeadIn(html) {
 }
 
 function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = true } = {}) {
+  const way = (w) => wayAttrs(w, ctx.book);
   const renderBlocksFn = (list, allowFootnotes = true, isTopLevel = false) => {
     const out = [];
     let afterBreak = isTopLevel;
@@ -278,28 +285,28 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         const level = Math.max(2, Math.min(4, block.level === 1 ? 2 : block.level));
         // Never hyphenate headings
         const inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false);
-        out.push(`<h${level} class="flow-block flow-heading">${inner}</h${level}>`);
+        out.push(`<h${level} class="flow-block flow-heading"${way(block)}>${inner}</h${level}>`);
         afterBreak = true;
       } else if (block.type === 'figure') {
         const caption = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false));
         const { w, h } = sizeIn(block.picture, ctx.space.wide, ctx.space.high * (block.alt.length > 400 ? 0.5 : 1));
-        out.push(`<figure class="flow-block flow-figure"><img src="data:${block.picture.mime};base64,${block.picture.data.toString('base64')}" alt="${escapeXml(block.alt)}" style="width:${w.toFixed(3)}in;height:${h.toFixed(3)}in">${caption ? `<figcaption>${caption}</figcaption>` : ''}</figure>`);
+        out.push(`<figure class="flow-block flow-figure"><img src="data:${block.picture.mime};base64,${block.picture.data.toString('base64')}" alt="${escapeXml(block.alt)}" style="width:${w.toFixed(3)}in;height:${h.toFixed(3)}in">${caption ? `<figcaption${way(block)}>${caption}</figcaption>` : ''}</figure>`);
       } else if (block.type === 'sceneBreak') {
         out.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
         afterBreak = true;
       } else if (block.type === 'blockquote') {
         const inner = renderBlocksFn(block.blocks, allowFootnotes, false);
-        out.push(`<blockquote class="flow-block">${inner}</blockquote>`);
+        out.push(`<blockquote class="flow-block"${way(block)}>${inner}</blockquote>`);
         afterBreak = true;
       } else if (block.type === 'verse') {
         // Never hyphenate verse lines
         const lines = (block.lines || [])
-          .map((ln) => `<p class="verse-line">${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
+          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
           .join('');
-        out.push(`<div class="flow-block verse">${lines}</div>`);
+        out.push(`<div class="flow-block verse"${way({ dir: block.dir })}>${lines}</div>`);
         afterBreak = true;
       } else if (block.type === 'codeBlock') {
-        out.push(`<pre class="flow-block"><code>${escapeXml(block.text || '')}</code></pre>`);
+        out.push(`<pre class="flow-block"${way({ dir: 'ltr' })}><code>${escapeXml(block.text || '')}</code></pre>`);
         afterBreak = true;
       } else if (block.type === 'list') {
         const tag = block.ordered ? 'ol' : 'ul';
@@ -307,16 +314,16 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         const items = (block.items || [])
           .map((itemBlocks) => `<li>${renderBlocksFn(itemBlocks, allowFootnotes, false)}</li>`)
           .join('');
-        out.push(`<${tag} class="flow-block"${startAttr}>${items}</${tag}>`);
+        out.push(`<${tag} class="flow-block"${startAttr}${way(block)}>${items}</${tag}>`);
         afterBreak = true;
       } else if (block.type === 'paragraph') {
         let inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false));
         if (!leadInApplied) {
-          inner = applySmallCapsLeadIn(inner);
+          if (hasCapitals(block.lang)) inner = applySmallCapsLeadIn(inner);
           leadInApplied = true;
         }
         const cls = afterBreak ? 'flow-block body-para first-para' : 'flow-block body-para';
-        out.push(`<p class="${cls}">${inner}</p>`);
+        out.push(`<p class="${cls}"${way(block)}>${inner}</p>`);
         afterBreak = false;
       }
     }
@@ -347,7 +354,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
  * recto chapter openings, widows/orphans control, full justification across split paragraphs,
  * and per-page bottom footnotes above a short hairline rule.
  */
-export function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
+export function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle, dir = 'ltr' }) {
   const safeBookHead = JSON.stringify(bookRunningHead).replace(/</g, '\\u003c');
   return `
 window.__ALEX_PAGINATE__ = function paginateBook() {
@@ -387,13 +394,12 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         const rightSlot = document.createElement('span');
         rightSlot.className = 'rh-slot rh-right';
 
-        if (side === 'verso') {
+        if (side === '${dir === 'rtl' ? 'recto' : 'verso'}') { // the number goes to the outer edge
           if (folioPlace === 'top' && folioText) leftSlot.textContent = folioText;
-          centerSlot.textContent = bookHead;
         } else {
-          centerSlot.textContent = runningHead || bookHead;
           if (folioPlace === 'top' && folioText) rightSlot.textContent = folioText;
         }
+        centerSlot.textContent = side === 'verso' ? bookHead : runningHead || bookHead;
         headBar.append(leftSlot, centerSlot, rightSlot);
       }
       sheet.appendChild(headBar);
@@ -1356,7 +1362,10 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
 `;
 }
 
-function buildPrintHtml(ms, options, { fontFamily, fontCss, trim, sectionsHtml, bookRunningHead, includeHalfTitle }) {
+/** A book that opens from the right has its odd pages at the left: the inner margin of each changes sides. */
+const mirrored = (css) => css.replace(/\.book-sheet\.(recto|verso)/g, (_, side) => `.book-sheet.${side === 'recto' ? 'verso' : 'recto'}`);
+
+function buildPrintHtml(ms, options, { fontFamily, fontCss, trim, sectionsHtml, bookRunningHead, includeHalfTitle, book }) {
   const rawFontPt = Number(options.fontSizePt);
   const fontSizePt = Number.isFinite(rawFontPt) ? Math.min(16, Math.max(8, rawFontPt)) : trim.defaultFontPt;
   const rawLeading = Number(options.leading);
@@ -1368,8 +1377,10 @@ function buildPrintHtml(ms, options, { fontFamily, fontCss, trim, sectionsHtml, 
     ? 'font-variant-numeric: oldstyle-nums proportional-nums; font-feature-settings: "onum" 1, "liga" 1, "kern" 1;'
     : 'font-variant-numeric: lining-nums proportional-nums; font-feature-settings: "lnum" 1, "liga" 1, "kern" 1;';
 
+  const face = `${JSON.stringify(fontFamily)}, "EB Garamond", Georgia, serif`;
   const css = `
 ${fontCss}
+${facesFor(face)}
 
 @page {
   size: ${widthIn}in ${heightIn}in;
@@ -1385,7 +1396,7 @@ html, body {
   padding: 0;
   background: #ffffff;
   color: #161412;
-  font-family: ${JSON.stringify(fontFamily)}, "EB Garamond", Georgia, serif;
+  font-family: ${around(face)};
   font-size: ${fontSizePt}pt;
   line-height: ${leading};
   ${numFeatures}
@@ -1427,6 +1438,7 @@ html, body {
 .running-head-bar {
   position: absolute;
   top: ${(margin.top * 0.44).toFixed(4)}in;
+  direction: ltr;
   display: grid;
   grid-template-columns: minmax(1.6em, auto) minmax(0, 1fr) minmax(1.6em, auto);
   align-items: baseline;
@@ -1446,6 +1458,7 @@ html, body {
 
 .rh-slot {
   white-space: nowrap;
+  unicode-bidi: plaintext;
 }
 .rh-left {
   text-align: left;
@@ -1550,7 +1563,7 @@ html, body {
 .fn-item p {
   margin: 0;
   text-indent: 0;
-  text-align: left;
+  text-align: start;
 }
 .fn-item p + p {
   margin-top: 2.5pt;
@@ -1559,20 +1572,22 @@ html, body {
 .fn-item blockquote {
   font-size: inherit;
   line-height: inherit;
-  margin: 3.5pt 0 3.5pt 1.1em;
-  padding-left: 0.7em;
+  margin: 3.5pt 0;
+  margin-inline-start: 1.1em;
+  padding-inline-start: 0.7em;
 }
 .fn-item ul.flow-block,
 .fn-item ol.flow-block,
 .fn-item .verse,
 .fn-item pre.flow-block {
   font-size: inherit;
-  margin: 3.5pt 0 3.5pt 1.1em;
+  margin: 3.5pt 0;
+  margin-inline-start: 1.1em;
 }
 .fn-item .fn-num {
   display: inline-block;
   min-width: 1.1em;
-  margin-right: 0.25em;
+  margin-inline-end: 0.25em;
   font-variant-numeric: oldstyle-nums;
 }
 
@@ -1645,7 +1660,7 @@ html, body {
 .front-colophon p {
   margin: 0 0 5pt 0;
   text-indent: 0;
-  text-align: left;
+  text-align: start;
 }
 .front-epigraph {
   margin-top: 30%;
@@ -1655,13 +1670,13 @@ html, body {
 .front-epigraph p {
   font-style: italic;
   text-indent: 0;
-  text-align: left;
+  text-align: start;
   margin: 0 0 6pt 0;
 }
 .front-epigraph .epi-src {
   font-style: normal;
   font-size: ${(fontSizePt * 0.88).toFixed(2)}pt;
-  text-align: right;
+  text-align: end;
   color: #4a453f;
 }
 
@@ -1738,7 +1753,7 @@ p.split-para {
 .fn-item p {
   margin: 0;
   text-indent: 0;
-  text-align: left;
+  text-align: start;
 }
 .verse-cont,
 .quote-cont,
@@ -1764,7 +1779,7 @@ h2.flow-heading {
   font-feature-settings: "smcp" 1;
   letter-spacing: 0.05em;
   margin: ${(fontSizePt * 1.6).toFixed(1)}pt 0 ${(fontSizePt * 0.65).toFixed(1)}pt 0;
-  text-align: left;
+  text-align: start;
   text-indent: 0;
 }
 h3.flow-heading {
@@ -1809,8 +1824,9 @@ figure.flow-figure figcaption {
 
 blockquote.flow-block {
   margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.6em;
-  padding: 0 0 0 0.9em;
-  border-left: 0.6pt solid #8a837a;
+  padding: 0;
+  padding-inline-start: 0.9em;
+  border-inline-start: 0.6pt solid #8a837a;
   font-size: ${(fontSizePt * 0.93).toFixed(2)}pt;
   line-height: ${(leading * 0.96).toFixed(3)};
 }
@@ -1824,16 +1840,18 @@ blockquote.flow-block p:last-child {
 }
 
 div.verse {
-  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 0 ${(fontSizePt * 0.95).toFixed(1)}pt 1.8em;
+  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 0;
+  margin-inline-start: 1.8em;
 }
 p.verse-line {
   margin: 0;
   text-indent: 0;
-  text-align: left;
+  text-align: start;
 }
 
 ul.flow-block, ol.flow-block {
-  margin: ${(fontSizePt * 0.7).toFixed(1)}pt 0 ${(fontSizePt * 0.7).toFixed(1)}pt 1.5em;
+  margin: ${(fontSizePt * 0.7).toFixed(1)}pt 0;
+  margin-inline-start: 1.5em;
   padding: 0;
 }
 ul.flow-block li, ol.flow-block li {
@@ -1864,7 +1882,7 @@ sup.fn-ref {
   font-size: 0.68em;
   line-height: 0;
   vertical-align: super;
-  margin-left: 0.06em;
+  margin-inline-start: 0.06em;
   white-space: nowrap;
 }
 
@@ -1876,24 +1894,36 @@ a.print-link {
 p.bib-entry {
   margin: 0 0 ${(fontSizePt * 0.45).toFixed(1)}pt 0;
   text-indent: -1.5em;
-  padding-left: 1.5em;
-  text-align: left;
+  padding-inline-start: 1.5em;
+  text-align: start;
   font-size: ${(fontSizePt * 0.92).toFixed(2)}pt;
 }
+
+/* Scripts without italics, capitals or hyphens: words set apart are heavier, or have a dot each */
+${upright('*')} { letter-spacing: 0 !important; }
+${upright('em*', 'h3.flow-heading*', '.tp-subtitle*', '.front-epigraph p*')} { font-style: normal; }
+${upright('em*')} { font-weight: 700; font-synthesis: weight; }
+em:lang(ja), em:lang(zh) { font-weight: inherit; text-emphasis: filled dot; text-emphasis-position: over right; }
+em:lang(zh) { text-emphasis-position: under right; }
+:is(:lang(ja), :lang(zh)) { line-break: strict; text-autospace: normal; }
+:lang(ko) { word-break: keep-all; }
+p.body-para:not(.first-para, .cont-para):lang(ja) { text-indent: 1em; }
+p.body-para:not(.first-para, .cont-para):lang(zh) { text-indent: 2em; }
 `;
 
   const script = buildPaginatorScript({
     rectoChapters: options.rectoChapters !== false,
     bookRunningHead,
     includeHalfTitle,
+    dir: book.dir,
   });
 
   return `<!DOCTYPE html>
-<html lang="${escapeXml(ms.language || 'en')}">
+<html lang="${escapeXml(book.lang)}" dir="${book.dir}">
 <head>
   <meta charset="utf-8"/>
   <title>${escapeXml(ms.title)}</title>
-  <style>${css}</style>
+  <style>${book.dir === 'rtl' ? mirrored(css) : css}</style>
 </head>
 <body>
   <div id="book-source">
@@ -2362,18 +2392,20 @@ export async function buildBook(archiveDir, msId, options = {}) {
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
   const warnings = [];
+  const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
+  const line = (text) => wayAttrs(lineWay(text, book), book); // what a title or a name is written with
 
   const sections = [];
 
   // 1. Front matter (half-title recto, title page recto, colophon/epigraph verso)
   if (includeHalfTitle) {
-    sections.push(`<section data-kind="half-title"><div class="front-half-title"><h1>${escapeXml(displayTitle)}</h1></div></section>`);
+    sections.push(`<section data-kind="half-title"><div class="front-half-title"><h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1></div></section>`);
     sections.push(
       `<section data-kind="title-page"><div class="front-title-page">` +
-      `<h1>${escapeXml(displayTitle)}</h1>` +
-      (displaySubtitle ? `<p class="tp-subtitle">${escapeXml(displaySubtitle)}</p>` : '') +
+      `<h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1>` +
+      (displaySubtitle ? `<p class="tp-subtitle"${line(displaySubtitle)}>${escapeXml(displaySubtitle)}</p>` : '') +
       `<hr class="tp-rule"/>` +
-      (displayAuthor ? `<p class="tp-author">${escapeXml(displayAuthor)}</p>` : '') +
+      (displayAuthor ? `<p class="tp-author"${line(displayAuthor)}>${escapeXml(displayAuthor)}</p>` : '') +
       (publisher ? `<p class="tp-publisher">${escapeXml(publisher)}</p>` : '') +
       `</div></section>`
     );
@@ -2382,7 +2414,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     const epiSrc = ms.epigraph && typeof ms.epigraph === 'object' ? (ms.epigraph.source || ms.epigraph.attribution || '') : '';
     const year = new Date().getFullYear();
     const colophonHtml = epiText
-      ? `<div class="front-epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
+      ? `<div class="front-epigraph"><p${line(epiText)}>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src"${line(epiSrc)}>\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
       : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)}</p><p>${year}</p></div>`;
     sections.push(`<section data-kind="colophon">${colophonHtml}</section>`);
   }
@@ -2405,7 +2437,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
       currentPartKey = partKey;
       const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
       sections.push(
-        `<section data-kind="part"><div class="part-opener"><p class="part-num">Part ${escapeXml(partKey)}</p><h1>${escapeXml(partName)}</h1></div></section>`
+        `<section data-kind="part"><div class="part-opener"><p class="part-num">Part ${escapeXml(partKey)}</p><h1${line(partName)}>${escapeXml(partName)}</h1></div></section>`
       );
     }
 
@@ -2415,6 +2447,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
       { smartTypography, pictures: ms.pictures }
     );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
+    setChapterWays({ blocks, footnotes: chapterFootnotes }, book);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const untitledLabel = isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`;
@@ -2426,6 +2459,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
       hyphenate,
       space: { wide: trim.widthIn - trim.margin.inner - trim.margin.outer, high: (trim.heightIn - trim.margin.top - trim.margin.bottom) * 0.72 },
       chapterCitations: chPlan ? chPlan.citationMap : null,
+      book,
     });
     const h1Html = headingInlines
       ? renderInlines(headingInlines, ctx, chapterFootnotes, true, (b, af) => renderChapterBlocks(b, ctx, chapterFootnotes, { smallCapsLeadIn: false }), false)
@@ -2452,7 +2486,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     const numLine = isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)
       ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
       : '';
-    const titleLine = `<h1>${h1Html}</h1>`;
+    const titleLine = `<h1${line(chDisplayTitle)}>${h1Html}</h1>`;
 
     const fnTemplates = ctx.footnotes
       .map((fn) => {
@@ -2474,7 +2508,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   if (ms.chapters.length === 0) {
     sections.push(
       `<section data-kind="chapter" data-running-head="${escapeXml(bookRunningHead)}">` +
-      `<header class="chapter-opener"><h1>${escapeXml(displayTitle)}</h1><div class="ch-rule"></div></header>` +
+      `<header class="chapter-opener"><h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1><div class="ch-rule"></div></header>` +
       `<div class="flow-content"><p class="flow-block body-para first-para">&#160;</p></div></section>`
     );
   }
@@ -2482,11 +2516,11 @@ export async function buildBook(archiveDir, msId, options = {}) {
   // 3. Bibliography
   if (includeBibliography && citePlan.works.length > 0) {
     const bibHeading = citePlan.bibliographyHeading;
-    const bibCtx = createChapterContext({ citationStyle, smartTypography, hyphenate: false });
+    const bibCtx = createChapterContext({ citationStyle, smartTypography, hyphenate: false, book });
     const bibParas = citePlan.works
       .map((work) => {
         const inlines = cslRunsToInlines(work.runs || [{ text: work.text || '' }]);
-        return `<p class="flow-block bib-entry">${renderInlines(inlines, bibCtx, null, false, () => '', false)}</p>`;
+        return `<p class="flow-block bib-entry"${line(inlines.map((n) => n.text || (n.children || []).map((c) => c.text || '').join('')).join(''))}>${renderInlines(inlines, bibCtx, null, false, () => '', false)}</p>`;
       })
       .join('\n');
     sections.push(
@@ -2503,8 +2537,9 @@ export async function buildBook(archiveDir, msId, options = {}) {
     sectionsHtml: sections.join('\n'),
     bookRunningHead,
     includeHalfTitle,
+    book,
   });
-  return { html, ms, trimId, trim, fontFamily, totalFootnotes, warnings };
+  return { html, ms, book, trimId, trim, fontFamily, totalFootnotes, warnings };
 }
 
 /**
