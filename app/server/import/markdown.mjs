@@ -631,28 +631,27 @@ function splitTableRow(line) {
 }
 
 // An indented bullet or number. A number that long is a year at the start of a wrapped line.
-const NESTED_ITEM_RE = /^([ \t]+)(?:[-*+]|\d{1,3}[.)])[ \t]+/;
+const NESTED_ITEM_RE = /^[ \t]+(?:[-*+]|\d{1,3}[.)])[ \t]+/;
 
 const indentOf = (line) => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
 
-/** Whether the line is a list item under one whose words start at column `column`. Further in, it is code. */
-function isNestedItem(line, column) {
-  return NESTED_ITEM_RE.test(line) && !isHrLine(line.trim()) && indentOf(line) <= column + 3;
-}
-
 /**
- * Whether a fence indented under a list item starts at `at`: only when it closes before the item ends, which is
- * at a line left of the item's words (`column`), so that nothing else is ever read as code.
+ * The lines a fence indented under a list item may hold, closed or not. They are read as they always were, so
+ * that no dash of your code is taken for a list's.
  */
-function startsIndentedFence(lines, at, column) {
-  const open = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[at]);
-  if (!open) return false;
-  const close = new RegExp(`^[ \\t]*${open[1][0]}{${open[1].length},}[ \\t]*$`);
-  for (let i = at + 1; i < lines.length; i++) {
-    if (close.test(lines[i])) return true;
-    if (lines[i].trim() && indentOf(lines[i]) < column) return false;
+function fencedLines(lines) {
+  const inside = new Set();
+  let close = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (close) {
+      inside.add(i);
+      if (close.test(lines[i])) close = null;
+    } else {
+      const open = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]);
+      if (open) close = new RegExp(`^[ \\t]*${open[1][0]}{${open[1].length},}[ \\t]*$`);
+    }
   }
-  return false;
+  return inside;
 }
 
 const STANDALONE_IMG_RE = /^ {0,3}!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\)[ \t]*$/;
@@ -663,6 +662,10 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
   let i = 0;
   let listEnd = -1; // how many items there were when the last list item ended
   let listColumn = 0; // where that item's words start
+  const fenced = fencedLines(lines);
+  // A list item under one whose words start at `column`. Further in than that, it is code.
+  const nested = (at, column) =>
+    !fenced.has(at) && NESTED_ITEM_RE.test(lines[at]) && !isHrLine(lines[at].trim()) && indentOf(lines[at]) <= column + 3;
 
   const makeResolvedRefs = (refPoints) => {
     const out = [];
@@ -682,26 +685,20 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
       continue;
     }
 
-    const inList = items.length > 0 && items.length === listEnd;
-
-    // Fenced code / verse block (``` or ~~~), under a list item at any depth
-    const deepFence = inList && indentOf(line) > 3 && startsIndentedFence(lines, i, listColumn);
-    const fenceMatch = (deepFence ? /^[ \t]*(`{3,}|~{3,})(.*)$/ : /^ {0,3}(`{3,}|~{3,})(.*)$/).exec(line);
+    // Fenced code / verse block (``` or ~~~)
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceMatch) {
       const fChar = fenceMatch[1][0];
       const fLen = fenceMatch[1].length;
       const codeLines = [];
-      const fenceIndent = deepFence ? indentOf(line) : 0;
-      const closing = new RegExp(`^${deepFence ? '[ \\t]*' : ' {0,3}'}${fChar}{${fLen},}[ \\t]*$`);
       i++;
       while (i < lines.length) {
         const cl = lines[i];
-        if (closing.test(cl)) {
+        if (new RegExp(`^ {0,3}${fChar}{${fLen},}[ \\t]*$`).test(cl)) {
           i++;
           break;
         }
-        const spaced = stripSoftHyphens(cl).replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, '    '));
-        codeLines.push(spaced.slice(Math.min(fenceIndent, indentOf(spaced))));
+        codeLines.push(stripSoftHyphens(cl).replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, '    ')));
         i++;
       }
       while (codeLines.length && !codeLines[0].trim()) codeLines.shift();
@@ -717,7 +714,6 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           lines: lineObjs,
         });
       }
-      if (inList) listEnd = items.length; // the list goes on after its code
       continue;
     }
 
@@ -861,7 +857,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
 
     // Unordered or Ordered List item (- / * / + / 1.)
     // Preserve ordered numbers (e.g. "1. Boil water", "1984. That was the year.") so numbers are never deleted!
-    const under = inList && isNestedItem(line, listColumn);
+    const under = items.length > 0 && items.length === listEnd && nested(i, listColumn);
     const unorderedMatch = /^ {0,3}[-*+][ \t]+(.*)$/.exec(line) || (under && /^\s*[-*+][ \t]+(.*)$/.exec(line));
     const orderedMatch = !unorderedMatch
       ? /^ {0,3}(\d+[.)])[ \t]+(.*)$/.exec(line) || (under && /^\s*(\d+[.)])[ \t]+(.*)$/.exec(line))
@@ -877,8 +873,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         i < lines.length &&
         lines[i].trim() &&
         !/^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/.test(lines[i]) &&
-        !isNestedItem(lines[i], column) &&
-        !startsIndentedFence(lines, i, column) &&
+        !nested(i, column) &&
         !/^ {0,3}#{1,6}\s/.test(lines[i]) &&
         !/^ {0,3}(?:`{3,}|~{3,})/.test(lines[i]) &&
         !/^ {0,3}>\s?/.test(lines[i]) &&

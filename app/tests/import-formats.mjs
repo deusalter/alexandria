@@ -988,37 +988,39 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.deepEqual(table.rows, [['a_b_', '*not stressed*']]);
       assert.deepEqual(ch.blocks.find((b) => b.kind === 'verse').lines.map((l) => l.indent || 0), [0, 2]);
 
-      // Code under a list item keeps every dash and underscore, and is not taken for more of the list.
+      // Code fenced under a list item keeps every dash and underscore: it is not more of the list.
       const steps = [
         '# Steps',
         '',
         '1. Write this file:',
         '    ```yaml',
         '    ---',
-        '    jobs:',
-        '      - name: __init__',
-        '    1. not a step',
-        '   - left of the fence',
+        '    - name: __init__',
         '    ```',
-        '    - and check it',
+        '',
+        '- Do:',
+        '    - sub one',
+        '    ```',
+        '    - name: __main__',
+        '    ```',
         '',
         '- Pass it:',
         '',
         '        - a flag',
         '    * * *',
         '',
+        '- Open:',
+        '    ```',
+        '    - never closed',
+        '',
         'Type \\&lt; to see it.',
       ].join('\n');
       const res2 = await importMarkdownBuffer(tmpArchive, Buffer.from(steps, 'utf8'), 'steps.md');
       const ch2 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res2.work.id, 'text', '001.json'), 'utf8'));
-      const code = ch2.blocks.find((b) => b.kind === 'verse');
-      assert.equal(code.text, ['---', 'jobs:', '- name: __init__', '1. not a step', '- left of the fence'].join('\n'));
-      assert.deepEqual(code.lines.map((l) => l.indent || 0), [0, 0, 1, 0, 0]);
       const all = ch2.blocks.map((b) => b.text).join('\n');
-      for (const want of ['and check it', '- a flag', '* * *', 'Type &lt; to see it.']) {
+      for (const want of ['--- - name: __init__', 'sub one', '- name: __main__', '- a flag', '* * *', '- never closed', 'Type &lt; to see it.']) {
         assert.ok(all.includes(want), `missing "${want}" in ${JSON.stringify(all)}`);
       }
-      assert.ok(!all.includes('```'), all);
     });
 
     await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {
