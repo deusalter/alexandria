@@ -564,6 +564,7 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 /* One line at the foot, on a slip of the theme's own paper, so it can be read over any drawing. */
 .gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
 .gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
+html[data-surface=graph]:has(.gfoot) body #toast { bottom: calc(40 * var(--u) + var(--s-4) + var(--s-3)); } /* above the foot, not on it */
 .gfoot .mbt { border: 0; font: var(--t-2)/1 var(--f-label); }
 .gfoot-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
 .gfoot-find::placeholder { color: inherit; opacity: 1; }
