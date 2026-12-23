@@ -881,11 +881,12 @@ function drawOverlay(v, sem, now) {
       if (!ashore && roadUnder(q, v, land) <= ROAD) return null;
       const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => k === c.k || away(r, x, y) > own); };
-      let roads = true;   // whether it keeps off them
+      let roads = true, loose = false;   // whether it keeps off the roads, and whether it may stand about as near to the edge of another shape as to its own
+      const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
+      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && edge(k, d) * 1.3 > edge(c.k, own)); }); };
       const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && roadUnder(o, v, land) > ROAD) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
-      const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
+      const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
           const r = [x, y, x + w, y + h];
           if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
@@ -912,10 +913,11 @@ function drawOverlay(v, sem, now) {
       };
       const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
       const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
-      const steps = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s])) || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = steps(); if (to || !ashore) return to;
-      roads = false;
-      return steps() || least();
+      const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
+      if (!ashore) { const to = straight(); loose = true; return to || straight() || off(2, around); }   // else the road goes on behind it
+      const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
+      const to = steps(); roads = false;
+      return to || steps() || least();
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
