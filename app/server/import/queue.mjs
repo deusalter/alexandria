@@ -19,6 +19,12 @@ import {
   formatImportError,
   importBuffer,
 } from './index.mjs';
+import {
+  importWebPage,
+  validateWebUrlSyntax,
+  urlDisplayName,
+} from './web.mjs';
+import { isHighlightFormat } from './highlights.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
@@ -50,8 +56,11 @@ function toPublicItem(rec) {
     filename: rec.filename,
     state: rec.state,
   };
+  if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
   if (rec.work) out.work = rec.work;
+  if (rec.highlights) out.highlights = rec.highlights;
   if (rec.same) out.same = rec.same;
+  if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
   return out;
 }
@@ -218,17 +227,24 @@ export class ImportQueue extends EventEmitter {
         state: validStates.has(r.state) ? r.state : 'failed',
         work: r.work || undefined,
         same: typeof r.same === 'string' ? r.same : undefined,
+        sameReason: typeof r.sameReason === 'string' ? r.sameReason : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
         stagedPath: this._fromStoredPath(r.stagedPath),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
+        sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl : null,
+        fetchedFinalUrl: typeof r.fetchedFinalUrl === 'string' ? r.fetchedFinalUrl : null,
         collections: Array.isArray(r.collections) ? r.collections : [],
         calibreMeta: r.calibreMeta && typeof r.calibreMeta === 'object' ? r.calibreMeta : null,
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
-      // Recover items that were mid-read when the server shut down
-      if (rec.state === 'reading') {
+      // Never auto-fetch a web URL on restart: a web fetch only starts when the person asks.
+      if (rec.sourceUrl && (rec.state === 'reading' || rec.state === 'waiting')) {
+        rec.state = 'failed';
+        rec.error = 'Saving this web page stopped before finishing. Try again if you still want it.';
+        dirty = true;
+      } else if (rec.state === 'reading') {
         const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
         if (hasSource) {
           rec.state = 'waiting';
@@ -432,6 +448,35 @@ export class ImportQueue extends EventEmitter {
     };
   }
 
+  async enqueueUrl(rawUrl, { collections = [], _testNetwork = null } = {}) {
+    await this.ensureLoaded();
+    const { parsed } = validateWebUrlSyntax(rawUrl, { _testNetwork });
+    const id = this._nextId();
+    const rec = {
+      id,
+      filename: urlDisplayName(parsed.href),
+      state: 'waiting',
+      stagedPath: null,
+      sourcePath: null,
+      sourceDir: null,
+      sourceUrl: parsed.href,
+      fetchedFinalUrl: null,
+      collections: Array.isArray(collections) ? collections.filter(Boolean) : [],
+      mode: 'normal',
+      replaceWorkId: null,
+    };
+    if (_testNetwork) {
+      // Kept only in memory on the queue instance (never serialized to disk)
+      if (!this._testNetworks) this._testNetworks = new Map();
+      this._testNetworks.set(id, _testNetwork);
+    }
+    this.records.push(rec);
+    await this._persist();
+    this._emitItem(rec);
+    this._kickWorker();
+    return toPublicItem(rec);
+  }
+
   async enqueueCalibreEntries(entries) {
     await this.ensureLoaded();
     if (!Array.isArray(entries) || entries.length === 0) return [];
@@ -501,13 +546,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'failed' && rec.state !== 'cancelled') {
         throw httpError(400, 'Only failed or cancelled imports can be retried.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The original file is no longer available. Add it again.');
       }
       rec.state = 'waiting';
       rec.error = undefined;
       rec.same = undefined;
+      rec.sameReason = undefined;
       await this._persist();
       this._emitItem(rec);
       this._kickWorker();
@@ -518,13 +564,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same' || !rec.same) {
         throw httpError(400, 'Only duplicate items can replace an existing book.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'replace';
       rec.replaceWorkId = rec.same;
       rec.same = undefined;
+      rec.sameReason = undefined;
       rec.error = undefined;
       rec.state = 'waiting';
       await this._persist();
@@ -537,13 +584,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same') {
         throw httpError(400, 'Only duplicate items can be kept alongside the existing book.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'keep-both';
       rec.replaceWorkId = null;
       rec.same = undefined;
+      rec.sameReason = undefined;
       rec.error = undefined;
       rec.state = 'waiting';
       await this._persist();
@@ -650,6 +698,61 @@ export class ImportQueue extends EventEmitter {
         throw makeAbortError();
       }
 
+      if (rec.sourceUrl) {
+        let prefetchedHtmlBuffer = null;
+        if (rec.stagedPath && (await fileExists(rec.stagedPath))) {
+          prefetchedHtmlBuffer = await fs.readFile(rec.stagedPath).catch(() => null);
+        }
+        const testNet = this._testNetworks ? this._testNetworks.get(rec.id) || null : null;
+        const webRes = await importWebPage(this.archiveDir, rec.sourceUrl, {
+          signal: controller.signal,
+          collections: rec.collections,
+          ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
+          ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
+          ...(prefetchedHtmlBuffer && rec.fetchedFinalUrl
+            ? { _prefetchedHtmlBuffer: prefetchedHtmlBuffer, _prefetchedFinalUrl: rec.fetchedFinalUrl }
+            : {}),
+          ...(testNet ? { _testNetwork: testNet } : {}),
+          onCommit: () => {
+            this.activeCommitted = true;
+          },
+        });
+
+        if (webRes && webRes.duplicate && webRes.existing) {
+          // Stage the fetched HTML snapshot so Replace / Keep both uses what was just fetched without re-fetching.
+          if (webRes.htmlBuffer && !rec.stagedPath) {
+            await ensureDir(this.stagingDir);
+            const stageFile = safeResolve(this.stagingDir, `${rec.id}.html`);
+            await atomicWriteFile(stageFile, webRes.htmlBuffer);
+            rec.stagedPath = stageFile;
+          }
+          rec.fetchedFinalUrl = webRes.finalUrl || rec.fetchedFinalUrl;
+          rec.state = 'same';
+          rec.same = webRes.existing.id;
+          rec.sameReason = webRes.reason || 'changed';
+          rec.error = undefined;
+          await this._persist();
+          this._emitItem(rec);
+          return;
+        }
+
+        rec.state = 'done';
+        rec.work = webRes.work;
+        rec.same = undefined;
+        rec.sameReason = undefined;
+        rec.error = undefined;
+        await safeUnlink(rec.stagedPath);
+        rec.stagedPath = null;
+        if (this._testNetworks) this._testNetworks.delete(rec.id);
+
+        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await this._persist();
+        if (this.records.includes(rec)) {
+          this._emitItem(rec);
+        }
+        return;
+      }
+
       const readTarget = rec.stagedPath || rec.sourcePath;
       if (!readTarget) {
         throw httpError(404, 'File could not be found. Check that it was not moved.');
@@ -673,10 +776,12 @@ export class ImportQueue extends EventEmitter {
       }
 
       const fmt = detectImportFormat(rec.filename, buf);
+      const isHighlights = isHighlightFormat(fmt);
 
       // Fast exact-file duplicate check before expensive parsing (never blocks the queue!)
+      // Highlight files deduplicate per highlight inside importHighlightsBuffer.
       const sourceHash = computeSourceHash(buf);
-      if (fmt && rec.mode === 'normal') {
+      if (fmt && !isHighlights && rec.mode === 'normal') {
         const exactDup = await findDuplicateWork(this.archiveDir, { sourceHash });
         if (exactDup && exactDup.match) {
           throw new DuplicateWorkError(exactDup.match.id);
@@ -688,6 +793,7 @@ export class ImportQueue extends EventEmitter {
         collections: rec.collections,
         sourceDir: rec.sourceDir || undefined,
         _sourceDir: rec.sourceDir || undefined,
+        ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
         onBeforeWrite: async (workMeta) => {
@@ -725,13 +831,27 @@ export class ImportQueue extends EventEmitter {
 
       // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
       rec.state = 'done';
-      rec.work = finalWork;
+      if (res && res.kind === 'highlights') {
+        rec.work = undefined;
+        rec.highlights = {
+          source: res.source,
+          total: res.total,
+          placed: res.placed,
+          waiting: res.waiting,
+          duplicates: res.duplicates,
+          works: res.works || [],
+        };
+      } else {
+        rec.work = finalWork;
+        rec.highlights = undefined;
+      }
       rec.same = undefined;
       rec.error = undefined;
       await safeUnlink(rec.stagedPath);
       rec.stagedPath = null;
 
-      await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
       await this._persist();
       if (this.records.includes(rec)) {
         this._emitItem(rec);

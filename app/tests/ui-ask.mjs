@@ -127,12 +127,23 @@ try {
     must(near < 40, `the slip stands ${near} px from the words`);
   });
 
+  /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
+  const reopen = async () => {
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    const read = page.waitForResponse('**/api/conversations/*');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await (await read).finished();
+    await page.evaluate(() => new Promise(done => setTimeout(done))); // and the page has seen it
+  };
   await runner.check('a second agent answers the same question unseen, and what divides them is said', async () => {
     next = { fail: 'Codex is signed out.' };
     await page.click('.dl-foot >> text=Codex too');
     await page.waitForSelector('.dl-failed');
     const q = asked.at(-1);
     must(q.agent === 'codex' && q.blind === true && !q.prompt && q.threadId, `sent ${JSON.stringify(q)}`);
+    await reopen();
     next = { text: 'It says that a coast is a habit.' + LONG, crux: 'A decision, or a habit?' };
     await page.click('.dl-again button');
     await page.waitForSelector('.dl-crux');
@@ -213,6 +224,13 @@ try {
     await page.keyboard.press('Escape');
     await rests();
     must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
+    await reopen();
+    next = { text: 'It goes out with the tide.', hold: true };
+    await page.click('.dl-again button');
+    await page.waitForFunction(() => /It goes out/.test(document.querySelector('.dl-said').innerText));
+    await page.keyboard.press('Escape'); // it is stopped, not closed
+    await rests();
+    must((await slip.count()) === 1, 'opened again and tried again, Esc closes it instead of stopping the answer');
     next = { fail: 'Codex is signed out.' };
     slow = 2;
     await page.click('.dl-again button');
@@ -260,10 +278,19 @@ try {
   await runner.check('a new theme leaves the dialogue open where it was, though the Reader has written its address meanwhile', async () => {
     const address = hash => page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), hash);
     await address('#reader');
+    // On a busy computer the list of conversations is older than the margin, and what the server has kept comes late.
+    await page.evaluate(() => window.ALEXANDRIA.summons.forEach(s => s.followups?.splice(1)));
+    let kept = () => {};
+    const late = new Promise(done => (kept = done)),
+      hold = async route => (await late, await route.continue().catch(() => {}));
+    await page.route('**/api/conversations/*', hold);
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
     await address('#reader/' + book.text);
     const before = await page.locator('.dl-said').innerText();
+    kept();
+    await page.unroute('**/api/conversations/*', hold);
+    must(/It goes on/.test(before), 'the last answer is not there at once');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
@@ -286,6 +313,34 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await runner.check('what you go on with is not taken back by an older copy that comes late', async () => {
+    let release = () => {};
+    const late = new Promise(done => (release = done)),
+      hold = async route => {
+        const old = await route.fetch();
+        await late;
+        await route.fulfill({ response: old }).catch(() => {});
+      };
+    await page.route('**/api/conversations/*', hold);
+    try {
+      await page.locator('.margin.left .gloss button').click();
+      await slip.waitFor();
+      next = { text: 'Still here.' };
+      await ask('Are you there?');
+      await page.waitForFunction(() => /Still here/.test(document.querySelector('.dl-said').innerText));
+      await rests();
+      const read = page.waitForResponse('**/api/conversations/*');
+      release();
+      await (await read).finished();
+      await page.evaluate(() => new Promise(done => setTimeout(done)));
+      must(/Still here/.test(await page.locator('.dl-said').innerText()), 'the last answer has gone');
+    } finally {
+      release();
+      await page.unroute('**/api/conversations/*', hold);
+    }
+    await page.keyboard.press('Escape');
+  });
+
   await runner.check('reopening while a follow-up is still answering restores it via whole(), and a refused follow-up is not kept', async () => {
     // 1. A follow-up refused by the server before recording must not linger in A.summons on reopen.
     await page.locator('.margin.left .gloss button').click();
@@ -296,8 +351,11 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
-    const afterRefused = await page.locator('.margin.left .dl-said').innerText();
-    must(!/Should not stay/.test(afterRefused), `refused follow-up stayed in reopened thread: ${afterRefused}`);
+    // It opens with what you saw last and is put right as soon as the archive has answered.
+    const said = page.locator('.margin.left .dl-said');
+    await said.filter({ hasNotText: 'Should not stay' }).waitFor().catch(async () => {
+      must(false, `refused follow-up stayed in reopened thread: ${await said.innerText()}`);
+    });
 
     // 2. Closing with × while a follow-up is answering, going to Library, and returning restores the live turn and Stop.
     let finishLive;

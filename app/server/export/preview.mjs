@@ -93,17 +93,20 @@ async function book(archiveDir, msId, options, night) {
   return page({ title: ms.title, css, body, script: script + LAY_SHEETS(), bound: true, night, lang: ms.language, warnings });
 }
 
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif' };
+const dataUrl = (zip, file) => { const data = zip.readFile(file); return data ? `data:${MIME[file.split('.').pop().toLowerCase()] || 'image/png'};base64,${data.toString('base64')}` : ''; };
+
 // ---- the e-book: the chapters in the file, as a reading device sets them ----
 async function ebook(archiveDir, msId, options, night) {
   const { buffer, warnings } = await exportManuscriptEpub(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => zip.readAsText('OEBPS/' + f);
   const opf = read('content.opf'), hrefs = new Map([...opf.matchAll(/<item id="([^"]+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]));
   const spine = [...opf.matchAll(/<itemref idref="([^"]+)"([^>]*)\/>/g)].filter((m) => !/linear="no"/.test(m[2])).map((m) => m[1]);
   const cover = `data:image/svg+xml;base64,${Buffer.from(read('images/cover.svg')).toString('base64')}`;
-  const docs = spine.map((id) => { const x = read(hrefs.get(id)), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div>`; });
+  const docs = spine.map((id) => { const x = read(hrefs.get(id)).replace(/(<figure class="picture"><img src=")([^"]+)/g, (_, a, src) => a + dataUrl(zip, 'OEBPS/' + unesc(src))), title = /<title>([\s\S]*?)<\/title>/.exec(x)?.[1] || ''; return id === 'cover' ? `<div class="doc" data-kind="cover"><img alt="" src="${cover}"></div>` : `<div class="doc" data-kind="${/^ch\d|^bib/.test(id) ? 'chapter' : 'front'}" data-title="${title}">${/<body[^>]*>([\s\S]*)<\/body>/.exec(x)?.[1] || ''}</div>`; });
   const css = `${face('Literata', 'literata/Literata-VF.woff2')}${face('Literata', 'literata/Literata-Italic-VF.woff2', 'italic')}
 ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none')}
 .doc { width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
-.screen { position: relative; width: 480px; height: 720px; overflow: hidden; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
+.doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
   const script = `async function lay() {
   const hold = document.getElementById('hold'), pages = [], starts = [];
   for (const d of [...hold.children]) { const n = d.dataset.kind === 'cover' ? 1 : Math.max(1, Math.round((d.scrollWidth + 40) / 424)); if (d.dataset.kind === 'chapter') starts.push({ title: d.dataset.title, page: pages.length + 1 }); for (let i = 0; i < n; i++) pages.push([d, i]); } hold.remove();
@@ -138,10 +141,12 @@ async function word(archiveDir, msId, options, night) {
   const styles = new Map(kids(sheet, 'w:style').map((s) => [s.at['w:styleId'], s])), known = new Map();
   const style = (id) => { if (known.has(id)) return known.get(id); const s = styles.get(id), up = s && val(s, 'w:basedOn'), from = up ? style(up) : base; const own = s ? { p: { ...from.p, ...paraOf(kid(s, 'w:pPr')) }, r: { ...(s.at['w:type'] === 'character' ? {} : from.r), ...runOf(kid(s, 'w:rPr')) } } : base; known.set(id, own); return own; };
   const looks = new Map(), look = (css) => { if (!looks.has(css)) looks.set(css, 'w' + looks.size); return looks.get(css); };
+  const media = new Map(kids(read('_rels/document.xml.rels'), 'Relationship').map((r) => [r.at.Id, r.at.Target])), deep = (el, name) => { for (const k of el.kids) { if (typeof k === 'string') continue; const x = k.name === name ? k : deep(k, name); if (x) return x; } return null; };
+  const drawing = (d) => { const size = deep(d, 'wp:extent').at, inches = (v) => (+v / 914400).toFixed(3) + 'in'; return `<img alt="${esc(deep(d, 'wp:docPr').at.descr)}" src="${dataUrl(zip, 'word/' + media.get(deep(d, 'a:blip').at['r:embed']))}" style="width:${inches(size.cx)};height:${inches(size.cy)};vertical-align:bottom">`; };
   let count = 0;
   const run = (r, pageNo) => {
     const p = kid(r, 'w:rPr'), css = runCss({ ...(val(p, 'w:rStyle') ? style(val(p, 'w:rStyle')).r : {}), ...runOf(p) }); let out = '';
-    for (const k of r.kids) { if (k.name === 'w:t') out += esc(k.kids.join('')); else if (k.name === 'w:tab') out += '<span class="tab"></span>'; else if (k.name === 'w:br' && k.at['w:type'] !== 'page') out += '<br>'; else if (k.name === 'w:footnoteReference') out += `<span data-fn-id="${k.at['w:id']}">${++count}</span>`; else if (k.name === 'w:footnoteRef') out += '<span class="no"></span>'; }
+    for (const k of r.kids) { if (k.name === 'w:t') out += esc(k.kids.join('')); else if (k.name === 'w:drawing') out += drawing(k); else if (k.name === 'w:tab') out += '<span class="tab"></span>'; else if (k.name === 'w:br' && k.at['w:type'] !== 'page') out += '<br>'; else if (k.name === 'w:footnoteReference') out += `<span data-fn-id="${k.at['w:id']}">${++count}</span>`; else if (k.name === 'w:footnoteRef') out += '<span class="no"></span>'; }
     return out && css && !pageNo ? `<span class="${look(css)}">${out}</span>` : out;
   };
   const inside = (p) => p.kids.map((k) => k.name === 'w:r' ? run(k) : k.name === 'w:hyperlink' ? k.kids.filter((x) => x.name === 'w:r').map((x) => run(x)).join('') : '').join('');
@@ -159,7 +164,7 @@ async function word(archiveDir, msId, options, night) {
     const pPr = kid(p, 'w:pPr'), sect = kid(pPr, 'w:sectPr'); if (sect) { sections.at(-1).sect = sect; if (restartEachSect) count = 0; fresh(); continue; }
     if (p.kids.some((r) => r.name === 'w:r' && kid(r, 'w:br')?.at['w:type'] === 'page')) { fresh(); continue; }
     const id = val(pPr, 'w:pStyle') || 'Normal'; if ({ ...style(id).p, ...paraOf(pPr) }.breaks && sections.at(-1).paras.length) fresh();
-    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading/.test(id) ? ' flow-heading' : '')));
+    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading|^Picture$/.test(id) ? ' flow-heading' : '')));
   }
   const size = kid(last, 'w:pgSz').at, mar = kid(last, 'w:pgMar').at, inch = (v) => +v / 1440 + 'in';
   const plain = sections.filter((s) => s.sect && !kid(s.sect, 'w:headerReference') && !kid(s.sect, 'w:footerReference')).length;
