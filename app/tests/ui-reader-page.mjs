@@ -68,6 +68,18 @@ await t.together([
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
   }),
+  () => check('the same page is open when the text was made larger and smaller again, also one that begins in the middle of a word', async () => {
+    const p = await t.page(M + '44', { w: 1920, h: 1080 }), r = await p.evaluate(async () => {
+      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const { size } = flow.type, all = flow.place().sheets;
+      for (let s = 2; s <= all; s++) {
+        await flow.go('t-moby-dick-44'); for (let i = 1; i < s; i++) flow.turn(1); while (flow.place().sheet !== s) await rest(); await new Promise((r) => setTimeout(r, 300));
+        const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
+        for (const x of [size + 1, size]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
+      }
+      return out;
+    });
+    equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word'); await p.close();
+  }),
   () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
     const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), [1, 5, 9, 12].map((n) => JSON.stringify({ id: 'cx-i-32-' + n, agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-32:' + n, title: 'A title', text: 'Words of an agent beside the page.' })).join('\n') + '\n');
     const p = await t.page(M + '32', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
