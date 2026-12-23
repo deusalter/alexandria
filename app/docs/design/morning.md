@@ -8,7 +8,7 @@ At most four things, and only those there are. Nothing is said about one that is
 
 | Thing | Where it comes from | Opens |
 | --- | --- | --- |
-| **The sentence you stopped writing at** | Your draft, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret | The Studio, there |
+| **The sentence you stopped writing at** | Your draft, or a note if you wrote there last, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret. The words of a note are never sent to an agent for this | The Studio, or the note, there |
 | **The page you stopped reading at** | Your book, from the sentence you had reached; the one before it is soft, because you have read it | The Reader, there |
 | **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note in the margin at its height | The Reader, there |
