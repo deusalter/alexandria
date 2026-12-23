@@ -9,8 +9,10 @@ const run = async (page, name, words = '') => {
 };
 const press = (...keys) => async (p) => { for (const k of keys) { if (k.length > 1 && !/^(Alt|Control|Arrow|Enter|Tab)/.test(k)) await p.keyboard.type(k); else await p.keyboard.press(k); await p.waitForTimeout(250); } };
 const STATES = {
-  library: { '': null, search: (p) => run(p, 'search', 'the'), order: (p) => p.getByRole('button', { name: /^Order/ }).click(), 'add from': (p) => p.getByRole('button', { name: 'Add from' }).click() },
+  library: { '': null, search: (p) => run(p, 'search', 'the'), order: (p) => p.getByRole('button', { name: /^Order/ }).click(), 'add from': (p) => p.getByRole('button', { name: 'Add from' }).click(), ask: (p) => run(p, 'ask') },
   reader: { '': null, contents: press('c'), find: press('f', 'the'), type: press('y'), note: press('ArrowDown', 'n') },
+  'human-memory': { '': null, 'a note': (p) => p.locator('.nc-list a, .nt-side a[href^="#human-memory/"]').first().click() },
+  'bring-in': { '': null, 'a draft': async (p) => { await p.setInputFiles('.bringin input[type=file]', { name: 'draft.md', mimeType: 'application/octet-stream', buffer: Buffer.from('# Rain\n\nIt rained all night.\n\n# Morning\n\nNobody came.') }); await p.waitForSelector('.bring-row'); await p.locator('.bring-row input').first().click(); } },
   studio: { '': null, contents: press('Alt+c'), sources: press('Alt+s'), find: async (p) => { await p.locator('.cm-content').first().click(); await p.keyboard.press('Control+h'); } },
 };
 const TEXT = 'textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button])';
@@ -19,7 +21,7 @@ const TEXT = 'textarea, [contenteditable]:not([contenteditable=false]), input:no
 const collect = (page, known, bar) => page.evaluate(([known, bar, TEXT]) => {
   const kinds = new Set(known), out = [], name = (e) => e.tagName.toLowerCase() + [...e.classList].filter((c) => !/^(on|here|is-|cm-focused|open|old)/.test(c)).slice(0, 2).map((c) => '.' + c).join('');
   for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable=false])')) {
-    if (el.disabled || el.closest('[inert], [aria-hidden=true]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || (!bar && el.closest('#head')) || el.matches('#main, [type=file]')) continue;
+    if (el.disabled || el.closest('[inert], [aria-hidden=true]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || (!bar && el.closest('#head')) || el.matches('#main, #skip, [type=file]')) continue;
     const r = el.getBoundingClientRect(), text = el.matches(TEXT); if (r.width < 4 || r.height < 4 || r.right > innerWidth || r.left < 0) continue;
     if (r.width * r.height > innerWidth * innerHeight * .3) continue; // a whole page or sheet: what you read, or the caret in it, says where you are
     if (el.tabIndex < 0 && !el.matches('a, button, input, select, textarea, [role=option], [role=menuitem], [role=menuitemradio], [role=radio], [role=tab], [role=treeitem], [role=row], [role=gridcell]')) continue;
@@ -55,15 +57,15 @@ export default async ({ page, place, base, shot }) => {
     } catch (err) { rows.push({ kind: `${state} did not open: ${err.message.split('\n')[0].slice(0, 70)}`, words: '', cells: [] }); continue; }
     const found = await collect(page, known, place === 'library' && !state); found.forEach((f) => known.add(f.kind)); if (!found.length) continue;
     found.forEach((f) => { f.state = state; f.cells = []; });
-    const ids = async (list) => { const { root } = await cdp.send('DOM.getDocument', { depth: 0 }); return (await Promise.all(list.map(async (n) => (await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-fx="${n}"]` }).catch(() => ({}))).nodeId))).filter(Boolean); };
+    const { root } = await cdp.send('DOM.getDocument', { depth: 0 }), ids = async (list) => (await Promise.all(list.map(async (n) => (await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-fx="${n}"]` }).catch(() => ({}))).nodeId))).filter(Boolean);
     const plain = found.flatMap((f, n) => (f.text ? [] : [n])), fields = found.flatMap((f, n) => (f.text ? [n] : [])), groups = [0, 1].map((m) => plain.filter((_, i) => i % 2 === m)).filter((g) => g.length), nodes = await Promise.all(groups.map(ids));
     for (const [col, [theme, light]] of looks.entries()) {
       await page.evaluate(async ([t, l]) => { (await import('/ui/js/themes.js')).wear(t, l); document.activeElement?.blur?.(); await Promise.race([document.fonts.ready, new Promise((r) => { setTimeout(r, 1500); })]); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, [theme, light]);
       const before = await photo(), put = (all) => all.forEach((c) => { if (c) found[c.n].cells[col] = c; });
       for (const [i, group] of groups.entries()) {
-        for (const nodeId of nodes[i]) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus', 'focus-visible'] });
+        await Promise.all(nodes[i].map((nodeId) => cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus', 'focus-visible'] }).catch(() => {}))); // what the page has drawn anew meanwhile is left out
         put(await page.evaluate(compare, [before, await photo(), group]));
-        for (const nodeId of nodes[i]) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+        await Promise.all(nodes[i].map((nodeId) => cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] }).catch(() => {})));
       }
       for (const n of fields) { if (await page.evaluate((k) => { const el = document.querySelector(`[data-fx="${k}"]`); el?.focus({ focusVisible: true, preventScroll: true }); return !!el && document.activeElement === el; }, n)) put(await page.evaluate(compare, [before, await photo(), [n]])); }
     }
