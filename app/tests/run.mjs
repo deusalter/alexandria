@@ -11,6 +11,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { failingChecksOf } from '../scripts/sweep-report.mjs';
+import { leftUndone } from './helpers/every-check.mjs';
 import {
   DEFAULT_BROWSER_PLACES,
   DEFAULT_MAX_COMMIT_RATIO,
@@ -23,7 +24,7 @@ import {
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(DIR, '..');
 // Helpers, a capture tool, and the one suite that spends real agent calls.
-const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ear.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
+const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ear.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs', 'narrow.mjs']);
 let listOnly = false;
 let repeat = 1;
 let reportPath = '';
@@ -135,7 +136,12 @@ const run = (file, round = 1) => new Promise((resolve) => {
   }, LONGEST);
   p.on('close', (code) => { clearTimeout(timer);
     const ms = Date.now() - t;
-    const ok = code === 0 && !/^FAIL[: ]/m.test(out);
+    let ok = code === 0 && !/^FAIL[: ]/m.test(out);
+    const undone = ok ? leftUndone(fs.readFileSync(path.join(DIR, file), 'utf8'), out) : [];
+    if (undone.length) {
+      ok = false;
+      out += undone.map((what) => `\nFAIL: did not run: ${what}`).join('');
+    }
     if (repeat === 1 || !ok) {
       const prefix = repeat > 1 ? `[${round}/${repeat}] ` : '';
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);
