@@ -1,5 +1,8 @@
+import { locateQuote, realQuote } from './quotes.mjs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
+import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import {
   addMemoryEntry,
   listAgentMemory,
@@ -19,6 +22,7 @@ import {
   assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const activeReadMeRuns = new Set(); // `${resolvedArchiveDir}::${agent}`
 
@@ -61,37 +65,58 @@ function parseClaimsJson(raw) {
   return { claims, noneReason };
 }
 
-function computeEvidenceYours(ev, { annotationById, memoryById } = {}) {
-  if (!ev || typeof ev !== 'object') return false;
-  const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
-  if (!ref) return false;
-  if (ref.startsWith('ms-') || ref.startsWith('note:') || ref.startsWith('note-folder:')) {
-    return true;
-  }
+const YOU = /^(?:you|human|owner)$/i;
+const SPOKEN_BY_AN_AGENT = new RegExp(`^\\s*[*_]*(?:${Object.values(AGENT_DISPLAY_NAME).join('|')}|Claude|Gemini|ChatGPT)[*_]*\\s*:`, 'i');
+/** Without what you copied there as a quotation. */
+const unquoted = (text) => String(text || '').split(/\r?\n/).filter((line) => !/^\s*>/.test(line)).join('\n');
+/** What stands in a page of yours in your own voice: neither a quotation nor an agent's line. */
+const inYourVoice = (text) => unquoted(text).split('\n').filter((line) => !SPOKEN_BY_AN_AGENT.test(line)).join('\n');
+/** Whose words they are does not hang on capitals or on where a line breaks. */
+const saysIt = (text, quote) => {
+  const [all, wanted] = [String(text || '').toLowerCase(), quote.toLowerCase()];
+  return all.includes(wanted) || locateQuote(all, wanted) !== null;
+};
+
+/** What you wrote yourself in the place `ref` names, or null when nothing there is yours. */
+async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manuscriptById }) {
+  if (ref.startsWith('a-')) return inYourVoice(annotationById.get(ref)?.note) || null; // a highlight alone holds a book's words
   if (ref.startsWith('h-')) {
-    const mem = memoryById?.get(ref);
-    if (!mem) return false;
-    const voice = typeof mem.voice === 'string' ? mem.voice.trim().toLowerCase() : '';
-    return !voice || voice === 'human' || voice === 'you';
+    const entry = memoryById.get(ref);
+    if (entry?.turns) return entry.turns.filter((t) => YOU.test(t?.who || '')).map((t) => unquoted(t.text)).join('\n');
+    return entry && YOU.test(entry.voice || 'you') ? inYourVoice((entry.text || []).join('\n')) : null;
   }
-  if (ref.startsWith('a-')) {
-    const ann = annotationById?.get(ref);
-    if (!ann) return false;
-    const noteText = typeof ann.note === 'string' ? ann.note.trim() : '';
-    if (!noteText) return false; // Plain highlight or mark: only book words exist here.
-    const evQuote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
-    if (!evQuote) return true;
-    if (noteText.includes(evQuote)) return true;
-    const bookQuote = typeof ann.quote === 'string' ? ann.quote.trim() : '';
-    if (bookQuote && bookQuote.includes(evQuote)) return false;
-    return false;
+  if (ref.startsWith('ms-')) {
+    const chapters = manuscriptById.get(ref.split(/[/:#]/)[0])?.chapters || [];
+    const its = chapters.filter((c) => ref === c.id || ref.startsWith(`${c.id}:`) || ref.startsWith(`${c.id}#`));
+    return inYourVoice((its.length ? its : ref.includes('/') ? [] : chapters).map((c) => c.rawText || (c.text || []).join('\n')).join('\n')) || null;
   }
-  return false;
+  if (ref.startsWith('note:')) {
+    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
+    return inYourVoice((await fs.readFile(file, 'utf8')).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')) || null; // what stands above a note is about it
+  }
+  if (ref.startsWith('s-')) {
+    const [id, turn] = ref.split(/[:#]/);
+    const talk = await readJsonIfExists(safeResolve(path.join(archiveDir, 'summons'), `${id}.json`), null);
+    const mine = (talk?.turns || []).filter((t) => t?.by === 'you' && (!turn || t.id === turn)).map((t) => t.text);
+    return unquoted(talk && !talk.turns?.length ? talk.prompt : mine.join('\n')) || null;
+  }
+  return null;
+}
+
+async function computeEvidenceYours(archiveDir, ev, known) {
+  const ref = typeof ev?.ref === 'string' ? ev.ref.trim() : '';
+  const quote = typeof ev?.quote === 'string' ? ev.quote.trim() : '';
+  if (ref.startsWith('note-folder:')) return !quote; // a folder names no words: what is quoted from it cannot be found
+  if (!known.said.has(ref)) known.said.set(ref, yourWordsAt(archiveDir, ref, known).catch(() => null));
+  const yours = await known.said.get(ref);
+  if (!yours?.trim()) return false;
+  return !quote || saysIt(yours, quote);
 }
 
 /**
  * Enrich evidence items with a human-readable `title` (book/chapter title or date)
- * and `yours: true|false` (whether the quoted words are the person's own rather than a book's)
+ * and `yours: true|false` (whether the quoted words are the person's own: they stand in what the person wrote there,
+ * and are neither a book's nor an agent's nor nowhere to be found)
  * so Agents' memory cards always know what to print under a quote.
  */
 export async function enrichMemoryEvidenceTitles(archiveDir, items) {
@@ -102,7 +127,7 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       it.evidence.some((ev) => {
         if (!ev || !ev.ref) return false;
         if (!ev.title) return true;
-        if (typeof ev.yours !== 'boolean' && (ev.ref.startsWith('a-') || ev.ref.startsWith('h-'))) return true;
+        if (typeof ev.yours !== 'boolean' && /^(?:a|h|ms)-/.test(ev.ref)) return true;
         return false;
       })
   );
@@ -110,6 +135,8 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
   const titleByRef = new Map();
   const annotationById = new Map();
   const memoryById = new Map();
+  const manuscriptById = new Map();
+  const known = { annotationById, memoryById, manuscriptById, said: new Map() };
   if (needsArchiveLookup) {
     const archive = await loadArchive(archiveDir);
     const workById = new Map(archive.works.map((w) => [w.id, w]));
@@ -131,6 +158,7 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       }
     }
     for (const ms of archive.manuscripts) {
+      manuscriptById.set(ms.id, ms);
       titleByRef.set(ms.id, ms.title || ms.id);
       for (const ch of ms.chapters || []) {
         titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
@@ -147,11 +175,11 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
     }
   }
 
-  return items.map((item) => {
+  return Promise.all(items.map(async (item) => {
     if (!Array.isArray(item.evidence) || item.evidence.length === 0) return item;
     return {
       ...item,
-      evidence: item.evidence.map((ev) => {
+      evidence: await Promise.all(item.evidence.map(async (ev) => {
         if (!ev) return ev;
         const fallbackNoteTitle = ev.ref && ev.ref.startsWith('note:')
           ? ev.ref.slice('note:'.length).replace(/\.(?:md|markdown)$/i, '').replace(/\//g, ' · ')
@@ -161,15 +189,15 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
           : null;
         const yours = typeof ev.yours === 'boolean'
           ? ev.yours
-          : computeEvidenceYours(ev, { annotationById, memoryById });
+          : await computeEvidenceYours(archiveDir, ev, known);
         return {
           ...ev,
           ...(found ? { title: found } : {}),
           yours,
         };
-      }),
+      })),
     };
-  });
+  }));
 }
 
 /**
@@ -290,7 +318,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       }
       for (const ch of (ms.chapters || []).slice(0, 3)) {
         if (isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' })) continue;
-        const bodyText = (ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '')).trim();
+        const bodyText = closed(struck(ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : ''), NOTES)).trim();
         if (!bodyText) continue;
         const clipped = bodyText.slice(0, 1200);
         sources.push({
@@ -362,7 +390,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     const allExistingClaims = existingEntries.map((e) => e.claim).filter(Boolean);
 
     // Record exact passages AND visible prior claims leaving the machine BEFORE invoking the agent.
-    await recordOutbound(resolvedArchiveDir, {
+    const sent = await recordOutbound(resolvedArchiveDir, {
       agent,
       purpose: 'agent-memory:read',
       place: 'agent-memory',
@@ -414,6 +442,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       agent,
       prompt,
       archiveDir: resolvedArchiveDir,
+      outboundId: sent.id,
       signal: controller.signal,
       useMcp: false,
       timeoutMs: 90_000,
@@ -438,8 +467,9 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
         const src = sourceByRef.get(ref);
         if (!src) continue;
-        const quote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
-        if (quote.length < 4 || !src.rawText.includes(quote)) continue;
+        const said = typeof ev.quote === 'string' ? ev.quote.trim() : '';
+        const quote = said.length < 4 ? null : realQuote(src.rawText, said);
+        if (quote === null) continue;
         validEvidence.push({
           ref: src.ref,
           ...(src.workId ? { workId: src.workId } : {}),
@@ -461,7 +491,6 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         kind: about === 'you' ? 'understanding' : 'hypothesis',
         sure,
         evidence: validEvidence,
-        note: 'Observed during Read me.',
       });
       const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());

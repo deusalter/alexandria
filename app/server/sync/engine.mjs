@@ -23,21 +23,25 @@ import {
   computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
-  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { copyIn } from './pages.mjs';
+import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
   mergeStateJson,
   splitMark,
 } from './merge.mjs';
+import { removedFrom } from './removed.mjs';
 
-const PEER_HEARTBEAT_MS = 20_000;
-const PEER_STALE_MS = 90_000;
-const PEER_PRUNE_MS = 10 * 60 * 1000;
+// An app says that it is there when it starts and when you write, not by the clock: in a synced folder every saying is sent
+// to your other computers, and an app left open would go on saying it all day.
+const PEER_AGAIN_MS = 30 * 60 * 1000;
+const PEER_STALE_MS = 2 * 60 * 60 * 1000;
+const PEER_PRUNE_MS = 24 * 60 * 60 * 1000;
 const INCOMPLETE_RETRY_DELAYS_MS = [250, 750, 2000];
 const MAX_CONFLICT_TEXT_BYTES = 8 * 1024 * 1024;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -317,7 +321,7 @@ export async function cleanCacheConflictCopies(archiveDir) {
 }
 
 /**
- * Write or refresh this server instance's presence heartbeat file in `.alexandria/peers/`.
+ * Write or refresh this server instance's presence file in `.alexandria/peers/`.
  * Each instance owns its own filename so two open apps never conflict on presence.
  */
 export async function writePeerHeartbeat(
@@ -350,7 +354,7 @@ export async function removePeerHeartbeat(archiveDir, { instanceId = PROCESS_MAC
 }
 
 /**
- * List other live Alexandria instances currently open on this archive (same computer or synced).
+ * List other Alexandria instances open on this archive and started or written in lately (same computer or synced).
  */
 export async function listActivePeers(
   archiveDir,
@@ -672,9 +676,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
-        allowAmbiguous: isStructuredArchiveDir(relPrefix),
-      });
+      const parsedConflict = await copyIn(relPrefix, dirAbs, name, siblingFileNames);
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -730,7 +732,7 @@ export async function reconcileSyncArchive(
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
           const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
           const conflictRaw = conflictInfo.text || '';
-          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain });
+          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
               if (res.changed || !primaryExists) {
@@ -815,7 +817,7 @@ export async function reconcileSyncArchive(
         if (info.status === 'git-markers') {
           const cls = classifyArchiveFile(relPath);
           if (cls.isAppendOnlyJsonl && autoMerge) {
-            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain });
+            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain, removed: await removedFrom(base, relPath) });
             if (res && res.recordConflicts.length === 0) {
               await copyToTrash(base, fullPath).catch(() => {});
               await atomicWriteFile(fullPath, res.mergedText, 'utf8');
@@ -972,14 +974,31 @@ function scheduleIncompleteRetry(archiveDir, state) {
   state.retryTimer = timer;
 }
 
+async function syncConflict(base, conflictId) {
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  return conflicts.find((c) => c.id === conflictId) || null;
+}
+
+// An unfinished save the archive check found beside its page: two versions, settled like any other two.
+async function unfinishedConflict(base, id) {
+  const pair = await unfinishedPair(base, id);
+  if (!pair) return null;
+  const { item, saved, other } = pair;
+  const domain = classifyArchiveFile(item.target).domain;
+  return {
+    id, kind: 'file-copy', provider: 'alexandria', domain, title: friendlyTitleForPath(item.target, domain),
+    relPath: item.target, otherRelPath: item.file, openRoute: item.href, detectedAt: item.since, detail: item.problem,
+    currentMtime: saved.mtime.toISOString(), otherMtime: other.mtime.toISOString(), currentBy: 'Saved file', otherBy: 'Unfinished save',
+  };
+}
+
 /**
  * Load full side-by-side detail (both texts + line diff + allowed actions) for one conflict id.
  */
 export async function getSyncConflictDetail(archiveDir, conflictId) {
   const base = path.resolve(archiveDir);
-  invalidateSyncCache(base);
-  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
-  const item = conflicts.find((c) => c.id === conflictId);
+  const item = String(conflictId).startsWith('chk-') ? await unfinishedConflict(base, conflictId) : await syncConflict(base, conflictId);
   if (!item) return null;
 
   const currentAbs = safeResolve(base, ...item.relPath.split('/'));
@@ -1013,14 +1032,14 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
     otherText = othRead ? othRead.buf.toString('utf8') : '';
     currentRev = curRead ? contentRevision(curRead.buf) : null;
     otherRev = othRead ? contentRevision(othRead.buf) : null;
-    currentBy = null;
+    currentBy = item.currentBy || null;
     otherBy = item.otherBy || null;
   }
 
   let recordConflicts = null;
   const cls = classifyArchiveFile(item.relPath);
   if (item.kind === 'jsonl-record' || (item.kind === 'git-markers' && cls.isAppendOnlyJsonl)) {
-    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain });
+    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain, removed: await removedFrom(base, item.relPath) });
     recordConflicts = merged.recordConflicts;
   }
 
@@ -1183,10 +1202,11 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
       await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     } else {
-      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
+      const removed = await removedFrom(base, detail.relPath);
+      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain, removed });
       let finalText = merged.mergedText;
       if (choice === 'keep-other') {
-        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
+        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain, removed });
         finalText = rev.mergedText;
       } else if (choice === 'keep-both') {
         // Keep current's records + all non-conflicting records from both sides, AND append each
@@ -1357,7 +1377,7 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
 }
 
 /**
- * Start background peer presence heartbeat + initial sync protection & reconciliation for a server.
+ * Say that this app is there + initial sync protection & reconciliation for a server.
  */
 export function startSyncMonitor(
   archiveDir,
@@ -1379,7 +1399,7 @@ export function startSyncMonitor(
     refCount: 1,
     stopped: false,
     startedAt,
-    heartbeatTimer: null,
+    saidAt: Date.now(),
     initTimer: null,
     retryTimer: null,
     retryAttempt: 0,
@@ -1409,18 +1429,21 @@ export function startSyncMonitor(
   state.initTimer = setTimeout(runDeferredReconcile, 15_000);
   if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
 
-  const hb = setInterval(() => {
-    if (state.stopped) return;
-    writePeerHeartbeat(base, { instanceId, startedAt }).catch(() => {});
-  }, PEER_HEARTBEAT_MS);
-  if (typeof hb.unref === 'function') hb.unref();
-  state.heartbeatTimer = hb;
-
   return state;
 }
 
 /**
- * Stop peer presence heartbeat, cancel retry timers, and remove our presence file on server close.
+ * You wrote something here: say again that this app is there, if that was last said a while ago.
+ */
+export function notePeerActivity(archiveDir, now = Date.now()) {
+  const state = syncMonitors.get(archiveKey(path.resolve(archiveDir)));
+  if (!state || state.stopped || Math.abs(now - state.saidAt) < PEER_AGAIN_MS) return;
+  state.saidAt = now;
+  state.saying = writePeerHeartbeat(state.archiveDir, { instanceId: state.instanceId, startedAt: state.startedAt }).catch(() => {});
+}
+
+/**
+ * Cancel retry timers, and remove our presence file on server close.
  */
 export async function stopSyncMonitor(archiveDir) {
   const base = path.resolve(archiveDir);
@@ -1432,10 +1455,6 @@ export async function stopSyncMonitor(archiveDir) {
   if (state.refCount > 0) return;
 
   state.stopped = true;
-  if (state.heartbeatTimer) {
-    clearInterval(state.heartbeatTimer);
-    state.heartbeatTimer = null;
-  }
   if (state.initTimer) {
     clearTimeout(state.initTimer);
     state.initTimer = null;
@@ -1446,6 +1465,7 @@ export async function stopSyncMonitor(archiveDir) {
   }
   syncMonitors.delete(key);
   archiveFileCheckCaches.delete(key);
+  await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 

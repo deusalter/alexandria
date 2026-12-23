@@ -624,6 +624,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: res.reason });
           continue;
         }
+        if (res.quote) p.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(p);
@@ -674,6 +675,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: res.reason });
           continue;
         }
+        if (res.quote) s.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(s);
@@ -817,6 +819,18 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       return false;
     }
     cleanParams.groups = keptGroups;
+    return true;
+  }
+
+  if (verb === 'draft.aim') {
+    const refuse = (param, reason) => { refused.push({ index, verb, param, value: cleanParams[param], reason }); return false; };
+    const { manuscript, words, until, day } = cleanParams;
+    if (!/^ms-[^/]+$/.test(manuscript) || (archiveIdx && !archiveIdx.has(manuscript))) return refuse('manuscript', `Manuscript "${manuscript}" does not exist in this archive.`);
+    if (words === undefined && day === undefined) return refuse('words', 'draft.aim needs words, or day.');
+    if (until !== undefined && words === undefined) return refuse('until', 'draft.aim needs words to have by that day.');
+    const at = until === undefined ? null : new Date(until + 'T00:00:00Z');
+    if (at && (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== until)) return refuse('until', 'until must be a day like 2027-03-01.');
+    for (const k of ['words', 'day']) if (cleanParams[k] !== undefined) cleanParams[k] = Math.round(cleanParams[k]);
     return true;
   }
 
@@ -1297,6 +1311,7 @@ export function validateDirectives(list, options = {}) {
         verb === 'library.group' ||
         verb === 'desk.set' ||
         verb === 'morning.compose' ||
+        verb === 'draft.aim' ||
         (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
       const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);

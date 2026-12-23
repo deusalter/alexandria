@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
+  slugify,
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
@@ -10,7 +12,14 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { idBeside } from '../note-ids.mjs';
+import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
+import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
+import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
+import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -36,6 +45,9 @@ function normalizeRef(raw) {
   }
   return s;
 }
+
+/** No step up in a path. Dots within a name are part of it: "And then....md". */
+const plainRef = (ref) => !/[\0\\]/.test(ref) && !ref.split(/[/:]/).includes('..');
 
 function sha256Hex(text) {
   return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
@@ -147,13 +159,40 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
+            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
           });
         }
       } catch {}
     }
   }
 
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks };
+  const entries = await entriesForRules(archiveDir, await getExclusions(archiveDir));
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries };
+}
+
+/**
+ * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
+ * about an entry. Which file has which id can change at any moment, so it is never kept for the next question.
+ */
+export async function entriesForRules(archiveDir, rules) {
+  return [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))
+    ? idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'))
+    : null;
+}
+
+/**
+ * For an entry the index knows by its file `rel` and an `id`: the id it has now, and the rule that keeps it from
+ * agents, if one does. The index follows the files a moment later, so a rule about either id counts. A file that is
+ * gone, or is a copy of another by now, is known to no rule, so nobody is told of it: its id is null.
+ */
+export function entriesAsked(exclusions, archiveMap) {
+  const given = archiveMap?.entries?.given;
+  const idOf = new Map([...(given || [])].map(([id, { file }]) => [`memory/yours/${file}`, id]));
+  const rule = (id) => matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap);
+  return (rel, id) => {
+    const now = idOf.get(rel) || (given && rel.startsWith('memory/yours/') ? null : id);
+    return { id: now, hit: now && (rule(now) || (now !== id && rule(id)) || null) };
+  };
 }
 
 /**
@@ -327,8 +366,167 @@ function normalizeExclusionList(list) {
         kind: typeof x.kind === 'string' && x.kind ? x.kind : inferKindFromRef(ref),
         label: typeof x.label === 'string' ? x.label : '',
         added: typeof x.added === 'string' ? x.added : todayIso(),
+        ...filesOfRule(x),
       };
     });
+}
+
+/**
+ * The removed notes that are private with the note `ref`: those named after it and, when another note has the id by
+ * now, those that had it, under the id they would come back with. What the note itself was before is not another one.
+ */
+async function removedBeside(archiveDir, ref, taken) {
+  const out = [];
+  const present = [];
+  const rowsOf = (raw) => raw.split(/\r?\n/).flatMap((line) => {
+    if (!line.includes(ref)) return [];
+    try {
+      const row = JSON.parse(line);
+      return typeof row?.id === 'string' ? [{ line, row }] : [];
+    } catch {
+      return [];
+    }
+  });
+  const read = async (folder, each) => {
+    const names = await fs.readdir(safeResolve(archiveDir, folder)).catch(() => []);
+    for (const name of names) {
+      if (name.endsWith('.jsonl')) for (const x of rowsOf(await fs.readFile(safeResolve(archiveDir, folder, name), 'utf8').catch(() => ''))) each(x);
+    }
+  };
+  if (taken) await read('notes', ({ row }) => { if (row.id === ref) present.push(row); });
+  // One that says other words may be another note. It is then private once too often, not once too seldom.
+  const same = (a, b) => a.date === b.date && markUids(a).some((u) => markUids(b).includes(u))
+    && (Boolean(a.uids && b.uids) || (a.note || '') === (b.note || ''));
+  await read('.trash', ({ line, row }) => {
+    const label = String(row.note || row.quote || '').trim().slice(0, 80);
+    if (noteIdsBefore(row.id).includes(ref)) out.push({ id: row.id, label });
+    else if (row.id === ref && taken && !present.some((x) => same(x, row))) out.push({ id: idBeside(ref, line), label });
+  });
+  return out;
+}
+
+/**
+ * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
+ * passed to another file since: what you said about that other one stays with it.
+ */
+async function rulesBeside(archiveDir, current, ref, marking) {
+  if (!ref.startsWith('h-')) {
+    const others = (rules) => rules.filter((x) => x.ref !== ref);
+    const items = others(current.items);
+    if (!marking && ref.startsWith('a-') && items.length < current.items.length) {
+      // A note named after this one was private with it, and may be the one you meant: from now on by itself.
+      const { annotationToWork } = await loadArchiveExclusionMap(archiveDir);
+      const own = new Set([...current.items, ...current.allow].map((x) => x.ref));
+      for (const id of annotationToWork.keys()) {
+        if (!own.has(id) && noteIdsBefore(id).includes(ref)) items.push({ ref: id, kind: 'note', label: '', added: todayIso() });
+      }
+      // So was one that lies in the trash, and it may come back.
+      for (const { id, label } of await removedBeside(archiveDir, ref, annotationToWork.has(ref))) {
+        if (!own.has(id) && !annotationToWork.has(id) && !items.some((x) => x.ref === id)) items.push({ ref: id, kind: 'note', label, added: todayIso() });
+      }
+    }
+    return {
+      items,
+      allow: others(current.allow),
+      its: () => ({}),
+      held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
+    };
+  }
+  const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  let items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
+  const written = ids.given.get(ref)?.says;
+  if (!marking && written) {
+    // The others that have the same id written in them were private with it, and may be the one you meant: from now
+    // on each has a rule that names its file.
+    const shut = (rules, id) => matchExclusion({ items: rules.filter((x) => x.ref.startsWith('h-')), allow: current.allow }, id, { kind: 'memory' }, { entries: ids });
+    for (const [id, { file, says }] of ids.given) {
+      if (says !== written || id === ref || !shut(current.items, id)) continue;
+      const its = items.find((x) => x.ref === id);
+      if (its ? its.files?.includes(file) : items.some((x) => x.files?.includes(file))) continue;
+      items = items.filter((x) => x !== its);
+      items.push({ ref: id, kind: 'memory', label: file.replace(/\.md$/i, ''), added: todayIso(), ...its, files: [...(its?.files || []), file] });
+    }
+  }
+  return {
+    items: items.map((x) => withIdOfFile(x, ids)),
+    allow: rulesOfOthers(current.allow, ref, ids),
+    its: (rules, mark = false) => (mark ? withIdOfFile(filesFor(rules, ref, ids), ids) : filesFor(rules, ref, ids)),
+    // The mark of another entry may still hold for this one. All your days private is no such mark.
+    held: !items.some((x) => x.ref === 'all:memory') && (heldByOthers(items, current.items, ref, ids) || ruleOfTwin(items, ref, ids)) && { files: [ids.given.get(ref).file] },
+  };
+}
+
+/** The ids of entries that no new one may get (`idsTaken`). */
+export async function takenEntryIds(archiveDir) {
+  // Rules that cannot be read keep nobody from writing.
+  const rules = await getExclusions(archiveDir).catch(() => ({ items: [], allow: [] }));
+  return idsTaken(rules, await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')));
+}
+
+/**
+ * Lets the rules about entries learn the files they are about (`learnFiles`). `updated` stays as it is: two
+ * computers that learn the same write the same.
+ */
+export async function learnEntryRules(archiveDir) {
+  const about = (rules) => [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'));
+  if (!about(await getExclusions(archiveDir))) return;
+  await withArchiveLock(archiveDir, 'privacy', async () => {
+    const current = await getExclusions(archiveDir);
+    const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
+    const ids = await idsOfEntries(dirAbs);
+    const prints = await readPrints(archiveDir);
+    const renamed = await findRenamed(dirAbs, current, ids.names, prints);
+    const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
+    const named = doubted || withRenamed(current, renamed);
+    const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
+    if (learnt) {
+      for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
+      await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
+    }
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
+  });
+}
+
+/** What the rules about entries are learnt from, as it is now: it is another word when a file changed. Null without such rules. */
+export async function entriesNow(archiveDir) {
+  const rules = await getExclusions(archiveDir);
+  if (![...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))) return null;
+  const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
+  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => /\.md$/i.test(n)).sort();
+  const hash = crypto.createHash('sha256').update(JSON.stringify([rules.items, rules.allow]));
+  for (let i = 0; i < names.length; i += 64) {
+    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n)).catch(() => null)));
+    stats.forEach((st, k) => hash.update(`\n${names[i + k]} ${st?.size} ${st?.mtimeMs}`));
+  }
+  return hash.digest('hex');
+}
+
+/** The same now, and again whenever an entry changes. `await stop()` ends it. */
+export async function followEntryRules(archiveDir, index) {
+  let running = null;
+  let again = false;
+  const learn = () => {
+    again = true;
+    running ||= (async () => {
+      while (again) {
+        again = false;
+        await learnEntryRules(archiveDir).catch(() => {});
+      }
+      running = null;
+    })();
+    return running;
+  };
+  const onChange = (event) => {
+    if ((event?.changes || []).some((c) => c.kind === 'memory')) learn();
+  };
+  index.on('change', onChange);
+  await learn();
+  return {
+    async stop() {
+      index.off('change', onChange);
+      await running;
+    },
+  };
 }
 
 const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -375,20 +573,26 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   if (!ref) {
     throw httpError(400, 'A non-empty ref is required.');
   }
-  if (ref.includes('\0') || ref.includes('..') || ref.includes('\\')) {
+  if (!plainRef(ref)) {
     throw httpError(400, 'Invalid ref.');
   }
 
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const items = current.items.filter((x) => x.ref !== ref);
-    const allow = excluded ? current.allow.filter((x) => x.ref !== ref) : current.allow;
+    const beside = await rulesBeside(archiveDir, current, ref, excluded);
+    const { items } = beside;
+    const allow = excluded ? beside.allow : current.allow;
+    if (!excluded && beside.held) {
+      allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
+      allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    }
     if (excluded) {
       items.push({
         ref,
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
+        ...beside.its(current.items, true),
       });
     }
     items.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -403,6 +607,9 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     await atomicWriteJson(filePath, next);
     return next;
   });
+  // So that the file is known again when it is renamed.
+  if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  return done;
 }
 
 /**
@@ -414,20 +621,23 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   if (!ref) {
     throw httpError(400, 'A non-empty ref is required.');
   }
-  if (ref.includes('\0') || ref.includes('..') || ref.includes('\\')) {
+  if (!plainRef(ref)) {
     throw httpError(400, 'Invalid ref.');
   }
 
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
-    const allow = current.allow.filter((x) => x.ref !== ref);
-    const items = allowed ? current.items.filter((x) => x.ref !== ref) : current.items;
+    const beside = await rulesBeside(archiveDir, current, ref, false);
+    const { allow } = beside;
+    const items = allowed ? beside.items : current.items;
     if (allowed) {
       allow.push({
         ref,
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
+        ...beside.its(current.allow),
+        ...(allowed && beside.held),
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -442,6 +652,9 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     await atomicWriteJson(filePath, next);
     return next;
   });
+  // So that the file is known again when it is renamed.
+  if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  return done;
 }
 
 /**
@@ -535,6 +748,86 @@ export async function getArchiveSensitivity(archiveDir) {
   };
 }
 
+/** The ids that a mark or note had before it got one of its own beside another, the last one first. */
+export function noteIdsBefore(ref) {
+  const before = /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?.[1];
+  return before ? [before, ...noteIdsBefore(before)] : [];
+}
+
+/**
+ * The rule that keeps a page private because of another one it may be a copy of, or null:
+ * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
+ *   note is gone;
+ * - a mark or note that got a new id because another one has its own: two versions kept after a sync, two notes of
+ *   two computers with one id, or a removed one that came back. It is called `<its old id>-<6 hex>`;
+ * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
+ *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
+ *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
+ *   While that file cannot be found, the rule holds for all of that day that you did not open;
+ * - an entry that has the `id` of a private one written in it, because one is a copy of the other (`ruleOfTwin`);
+ * - an entry that says no date, when there is a rule for a day that names no file and that no entry has;
+ * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
+ * One page too many stays private, rather than one too few. A rule of its own always comes first.
+ */
+function matchAlike(findExcluded, items, ref, archiveMap) {
+  for (const old of noteIdsBefore(ref)) {
+    const hit = findExcluded(old);
+    if (hit) return hit;
+  }
+  if (ref.startsWith('note:')) {
+    for (const rel of originalsOfNote(ref.slice('note:'.length))) {
+      const hit = findExcluded(`note:${rel}`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!ref.startsWith('h-')) return null;
+  const { carried, besides, given: files } = archiveMap?.entries || {};
+  const mine = files?.get(ref);
+  if (mine) {
+    const twin = ruleOfTwin(items, ref, archiveMap.entries);
+    if (twin) return twin;
+    const its = !mine.long || files.has(mine.long) || carried.has(mine.long) ? null : findExcluded(mine.long);
+    if (its) return its;
+    // It had the day on which it was read once. A mark on an id that no entry has may be its own.
+    const lost = mine.undated && items.find((x) => /^h-\d{4}-\d{2}-\d{2}(-|$)/.test(x.ref) && !x.files && !files.has(x.ref) && !carried.has(x.ref));
+    if (lost) return lost;
+  }
+  const given = (id) => (carried?.has(id) ? null : items.find((x) => x.ref.startsWith('h-') && (id === x.was || id.startsWith(`${x.was || x.ref}-`))) || null);
+  const first = besides?.get(ref);
+  if (!first) return given(ref);
+  return findExcluded(first)
+    || (carried.has(first) ? null : items.find((x) => x.ref.startsWith(`${first}-`) && !carried.has(x.ref)) || null);
+}
+
+/**
+ * Pages you see that are private because of another one, with the rule that makes them so: `{ [ref]: ref }`.
+ * `entryIds` are the ids of the entries as they are shown.
+ */
+export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
+  const out = {};
+  const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
+  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref)) };
+  const notes = without.items.some((x) => x.ref.startsWith('a-'));
+  const archiveMap = entryIds.length || notes ? await loadArchiveExclusionMap(archiveDir) : null;
+  const look = (ref) => {
+    if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
+    const hit = matchExclusion(without, ref, {}, archiveMap);
+    if (hit) out[ref] = hit.ref;
+  };
+  for (const id of entryIds) look(id);
+  if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
+  const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
+  for (const folder of folders) {
+    const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+    for (const name of names) {
+      const rel = folder === '.' ? name : `${folder}/${name}`;
+      if (originalsOfNote(rel).length && !copyOfNote(name, names)) look(`note:${rel}`);
+    }
+  }
+  return out;
+}
+
 /**
  * Check whether a ref (and optional parent metadata) is excluded by a loaded exclusion set.
  * Walks from most-specific ref to least-specific ancestor/scope: the first hit in `allow`
@@ -563,7 +856,18 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
   }
 
+  // A rule that names its files is about that entry, whatever id it has now.
+  const fileOf = (candidate) => archiveMap?.entries?.given.get(candidate)?.file;
+  const naming = (rules, candidate) => {
+    const file = candidate.startsWith('h-') && fileOf(candidate);
+    return (file && rules?.find((x) => x.files?.includes(file))) || null;
+  };
+
   const findExcluded = (candidate) => {
+    if (candidate.startsWith('h-')) {
+      const its = naming(items, candidate);
+      if (its || naming(exclusionsData.allow, candidate)) return its;
+    }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
       return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
@@ -571,7 +875,13 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     return null;
   };
   const findAllowed = (candidate) => {
-    if (byAllowed.has(candidate)) return byAllowed.get(candidate);
+    if (byAllowed.has(candidate)) {
+      const rule = byAllowed.get(candidate);
+      // An entry without an `id` may have come by the id of the one that was opened.
+      const now = rule.files && fileOf(candidate);
+      if (!now || rule.files.includes(now)) return rule;
+    }
+    if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
       return byAllowedNoteLower.get(candidate.toLowerCase()) || null;
     }
@@ -581,14 +891,25 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
-  for (const candidate of chain) {
+  // Closing a passage closes the margin note beside it. Opening one passage does not open the note: that
+  // passage is asked only whether it is closed.
+  const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
+  for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
     }
+    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) : null;
+    if (besideHit) {
+      return besideHit;
+    }
     if (findAllowed(candidate)) {
       return null;
+    }
+    if (candidate === chain[0]) {
+      const alike = matchAlike(findExcluded, items, candidate, archiveMap);
+      if (alike) return alike;
     }
   }
 
@@ -616,6 +937,57 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   return null;
 }
 
+/** The title and the words of an entry, read once for each map. */
+const entriesRead = new WeakMap();
+function readEntry(dir, entry) {
+  if (!entriesRead.has(entry)) {
+    let read = null;
+    try {
+      const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
+      const name = path.basename(entry.file, '.md');
+      const named = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(name)?.[1] || slugify(name, 'entry'); // as the index names one without a title
+      read = { title: (typeof fm.title === 'string' && fm.title) || named.replace(/-/g, ' '), body, has: excerptsOf(body) };
+    } catch {}
+    entriesRead.set(entry, read);
+  }
+  return entriesRead.get(entry);
+}
+
+/**
+ * The same for a `ref` that was written down before: what an agent remembers, or an earlier turn. An entry whose file
+ * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. Its words show
+ * whether it is: those quoted from it (`meta.quote`), or the excerpt that was sent (`meta.sent`, `{ text, title }`). When
+ * another of that day is private, nothing else does.
+ */
+export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap);
+  const id = normalizeRef(ref).split(/[:#]/)[0];
+  const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
+  const { carried, given, dir } = archiveMap?.entries || {};
+  if (hit || !day || !given) return hit;
+  // One with an `id` in its file has always had that, unless this one got its own when it had it already.
+  const own = carried.has(id);
+  const ofDay = (x) => x === day || x.startsWith(`${day}-`);
+  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
+  for (const [at, { file, long, date }] of given) {
+    if (other) break;
+    if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
+    other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
+  }
+  const { sent } = meta;
+  const words = String((sent ? sent.text : meta.quote) ?? '').trim();
+  if (!words) return other;
+  const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
+  // A search may have found it by its title, and then that is all that was sent: under its day and its title.
+  const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
+  const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
+  if (byTitle && entry && plain(words) === plain(entry.title)) return null;
+  const its = entry && !byTitle && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
+  if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
+  return its && isLongEnoughToQuote(words) ? null : other;
+}
+
 /**
  * Check whether an agent memory entry is excluded — either directly by its id / all:agent-memory,
  * or indirectly because its target, evidence, or sources cite an excluded book, memory, or note.
@@ -630,7 +1002,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     if (direct) return direct;
   }
   if (typeof mem.target === 'string' && mem.target.trim()) {
-    const targetHit = matchExclusion(exclusionsData, mem.target, {}, archiveMap);
+    const said = [mem.evidence, mem.sources].flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((x) => typeof x?.quote === 'string' && resolveAnchorRef(x) === mem.target.trim())
+      .map((x) => x.quote).sort((a, b) => b.length - a.length);
+    const targetHit = matchKept(exclusionsData, mem.target, { quote: said[0] }, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {
@@ -638,10 +1013,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!ev || typeof ev !== 'object') continue;
       const evRef = resolveAnchorRef(ev);
       if (evRef || ev.workId || ev.textId || ev.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           evRef,
-          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId },
+          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId, quote: ev.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -653,10 +1028,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!src || typeof src !== 'object') continue;
       const srcRef = resolveAnchorRef(src);
       if (srcRef || src.workId || src.textId || src.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           srcRef,
-          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId },
+          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId, quote: src.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -721,6 +1096,7 @@ export async function previewOutbound(
     prompt = '',
     place = '',
     anchor = null,
+    keptAnchor = false, // of a conversation from before
     contextItems = [],
     memoryEntries = [],
   } = {}
@@ -739,7 +1115,7 @@ export async function previewOutbound(
 
     if (anchorRefs.length > 0) {
       for (const anchorRef of anchorRefs) {
-        const anchorHit = matchExclusion(
+        const anchorHit = (keptAnchor ? matchKept : matchExclusion)(
           exclusions,
           anchorRef,
           {
@@ -747,6 +1123,7 @@ export async function previewOutbound(
             textId: anchor.textId,
             manuscriptId: anchor.manuscriptId,
             kind: anchor.kind,
+            quote: anchor.quote,
           },
           archiveMap
         );
@@ -895,6 +1272,10 @@ export async function recordOutbound(
     purpose = 'conversation',
     threadId = null,
     place = '',
+    source = null,
+    tool = null,
+    query = null,
+    project = null,
     items = [],
     excluded = [],
     promptChars = 0,
@@ -955,6 +1336,10 @@ export async function recordOutbound(
       purpose: String(purpose || 'conversation'),
       ...(threadId ? { threadId } : {}),
       place: String(place || ''),
+      ...(source ? { source: String(source) } : {}),
+      ...(tool ? { tool: String(tool) } : {}),
+      ...(typeof query === 'string' && query.trim() ? { query: query.trim().slice(0, 240) } : {}),
+      ...(typeof project === 'string' && project.trim() ? { project: project.trim().slice(0, 120) } : {}),
       items: cleanItems,
       excluded: cleanExcluded,
       promptChars: pChars,
@@ -970,10 +1355,22 @@ export async function recordOutbound(
   });
 }
 
+/** What was written down as sent never left, because the agent did not start: the record says so, and why. */
+export async function markUnsent(archiveDir, id, why) {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
+    const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
+    const lines = await readOutboundLines(filePath);
+    const at = lines.findLastIndex((line) => { try { return JSON.parse(line)?.id === id; } catch { return false; } });
+    if (at < 0) return;
+    lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), unsent: String(why || 'The agent did not start.').slice(0, 500) });
+    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+  });
+}
+
 /**
  * List outbound transmission records, newest first.
  */
-export async function listOutbound(archiveDir, { agent = null, threadId = null, limit = 100 } = {}) {
+export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, limit = 100 } = {}) {
   const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
   const lines = await readOutboundLines(filePath);
   const records = [];
@@ -983,6 +1380,7 @@ export async function listOutbound(archiveDir, { agent = null, threadId = null, 
       if (!obj || typeof obj !== 'object') continue;
       if (agent && obj.agent !== agent) continue;
       if (threadId && obj.threadId !== threadId) continue;
+      if (source && obj.source !== source) continue;
       records.push(obj);
     } catch {
       // Skip malformed line without breaking ledger inspection.

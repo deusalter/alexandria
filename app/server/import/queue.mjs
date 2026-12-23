@@ -10,18 +10,26 @@ import {
   atomicWriteFile,
   atomicWriteJson,
 } from './common.mjs';
+import { enterArchiveRequest, keepArchiveRequest } from '../archive-gate.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
-import { findDuplicateWork } from './works.mjs';
+import { findDuplicateWork, buildDuplicateWorkIndex } from './works.mjs';
 import {
   SUPPORTED_IMPORT_EXTENSIONS,
   detectImportFormat,
   formatImportError,
   importBuffer,
 } from './index.mjs';
+import {
+  importWebPage,
+  validateWebUrlSyntax,
+  urlDisplayName,
+} from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
+import { isSavedPageAssetsDir } from './folder.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
+const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
 const SKIP_FILES = new Set(['thumbs.db', '.ds_store', 'desktop.ini']);
 const QUEUE_REL = path.join('.alexandria', 'import-queue.json');
@@ -45,15 +53,23 @@ function yieldTurn() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+function compactWorkSummary(work) {
+  if (!work || typeof work !== 'object') return undefined;
+  const { toc, textIds, description, ...rest } = work;
+  return rest;
+}
+
 function toPublicItem(rec) {
   const out = {
     id: rec.id,
     filename: rec.filename,
     state: rec.state,
   };
+  if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
   if (rec.work) out.work = rec.work;
   if (rec.highlights) out.highlights = rec.highlights;
   if (rec.same) out.same = rec.same;
+  if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
   return out;
 }
@@ -103,7 +119,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   const discovered = [];
   const visitedDirs = new Set();
 
-  async function walk(dir, relPrefix) {
+  async function walk(dir, relPrefix, insideSavedAssets = false) {
     let realDir;
     try {
       realDir = await fs.realpath(dir);
@@ -122,6 +138,8 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
+    const resolved = [];
+    const siblingHtmlStems = new Set();
     for (const entry of entries) {
       const name = entry.name;
       if (!name || name.startsWith('.')) continue;
@@ -143,9 +161,20 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
         }
       }
 
+      if (isFile) {
+        const ext = path.extname(lower);
+        if (HTML_SAVED_PAGE_EXTS.has(ext)) {
+          siblingHtmlStems.add(lower.slice(0, -ext.length));
+        }
+      }
+      resolved.push({ name, lower, fullPath, relPath, isDir, isFile });
+    }
+
+    for (const { name, lower, fullPath, relPath, isDir, isFile } of resolved) {
       if (isDir) {
         if (SKIP_DIRS.has(name) || SKIP_DIRS.has(lower)) continue;
-        if (recursive) await walk(fullPath, relPath);
+        const childSavedAssets = insideSavedAssets || isSavedPageAssetsDir(name, siblingHtmlStems);
+        if (recursive) await walk(fullPath, relPath, childSavedAssets);
         continue;
       }
       if (!isFile) continue;
@@ -153,6 +182,7 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
 
       const ext = path.extname(lower);
       if (!SUPPORTED_EXT_SET.has(ext)) continue;
+      if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
@@ -178,6 +208,11 @@ export class ImportQueue extends EventEmitter {
     this.activeDonePromise = null;
     this.closed = false;
     this.saveChain = Promise.resolve();
+    this.persistTimer = null;
+    this.persistDirtyCount = 0;
+    this.pendingUnlinks = [];
+    this.preservedStaging = new Set();
+    this.dupIndex = null;
     this.seq = 0;
   }
 
@@ -205,7 +240,52 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _loadFromDisk() {
-    const raw = await readJsonIfExists(this.queueFile, null).catch(() => null);
+    let raw = null;
+    let queueFileTrusted = false;
+    let queueFileCorrupt = false;
+    try {
+      const txt = await fs.readFile(this.queueFile, 'utf8');
+      const parsed = JSON.parse(txt);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+        raw = parsed;
+        queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    }
+    if (queueFileCorrupt) {
+      // Preserve a copy of the unreadable queue file in .trash/ and remember every existing
+      // staged file so a later enqueue + restart never sweeps uploads from the damaged queue.
+      try {
+        const trashDir = safeResolve(this.archiveDir, '.trash');
+        await ensureDir(trashDir);
+        const backupPath = path.join(trashDir, `import-queue.corrupt-${Date.now()}.json`);
+        await fs.copyFile(this.queueFile, backupPath);
+      } catch {
+        // best-effort backup
+      }
+      try {
+        const stagedEntries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+        for (const e of stagedEntries) {
+          if (e.isFile()) this.preservedStaging.add(e.name.toLowerCase());
+        }
+      } catch {
+        // staging dir may not exist
+      }
+    }
+    if (raw && Array.isArray(raw.preservedStaging)) {
+      for (const name of raw.preservedStaging) {
+        if (typeof name === 'string' && name.trim()) {
+          this.preservedStaging.add(name.trim().toLowerCase());
+        }
+      }
+    }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
     const validStates = new Set(['waiting', 'reading', 'done', 'same', 'failed', 'cancelled']);
     let dirty = false;
@@ -220,33 +300,69 @@ export class ImportQueue extends EventEmitter {
         state: validStates.has(r.state) ? r.state : 'failed',
         work: r.work || undefined,
         same: typeof r.same === 'string' ? r.same : undefined,
+        sameReason: typeof r.sameReason === 'string' ? r.sameReason : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
         stagedPath: this._fromStoredPath(r.stagedPath),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
+        sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl : null,
+        fetchedFinalUrl: typeof r.fetchedFinalUrl === 'string' ? r.fetchedFinalUrl : null,
         collections: Array.isArray(r.collections) ? r.collections : [],
         calibreMeta: r.calibreMeta && typeof r.calibreMeta === 'object' ? r.calibreMeta : null,
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
-      // Recover items that were mid-read when the server shut down
-      if (rec.state === 'reading') {
-        const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
-        if (hasSource) {
-          rec.state = 'waiting';
-        } else {
-          rec.state = 'failed';
-          rec.error = 'Import stopped before finishing. Try adding the file again.';
-        }
+      // Never auto-fetch a web URL on restart: a web fetch only starts when the person asks.
+      if (rec.sourceUrl && (rec.state === 'reading' || rec.state === 'waiting')) {
+        rec.state = 'failed';
+        rec.error = 'Saving this web page stopped before finishing. Try again if you still want it.';
+        dirty = true;
+      } else if (rec.state === 'reading') {
+        // Always route back through 'waiting' so _processOne can check _findExistingByQueueId
+        // even if the staged upload file was already unlinked after the book committed.
+        rec.state = 'waiting';
         dirty = true;
       }
       this.records.push(rec);
     }
 
+    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly,
+    // and mark `loaded = true` strictly AFTER sweeping so no concurrent enqueueBuffer can race with the sweep.
+    if (queueFileTrusted) {
+      await this._sweepOrphanedStaging().catch(() => {});
+    }
     this.loaded = true;
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
+    }
+  }
+
+  async _sweepOrphanedStaging() {
+    let entries;
+    try {
+      entries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const referenced = new Set();
+    for (const r of this.records) {
+      if (r.stagedPath) referenced.add(path.resolve(r.stagedPath).toLowerCase());
+    }
+    const now = Date.now();
+    for (const e of entries) {
+      const full = path.resolve(this.stagingDir, e.name);
+      if (e.isFile()) {
+        if (this.preservedStaging.has(e.name.toLowerCase())) continue;
+        if (!referenced.has(full.toLowerCase())) {
+          await safeUnlink(full);
+        }
+      } else if (e.isDirectory() && e.name.startsWith('build-')) {
+        const st = await fs.stat(full).catch(() => null);
+        if (st && now - st.mtimeMs > 60_000) {
+          await fs.rm(full, { recursive: true, force: true }).catch(() => {});
+        }
+      }
     }
   }
 
@@ -255,9 +371,16 @@ export class ImportQueue extends EventEmitter {
     return `imp-${Date.now()}-${this.seq}-${crypto.randomBytes(2).toString('hex')}`;
   }
 
-  _persist() {
+  _persist({ allowWhenClosed = false } = {}) {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.persistDirtyCount = 0;
+    const toUnlink = this.pendingUnlinks.length > 0 ? this.pendingUnlinks.splice(0) : [];
     const snapshot = {
       version: 1,
+      ...(this.preservedStaging.size > 0 ? { preservedStaging: [...this.preservedStaging] } : {}),
       items: this.records.map((r) => ({
         ...r,
         stagedPath: this._toStoredPath(r.stagedPath),
@@ -266,13 +389,92 @@ export class ImportQueue extends EventEmitter {
       })),
     };
     const write = async () => {
-      if (this.closed) return;
+      if (this.closed && !allowWhenClosed) return;
       await ensureDir(path.dirname(this.queueFile));
       await atomicWriteJson(this.queueFile, snapshot);
+      // Unlink staged files strictly AFTER the updated queue state is safely on disk
+      for (const p of toUnlink) await safeUnlink(p);
     };
     const next = this.saveChain.then(write, write);
     this.saveChain = next.catch(() => {});
     return next;
+  }
+
+  _queueStagedUnlink(stagedPath) {
+    if (stagedPath) this.pendingUnlinks.push(stagedPath);
+  }
+
+  _schedulePersist() {
+    this.persistDirtyCount += 1;
+    if (this.persistDirtyCount >= 10) {
+      return this._persist();
+    }
+    if (!this.persistTimer) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        if (!this.closed && this.persistDirtyCount > 0) {
+          this._persist().catch(() => {});
+        }
+      }, 250);
+      this.persistTimer.unref();
+    }
+    return Promise.resolve();
+  }
+
+  async _booksDirNames() {
+    const booksDir = safeResolve(this.archiveDir, 'books');
+    try {
+      const entries = await fs.readdir(booksDir, { withFileTypes: true });
+      const names = [];
+      for (const e of entries) {
+        if (e.isDirectory() && !e.name.startsWith('.')) names.push(e.name);
+      }
+      names.sort();
+      return names;
+    } catch {
+      return [];
+    }
+  }
+
+  async _ensureDupIndex() {
+    const names = await this._booksDirNames();
+    const dirSig = names.join('\n');
+    if (!this.dupIndex || this.dupIndex.dirSig !== dirSig) {
+      this.dupIndex = await buildDuplicateWorkIndex(this.archiveDir);
+      this.dupIndex.dirSet = new Set(names);
+      this.dupIndex.dirSig = dirSig;
+    }
+    return this.dupIndex;
+  }
+
+  _recordWorkInDupIndex(work, { isNewDir }) {
+    if (!work || !work.id || !this.dupIndex) return;
+    this.dupIndex.add(work, { isNewDir });
+    if (this.dupIndex.dirSet) {
+      this.dupIndex.dirSet.add(work.id);
+      this.dupIndex.dirSig = [...this.dupIndex.dirSet].sort().join('\n');
+    }
+  }
+
+  async _findDuplicateFast(query) {
+    const idx = await this._ensureDupIndex();
+    const hit = idx.find(query);
+    if (!hit || !hit.match) return null;
+    const metaPath = safeResolve(this.archiveDir, 'books', hit.match.id, 'meta.json');
+    if (await fileExists(metaPath)) return hit;
+    this.dupIndex = null;
+    return findDuplicateWork(this.archiveDir, query);
+  }
+
+  async _findExistingByQueueId(queueId) {
+    const idx = await this._ensureDupIndex();
+    const hit = idx.findByQueueId(queueId);
+    if (!hit) return null;
+    const metaPath = safeResolve(this.archiveDir, 'books', hit.id, 'meta.json');
+    const fresh = await readJsonIfExists(metaPath, null).catch(() => null);
+    if (fresh && fresh.importQueueId === queueId) return fresh;
+    this.dupIndex = null;
+    return null;
   }
 
   _emitItem(rec) {
@@ -281,6 +483,10 @@ export class ImportQueue extends EventEmitter {
 
   _emitRemoved(id) {
     this.emit('change', { type: 'removed', id });
+  }
+
+  _emitSnapshot() {
+    this.emit('change', { type: 'snapshot', items: this.records.map(toPublicItem) });
   }
 
   async list() {
@@ -434,6 +640,41 @@ export class ImportQueue extends EventEmitter {
     };
   }
 
+  async enqueueUrl(rawUrl, { collections = [], _testNetwork = null } = {}) {
+    await this.ensureLoaded();
+    const { parsed } = validateWebUrlSyntax(rawUrl, { _testNetwork });
+    const id = this._nextId();
+    const rec = {
+      id,
+      filename: urlDisplayName(parsed.href),
+      state: 'waiting',
+      stagedPath: null,
+      sourcePath: null,
+      sourceDir: null,
+      sourceUrl: parsed.href,
+      fetchedFinalUrl: null,
+      collections: Array.isArray(collections) ? collections.filter(Boolean) : [],
+      mode: 'normal',
+      replaceWorkId: null,
+    };
+    if (_testNetwork) {
+      // Kept only in memory on the queue instance (never serialized to disk)
+      if (!this._testNetworks) this._testNetworks = new Map();
+      this._testNetworks.set(id, _testNetwork);
+    }
+    this.records.push(rec);
+    await this._persist();
+    this._emitItem(rec);
+    this._kickWorker();
+    return toPublicItem(rec);
+  }
+
+  /** The Calibre books that wait here or are being read, by their keys. */
+  async comingFromCalibre() {
+    await this.ensureLoaded();
+    return new Set(this.records.filter((r) => (r.state === 'waiting' || r.state === 'reading') && r.calibreMeta?.calibreKey).map((r) => r.calibreMeta.calibreKey));
+  }
+
   async enqueueCalibreEntries(entries) {
     await this.ensureLoaded();
     if (!Array.isArray(entries) || entries.length === 0) return [];
@@ -503,13 +744,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'failed' && rec.state !== 'cancelled') {
         throw httpError(400, 'Only failed or cancelled imports can be retried.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The original file is no longer available. Add it again.');
       }
       rec.state = 'waiting';
       rec.error = undefined;
       rec.same = undefined;
+      rec.sameReason = undefined;
       await this._persist();
       this._emitItem(rec);
       this._kickWorker();
@@ -520,13 +762,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same' || !rec.same) {
         throw httpError(400, 'Only duplicate items can replace an existing book.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'replace';
       rec.replaceWorkId = rec.same;
       rec.same = undefined;
+      rec.sameReason = undefined;
       rec.error = undefined;
       rec.state = 'waiting';
       await this._persist();
@@ -539,13 +782,14 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same') {
         throw httpError(400, 'Only duplicate items can be kept alongside the existing book.');
       }
-      const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
+      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
       if (!hasSource) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'keep-both';
       rec.replaceWorkId = null;
       rec.same = undefined;
+      rec.sameReason = undefined;
       rec.error = undefined;
       rec.state = 'waiting';
       await this._persist();
@@ -563,10 +807,16 @@ export class ImportQueue extends EventEmitter {
           await this.activeDonePromise;
         }
       }
+      const wasDone = rec.state === 'done';
       const curIdx = this.records.findIndex((r) => r.id === rec.id);
       if (curIdx !== -1) this.records.splice(curIdx, 1);
-      await safeUnlink(rec.stagedPath);
-      await this._persist();
+      this._queueStagedUnlink(rec.stagedPath);
+      const hasMoreWaiting = this.processing && this.records.some((r) => r.state === 'waiting');
+      if (wasDone && hasMoreWaiting) {
+        await this._schedulePersist();
+      } else {
+        await this._persist();
+      }
       this._emitRemoved(rec.id);
       return { ok: true, id: rec.id };
     }
@@ -574,49 +824,91 @@ export class ImportQueue extends EventEmitter {
     throw httpError(400, 'Action must be cancel, retry, replace, keep-both, or dismiss.');
   }
 
-  async cancelAllWaiting({ includeReading = false } = {}) {
+  async cancelAllWaiting({ includeReading = false, dismiss = false } = {}) {
     await this.ensureLoaded();
     let cancelled = 0;
+    let dismissed = 0;
     const touched = [];
 
     let waitReading = null;
+    const remaining = [];
     for (const rec of this.records) {
       if (rec.state === 'waiting') {
         rec.state = 'cancelled';
         rec.error = undefined;
         cancelled += 1;
+        if (dismiss) {
+          dismissed += 1;
+          this._queueStagedUnlink(rec.stagedPath);
+          continue;
+        }
         touched.push(rec);
+      } else if (dismiss && rec.state === 'cancelled') {
+        dismissed += 1;
+        this._queueStagedUnlink(rec.stagedPath);
+        continue;
       } else if (includeReading && rec.state === 'reading') {
         if (this.activeItemId === rec.id && !this.activeCommitted && this.activeAbort) {
           this.activeAbort.abort();
           waitReading = { rec, done: this.activeDonePromise };
         }
       }
+      remaining.push(rec);
     }
 
-    if (touched.length > 0) {
+    if (dismiss && dismissed > 0) {
+      this.records = remaining;
       await this._persist();
-      for (const rec of touched) {
-        this._emitItem(rec);
+      this._emitSnapshot();
+    } else if (touched.length > 0) {
+      await this._persist();
+      if (touched.length > 50) {
+        this._emitSnapshot();
+      } else {
+        for (const rec of touched) {
+          this._emitItem(rec);
+        }
       }
     }
+
     if (waitReading && waitReading.done) {
       await waitReading.done;
-      if (waitReading.rec.state === 'cancelled') cancelled += 1;
+      if (waitReading.rec.state === 'cancelled') {
+        cancelled += 1;
+        if (dismiss) {
+          const idx = this.records.indexOf(waitReading.rec);
+          if (idx !== -1) {
+            this.records.splice(idx, 1);
+            dismissed += 1;
+            this._queueStagedUnlink(waitReading.rec.stagedPath);
+            await this._persist();
+            this._emitSnapshot();
+          }
+        }
+      }
     }
 
-    return { cancelled, items: this.records.map(toPublicItem) };
+    return { cancelled, dismissed, items: this.records.map(toPublicItem) };
   }
 
   _kickWorker() {
     if (this.processing || this.closed) return;
     this.processing = true;
-    setImmediate(() => {
-      this._drain().finally(() => {
+    // Held while books come in, so the archive is not restored under them. Taken at once when the request that
+    // queued the book is still open, so a restore asked for during an upload does not slip in between.
+    const kept = keepArchiveRequest(this.archiveDir);
+    setImmediate(async () => {
+      const leave = kept || await enterArchiveRequest(this.archiveDir);
+      this._drain().finally(async () => {
+        this.dupIndex = null;
+        if (!this.closed && this.persistDirtyCount > 0) {
+          await this._persist().catch(() => {});
+        }
         this.processing = false;
         if (!this.closed && this.records.some((r) => r.state === 'waiting')) {
           this._kickWorker();
         }
+        leave();
       });
     });
   }
@@ -643,13 +935,103 @@ export class ImportQueue extends EventEmitter {
 
     rec.state = 'reading';
     rec.error = undefined;
-    await this._persist();
     this._emitItem(rec);
 
     try {
       await yieldTurn();
       if (controller.signal.aborted || rec.state !== 'reading') {
         throw makeAbortError();
+      }
+
+      // Crash-after-write recovery: if this exact queue item already committed its book before
+      // a shutdown/restart (prior to queue persistence), finish as 'done' instead of asking 'same'.
+      const alreadyCommitted = await this._findExistingByQueueId(rec.id);
+      if (alreadyCommitted) {
+        this.activeCommitted = true;
+        let finalWork = alreadyCommitted;
+        if (rec.calibreMeta && !alreadyCommitted.calibreKey) {
+          const { applyCalibreMetadata } = await import('./calibre.mjs');
+          const updated = await applyCalibreMetadata(this.archiveDir, alreadyCommitted.id, rec.calibreMeta, {
+            preserveExisting: rec.mode === 'replace',
+          });
+          if (updated) finalWork = updated;
+        }
+        this._recordWorkInDupIndex(finalWork, { isNewDir: false });
+        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        const oldStaged = rec.stagedPath;
+        rec.state = 'done';
+        rec.work = compactWorkSummary(finalWork);
+        rec.highlights = undefined;
+        rec.calibreMeta = null;
+        rec.same = undefined;
+        rec.sameReason = undefined;
+        rec.error = undefined;
+        rec.stagedPath = null;
+        this._queueStagedUnlink(oldStaged);
+        const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
+        if (hasMoreWaiting) await this._schedulePersist();
+        else await this._persist();
+        if (this.records.includes(rec)) this._emitItem(rec);
+        return;
+      }
+
+      if (rec.sourceUrl) {
+        let prefetchedHtmlBuffer = null;
+        if (rec.stagedPath && (await fileExists(rec.stagedPath))) {
+          prefetchedHtmlBuffer = await fs.readFile(rec.stagedPath).catch(() => null);
+        }
+        const testNet = this._testNetworks ? this._testNetworks.get(rec.id) || null : null;
+        const webRes = await importWebPage(this.archiveDir, rec.sourceUrl, {
+          signal: controller.signal,
+          collections: rec.collections,
+          ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
+          ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
+          ...(prefetchedHtmlBuffer && rec.fetchedFinalUrl
+            ? { _prefetchedHtmlBuffer: prefetchedHtmlBuffer, _prefetchedFinalUrl: rec.fetchedFinalUrl }
+            : {}),
+          ...(testNet ? { _testNetwork: testNet } : {}),
+          onCommit: () => {
+            this.activeCommitted = true;
+          },
+        });
+
+        if (webRes && webRes.duplicate && webRes.existing) {
+          // Stage the fetched HTML snapshot so Replace / Keep both uses what was just fetched without re-fetching.
+          if (webRes.htmlBuffer && !rec.stagedPath) {
+            await ensureDir(this.stagingDir);
+            const stageFile = safeResolve(this.stagingDir, `${rec.id}.html`);
+            await atomicWriteFile(stageFile, webRes.htmlBuffer);
+            rec.stagedPath = stageFile;
+          }
+          rec.fetchedFinalUrl = webRes.finalUrl || rec.fetchedFinalUrl;
+          rec.state = 'same';
+          rec.same = webRes.existing.id;
+          rec.sameReason = webRes.reason || 'changed';
+          rec.error = undefined;
+          await this._persist();
+          this._emitItem(rec);
+          return;
+        }
+
+        if (webRes && webRes.work && webRes.work.id) {
+          this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
+        }
+        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        const oldStaged = rec.stagedPath;
+        rec.state = 'done';
+        rec.work = compactWorkSummary(webRes.work);
+        rec.same = undefined;
+        rec.sameReason = undefined;
+        rec.error = undefined;
+        rec.stagedPath = null;
+        this._queueStagedUnlink(oldStaged);
+        if (this._testNetworks) this._testNetworks.delete(rec.id);
+
+        await this._persist();
+        if (this.records.includes(rec)) {
+          this._emitItem(rec);
+        }
+        return;
       }
 
       const readTarget = rec.stagedPath || rec.sourcePath;
@@ -677,11 +1059,11 @@ export class ImportQueue extends EventEmitter {
       const fmt = detectImportFormat(rec.filename, buf);
       const isHighlights = isHighlightFormat(fmt);
 
-      // Fast exact-file duplicate check before expensive parsing (never blocks the queue!)
+      // Fast O(1) exact-file duplicate check before expensive parsing (never blocks the queue!)
       // Highlight files deduplicate per highlight inside importHighlightsBuffer.
       const sourceHash = computeSourceHash(buf);
       if (fmt && !isHighlights && rec.mode === 'normal') {
-        const exactDup = await findDuplicateWork(this.archiveDir, { sourceHash });
+        const exactDup = await this._findDuplicateFast({ sourceHash });
         if (exactDup && exactDup.match) {
           throw new DuplicateWorkError(exactDup.match.id);
         }
@@ -700,7 +1082,7 @@ export class ImportQueue extends EventEmitter {
             throw makeAbortError();
           }
           if (rec.mode === 'normal') {
-            const dup = await findDuplicateWork(this.archiveDir, {
+            const dup = await this._findDuplicateFast({
               sourceHash: workMeta.sourceHash,
               title: workMeta.title,
               author: workMeta.author,
@@ -710,6 +1092,7 @@ export class ImportQueue extends EventEmitter {
               throw new DuplicateWorkError(dup.match.id);
             }
           }
+          workMeta.importQueueId = rec.id;
         },
         onCommit: () => {
           this.activeCommitted = true;
@@ -728,7 +1111,16 @@ export class ImportQueue extends EventEmitter {
         if (updated) finalWork = updated;
       }
 
-      // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
+      // Update in-memory duplicate index incrementally without masking concurrent imports from other routes
+      if (finalWork && finalWork.id) {
+        this._recordWorkInDupIndex(finalWork, { isNewDir: rec.mode !== 'replace' });
+      }
+
+      // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
+
+      const oldStaged = rec.stagedPath;
       rec.state = 'done';
       if (res && res.kind === 'highlights') {
         rec.work = undefined;
@@ -741,17 +1133,21 @@ export class ImportQueue extends EventEmitter {
           works: res.works || [],
         };
       } else {
-        rec.work = finalWork;
+        rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
       }
+      rec.calibreMeta = null;
       rec.same = undefined;
       rec.error = undefined;
-      await safeUnlink(rec.stagedPath);
       rec.stagedPath = null;
+      this._queueStagedUnlink(oldStaged);
 
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
-      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
-      await this._persist();
+      const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
+      if (hasMoreWaiting) {
+        await this._schedulePersist();
+      } else {
+        await this._persist();
+      }
       if (this.records.includes(rec)) {
         this._emitItem(rec);
       }
@@ -792,11 +1188,22 @@ export class ImportQueue extends EventEmitter {
   }
 
   close() {
+    if (!this.closed && this.persistDirtyCount > 0) {
+      // Flush any debounced state changes from already-completed items before closing
+      this._persist({ allowWhenClosed: true }).catch(() => {});
+    }
     this.closed = true;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.dupIndex = null;
     if (this.activeAbort) {
       this.activeAbort.abort();
     }
     this.removeAllListeners();
+    const pending = [this.activeDonePromise, this.saveChain].filter(Boolean);
+    return pending.length > 0 ? Promise.allSettled(pending).then(() => {}) : Promise.resolve();
   }
 }
 
@@ -812,11 +1219,38 @@ export function getImportQueue(archiveDir) {
   return q;
 }
 
+/**
+ * Resume persisted waiting/interrupted items in `.alexandria/import-queue.json` on server boot
+ * without instantiating a queue when no pending work exists on disk.
+ */
+export async function resumeImportQueueIfPending(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const queueFile = path.join(key, QUEUE_REL);
+  if (!(await fileExists(queueFile))) return false;
+  let needsLoad = false;
+  try {
+    const parsed = JSON.parse(await fs.readFile(queueFile, 'utf8'));
+    const items = parsed && Array.isArray(parsed.items) ? parsed.items : null;
+    if (!items) {
+      needsLoad = true;
+    } else {
+      needsLoad = items.some((r) => r && (r.state === 'waiting' || r.state === 'reading'));
+    }
+  } catch {
+    needsLoad = true;
+  }
+  if (!needsLoad) return false;
+  const q = getImportQueue(key);
+  await q.ensureLoaded();
+  return true;
+}
+
 export function closeImportQueue(archiveDir) {
   const key = path.resolve(archiveDir);
   const q = activeQueues.get(key);
   if (q) {
-    q.close();
     activeQueues.delete(key);
+    return q.close();
   }
+  return Promise.resolve();
 }

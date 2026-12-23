@@ -23,6 +23,7 @@ import {
   setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
+import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
   validateFolderChoices,
@@ -42,7 +43,10 @@ import {
   saveTemplate,
   trashTemplate,
   renderSavedTemplate,
+  listTrashedTemplates,
+  restoreTemplate,
 } from '../notes/templates.mjs';
+import { getMentions } from '../notes/mentions.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -81,8 +85,10 @@ export const routes = [
       const limit = query.get('limit') ? Number(query.get('limit')) : 500;
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
-      const result = await listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync });
-      sendJson(res, 200, result);
+      const among = query.getAll('path'); // these notes and no others, in this order
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
+      const result = await (q ? inTurn(res, list) : list());
+      if (result) sendJson(res, 200, result);
     },
   },
 
@@ -236,6 +242,15 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await getBacklinks(archiveDir, relPath, { sync });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/mentions',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      sendJson(res, 200, await getMentions(archiveDir, relPath));
     },
   },
   {
@@ -526,6 +541,21 @@ export const routes = [
       if (!id) throw httpError(400, 'Query parameter "id" is required.');
       const result = await trashTemplate(archiveDir, id);
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/templates/trash',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await listTrashedTemplates(archiveDir));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/templates/restore',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { template: await restoreTemplate(archiveDir, body?.id) });
     },
   },
   {

@@ -21,6 +21,7 @@ import {
   extractDominantSpineColor,
   sanitizeAssetFilename,
   writeImportedWork,
+  decodeBrokenUtf8,
   safeResolve,
   todayIso,
 } from './common.mjs';
@@ -35,6 +36,9 @@ import {
   createEmptyCssHints,
   parseCssHints,
   extractHtmlDocument,
+  collectNoteCalls,
+  cutMarker,
+  sameTitle,
   isPgLicenseText,
 } from './html-extract.mjs';
 import {
@@ -189,11 +193,11 @@ function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 
@@ -245,6 +249,16 @@ function readZipBuffer(zip, entryPath, maxBytes = IMPORT_LIMITS.maxImageBytes) {
 
 function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
+}
+
+// A picture whose address leads out of the book (from the root, up past it, or a file: address) is left
+// out: it is never read, and the book is not refused for it.
+function picturePath(baseDir, src) {
+  try {
+    return resolveRelativePath(baseDir, src).fullPath;
+  } catch {
+    return null;
+  }
 }
 
 function isIgnoredExternalUri(raw) {
@@ -454,8 +468,8 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
       const rawSrc = getAttr(imgEl, 'src') || getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href');
       if (rawSrc && !isIgnoredExternalUri(rawSrc)) {
         const baseDir = path.posix.dirname(cp);
-        const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
-        const buf = readZipBuffer(zip, fullPath);
+        const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+        const buf = fullPath && readZipBuffer(zip, fullPath);
         if (buf) {
           const img = inspectAndSanitizeImage(buf, '', fullPath);
           if (img) return img;
@@ -701,6 +715,30 @@ function cleanHeadingTitle(raw) {
     .trim();
 }
 
+const CONTENTS_RE = /^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/i;
+const isContentsHeading = (it) => it.kind === 'h' && CONTENTS_RE.test(cleanHeadingTitle(it.text));
+// Words to read, not a list that leads to them.
+const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker)$/.test(it.kind) && !it.isLinkOnly;
+const wordsIn = (items) => items.filter(readable).reduce((n, it) => n + countTextWords(it.text), 0);
+const SOME_WORDS = 20;
+
+// A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
+// are left out. What stands before their heading is kept when there is something to read, and what comes after them from
+// the heading that stands right above words to read.
+function besideContents(items) {
+  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [];
+  const listed = items.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
+  let at = -1;
+  for (let i = Math.max(from, 0) + 1; i < items.length && at < 0; i++) {
+    if (items[i].kind !== 'h' || isContentsHeading(items[i]) || (listed && items[i].isLinkOnly)) continue;
+    const below = items.slice(i + 1).filter((it) => it.kind !== 'break' && it.kind !== 'fn-inline');
+    if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
+  }
+  // "CHAPTER I" over its name belongs to it.
+  while (at > 0 && items[at - 1].kind === 'h' && !isContentsHeading(items[at - 1]) && (items[at - 1].level < items[at].level || (parseExplicitChapterInfo(items[at - 1].text) && !parseExplicitChapterInfo(items[at - 1].text).rest))) at--;
+  return [...(wordsIn(before) >= SOME_WORDS ? before : []), ...(at >= 0 ? items.slice(at) : [])];
+}
+
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
   const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
@@ -720,11 +758,12 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
     return true;
   }
 
-  // Skip pure Table of Contents or List of Illustrations pages
-  if (metaFlags.isToc && totalWords < 1500) return true;
+  // Skip pure Table of Contents or List of Illustrations pages. That a file has the contents in it says nothing about the
+  // rest of it.
   const headingItems = items.filter((it) => it.kind === 'h');
+  if (metaFlags.isToc && totalWords < 1500 && (CONTENTS_RE.test(labelLower) || headingItems.some(isContentsHeading) || wordsIn(items) < SOME_WORDS)) return true;
   const firstHeading = cleanHeadingTitle(headingItems[0]?.text || labelLower || '').toLowerCase();
-  if (/^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/.test(firstHeading)) {
+  if (CONTENTS_RE.test(firstHeading)) {
     if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
   }
   if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
@@ -777,7 +816,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
     (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
-    /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
+    /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
     /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
@@ -934,19 +973,27 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   const validSections = rawSections.filter((sec) => {
     const nonMeta = sec.items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
-    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) return false;
+    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) {
+      const kept = besideContents(sec.items);
+      if (!kept.length) return false;
+      sec.items = kept;
+      return true;
+    }
     return nonMeta.some((it) => it.kind !== 'h' && it.kind !== 'break');
   });
 
   return validSections.map((sec) => {
     const leadingHeadings = [];
-    let bodyStartIdx = 0;
+    // Notes that were found by their marks can stand before the title, and the rule under them: the title still leads.
+    let bodyStartIdx = sec.items.findIndex((it) => it.kind !== 'break' && !(it.kind === 'fn-inline' && it.fnEntry.called));
+    const notesFirst = sec.items.slice(0, Math.max(0, bodyStartIdx)).filter((it) => it.kind === 'fn-inline');
+    if (!notesFirst.length || sec.items[bodyStartIdx]?.kind !== 'h') { bodyStartIdx = 0; notesFirst.length = 0; }
     while (bodyStartIdx < sec.items.length && sec.items[bodyStartIdx].kind === 'h') {
       leadingHeadings.push(sec.items[bodyStartIdx]);
       bodyStartIdx++;
     }
     const headingTexts = leadingHeadings.map((h) => h.text);
-    const bodyItems = sec.items.slice(bodyStartIdx);
+    const bodyItems = [...notesFirst, ...sec.items.slice(bodyStartIdx)];
 
     return {
       fullPath: sec.fullPath,
@@ -1022,7 +1069,10 @@ function deriveChapterHeading(sec, fallbackIndex) {
       // Name short quoted opening sections "Epigraph" instead of "Section 1"
       const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
       const totalW = bodyTextBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
-      if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
+      const [, itself] = /^\[?\s*(transcriber[’']?s?\s+notes?)\b/i.exec(bodyTextBlocks[0]?.text || '') || [];
+      if (itself) {
+        title = itself;
+      } else if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
         title = 'Epigraph';
       } else {
         title = `Section ${fallbackIndex}`;
@@ -1265,7 +1315,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const resolveImage = (rawSrc, sourcePath) => {
     if (!rawSrc || isIgnoredExternalUri(rawSrc)) return null;
     const baseDir = sourcePath ? path.posix.dirname(sourcePath) : opfDir;
-    const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    if (!fullPath) return null;
     const key = fullPath.toLowerCase();
     if (assetCache.has(key)) return assetCache.get(key);
     const rawBuf = readZipBuffer(zip, fullPath);
@@ -1318,6 +1369,15 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     maxChars: IMPORT_LIMITS.maxExtractedChars,
   };
 
+  // A note may stand in another file than the words that call it.
+  const noteCalls = new Map();
+  let calledBytes = 0;
+  for (const { fullPath } of spineItems) {
+    const html = readZipText(zip, fullPath) || '';
+    if ((calledBytes += Buffer.byteLength(html, 'utf8')) > IMPORT_LIMITS.maxTotalParsedHtmlBytes) break;   // said below
+    collectNoteCalls(html, fullPath, noteCalls);
+  }
+
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
     if (!html) continue;
@@ -1336,6 +1396,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       defaultDir: spineDir === 'rtl' ? 'rtl' : '',
       defaultLang: rawLang,
       budget: extractionBudget,
+      noteCalls,
     });
     for (const bt of docData.boilerplateTexts) {
       allBoilerplateTexts.push(bt);
@@ -1384,7 +1445,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       continue;
     }
 
-    const fileToc = tocByFile.get(pathLower) || [];
+    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(sameTitle(te.label))));
     const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
@@ -1505,6 +1566,15 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const builtTexts = [];
   const sectionToTextId = new Map();
   const fileFragToTextId = new Map();
+  const noteHeads = new Set(extractedDocs.flatMap(({ spineItem, docData }) => [...docData.noteHeads.ids].map((id) => `${spineItem.fullPath.toLowerCase()}#${id}`)));
+  // Notes that are called from somewhere stand where they are called, and nowhere else.
+  const calledSomewhere = new Set();
+  for (const { spineItem, docData } of extractedDocs) {
+    for (const ref of docData.items.flatMap((it) => (it.kind !== 'h' && it.fnHrefs) || [])) {   // a title keeps no mark: its note stays by the words below it
+      const entry = globalFnByFileFrag.get(`${(ref.targetPath || spineItem.fullPath).toLowerCase()}#${ref.frag}`);
+      if (entry) calledSomewhere.add(entry);
+    }
+  }
   const fileFirstTextId = new Map();
   let totalWords = 0;
   let overallRtlChars = 0;
@@ -1682,6 +1752,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
       if (item.sc && item.sc.length) block.sc = item.sc;
+      if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
@@ -1706,7 +1777,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             resolvedRefs.push({
               fnId,
               mark,
-              canStripMarker: Boolean(ref.canStripMarker),
+              canStripMarker: Boolean(ref.canStripMarker || (fnEntry.called && ref.mark === fnEntry.mark)),
               markerStart: typeof ref.markerStart === 'number' ? ref.markerStart : (typeof ref.at === 'number' ? ref.at : block.text.length),
               markerEnd: typeof ref.markerEnd === 'number' ? ref.markerEnd : (typeof ref.at === 'number' ? ref.at : block.text.length),
             });
@@ -1737,12 +1808,12 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           };
 
           for (const rem of toRemove) {
-            const delStart = rem.markerStart;
-            const delLen = rem.markerEnd - rem.markerStart;
-            block.text = block.text.slice(0, delStart) + block.text.slice(delStart + delLen);
+            const { text, delStart, delLen } = cutMarker(block.text, rem);
+            block.text = text;
             shiftRangesOnDelete(block.em, delStart, delLen);
             shiftRangesOnDelete(block.strong, delStart, delLen);
             shiftRangesOnDelete(block.sc, delStart, delLen);
+            shiftRangesOnDelete(block.ruby, delStart, delLen);
             for (const other of resolvedRefs) {
               if (other === rem) {
                 other.markerEnd = delStart;
@@ -1768,6 +1839,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           if (block.em && !block.em.length) delete block.em;
           if (block.strong && !block.strong.length) delete block.strong;
           if (block.sc && !block.sc.length) delete block.sc;
+          if (block.ruby) block.ruby = block.ruby.filter(([s, e]) => e > s);
+          if (block.ruby && !block.ruby.length) delete block.ruby;
 
           block.refs = resolvedRefs.map((r) => ({
             at: Math.max(0, Math.min(block.text.length, r.markerStart)),
@@ -1819,7 +1892,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     // Attach unreferenced inline footnotes from this section
     const blockById = new Map(blocks.map((b) => [b.id, b]));
     for (const { entry, fallbackBlockId } of sectionInlineFns) {
-      if (!fnEntryToId.has(entry)) {
+      if (!fnEntryToId.has(entry) && !calledSomewhere.has(entry)) {
         const fnId = getOrRegisterFn(entry, fallbackBlockId);
         const caller = blockById.get(fallbackBlockId);
         if (caller) {
@@ -1839,6 +1912,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
+      ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 
     const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;
@@ -1926,6 +2000,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const charsByTextId = new Map(builtTexts.map((t) => [t.data.id, t.data.chars]));
   function mapTocNode(node) {
     const pLower = (node.fullPath || '').toLowerCase();
+    if (node.fragment && noteHeads.has(`${pLower}#${node.fragment}`)) return null;
     const resolvedId =
       (node.fragment && fileFragToTextId.get(`${pLower}#${node.fragment}`)) ||
       (pLower && fileFirstTextId.get(pLower)) ||
@@ -2025,6 +2100,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
+    builtOnly: options.builtOnly,
   });
 }
 

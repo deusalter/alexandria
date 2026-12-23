@@ -53,6 +53,8 @@
 .mn-rest .mn-reading .mn-plate { flex: 0 0 calc(150 * var(--u)); height: calc(210 * var(--u)); } .mn-text { flex: 1; min-width: 0; }
 .mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }
 
+/* Where what leads would be pushed off the page, what is longest gets the width. */
+.is-full .mn-rest { gap: var(--s-5); } .is-full .mn-rest .mn-found { flex-grow: 2.1; } .is-full .mn-rest .mn-writing { flex-grow: .65; } .is-full .mn-rest .mn-reading { gap: var(--s-4); } .is-full .mn-rest .mn-plate { flex-basis: calc(112 * var(--u)); height: calc(168 * var(--u)); } .is-full .mn-rest .mn-thought { margin-block: var(--s-2); } .is-full .mn-lead.mn-found { row-gap: var(--s-4); }
 .mn-rest[data-count="1"] { font-size: var(--t-4); } .mn-rest[data-count="1"] .mn-it { max-width: 44em; } .mn-rest[data-count="1"] .mn-question .mn-words, .mn-rest[data-count="1"] .mn-writing .mn-words { font-size: var(--t-5); }
 
 /* Three things beside a book: what was found has a column, the other two share one. */
@@ -70,13 +72,13 @@
 
 /* ---------- a mark that came back: as it stands in its book, your hand in the margin ---------- */
 .mn-leaf mark.hl { color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.mn-margin { font-size: var(--t-3); line-height: 1.5; } .mn-note { display: block; margin: 0 0 var(--s-3); text-decoration: none; font-family: var(--f-you); color: var(--ground-ink); text-wrap: pretty; } .mn-note p { margin: 0; } .mn-note p + p { margin-top: var(--s-2); }
+.mn-margin { font-size: var(--t-3); line-height: 1.5; } .mn-note { display: block; margin: 0 0 var(--s-3); text-decoration: none; font-family: var(--f-you); color: var(--ground-ink); text-wrap: pretty; white-space: pre-line; }
 .mn-acts { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); min-height: var(--control-h); align-items: center; font-size: var(--t-2); color: var(--ground-soft); }
-.mn-line { display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden; margin: 0 0 var(--s-1); padding: var(--s-1) 0; border: 0; border-bottom: 1px solid var(--ground-soft); background: none; font-family: var(--f-you); font-size: inherit; line-height: inherit; color: var(--ground-ink); }
+.mn-line { display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden auto; scrollbar-width: thin; max-height: 10em; margin: 0 0 var(--s-1); padding: var(--s-1) 0; border: 0; border-bottom: 1px solid var(--ground-soft); background: none; font-family: var(--f-you); font-size: inherit; line-height: inherit; color: var(--ground-ink); }
 html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; border-bottom-color: var(--accent); }
-.mn-leaf.mn-lead { --fit-most: 46; display: grid !important; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s-4) var(--s-5); align-content: safe center; }
-.mn-lead > .mn-marked { grid-column: 1 / 10; } .mn-lead > .mn-margin { grid-column: 10 / 13; display: flex; flex-direction: column; box-sizing: border-box; } .mn-lead > .mn-margin .mn-acts { margin-top: auto; align-items: end; min-height: 0; line-height: var(--l-2); } .mn-lead > .mn-margin .mn-note { font-size: var(--t-4); line-height: 1.4; }
+.mn-leaf.mn-lead { --fit-most: 46; display: grid !important; grid-template: fit-content(100%) / repeat(12, minmax(0, 1fr)); gap: var(--s-4) var(--s-5); align-content: safe center; }
+.mn-lead > .mn-marked { grid-column: 1 / 10; } .mn-lead > .mn-margin { grid-column: 10 / 13; display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; } .mn-lead > .mn-margin > * { flex: none; } .mn-lead > .mn-margin > .mn-line { flex: 0 1 auto; min-height: min(var(--tall), 5.2em); max-height: none; } .mn-lead > .mn-margin .mn-acts { margin-top: auto; align-items: end; min-height: 0; line-height: var(--l-2); } .mn-lead > .mn-margin .mn-note { font-size: var(--t-4); line-height: 1.4; }
 [data-side=r] .mn-lead > .mn-marked { grid-column: 4 / 13; } [data-side=r] .mn-lead > .mn-margin { grid-area: 1 / 1 / 2 / 4; }
 .mn-lead .mn-marked .mn-fit { line-height: 1.34; } .mn-lead > .mn-marked > .mn-of { margin-top: var(--s-4); }
 .mn-rest .mn-leaf { flex: 1 1 0; min-width: 0; } .mn-rest .mn-margin { margin-top: var(--s-2); }
-[data-lead=reading] .mn-rest[data-count="3"] .mn-leaf { grid-column: 1; }
+[data-lead=reading] .mn-rest[data-count="3"] .mn-leaf { grid-column: 1; } [data-lead=reading] .mn-rest[data-count="3"]:not(:has(.mn-found, .mn-reading)) .mn-leaf:not(.mn-leaf ~ .mn-leaf) { grid-area: 1 / 2 / 3 / 3; }

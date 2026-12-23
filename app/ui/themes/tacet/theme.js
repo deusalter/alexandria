@@ -1,5 +1,6 @@
 /* TACET — theme manifest, graph registration, and slots. Ported from design/directions/11-score. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -8,37 +9,6 @@ function svg(tag, attrs, parent) {
   if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
   if (parent) parent.appendChild(e);
   return e;
-}
-
-
-function agentInkVar(a) {
-  return a === 'codex' ? 'var(--p-codex)' : a === 'antigravity' ? 'var(--p-antigravity)' : 'var(--p-claude)';
-}
-
-function drawRibbonArt(parent, agent, x, y0, y1) {
-  const h = Math.max(10, y1 - y0);
-  const col = agentInkVar(agent);
-  if (agent === 'claude') {
-    const bow = Math.min(5, 2.5 + h * 0.02);
-    svg('path', {
-      d: `M${x - 1.5} ${y0} C ${x + bow} ${y0 + h * 0.22}, ${x + bow} ${y1 - h * 0.22}, ${x - 1.5} ${y1}`,
-      fill: 'none', stroke: col, 'stroke-width': '1.8', 'stroke-linecap': 'round',
-    }, parent);
-  } else if (agent === 'codex') {
-    const step = 6;
-    const n = Math.max(1, Math.floor(h / step));
-    for (let i = 0; i <= n; i++) {
-      svg('circle', { cx: x, cy: y0 + Math.min(h, i * step), r: '1.6', fill: col }, parent);
-    }
-  } else {
-    let d = `M${x} ${y0}`;
-    const per = 10;
-    for (let y = y0; y <= y0 + h; y += 2) {
-      const wx = x + Math.sin(((y - y0) / per) * Math.PI * 2) * 2.4;
-      d += ` L${wx.toFixed(1)} ${y.toFixed(1)}`;
-    }
-    svg('path', { d, fill: 'none', stroke: col, 'stroke-width': '1.6', 'stroke-linecap': 'round' }, parent);
-  }
 }
 
 /** A book as a note on the staff that row() draws: the same five lines, a gap apart. */
@@ -79,6 +49,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'In the Library every book is a note: higher the later it was written, filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   slots: {
+    strand,
     // The score: every book is a note, higher the later it was written and longer the more pages it has. It is filled
     // when you have read it and has a dot in it while you are reading; the swell below it is your notes, and its title is what is sung.
     shelf(el, ctx) {
@@ -125,8 +96,7 @@ kit.registerTheme({
       }
     },
 
-    // Furniture: SVG orchestral system brackets & boxed Bodoni Moda bar numbers framing blocks,
-    // vertical Cl/Cx/Ag (left) and yours (right) part-activity ribbons, and a vermilion conductor playhead.
+    // Furniture: a hairline brace and a boxed Bodoni Moda bar number beside each paragraph, and a vermilion conductor playhead.
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col) return;
@@ -144,7 +114,7 @@ kit.registerTheme({
 
       const blocks = [...P.col.querySelectorAll('[data-block]')];
       const brStroke = isStudio ? 'var(--p-you)' : 'var(--ink)';
-      const boxFill = isStudio ? 'var(--t-studio-leaf)' : 'var(--leaf)';
+      const boxFill = isStudio ? 'var(--t-studio-leaf)' : ctx.light === 'night' ? 'var(--ground)' : 'var(--leaf)';   // the sheet it stands on
       const boxText = isStudio ? 'var(--ink-you)' : 'var(--ink)';
       const colLeft = colR.left - pageR.left;
       const leftEdge = leftR.right - pageR.left;
@@ -176,9 +146,11 @@ kit.registerTheme({
       const brGap = Math.min(4 * z, Math.max(3, (bx - leftEdge) * 0.11));
       const maxBoxW = Math.max(16, (bx - leftEdge) - brGap - 8);
       const bx0 = bx;
+      // Turned pages: only what stands on the open page, and beside its own page. All are measured before anything is
+      // drawn: one drawn and the next measured, in turn, would lay the whole book out again for every paragraph.
+      const seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
       blocks.forEach((blk, idx) => {
-        // Turned pages: only what stands on the open page, and beside its own page.
-        const br = P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        const br = seen[idx];
         if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line
         const bx = bx0 + (P.seen ? br.pageLeft - colR.left : 0);
         const y0 = br.top - pageR.top;
@@ -198,9 +170,11 @@ kit.registerTheme({
         const boxY = y0 + 2 * z;
         const barFont = Math.max(10.5, Math.min(12 * z, boxW * 0.62));
 
+        // a leader from the margin ends at the number
+        svg('rect', { x: boxX - 2, y: boxY - 1, width: Math.max(boxW, br.left - pageR.left - boxX - 2), height: boxH + 2, fill: boxFill }, g);
         svg('rect', {
           x: boxX, y: boxY, width: boxW, height: boxH,
-          fill: boxFill, stroke: brStroke, 'stroke-width': (1.6 * Math.sqrt(z)).toFixed(2),
+          fill: boxFill, stroke: brStroke, 'stroke-width': Math.sqrt(z).toFixed(2), 'stroke-opacity': '.5',
         }, g);
         const txt = svg('text', {
           x: boxX + boxW / 2, y: boxY + boxH * 0.72,
@@ -209,89 +183,17 @@ kit.registerTheme({
         }, g);
         txt.textContent = numStr;
 
-        // 3px mitered system bracket hugging the paragraph block
+        // the system bracket, a hairline beside the paragraph: seen when it is looked for
         const by0 = Math.min(y0 + 22 * z, y0 + 6 * z);
         const by1 = Math.max(y1 - 3 * z, by0 + 10 * z);
         const arm = Math.max(3 * z, Math.min(6 * z, (isStudio ? firstBlkL - 4 * z : colLeft - 1) - bx0));
         svg('path', {
           d: `M${bx + arm} ${by0 - 2 * z} L${bx} ${by0 + 2 * z} L${bx} ${by1 - 2 * z} L${bx + arm} ${by1 + 2 * z}`,
-          fill: 'none', stroke: brStroke, 'stroke-width': (2.6 * Math.sqrt(z)).toFixed(2), 'stroke-linejoin': 'miter',
+          class: 't-brace', fill: 'none', stroke: brStroke, 'stroke-width': (1.3 * Math.sqrt(z)).toFixed(2), 'stroke-linejoin': 'miter',
         }, g);
       });
 
-      // Helper: live screen-space anchor range matching pageR coordinates at any CSS zoom
-      const itemSpan = (it, fallbackH) => {
-        const anchorEl = it.anchor && it.anchor.isConnected ? it.anchor : null;
-        if (anchorEl) {
-          const ar = anchorEl.getBoundingClientRect();
-          return [ar.top - pageR.top, ar.bottom - pageR.top];
-        }
-        if (it.el && it.el.isConnected) {
-          const er = it.el.getBoundingClientRect();
-          return [er.top - pageR.top, er.top - pageR.top + Math.min(fallbackH * z, er.height)];
-        }
-        const y0 = bodyR.top - pageR.top + (it._top || 0) * z;
-        return [y0, y0 + fallbackH * z];
-      };
-
-      // 2. Vertical part-activity ribbons beside the margins (only when viewport has safe room)
-      const ribTop = Math.max(bodyR.top - pageR.top + 8 * z, firstBlockY - 12 * z);
-      const ribH = Math.max(120 * z, lastBlockY - ribTop);
-
-      // Left: Cl / Cx / Ag part ribbons outside .margin.left
-      const leftSpace = leftR.left - pageR.left;
-      if (leftSpace >= 42 * z) {
-        const pitch = (leftSpace >= 58 * z ? 14 : 12) * z;
-        const rwL = 8 * z;
-        const rx0 = Math.max(16 * z, leftSpace - pitch * 3 - 8 * z);
-        const agList = [
-          ['claude', 'Cl', 0],
-          ['codex', 'Cx', pitch],
-          ['antigravity', 'Ag', pitch * 2],
-        ];
-        const agX = {};
-        agList.forEach(([aid, short, dx]) => {
-          const x = rx0 + dx;
-          agX[aid] = x + rwL / 2;
-          const col = agentInkVar(aid);
-          svg('rect', { x, y: ribTop, width: rwL, height: ribH, fill: col, 'fill-opacity': '0.13' }, g);
-          svg('rect', { x, y: ribTop - 3 * z, width: rwL, height: 3.5 * z, fill: col }, g);
-          // Named on hover only: two-letter labels at this size read as noise.
-          svg('title', {}, g.lastChild).textContent = kit.A.agent(aid)?.name || short;
-        });
-
-        (P.items?.left || []).forEach(it => {
-          if (!it.agent || !agX[it.agent]) return;
-          const [y0, y1] = itemSpan(it, 40);
-          drawRibbonArt(g, it.agent, agX[it.agent], y0, Math.max(y1, y0 + 16 * z));
-        });
-      }
-
-      // Right: your vermilion part ribbon outside .margin.right (Reader only, where your notes live)
-      const rightStart = rightR.right - pageR.left + 14 * z;
-      if (!isStudio && pageR.width - rightStart >= 48 * z) {
-        const rw = 16 * z;
-        svg('rect', { x: rightStart, y: ribTop, width: rw, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.08' }, g);
-        svg('rect', { x: rightStart, y: ribTop - 3 * z, width: rw, height: 3.5 * z, fill: 'var(--p-you)' }, g);
-        svg('rect', { x: rightStart, y: ribTop, width: 1.8 * z, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.52' }, g);
-        const lbl = svg('text', {
-          x: rightStart + rw / 2, y: ribTop - 8 * z, 'text-anchor': 'middle',
-          class: 't-part-lbl is-you', fill: 'var(--ink-you)',
-          style: `font-size:${(12 * z).toFixed(1)}px`,
-        }, g);
-        lbl.textContent = 'You';
-
-        (P.items?.right || []).forEach(it => {
-          if (it.kind !== 'you') return;
-          const [y0, y1] = itemSpan(it, 28);
-          const h = Math.max(14 * z, y1 - y0);
-          const cx = rightStart + rw / 2 + 1;
-          svg('rect', { x: cx - 1.75 * z, y: y0, width: 3.5 * z, height: h, fill: 'var(--p-you)' }, g);
-          svg('rect', { x: cx - 5 * z, y: y0, width: 10 * z, height: 1.8 * z, fill: 'var(--p-you)' }, g);
-        });
-      }
-
-      // 3. Fixed fine horizontal vermilion conductor playhead line along the right viewport edge (only when clear of right margin)
+      // 2. Fixed fine horizontal vermilion conductor playhead line along the right viewport edge (only when clear of right margin)
       if (pageR.width - (rightR.right - pageR.left) >= 26) {
         const rail = document.createElement('div');
         rail.className = 't-playhead-rail';

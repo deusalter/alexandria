@@ -11,10 +11,11 @@
 //   POST /api/discoveries/:id/verdict           ({ verdict: kept|contested|dismissed|new, reason?, answer?, agent? })
 //   POST /api/discoveries/:id/answer            ({ agent?, reason? })
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
-//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs?, judge?, asked?, agent? })
+//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs? })
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
@@ -41,14 +42,21 @@ import {
 } from '../connections/store.mjs';
 import { canonicalPairKey } from '../connections/text-utils.mjs';
 import {
+  NOT_ASKED,
   abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
   isContestAnswerInFlight,
-  lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
-import { abortActiveWhileWriting, findWhileWriting } from '../connections/while-writing.mjs';
+import {
+  abortActiveWhileWriting,
+  findWhileWriting,
+  forgetWhileWritingTrouble,
+  whileWritingTrouble,
+} from '../connections/while-writing.mjs';
+import { lookForOne } from '../connections/finding.mjs';
+import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -80,6 +88,12 @@ async function readOptionalJsonBody(req, readRawBody, httpError) {
 }
 
 async function buildSettingsPayload(archiveDir) {
+  const payload = await discoverySettingsPayload(archiveDir);
+  payload.whileWriting = { ...payload.whileWriting, trouble: whileWritingTrouble(archiveDir) };
+  return payload;
+}
+
+async function discoverySettingsPayload(archiveDir) {
   const sched = getDiscoveryScheduler(archiveDir);
   if (sched && !testPowerProbe) {
     const st = await sched.getStatus();
@@ -96,7 +110,7 @@ async function buildSettingsPayload(archiveDir) {
   }
   const settings = await getDiscoverySettings(archiveDir);
   const needPower =
-    settings.mode === 'daily' &&
+    settings.mode === 'daily' && !settings.asks &&
     settings.respectBattery &&
     settings.usedToday < settings.ceiling &&
     settings.foundToday < settings.perDay;
@@ -106,6 +120,7 @@ async function buildSettingsPayload(archiveDir) {
   let pausedReason = null;
   if (settings.mode === 'off') pausedReason = 'Off until you turn discoveries on.';
   else if (settings.mode === 'ask') pausedReason = 'Only looks when you ask.';
+  else if (settings.asks) pausedReason = NOT_ASKED;
   else if (settings.usedToday >= settings.ceiling) pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
   else if (settings.foundToday >= settings.perDay) pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
   else if (settings.respectBattery && power.onBattery) pausedReason = 'Paused while running on battery power.';
@@ -150,15 +165,14 @@ export const routes = [
       const updated = await updateDiscoverySettings(archiveDir, body);
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
-        abortActiveWhileWriting(archiveDir, 'Discoveries were turned off.');
+      } else if ('agent' in body && updated.asks) {
+        abortActiveLooks(archiveDir, NOT_ASKED);
       }
-      if (updated.mode !== 'daily') {
-        const sched = getDiscoveryScheduler(archiveDir);
-        if (sched && typeof sched.abortActive === 'function') sched.abortActive();
-        if (updated.mode !== 'off') {
-          abortActiveWhileWriting(archiveDir, 'Unasked discovery work was turned off.', { unaskedOnly: true });
-        }
-      }
+      const sched = getDiscoveryScheduler(archiveDir);
+      if (updated.mode !== 'daily' || updated.asks) sched?.abortActive();
+      sched?.settingsChanged();
+      if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
+      else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
       const payload = await buildSettingsPayload(archiveDir);
       sendJson(res, 200, payload);
     },
@@ -277,10 +291,11 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/look',
     async handler(req, res, { archiveDir, readRawBody, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const between = body.between ?? null;
       const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim() : null;
-      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 4;
+      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : CALLS.asked;
 
       let normalizedBetween = null;
       let normalizedAbout = about;
@@ -327,30 +342,19 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-      req.on('close', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
 
       try {
-        const result = await lookForDiscovery(archiveDir, {
+        const result = await lookForOne(archiveDir, {
           between: normalizedBetween,
           about: normalizedAbout,
           agent: chosenAgent,
-          maxAttempts: Math.floor(maxAttempts),
-          signal: ac.signal,
+          maxAttempts: Math.min(CALLS.asked, Math.floor(maxAttempts)), // no more than you said yes to
+          signal,
           runner: testRunner,
           onLooking: (payload) => {
             if (!sendEvent('looking', payload)) {
@@ -361,7 +365,7 @@ export const routes = [
           },
         });
 
-        if (closed || ac.signal.aborted) return;
+        if (signal.aborted) return;
 
         if (result.status === 'found' && result.discovery) {
           sendEvent('found', { discovery: result.discovery, attempts: result.attempts });
@@ -372,6 +376,7 @@ export const routes = [
             ...(result.blocked ? { blocked: true } : {}),
             ...(result.ceilingReached ? { ceilingReached: true } : {}),
             ...(result.modeOff ? { modeOff: true } : {}),
+            ...(result.asks ? { asks: true } : {}),
             ...(result.aborted ? { aborted: true } : {}),
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
@@ -381,12 +386,10 @@ export const routes = [
           });
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', { message: err?.message || 'Discovery check failed.' });
         }
       } finally {
-        req.off('close', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -425,41 +428,26 @@ export const routes = [
     path: '/api/discoveries/:id/answer',
     paramLabels: { id: 'discovery id' },
     async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const rawClientId = req.headers['x-alexandria-client'];
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       const objection = typeof body.reason === 'string' && body.reason.trim() ? body.reason : null;
       const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-
       if (!wantsStream) {
-        req.on('aborted', onClose);
-        res.on('close', onClose);
-        try {
-          const result = await respondToContestedDiscovery(archiveDir, params.id, {
-            agent: body.agent || null,
-            objection,
-            runner: testRunner,
-            signal: ac.signal,
-          });
-          if (result.answer) {
-            broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
-          }
-          if (!closed && !res.writableEnded) {
-            const status = result.ceilingReached ? 429 : 200;
-            sendJson(res, status, result);
-          }
-        } finally {
-          req.off('aborted', onClose);
-          res.off('close', onClose);
+        const result = await respondToContestedDiscovery(archiveDir, params.id, {
+          agent: body.agent || null,
+          objection,
+          runner: testRunner,
+          signal,
+        });
+        if (result.answer) {
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
+        }
+        if (!signal.aborted && !res.writableEnded) {
+          const status = result.ceilingReached ? 429 : 200;
+          sendJson(res, status, result);
         }
         return;
       }
@@ -504,11 +492,8 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      req.on('aborted', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
@@ -520,7 +505,7 @@ export const routes = [
           agent: chosenAgent,
           objection,
           runner: testRunner,
-          signal: ac.signal,
+          signal,
           onDelta: (text) => {
             if (text) sendEvent('delta', { text });
           },
@@ -528,19 +513,17 @@ export const routes = [
         if (result.answer) {
           broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
         }
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('done', result);
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', {
             message: err?.message || 'Could not answer this discovery.',
             ...(err?.errorCode ? { code: err.errorCode } : {}),
           });
         }
       } finally {
-        req.off('aborted', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -561,6 +544,7 @@ export const routes = [
     method: 'POST',
     path: '/api/connections/while-writing',
     async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readJsonBody(req);
       if (typeof body.paragraph !== 'string') {
         throw httpError(400, 'paragraph must be a string.');
@@ -574,41 +558,16 @@ export const routes = [
       if (body.dismissedRefs !== undefined && (!Array.isArray(body.dismissedRefs) || body.dismissedRefs.some((x) => typeof x !== 'string'))) {
         throw httpError(400, 'dismissedRefs must be an array of strings.');
       }
-      const judge = Boolean(body.judge);
-      const asked = Boolean(body.asked);
-      let agent = null;
-      if (body.agent !== undefined && body.agent !== null) {
-        agent = normalizeAgentId(body.agent);
-        if (!agent) {
-          throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
-        }
-        if (judge && !testRunner) {
-          assertIsolatedJudgeAgent(agent);
-        }
-      }
 
-      const ac = new AbortController();
-      const onClose = () => {
-        if (!res.writableFinished) ac.abort();
-      };
-      res.on('close', onClose);
-      try {
-        const result = await findWhileWriting(archiveDir, {
-          paragraph: body.paragraph,
-          manuscriptId: body.manuscriptId || null,
-          chapterId: body.chapterId || null,
-          dismissedRefs: body.dismissedRefs || [],
-          judge,
-          asked,
-          agent,
-          runner: testRunner,
-          powerProbe: testPowerProbe,
-          signal: ac.signal,
-        });
-        if (!res.writableEnded) sendJson(res, 200, result);
-      } finally {
-        res.off('close', onClose);
-      }
+      const result = await findWhileWriting(archiveDir, {
+        paragraph: body.paragraph,
+        manuscriptId: body.manuscriptId || null,
+        chapterId: body.chapterId || null,
+        dismissedRefs: body.dismissedRefs || [],
+        runner: testRunner,
+        signal,
+      });
+      if (!res.writableEnded) sendJson(res, 200, result);
     },
   },
 ];

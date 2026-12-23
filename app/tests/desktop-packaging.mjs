@@ -102,8 +102,83 @@ await runner.check('packaging: one version everywhere, from package.json to what
   }
 });
 
+await runner.check('packaging: the third-party notices name every program, vendored folder, font and book that ships', async () => {
+  const { buildLicences, parts, programs, vendored, starterBooks } = await import('../scripts/licences.mjs');
+  const list = parts();
+  const text = buildLicences(list);
+  const pkg = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8'));
+  for (const name of Object.keys(pkg.dependencies)) assert.ok(list.some((p) => p.name === name), `${name} missing`);
+  for (const p of programs()) assert.ok(text.includes(p.name) && p.text.length > 200, `${p.name}: no notice`);
+  for (const v of vendored()) assert.ok(text.includes(v.text), `ui/vendor/${v.name} missing`);
+  const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
+  const faces = list.filter((p) => p.terms);
+  assert.equal(faces.length, folders.length);
+  for (const f of faces) assert.ok(/copyright|©/i.test(f.notice) && text.includes(`\n${f.name} (${f.licence})`), `font ${f.name} has no notice`);
+  assert.equal(starterBooks().length, 10);
+  assert.match(text, /SIL OPEN FONT LICENSE Version 1\.1/);
+  assert.match(text, /Apache License\s+Version 2\.0/);
+
+  const yml = await fsp.readFile(path.join(APP_DIR, 'electron-builder.yml'), 'utf8');
+  assert.match(yml, /^beforePack:\s*desktop\/before-pack\.cjs/m);
+  assert.match(yml, /to:\s*THIRD-PARTY-LICENSES\.txt/);
+  const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
+  assert.match(nsh, /resources\\THIRD-PARTY-LICENSES\.txt/);
+});
+
+await runner.check('packaging: the dictionaries are listed from their own licence file, once it ships', async () => {
+  const { dictionaries } = await import('../scripts/licences.mjs');
+  const list = dictionaries([
+    '# The built-in dictionary', '', 'Packed by a script.', '',
+    '## Open English WordNet 2025+', '', 'By the team, <https://en-word.net/>. [CC BY](https://creativecommons.org/licenses/by/4.0/), with the WordNet licence below.', '', '```', 'WordNet 3.1 Copyright 2011 by Princeton University.', '```', '',
+    '## Webster’s Unabridged Dictionary, 1913', '', 'Public domain.', '',
+    '## Whitaker’s Words', '', 'Permission is hereby freely given for any and all use of program', 'and data.', '',
+  ].join('\n'));
+  assert.deepEqual(list.map((p) => `${p.name}, ${p.licence}`), ['Open English WordNet 2025+, CC BY 4.0 and the WordNet licence', 'Webster’s Unabridged Dictionary, 1913, public domain', 'Whitaker’s Words, free for any use']);
+  assert.match(list[0].notice, /https:\/\/en-word\.net\/\./);
+  assert.match(list[0].notice, /CC BY \(https:\/\/creativecommons/);
+  assert.match(list[0].notice, /Princeton University/);
+  assert.ok(!list[0].notice.includes('`'));
+});
+
+await runner.check('packaging: what a package says of other people’s code inside it is carried, and its own code is not', async () => {
+  const { programs, parts } = await import('../scripts/licences.mjs');
+  const flat = (s) => s.replace(/\s+/g, ' ').trim();
+  const lock = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package-lock.json'), 'utf8')).packages;
+  const all = flat(programs().map((p) => p.text).join('\n'));
+  let found = 0;
+  for (const [key, entry] of Object.entries(lock)) {
+    if (!key || entry.dev || entry.os || entry.cpu) continue;
+    const file = path.join(APP_DIR, key, 'THIRD_PARTY_NOTICES');
+    if (!fs.existsSync(file)) continue;
+    found++;
+    assert.ok(all.includes(flat(fs.readFileSync(file, 'utf8'))), `${key}: its third-party notices are left out`);
+  }
+  assert.ok(found > 0, 'Mermaid ships such a file');
+  assert.doesNotMatch(all, /export function /, 'a script was taken for a notice');
+  const rows = parts().filter((p) => /mermaid/i.test(p.name));
+  assert.deepEqual(rows.map((p) => p.name), ['mermaid'], 'Mermaid is one row');
+  assert.match(rows[0].notice, /Mike Bostock/);
+  assert.match(rows[0].notice, /@braintree\/sanitize-url/);
+});
+
+await runner.check('packaging: a notice is set as prose without running separate things together', async () => {
+  const { paragraphs } = await import('../ui/js/places/notice.js');
+  const { families } = await import('../scripts/licences.mjs');
+  // A sentence wrapped before a word that looks like the start of a line of its own.
+  assert.deepEqual(paragraphs('The fonts may not be sold without the written permission of the corresponding\nCopyright Holder.'), ['The fonts may not be sold without the written permission of the corresponding Copyright Holder.']);
+  assert.deepEqual(paragraphs('%%Redistribution and use in source and binary forms, with or\n%%without modification, are permitted.'), ['Redistribution and use in source and binary forms, with or without modification, are permitted.']);
+  assert.deepEqual(paragraphs('// Redistributions must reproduce the above\n// copyright notice and this list.'), ['Redistributions must reproduce the above copyright notice and this list.']);
+  assert.deepEqual(paragraphs('/*\n * A fast noise.\n *\n * Copyright (c) 2024 Somebody\n */'), ['A fast noise.', 'Copyright (c) 2024 Somebody']);
+  assert.deepEqual(paragraphs('Copyright (c) Electron contributors\nCopyright (c) 2013-2020 GitHub Inc.\n====\n'), ['Copyright (c) Electron contributors\nCopyright (c) 2013-2020 GitHub Inc.']);
+  assert.equal(paragraphs('* Redistributions of source code must retain the above notice, this\n  list of conditions.\n* Redistributions in binary form must reproduce it.')[0].split('\n').length, 2);
+  // Packages that are one thing under many names take one row.
+  const one = families([{ name: '@m/core', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'm', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'n', version: '2.0.0', licence: 'MIT', text: 'T' }]);
+  assert.deepEqual(one.map((p) => p.name), ['m', 'n']);
+  assert.match(one[0].notice, /^Also @m\/core\./);
+});
+
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
-  const afterPack = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs')).default;
+  const { trimLocales } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
   try {
     const locales = path.join(tmp, 'locales');
@@ -111,9 +186,32 @@ await runner.check('packaging: after-pack.cjs strips unused Chromium locale pack
     for (const f of ['en-US.pak', 'en-GB.pak', 'fr.pak', 'de.pak', 'ja.pak']) {
       await fsp.writeFile(path.join(locales, f), 'stub-pak');
     }
-    await afterPack({ appOutDir: tmp });
+    trimLocales({ appOutDir: tmp });
     const left = (await fsp.readdir(locales)).sort();
     assert.deepEqual(left, ['en-GB.pak', 'en-US.pak']);
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+await runner.check('packaging: a package without the right word vectors is not made', async () => {
+  const { default: afterPack, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
+  const { packStaticVectorTable, parseStaticVectorTable } = await import('../server/vectors.mjs');
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
+  const table = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['a', 'b'], vectorsF32: new Float32Array([1, 0, 0, 1]), rows: 2, dim: 2 });
+  const win = { appOutDir: tmp, electronPlatformName: 'win32' };
+  const mac = { appOutDir: tmp, electronPlatformName: 'darwin', packager: { appInfo: { productFilename: 'Alexandria' } } };
+  try {
+    for (const [context, resources] of [[win, 'resources'], [mac, 'Alexandria.app/Contents/Resources']]) {
+      const file = path.join(tmp, resources, 'models', 'potion-base-8M.alxvec');
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'missing');
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, 'half a file');
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'broken');
+      await fsp.writeFile(file, table);
+      await assert.rejects(afterPack(context), /prepare:vectors/, 'not the ones we ship');
+      await hasWordVectors(context, parseStaticVectorTable(table).sha256);
+    }
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true });
   }
@@ -136,6 +234,16 @@ await runner.check('packaging: release workflow triggers only on version tags or
   assert.match(wf, /dist:mac/);
   assert.ok(!/^\s*CSC_LINK:\s*\$\{\{\s*secrets\./m.test(wf), 'Must not unconditionally export empty CSC_LINK from unset secrets');
   assert.match(wf, /CSC_IDENTITY_AUTO_DISCOVERY=false/);
+});
+
+await runner.check('packaging: a tag whose release exists already builds nothing', async () => {
+  const dir = path.join(REPO_ROOT, '.github', 'workflows');
+  if (!fs.existsSync(dir)) return;
+  for (const [file, builds] of [['release.yml', ['windows', 'macos']], ['macos-desktop.yml', ['macos-dmg']]]) {
+    const wf = (await fsp.readFile(path.join(dir, file), 'utf8')).replace(/\r\n/g, '\n');
+    assert.match(wf, /gh release view "\$GITHUB_REF_NAME"/, `${file} asks whether the release exists`);
+    for (const job of builds) assert.match(wf, new RegExp(`\n  ${job}:\n    needs: gate\n    if: needs\\.gate\\.outputs\\.build == 'true'`), `${file}: ${job} waits for that answer`);
+  }
 });
 
 await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secrets, and enabling updates', async () => {
@@ -185,8 +293,12 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
   const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
-  assert.ok(besideSrc.includes("keyLabel('Alt B')"), 'Studio beside close tooltip must format Alt B via keyLabel');
-  assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
+  assert.ok(/key(Label|ed)\('Alt B'/.test(besideSrc), 'Studio beside close tooltip must format Alt B via keyLabel or keyed');
+  assert.ok(!/Press (Ctrl|Alt)/.test(agentsSeeSrc), 'Settings, Agents must name a key via keyLabel');
+  for (const file of ['suggesting.js', 'quoting.js']) {
+    const src = await fsp.readFile(path.join(APP_DIR, 'ui', 'desk', file), 'utf8');
+    assert.ok(!/(?<!(keyLabel|keyed)\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);
+  }
 });
 
 await runner.check('packaging: starters.mjs resolves starter-library in packaged resources/ when excluded from app.asar', async () => {
@@ -284,7 +396,7 @@ async function buildTempPackagedApp(stageRoot) {
 
   // Stage app.asar contents without starter-library/ or devDependencies.
   await fsp.copyFile(path.join(APP_DIR, 'package.json'), path.join(asarSrc, 'package.json'));
-  for (const dir of ['desktop', 'server', 'ui']) {
+  for (const dir of ['desktop', 'server', 'guide', 'ui']) {
     await fsp.cp(path.join(APP_DIR, dir), path.join(asarSrc, dir), { recursive: true });
   }
   const runtimePkgs = await collectRuntimePackages(APP_DIR);
@@ -361,6 +473,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       // Empty Library opens on Ten classics loaded from resources/starter-library/.
       const actBtn = mainPage.locator('.lib-act');
       await actBtn.waitFor({ state: 'visible', timeout: 25000 });
+      await mainPage.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await mainPage.waitForFunction(() => /^Add /.test(document.querySelector('.lib-act')?.ariaLabel || ''), null, { timeout: 10000 });
       assert.equal((await actBtn.textContent()).trim(), 'Add');
       await actBtn.click();
 
@@ -386,6 +500,12 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
         { timeout: 30000, polling: 50 }
       );
 
+      // The guide lies inside app.asar: F1 puts it on the shelf and opens it, with its pictures.
+      await mainPage.keyboard.press('F1');
+      await mainPage.waitForFunction(() => /^#reader\/t-the-guide-/.test(location.hash) && document.querySelectorAll('.page.reader .blk').length > 2, null, { timeout: 30000, polling: 50 });
+      await mainPage.evaluate(() => { location.hash = '#reader/t-the-guide-1'; });
+      await mainPage.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth > 100), null, { timeout: 30000, polling: 50 });
+
       assert.deepEqual(failedHttp, [], `Unexpected HTTP errors in packaged app: ${failedHttp.join(', ')}`);
       assert.deepEqual(pageErrors, [], `Unexpected page errors in packaged app: ${pageErrors.join('; ')}`);
       await appInst.close();
@@ -395,6 +515,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }
   });
+} else {
+  console.log('SKIP packaging live: needs Windows, Electron and the built app (windows-desktop.yml runs it)');
 }
 
 const failed = runner.finish();

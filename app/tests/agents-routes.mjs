@@ -7,6 +7,7 @@ import { createAnnotation, createManuscript, saveManuscriptChapter, createMemory
 import { proposeNote } from '../server/memory/index.mjs';
 import { setConversationRunner, resetConversationRunner } from '../server/agents.mjs';
 import { startServer } from '../server/index.mjs';
+import { enrichMemoryEvidenceTitles } from '../server/agents/read-me.mjs';
 
 let failed = 0;
 
@@ -88,6 +89,9 @@ async function seedArchive(archiveDir) {
     kind: 'note',
     note: 'I return to dawn water scenes whenever drafting an opening.',
   });
+  // The checks name it by the id that notes had before.
+  const notes = path.join(archiveDir, 'notes', 'w-sea-log.jsonl');
+  await fs.writeFile(notes, (await fs.readFile(notes, 'utf8')).replace(/"id":"a-001-[0-9a-f]+"/, '"id":"a-001"'));
   await createManuscript(archiveDir, { title: 'Harbor Essay', kind: 'essay' });
   await saveManuscriptChapter(archiveDir, 'ms-harbor-essay', 1, {
     title: 'Opening',
@@ -151,6 +155,29 @@ async function main() {
       assert.equal(readResp.status, 200);
       const events = parseSseEvents(await readResp.text());
       assert.ok(events.some((e) => e.event === 'none' && typeof e.data.reason === 'string'));
+    });
+
+    await check('Routes: what an agent quotes is called yours only where you wrote it yourself', async () => {
+      const dir = path.join(emptyDir, 'whose-words');
+      await ensureArchiveLayout(dir);
+      const write = async (rel, text) => { await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await fs.writeFile(path.join(dir, rel), typeof text === 'string' ? text : JSON.stringify(text)); };
+      await write('manuscripts/ms-a/manuscript.json', { id: 'ms-a', title: 'Draft', chapters: [{ n: 1, file: '01-a.md', title: 'A' }, { n: 2, file: '02-b.md', title: 'B' }] });
+      await write('manuscripts/ms-a/01-a.md', '> The sea is a mirror.\n\nThe lamp I kept\nburning.\n');
+      await write('manuscripts/ms-a/02-b.md', 'A second evening.\n');
+      await write('memory/notes/boats.md', '---\nauthor: Herman Melville\n---\nI count the boats each morning.\n');
+      await write('memory/yours/2026-12-01.md', '---\nid: h-2026-12-01\ndate: 2026-12-01\n---\nI slept well.\n\n**Codex:** the tide turned at nine.\n');
+      await write('memory/yours/2026-12-02.md', '---\nid: h-2026-12-02\ndate: 2026-12-02\nvoice: aunt\n---\nCome home before the frost.\n');
+      await write('notes/w-sea.jsonl', `${JSON.stringify({ id: 'a-900', workId: 'w-sea', textId: 't-sea-1', target: 't-sea-1:1', quote: 'a quiet book', note: 'My own thought\nabout the harbour.\n> Pasted beside it.', date: '2026-12-01' })}\n`);
+      await write('summons/s-0001.json', { id: 's-0001', date: '2026-12-01', agent: 'claude', prompt: 'Why do I keep the lamp?', turns: [{ id: 'turn-1', by: 'you', text: 'Why do I keep the lamp?\n> Pasted to ask about.\nClaude: say it plainly.' }, { id: 'turn-2', by: 'claude', text: 'Because it is dark.' }] });
+      const said = [
+        ['ms-a/01', 'the lamp I kept burning', true], ['ms-a/01', 'The sea is a mirror', false], ['ms-a/01', 'A second evening', false], ['ms-a', 'A second evening', true], ['ms-a/01', 'never written anywhere', false], ['ms-a/09', '', false],
+        ['note:boats.md', 'count  the boats', true], ['note:boats.md', 'made up words', false], ['note:gone.md', 'count the boats', false], ['note:boats.md', 'Herman Melville', false], ['note-folder:.', 'made up words', false], ['note-folder:.', '', true], ['note:../yours/2026-12-01.md', 'I slept well', false],
+        ['h-2026-12-01', 'I slept well', true], ['h-2026-12-01', 'the tide turned at nine', false], ['h-2026-12-01', 'invented', false], ['h-2026-12-02', 'Come home before the frost', false],
+        ['a-900', 'my own thought about the harbour', true], ['a-900', 'a quiet book', false], ['a-900', 'Pasted beside it', false],
+        ['s-0001:turn-1', 'Why do I keep the lamp', true], ['s-0001:turn-1', 'say it plainly', true], ['s-0001:turn-1', 'Pasted to ask about', false], ['s-0001:turn-2', 'Because it is dark', false], ['s-0001', 'Because it is dark', false],
+      ];
+      const [item] = await enrichMemoryEvidenceTitles(dir, [{ id: 'cl-u-001', evidence: said.map(([ref, quote]) => ({ ref, quote })) }]);
+      assert.deepEqual(item.evidence.map((e) => [e.ref, e.quote, e.yours]), said);
     });
 
     await check('Routes: agent-memory CRUD, design:mind reply (right/not-so), delete+Undo restore, and evidence titles', async () => {
@@ -335,6 +362,9 @@ async function main() {
         body: JSON.stringify({ ref: 'w-private', label: 'Private Book' }),
       });
 
+      await createManuscript(archiveDir, { title: 'Lamp Draft', kind: 'essay' });
+      await saveManuscriptChapter(archiveDir, 'ms-lamp-draft', 1, { title: 'Dusk', text: 'The lamps are lit at dusk.<!-- SELF-NOTE one\n\nSELF-NOTE two --> Nobody waits for them.' });
+
       let capturedPrompt = '';
       setConversationRunner(async ({ prompt, onDelta }) => {
         capturedPrompt = prompt;
@@ -377,6 +407,7 @@ async function main() {
         assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
+        assert.ok(capturedPrompt.includes('lit at dusk. Nobody waits') && !capturedPrompt.includes('SELF-NOTE'), 'Your draft goes without your notes to yourself');
         assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
         assert.ok(capturedPrompt.includes('You keep brief morning notes before long drafts.'));
 

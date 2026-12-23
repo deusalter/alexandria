@@ -4,7 +4,8 @@ import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atom
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterRevs } from './trash.mjs';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
@@ -39,14 +40,11 @@ export function assertValidUnicode(str, label = 'Text') {
   }
 }
 
+/** Whether the app itself would give a draft's folder this name. A person may put any other folder beside them. */
+export const isManuscriptId = (msId) => typeof msId === 'string' && /^ms-[a-z0-9-]+$/i.test(msId);
+
 export function assertManuscriptId(msId) {
-  if (
-    typeof msId !== 'string' ||
-    !/^ms-[a-z0-9-]+$/i.test(msId) ||
-    msId.includes('..')
-  ) {
-    throw httpError(400, 'Invalid manuscript id.');
-  }
+  if (!isManuscriptId(msId)) throw httpError(400, 'Invalid manuscript id.');
   return msId;
 }
 
@@ -289,7 +287,7 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
   if (chNum != null) {
     for (const fileName of mdFiles) {
       const m = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-      if (m && parseInt(m[1], 10) === chNum) {
+      if (m && parseInt(m[1], 10) === chNum && !isKeptFromObsidian(fileName)) {
         return { file: fileName, fullPath: safeResolve(msDir, fileName) };
       }
     }
@@ -343,7 +341,7 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
-function readChapterName(fileName) {
+export function readChapterName(fileName) {
   const whole = fileName.replace(/\.md$/i, '');
   const m = /^(\d{1,3})(?:[\s._-]+(.*))?$/.exec(whole);   // more digits are a date or a year
   const n = m && Number(m[1]) >= 1 ? Number(m[1]) : null;
@@ -385,13 +383,14 @@ export async function discoverUnlistedChapters(
     if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
-    if (parseConflictFilename(fileName, mdFiles, { allowAmbiguous: true }) !== null) continue;
+    if (copyOfChapter(fileName, mdFiles) !== null) continue;
     const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
-    if (ours && declaredNs.has(parseInt(ours[1], 10))) {
+    if (ours && declaredNs.has(parseInt(ours[1], 10)) && !isKeptFromObsidian(fileName)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
-    candidates.push({ fileName, ...readChapterName(fileName) });
+    // A chapter kept from Obsidian has the number of one that is gone, and may come back.
+    candidates.push({ fileName, ...readChapterName(fileName), ...(isKeptFromObsidian(fileName) ? { n: null } : {}) });
   }
 
   if (candidates.length === 0) return [];
@@ -443,6 +442,21 @@ export async function discoverUnlistedChapters(
   }
 
   return discovered;
+}
+
+/**
+ * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name. Then the chapter
+ * keeps its own until that one is gone. What an interrupted save left under the name has the chapter's words, those it had
+ * or those it gets now (`next`), and is not in the way.
+ */
+export async function chapterNameBeside(msDir, wanted, own, next = null) {
+  if (!own || isSameFileName(own, wanted)) return wanted;
+  const read = (name) => fs.readFile(safeResolve(msDir, name)).catch((err) => {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  });
+  const [there, mine] = [await read(wanted), await read(own)];
+  return !there || !mine || there.equals(mine) || next?.equals(there) ? wanted : own;
 }
 
 /**

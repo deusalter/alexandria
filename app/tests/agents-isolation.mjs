@@ -10,6 +10,7 @@ import {
   buildAgentInvocation,
   sanitizeChildEnv,
   streamAgentReply,
+  setAntigravityHome,
   listAgents,
   classifyCliError,
   setAgentIsolationOverride,
@@ -106,7 +107,15 @@ async function main() {
       }
     });
 
-    await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer, user config, and subagents (while keeping MCP working)', () => {
+    await check('a model is named only when one was chosen, and only by a plain name', () => {
+      const bin = { executable: 'fake-claude', prefixArgs: [] };
+      const args = (model) => buildAgentInvocation('claude', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, model }).args;
+      assert.ok(!args(null).includes('--model'));
+      assert.equal(args('claude-sonnet-5-6')[args('claude-sonnet-5-6').indexOf('--model') + 1], 'claude-sonnet-5-6');
+      assert.ok(!args('--dangerous').includes('--model'));
+    });
+
+    await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer/pictures, web search, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
       assert.ok(inv.args.includes('--ignore-user-config'));
@@ -120,6 +129,7 @@ async function main() {
         }
         assert.ok(found, `Codex invocation must disable feature "${feat}"`);
       }
+      assert.ok(inv.args.includes('web_search="disabled"'), 'what you wrote must not become a web search');
       const cdIdx = inv.args.indexOf('-C');
       assert.equal(inv.args[cdIdx + 1], '/tmp/empty-dir');
     });
@@ -219,6 +229,83 @@ if (agent === 'claude') {
           if (v === undefined) delete process.env[k];
           else process.env[k] = v;
         }
+      }
+    });
+
+    await check('no two arguments cancel each other, and what a CLI warns of although it answers is not lost', async () => {
+      const cancel = [['--mode', '--disable-slash-commands']]; // Antigravity: plan mode is off while slash commands are
+      const bin = { executable: process.execPath, prefixArgs: [] };
+      for (const agent of ['claude', 'codex', 'antigravity']) {
+        const { args } = buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
+        for (const pair of cancel) assert.ok(!pair.every((flag) => args.some((arg) => arg === flag || arg.startsWith(flag + '='))), `${agent}: ${pair.join(' beside ')}`);
+      }
+      const { args } = buildAgentInvocation('antigravity', bin, '/tmp/empty-dir', '/help', { useMcp: false, mcpArgs: [] });
+      assert.ok(args.includes('--sandbox') && args.includes('--disable-slash-commands'), 'a "/" at the start is only a letter');
+
+      const script = path.join(fakeCliDir, 'warns.mjs');
+      const say = async (stderr) => {
+        await fs.writeFile(script, `process.stderr.write(${JSON.stringify(stderr)});\nconsole.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin: { executable: process.execPath, prefixArgs: [script] } }), 'Yes.');
+        return Object.fromEntries((await listAgents()).map((a) => [a.id, a.warning]));
+      };
+      const { warn } = console, logged = [];
+      console.warn = (line) => logged.push(line);
+      try {
+        const told = await say('loading\nwarning: --mode plan has no effect here.\n');
+        assert.deepEqual(told, { claude: null, codex: null, antigravity: 'warning: --mode plan has no effect here.' });
+        await say('warning: --mode plan has no effect here.\n');
+        assert.deepEqual(logged, ['Antigravity: warning: --mode plan has no effect here.'], 'once, not at every call');
+        assert.equal((await say('loading\n')).antigravity, null, 'gone when it no longer warns');
+        assert.equal((await say('Loading...\rWarning: old.\n[2026-01-02T03:04:05Z] WARN older.\nno warning here\n')).antigravity, 'Warning: old. [2026-01-02T03:04:05Z] WARN older.');
+      } finally {
+        console.warn = warn;
+      }
+    });
+
+    await check('Antigravity is given a home folder of its own that goes with its answer; signed in only at home, it is called there and says that it keeps a copy', async () => {
+      const script = path.join(fakeCliDir, 'homes.mjs'), seen = path.join(fakeCliDir, 'homes.txt');
+      const bin = { executable: process.execPath, prefixArgs: [script] };
+      const ask = () => streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin });
+      const keeps = async () => (await listAgents()).map((a) => a.keepsCopy);
+      const homes = async () => (await fs.readFile(seen, 'utf8')).trim().split('\n');
+      const write = (athome) => fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+        fs.appendFileSync(${JSON.stringify(seen)}, os.homedir() + '\\n');
+        if (${athome} && path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+        fs.writeFileSync(path.join(process.cwd(), 'kept.txt'), 'x');
+        if (!${athome}) fs.writeFileSync(path.join(os.homedir(), 'kept.txt'), 'the question');
+        console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+      try {
+        setAntigravityHome(true);
+        await write(false);
+        assert.equal(await ask(), 'Yes.');
+        const [own] = await homes();
+        assert.match(path.basename(own), /^alex-home-/);
+        assert.equal(await exists(own), false, 'what it kept is gone');
+        assert.deepEqual(await keeps(), [false, false, false]);
+
+        await fs.rm(seen);
+        await write(true);
+        assert.equal(await ask(), 'Yes.', 'its sign-in is at home');
+        assert.deepEqual((await homes()).map((h) => h === os.homedir()), [false, true]);
+        assert.deepEqual(await keeps(), [false, false, true]);
+        await ask();
+        assert.equal((await homes()).length, 3, 'it is not tried again at every call');
+
+        // Its tools open once: called again, it is given them anew.
+        setAntigravityHome(true);
+        const tokens = path.join(fakeCliDir, 'tokens.txt');
+        await fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+          const [{ args }] = Object.values(JSON.parse(fs.readFileSync('.agents/plugins/alexandria/mcp_config.json', 'utf8')).mcpServers);
+          const token = args[args.indexOf('--token') + 1], file = fs.readdirSync(os.tmpdir()).find((name) => name.includes(token));
+          fs.appendFileSync(${JSON.stringify(tokens)}, token + ' ' + Boolean(file) + '\\n');
+          if (file) fs.rmSync(path.join(os.tmpdir(), file));
+          if (path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+          console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', archiveDir, bin }), 'Yes.');
+        const [first, second] = (await fs.readFile(tokens, 'utf8')).trim().split('\n').map((line) => line.split(' '));
+        assert.deepEqual([first[1], second[1], first[0] === second[0]], ['true', 'true', false]);
+      } finally {
+        setAntigravityHome();
       }
     });
 
@@ -413,7 +500,7 @@ if (agent === 'claude') {
         await fs.writeFile(path.join(notesRoot, 'Letters', 'B', 'Okapi.md'), '# Okapi B\n\nSecret B.\n', 'utf8');
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'HeadingLink.md'),
-          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn link](../Letters/Zebracorn%20Diary.md).\n',
+          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn Diary](../Letters/Zebracorn%20Diary.md).\n',
           'utf8'
         );
         await fs.writeFile(

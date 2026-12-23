@@ -1,6 +1,7 @@
 /* Small helpers for drawing: elements, escaped text, light Markdown, and shortening prose at a sentence. */
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
+  if (tag === 'textarea' || tag === 'input') el.dir = 'auto'; // what you write runs the way of its first letter
   if (attrs) for (const k in attrs) {
     const v = attrs[k];
     if (v == null || v === false) continue;
@@ -26,10 +27,10 @@ export function picture(src, attrs) {
   return img;
 }
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// Light markdown used by the corpus: *italic* only.
 /** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
 export const curly = s => String(s ?? '').replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘').replace(/'/g, '’');
-export const md = s => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+// Light markdown, as in the corpus and in an agent's answer: *italic* and **bold** only.
+export const md = s => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
 // Split long prose cleanly at a sentence or clause boundary (never mid-word, never with "…").
 export function lead(s, n) {

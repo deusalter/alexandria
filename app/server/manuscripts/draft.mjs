@@ -1,3 +1,4 @@
+import { formerFiles } from './former-files.mjs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
@@ -16,6 +17,7 @@ import {
   assertVersionId,
   cacheChapterStat,
   chapterFileName,
+  chapterNameBeside,
   discoverUnlistedChapters,
   EMPTY_REV,
   findChapterFileOnDisk,
@@ -31,6 +33,7 @@ import {
   MAX_UNDO_BYTES,
   parseChapterN,
   readChapterBytes,
+  readChapterName,
   readChapterRevFresh,
   trashUnaccountedFileAtTarget,
   withManuscriptLock,
@@ -40,6 +43,8 @@ import {
   listTrashedChapterNs,
   trashChapterFile,
 } from './trash.mjs';
+import { isDay, noteWriting, readCame } from './days.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import {
   createVersionSnapshot,
   deriveOrderFromMeta,
@@ -49,12 +54,17 @@ import {
   recordSaveTime,
   SITTING_GAP_MS,
 } from './versions.mjs';
+import {
+  isObsidianImportRunning,
+  recoverPendingChapterRenames,
+} from '../notes/obsidian.mjs';
 
 const ALLOWED_PATCH_KEYS = new Set([
   'title',
   'byline',
   'targetWords',
   'dayTarget',
+  'targetDate',
   'style',
   'beside',
 ]);
@@ -361,9 +371,38 @@ function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, 
 }
 
 /**
+ * Lists a removed chapter again, once its file is there: `was` is its entry of the day that had it, `order` the chapters of
+ * that day, and `names` are those its file had. When it never stood under this one, its name says the title, as with a file you
+ * add by hand. It is not listed when another has its number or its file by now.
+ */
+export function bringChapterBack(archiveDir, msId, { was, order, names, file }) {
+  return withManuscriptLock(archiveDir, msId, async () => {
+    const metaPath = manuscriptMetaPath(archiveDir, msId);
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return false;
+    const n = Number(was.n);
+    const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
+    if (chapters.some((c) => c && (Number(c.n) === n || (typeof c.file === 'string' && isSameFileName(c.file, file))))) return false;
+    const read = await readChapterBytes(manuscriptDir(archiveDir, msId), { n, file });
+    if (!read.exists) return false;
+    const part = (Array.isArray(meta.parts) ? meta.parts : []).some((p) => p && (p.n ?? p.part) === was.part) ? was.part : null;
+    const words = wordCount(read.text);
+    const title = isSameFileName(was.file, file) || chapterFileName(n, was.title) === file ? was.title : readChapterName(file).title;
+    const back = { ...was, n, title, file, ...formerFiles({ formerFiles: names }, file), part, words, rev: read.rev, lastEdited: todayIso(), ...(words ? { status: 'drafted' } : {}) };
+    chapters.splice(findRestoreInsertIndex(chapters, meta.parts, order, n, part), 0, back);
+    const nextN = await computeNextN(archiveDir, msId, meta, [n]);
+    await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });
+    return true;
+  });
+}
+
+/**
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
  * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
+/** Tells one state of the names, the order and the purposes of the chapters from another, as `rev` does for a text. */
+const orderRevOf = (meta) => hashBytes(Buffer.from(JSON.stringify(deriveOrderFromMeta(meta)), 'utf8'));
+
 async function buildDraftResponse(archiveDir, msId) {
   const msDir = manuscriptDir(archiveDir, msId);
   const metaPath = manuscriptMetaPath(archiveDir, msId);
@@ -458,7 +497,19 @@ async function buildDraftResponse(archiveDir, msId) {
   };
   delete manuscript.order;
 
-  return { manuscript, texts, nextN, undo };
+  return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
+}
+
+async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
+  if (isObsidianImportRunning(archiveDir)) return;
+  const msDir = manuscriptDir(archiveDir, msId);
+  const planPath = safeResolve(msDir, '.reorg-plan.json');
+  const exists = await fs.stat(planPath).catch(() => null);
+  if (!exists) return;
+  await withManuscriptLock(archiveDir, msId, async () => {
+    if (isObsidianImportRunning(archiveDir)) return;
+    await recoverPendingChapterRenames(msDir, manuscriptMetaPath(archiveDir, msId), { msId });
+  });
 }
 
 /**
@@ -466,13 +517,14 @@ async function buildDraftResponse(archiveDir, msId) {
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
+  await recoverManuscriptReorgIfIdle(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 
 /**
  * PUT /api/manuscripts/:id/draft
- * Body: `{ base, order, texts }`
- * Answer: `{ manuscript, revs, words, version? }` or 409 `{ error, changed }`.
+ * Body: `{ base, order, texts, orderRev? }`
+ * Answer: `{ manuscript, revs, words, orderRev, version? }` or 409 `{ error, changed, reordered? }`.
  */
 export async function saveDraft(archiveDir, msId, body, options = {}) {
   assertManuscriptId(msId);
@@ -482,6 +534,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
   validateOrder(body.order);
   const baseByN = parseChapterMap(body.base, 'base', { allowNull: true });
   const textsByN = parseChapterMap(body.texts, 'texts', { requireString: true });
+  const came = readCame(body.came);
 
   const now = options.now ?? Date.now();
   const sittingGapMs = options.sittingGapMs ?? SITTING_GAP_MS;
@@ -489,6 +542,12 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
   return withManuscriptLock(archiveDir, msId, async () => {
     const msDir = manuscriptDir(archiveDir, msId);
     const metaPath = manuscriptMetaPath(archiveDir, msId);
+    if (!isObsidianImportRunning(archiveDir)) {
+      const planExists = await fs.stat(safeResolve(msDir, '.reorg-plan.json')).catch(() => null);
+      if (planExists) {
+        await recoverPendingChapterRenames(msDir, metaPath, { msId });
+      }
+    }
     const meta = await readJsonIfExists(metaPath, null);
     if (!meta || typeof meta !== 'object') {
       throw httpError(404, 'Manuscript not found.');
@@ -587,7 +646,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    if (Object.keys(changed).length > 0) {
+    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
+    const nextOrderJson = JSON.stringify(normalizedOrder);
+    const hasStructureChange = prevOrderJson !== nextOrderJson;
+    // `order` is the whole list. Sent by one who has not seen the latest, it would take back what another changed.
+    const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
+
+    if (reordered || Object.keys(changed).length > 0) {
       const err = httpError(
         409,
         'One or more chapters changed on disk since you last loaded them.'
@@ -595,6 +660,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       err.payload = {
         error: err.message,
         changed,
+        ...(reordered && { reordered }),
       };
       throw err;
     }
@@ -634,10 +700,20 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
-    const nextOrderJson = JSON.stringify(normalizedOrder);
-    const hasStructureChange = prevOrderJson !== nextOrderJson;
     const hasAnyChange = hasTextChange || hasStructureChange;
+
+    // For the record of writing days: each text that changes here, and words that changed since the last save by another hand.
+    const written = [];
+    let elsewhere = 0;
+    const foundElsewhere = (ch, rev, words) => {
+      if (ch && typeof ch.rev === 'string' && ch.rev !== rev && Number.isFinite(Number(ch.words))) elsewhere += Math.max(0, words - Number(ch.words));
+    };
+    for (const [n, read] of diskReadsByN) {
+      const gone = !textsByN.has(n);
+      written.push({ n, before: read.text ?? '', after: gone ? '' : textsByN.get(n) });
+      foundElsewhere(existingByN.get(n), read.rev, wordCount(read.text));
+    }
+    for (const [n, text] of textsByN) if (!diskReadsByN.has(n)) written.push({ n, before: '', after: text });
 
     // 2. Phase 1: Automatic version snapshot (Rule 6) BEFORE mutating any manuscript files.
     const lastSaveAt = getLastSaveTime(archiveDir, msId);
@@ -673,6 +749,12 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       filesToTrashAfterMeta.push(u.file);
     }
 
+    const fileByN = new Map(); // the name each chapter's file gets
+    for (const { n, title } of chapterItems) {
+      const next = textsByN.has(n) ? Buffer.from(textsByN.get(n), 'utf8') : null;
+      fileByN.set(n, await chapterNameBeside(msDir, chapterFileName(n, title), (existingByN.get(n) || unlistedByN.get(n))?.file, next));
+    }
+
     // Refresh revs/words for untouched chapters in parallel using high-res stat cache.
     const untouchedFreshByN = new Map();
     const untouchedToCheck = [];
@@ -681,7 +763,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const existing = existingByN.get(item.n);
       if (!existing) continue;
       const oldFile = typeof existing.file === 'string' && existing.file ? existing.file : null;
-      const targetFile = chapterFileName(item.n, item.title);
+      const targetFile = fileByN.get(item.n);
       if (oldFile && oldFile !== targetFile) continue; // handled as rename below
       untouchedToCheck.push({ n: item.n, existing });
     }
@@ -691,6 +773,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       );
       for (const [n, info] of freshList) {
         untouchedFreshByN.set(n, info);
+        foundElsewhere(existingByN.get(n), info.rev, info.words);
       }
     }
 
@@ -711,13 +794,14 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           : unlisted
             ? unlisted.file
             : null;
-      const targetFile = chapterFileName(n, title);
+      const targetFile = fileByN.get(n);
       const targetPath = safeResolve(msDir, targetFile);
       activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
       let chRev;
       let chWords;
       let editedNow = false;
+      let cameFrom = oldFile; // a file that you added by hand had a name before it was a chapter in `manuscript.json`
 
       if (textsByN.has(n)) {
         const newText = textsByN.get(n);
@@ -792,6 +876,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             });
 
         if (onDisk && onDisk.exists) {
+          cameFrom = onDisk.file;
           chRev = onDisk.rev;
           chWords = wordCount(onDisk.text);
           if (onDisk.file !== targetFile) {
@@ -813,6 +898,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, null);
           await atomicWriteFile(targetPath, buf);
           await cacheChapterStat(targetPath, chRev, chWords);
+          if (trashed) {
+            written.push({ n, before: '', after: buf.toString('utf8') });
+            came.push({ how: 'restored', words: wordsIn(buf.toString('utf8')), kept: true });
+          }
           editedNow = true;
         }
       }
@@ -834,6 +923,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         n,
         title,
         file: targetFile,
+        ...formerFiles(existing || { file: cameFrom }, targetFile),
         part: partValue,
         words: chWords,
         rev: chRev,
@@ -898,10 +988,18 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       recordSaveTime(archiveDir, msId, now);
     }
 
+    const standing = async () => {
+      let n = written.reduce((sum, w) => sum + wordsIn(w.before), 0);
+      for (const ch of nextChapters) if (!written.some((w) => w.n === ch.n)) n += wordsIn((await readChapterBytes(msDir, ch)).text);
+      return n;
+    };
+    noteWriting(archiveDir, msId, { changes: written, came, fresh: isNewSitting, elsewhere, stood: standing, now });
+
     return {
       manuscript: updatedMeta,
       revs,
       words: totalWords,
+      orderRev: orderRevOf(updatedMeta),
       ...(createdVersion ? { version: createdVersion } : {}),
     };
   });
@@ -909,7 +1007,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
 /**
  * PATCH /api/manuscripts/:id
- * Body: `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }`
+ * Body: `{ title?, byline?, targetWords?, dayTarget?, targetDate?, style?, beside? }`
  */
 export async function patchManuscript(archiveDir, msId, body) {
   assertManuscriptId(msId);
@@ -964,6 +1062,13 @@ export async function patchManuscript(archiveDir, msId, body) {
       }
     }
     patch.dayTarget = body.dayTarget;
+  }
+
+  if ('targetDate' in body) {
+    if (body.targetDate !== null && !isDay(body.targetDate)) {
+      throw httpError(400, 'targetDate must be a day like 2027-03-01, or null.');
+    }
+    patch.targetDate = body.targetDate;
   }
 
   if ('style' in body) {
@@ -1099,6 +1204,8 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
     const filesToTrashAfterMeta = [];
     const activeFilesLower = new Set();
+    const written = [];
+    const standing = async (ch) => (ch ? (await readChapterBytes(msDir, ch)).text : '');
 
     if (targetN !== null) {
       // Single-chapter restore
@@ -1108,8 +1215,9 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const words = wordCount(buf.toString('utf8'));
       const existing = existingByN.get(targetN) || null;
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-      const targetFile = chapterFileName(targetN, vEntry.title);
+      const targetFile = await chapterNameBeside(msDir, chapterFileName(targetN, vEntry.title), oldFile, buf);
       const targetPath = safeResolve(msDir, targetFile);
+      written.push({ n: targetN, before: await standing(existing), after: buf.toString('utf8') });
 
       if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
         await renameCaseOnly(msDir, oldFile, targetFile);
@@ -1141,6 +1249,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         n: targetN,
         title: typeof vEntry.title === 'string' ? vEntry.title : '',
         file: targetFile,
+        ...formerFiles(existing, targetFile),
         part: restoredPart,
         words,
         rev,
@@ -1201,6 +1310,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const n = Number(ch.n);
         if (versionNs.has(n)) continue;
         const read = await readChapterBytes(msDir, ch);
+        written.push({ n, before: read.text, after: '' });
         if (read.exists && read.file) {
           filesToTrashAfterMeta.push(read.file);
         }
@@ -1218,8 +1328,9 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         totalWords += words;
 
         const existing = existingByN.get(n) || null;
+        written.push({ n, before: await standing(existing), after: buf.toString('utf8') });
         const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-        const targetFile = chapterFileName(n, vEntry.title);
+        const targetFile = await chapterNameBeside(msDir, chapterFileName(n, vEntry.title), oldFile, buf);
         const targetPath = safeResolve(msDir, targetFile);
         activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
@@ -1241,6 +1352,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
           n,
           title: typeof vEntry.title === 'string' ? vEntry.title : '',
           file: targetFile,
+          ...formerFiles(existing, targetFile),
           part: vEntry.part !== undefined ? vEntry.part : null,
           words,
           rev,
@@ -1292,6 +1404,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
     }
 
     recordSaveTime(archiveDir, msId, now);
+    noteWriting(archiveDir, msId, { changes: written, restored: true, now });
     return buildDraftResponse(archiveDir, msId);
   });
 }

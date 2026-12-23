@@ -23,6 +23,7 @@ Both places are the same page. A leaf with one column of text, your words in the
 **The margins**
 
 - A thing stands beside the line it belongs to. Things never overlap.
+- What stands there grows with the page on a large screen, as the words do.
 - *Empty*: the margin is paper. No placeholder.
 - *Busy*: things move down to clear each other, and a thin line joins each to its words.
 - *Crowded*: when anything would stand more than 130 px from its line, the longest fold to two lines until everything is near its line again. Pressing one opens it.
@@ -30,13 +31,13 @@ Both places are the same page. A leaf with one column of text, your words in the
 - On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text. An agent's words about the right page stand across the left one in the same way.
 - When the window is too narrow for margins, a thing opens under its line instead.
 
-A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
+A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. What it draws is whole: the bar and the foot do not cut it, a note does not cross it, and it is fainter than the words. It may set your note in another hand; it changes no letter of it. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
 
 ## The Reader
 
 **Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
 
-**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words leave while you read and return when you move the pointer, press Tab, or stop at a chapter's end. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
+**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words grow faint while you read, never gone, and come back when you move the pointer, press Tab, or stop at a chapter's end. While you write they do leave. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
 
 **Contents** (`C`) opens over the left margin at `--list-w`: the book's own list, the open chapter marked, and under the same head *Bookmarks* and *Notes*, each with the words it belongs to. Typing narrows it.
 
@@ -45,6 +46,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 **Going back.** Following a note, a hit, a link or a contents line leaves a way back: `Back to Chapter 41` in the foot, and `Alt` with the left arrow. These moves inside a book make no entries in the app's history. While there is a way back, `Alt` with the left arrow takes it; when there is none, or it has gone because you read on into another chapter, the same keys leave the book for the place you came from, as everywhere.
 
 **Marking.** Select words: four words stand over them: *Mark*, *Note*, *Ask*, *Copy* (`M`, `N`, `A`, `Ctrl C`). *Note* puts the caret in the right margin at that line; there is no box and no Save. Pressing in the empty right margin starts a note on that line's sentence; pressing in the left asks an agent about it. Pressing a mark opens its note, or offers *Note* and *Remove*. Copying takes the words with their citation if *Copy with source* is on.
+
+**A word looked up** (`W`). Over a selected word or short phrase, *Look up* stands with the four words. The answer opens where *Contents* does: the word, what each dictionary of its passage's language says, each signed with the dictionary's name, a long entry folded to its beginning, and *Elsewhere*, the other places the word stands in your books and notes. Pressing one goes there with the usual way back; *All places* lists every one. `W` with nothing selected opens a line to type a word in. A language with no dictionary says so and names the folder one goes in.
 
 **Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
 
@@ -64,11 +67,17 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Contents** (`Alt C`) is the structure: parts, chapters, and the scenes of the open chapter by their first words, with their lengths drawn as lines, so that a long chapter looks long. Dragging, or `Alt` with the arrows, moves any of them; the text moves with it and one undo brings it back. A chapter can exist before it is written, with a line about what happens in it.
 
+**People** (`Alt O`) is who and what the text names: people, places and threads, each a line through the whole of it, from where it enters to where it is last seen, thick where it is much on the page, drawn in the theme's own thread. Those most on the page have lines; the rest stand after them as names, and any can be drawn out. Choosing one shows the place in its sentence, and Enter goes there. What is found is offered. That two names are one, that something is a place, or no name at all, is yours to say, and is kept in `people.json` beside the text. An agent can be asked to look for contradictions about one name: it reads the paragraphs the name stands in, and two passages that cannot both be true hang from the line side by side, signed under the second. *This is meant* puts them away for good, and changing one of the two in the text does too. What was found is kept in `disagreements.json`. Without an agent there is no word of it.
+
 **Find and replace** (`Ctrl F`, `Ctrl H`) runs through the whole manuscript, shows each change in its line before it is made, and is undone in one step.
 
-**Targets** are off until set: for the book, for a day. They show in the foot as a number and in the line of the book, and never congratulate.
+**Targets** are off until set, under the title in Contents: a length for the book, a day to have it by, words for a day. In the foot one number shows how much of today is there, as in *612 of 740 today*; a length by a day gives each day its share, and the share stands still while you write. Nothing congratulates, and a day gone by says nothing. An agent may set a target when you ask it to (`draft.aim`): it lies over your own, signed, and *Step back* gives you yours again.
 
-**Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows the list by day; choosing one sets it beside the present text with what changed marked in both. *Bring back* works for a chapter or the whole, and keeps what was there first.
+**Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows them along the edge of days, as Notes does: a line for each, as long as the book was then, dark at its end by what was added, with the names you gave them. It opens at the last one, with what has changed since marked in the text of the chapter you are in, and the other chapters that changed beneath the line. *Bring back* works for a chapter or the whole, and keeps what was there first.
+
+**Days** (`Alt J`) shows what you wrote as the manuscript itself, standing open and seen from its head: a leaf for every two hundred words, in the order you wrote them, with the months around the edge, or the years once there are several. A thin book stands half closed and opens as it grows. Where words were taken out a stub is left; words that came in whole are dotted leaves, and what stood there before the days began is fainter. Left and right go from day to day, up and down from month to month, and the first words of that day stand under the spine; *Enter* opens the manuscript as that day began. A length you set moves only the right-hand cover: what is open between it and the last leaf is still to be written. A theme may give the leaves its own line (`--leaf-bend`, `--leaf-pen`): Zwischenraum and Engine rule them straight. Nothing is counted in a row, and a day without writing is a gap.
+
+**Only the page** (`Alt P`) takes away everything but the lines you write: the bar, the foot, the margins, an open panel, a book beside it. The caret and the page do not move, unless your line stood in the soft edge or a book beside it took half of the window. The same key or *Esc* brings all of it back as it was. What you call for still comes (find, a note at the caret), and trouble with saving is still told.
 
 **Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
 

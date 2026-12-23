@@ -1,0 +1,48 @@
+name: suites
+# A few suites on one machine, for a branch that is still being worked on, so the computer they are written on is not the
+# one that waits. Started by app/scripts/on-github.mjs. Before a pull request lands, ci.yml runs them all.
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: Words from the names of the suites
+        required: true
+      mark:
+        description: By which the script finds its own run again
+        default: ''
+run-name: ${{ inputs.names }} ${{ inputs.mark }}
+concurrency:
+  group: suites-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            .githooks
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - run: npx playwright-core install chromium-headless-shell
+      - name: Suites
+        run: |
+          read -ra words <<< "$NAMES"
+          [ ${#words[@]} -gt 0 ] || { echo 'Which suites?'; exit 2; }
+          node tests/run.mjs "${words[@]}"
+        env:
+          NAMES: ${{ inputs.names }}
+          ALEX_TEST_JOBS: 2
