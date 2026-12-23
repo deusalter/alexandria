@@ -277,13 +277,15 @@ function renderTable(block, ctx, chapterFootnotes, inNote = false) {
     widths = spare > 0 ? needs.map((n, i) => n + (more[i] / sum(more)) * spare) : needs.map((n) => (n / sum(needs)) * room);
   }
   widths = widths.map(Math.round);
-  const row = (cells, head) => `<w:tr><w:trPr><w:cantSplit/>${head ? '<w:tblHeader/>' : ''}</w:trPr>${cells.map((c, i) => {
+  // The rules are the cells' own: not every reader of Word files keeps a border of the table to its edge.
+  const rule = (side, size) => `<w:${side} w:val="single" w:sz="${size}" w:space="0" w:color="auto"/>`;
+  const row = (cells, r) => { const head = Boolean(block.head) && r === 0, last = r === all.length - 1; return `<w:tr><w:trPr><w:cantSplit/>${head ? '<w:tblHeader/>' : ''}</w:trPr>${cells.map((c, i) => {
     const jc = block.aligns[i] === 'left' ? undefined : block.aligns[i] === 'right' ? 'right' : 'center';
-    return `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${head ? '<w:tcBorders><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tcBorders><w:vAlign w:val="bottom"/>' : ''}</w:tcPr>${renderParagraph(renderInlines(c.inlines, ctx, chapterFootnotes, {}, !inNote), { pStyle: 'TableText', way: c, jc, keepNext: head })}</w:tc>`;
-  }).join('')}</w:tr>`;
+    return `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${r === 0 || last ? `<w:tcBorders>${r === 0 ? rule('top', 6) : ''}${last ? rule('bottom', 6) : head ? rule('bottom', 4) : ''}</w:tcBorders>` : ''}${head ? '<w:vAlign w:val="bottom"/>' : ''}</w:tcPr>${renderParagraph(renderInlines(c.inlines, ctx, chapterFootnotes, {}, !inNote), { pStyle: 'TableText', way: c, jc, keepNext: head })}</w:tc>`;
+  }).join('')}</w:tr>`; };
   const air = (keepNext) => renderParagraph('', { pStyle: 'TableText', keepNext, spacing: { before: 0, after: 0, line: 160, lineRule: 'exact' } });
   // Word joins two tables that touch, and wants a paragraph after the last one.
-  return [air(true), `<w:tbl><w:tblPr>${block.dir === 'rtl' ? '<w:bidiVisual/>' : ''}<w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="auto"/></w:tblBorders><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${block.head ? row(block.head, true) : ''}${block.rows.map((r) => row(r, false)).join('')}</w:tbl>`, air(false)];
+  return [air(true), `<w:tbl><w:tblPr>${block.dir === 'rtl' ? '<w:bidiVisual/>' : ''}<w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:jc w:val="center"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${all.map(row).join('')}</w:tbl>`, air(false)];
 }
 
 function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = false, firstAfterHeading = false } = {}) {
