@@ -238,12 +238,12 @@ export function picturesPlace(main, graph) {
         ),
       );
     s.foot.replaceChildren(
-      h('h2', { class: 'sh-title' }, c.title),
+      h('h2', { class: 'sh-title', dir: 'auto' }, c.title),
       h(
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
         h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent)),
-        c.reason ? h('p', null, c.reason) : null,
+        c.reason ? h('p', { dir: 'auto' }, c.reason) : null,
       ),
       h(
         'div',
