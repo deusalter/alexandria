@@ -25,6 +25,14 @@ const book = ([title, count]) =>
   });
 const SMALL = [1280, 800],
   LARGE = [1920, 1080];
+// two shapes an agent pushes together, whose titles then want the same free place
+const TOGETHER = ['gather', 'part'].map(verb => ({
+  agent: 'claude',
+  verb,
+  target: { motif: 0 },
+  params: verb === 'part' ? { d: 0.14 } : { k: 0.6 },
+  reason: 'A test.',
+}));
 const SHELVES = {
   'one large book': { books: [['The Northern Soundings', 100]], sizes: [SMALL, LARGE] },
   'two books': {
@@ -46,13 +54,20 @@ const SHELVES = {
   'the ten books of the app': { books: null, sizes: [[1024, 768], SMALL, LARGE] },
 };
 
-async function look(srv, [width, height], least) {
+async function look(srv, [width, height], least, arranged) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
   await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
   await page.waitForFunction(n => window.graph?.resting?.() && window.__pf.titles().length >= n, least);
+  if (arranged) {
+    must(
+      await page.evaluate(list => window.graph.direct(list).then(done => done.refused === 0 || done.refused?.length === 0), arranged),
+      'the arrangement was refused',
+    );
+    await page.waitForFunction(() => window.graph.resting());
+  }
   const titles = await page.evaluate(() => window.__pf.titles());
   await page.addStyleTag({ content: '#ov { visibility: hidden }' });
   const picture = (await page.screenshot()).toString('base64');
@@ -95,6 +110,8 @@ try {
         await runner.check(`${shelf} at ${size.join('×')}: every shape is whole, with its title beside it`, () =>
           look(srv, size, books?.length || 8),
         );
+      if (!books)
+        await runner.check(`${shelf}, two of them pushed together by an agent: no title on another`, () => look(srv, SMALL, 8, TOGETHER));
     } finally {
       await srv.stop(true);
     }
