@@ -60,7 +60,7 @@ try {
   await runner.check('opening the Library fetches the worn theme and the Library, and nothing of the other screens', async () => {
     const got = re => first.asked.filter(p => re.test(p));
     assert.deepEqual(got(/themes\/[^/]+\/theme\.css$/), ['/ui/themes/mordant/theme.css']);
-    assert.deepEqual(got(/\/(reader|studio|desk|vendor\/codemirror)\//), []);
+    assert.deepEqual(got(/\/(reader|studio|desk|vendor\/codemirror)\//), ['/ui/reader/margin.js']); // a question beside the place is moved with it (shell.js)
     assert.deepEqual(got(/js\/places\/(reader|studio|settings|sources|export)\.js$/), []);
     const blocking = await first.page.evaluate(() => performance.getEntriesByType('resource')
       .find(e => e.name.endsWith('themes/mordant/theme.css')).renderBlockingStatus);
@@ -69,7 +69,7 @@ try {
   await first.ctx.close();
 
   const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'agent-memory', 'discovery', 'graph', // side by side needs an agent's table: ui-arrange opens it
-    'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none'];
+    'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none', 'days', 'settings/archive'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {
     const bare = [];
     for (const address of screens) {
@@ -150,7 +150,7 @@ try {
   await runner.check('a screen that could not be fetched comes by itself once it can', async () => {
     const { ctx, page } = await open('#library');
     let down = true;
-    await page.route(/js\/mind\/movein\.js/, route => (down ? route.abort() : route.continue()));
+    await page.route(/js\/places\/your-memory\.js/, route => (down ? route.abort() : route.continue()));
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#main > .err');
     await page.evaluate(() => { window.blank = 0; const main = document.getElementById('main'); new MutationObserver(() => { if (!main.firstChild) window.blank++; }).observe(main, { childList: true }); });

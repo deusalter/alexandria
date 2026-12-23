@@ -254,6 +254,8 @@ try {
   });
 
   await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero script work', async () => {
+    // What the archive's check found before the window was here is asked for once, six seconds after it opens.
+    await page.waitForFunction(() => performance.now() > 7000);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForTimeout(700);
     const beforeIdle = requests.length;

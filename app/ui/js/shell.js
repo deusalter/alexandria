@@ -2,7 +2,6 @@
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
-import { startHeard } from './aloud.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
 import { h, twin } from './dom.js';
@@ -210,7 +209,6 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  startHeard();
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {

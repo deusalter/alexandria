@@ -27,6 +27,10 @@ const PDFJS_SUBDIR_EXTS = {
   standard_fonts: new Set(['.pfb', '.ttf', '.otf', '.woff', '.woff2']),
   wasm: new Set(['.wasm']),
 };
+// What the app opens with. A file under START_APART is fetched only when a screen wants it, unless named here.
+const START_APART = /^ui\/(js\/places|reader|studio|desk|aloud|export|graphs|vendor)\//;
+const START_ALSO = new Set(['ui/js/places/index.js', 'ui/js/places/graph.js', 'ui/reader/margin.js']);
+const START_SHEETS = new Set(['fonts/fonts', ...['shell', 'scale', 'bar', 'pieces', 'places', 'scripts', 'notes', 'adding', 'ask', 'arrange', 'graph', 'mind', 'search', 'aloud'].map((name) => `css/${name}`)]);
 const VIRTUAL_ROUTES = new Set(['/ui/_session.js', '/ui/_boot.js']);
 const SKIP_URI_RE = /^(?:data:|https?:|mailto:|javascript:|blob:|#|\/\/)/i;
 
@@ -879,6 +883,33 @@ export async function checkApp(rootDir = DEFAULT_APP) {
       if (!target.skip && (!target.local || !isExistingFile(target.absPath))) {
         problems.push(`${rel}:${ref.line}: missing stylesheet url '${ref.value}'`);
       }
+    }
+  }
+
+  // 6. What comes with the start goes by its place (ui/js/loader.js): a screen's code, and what only screens use, is
+  // fetched when it is first opened. Nobody need remember this; a file on the wrong side fails here, with the way in.
+  const main = path.join(root, 'ui/js/main.js'), page = path.join(root, 'ui/index.html');
+  if (isExistingFile(main) && isExistingFile(page)) {
+    const by = new Map([[main, null]]);
+    for (const f of by.keys()) {
+      for (const imp of getStaticImports(f)) {
+        const target = resolveLocalPath(f, imp.spec);
+        if (!target.skip && target.local && isExistingFile(target.absPath) && !by.has(target.absPath)) by.set(target.absPath, f);
+      }
+    }
+    for (const f of by.keys()) {
+      const rel = relOf(f);
+      if (!START_APART.test(rel) || START_ALSO.has(rel)) continue;
+      const chain = [];
+      for (let at = f; at; at = by.get(at)) chain.unshift(relOf(at).replace(/^ui\//, ''));
+      problems.push(`${rel}: comes with the start (${chain.join(' > ')}). Fetch it with import() where it is used (a screen: its line in ui/js/places/index.js). If every screen needs it, name it in START_ALSO in scripts/check.mjs`);
+    }
+    for (const ref of scanHtmlRefs(readSrc(page))) {
+      const sheet = ref.tag === 'link' && /\.css$/.test(ref.value) && ref.value.replace(/\.css$/, '');
+      if (sheet && !START_SHEETS.has(sheet)) problems.push(`ui/index.html:${ref.line}: '${ref.value}' comes with the start. Write data-lazy="${ref.value}" in place of href and name it on its screen's line in ui/js/places/index.js. If every screen needs it, name it in START_SHEETS in scripts/check.mjs`);
+    }
+    for (const m of readSrc(page).matchAll(/data-lazy="([^"]+)"/g)) {
+      if (!isExistingFile(path.join(root, 'ui', m[1]))) problems.push(`ui/index.html:${lineAt(readSrc(page), m.index)}: missing data-lazy stylesheet '${m[1]}'`);
     }
   }
 
