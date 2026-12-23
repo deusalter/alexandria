@@ -128,7 +128,7 @@ try {
 
   // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.
   const soundings = [['Chapter I. On Benchmarks', ['Every coast begins with a cut.', 'The surveyors worked in calm weather, measuring twice across the grey channel before they wrote a figure down.', 'When fog settled over the outer skerries, the chart held nothing but white paper.']],
-    ['Chapter II. White Paper', ['Nothing on a nautical chart speaks louder than an empty bay where soundings stop.', 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', 'There was a date in pencil, and under it a date in pencil.']], ['Chapter III. Stone', [STONE, 'The mason was not named.']]];
+    ['Chapter II. White Paper', ['Nothing on a nautical chart speaks louder than an empty bay where soundings stop.', 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', STONE, 'There was a date in pencil, and under it a date in pencil.']]];
   const theirs = () => page.evaluate(async id => (await import('/ui/js/archive.js')).A.annotations.filter(a => a.workId === id).map(a => [a.quote, a.textId, a.waits || '', a.was ? 'moved' : '']), book);
   let book = null;
 
@@ -148,7 +148,7 @@ try {
 
   await runner.check('a link to a paragraph that is in another chapter now leads to it, and so do your bookmark and your place', async () => {
     const [old, now] = await page.evaluate(async id => { const { A } = await import('/ui/js/archive.js'), { moved } = A.get(id); return Object.entries(moved).find(([k]) => k.includes(':')); }, book);
-    const sees = () => until(words => [...document.querySelectorAll('.page-flow p, article p')].some(p => { const r = p.getBoundingClientRect(); return p.innerText.replace(/\u00ad/g, '') === words && r.top >= 0 && r.bottom <= innerHeight; }), STONE);
+    const sees = () => until(words => [...document.querySelectorAll('.book .blk')].some(p => { const r = p.getBoundingClientRect(); return p.innerText.replace(/\u00ad/g, '') === words && r.top >= 0 && r.bottom <= innerHeight; }), STONE);
     await open('#library'); await until(() => document.querySelector('.lib-title')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
     await open(`#reader/${old.split(':')[0]}?at=${old}`); await sees(); must(await page.evaluate(id => AX.store.get('bookmarks.' + id)[0].block, book) === now, 'The bookmark is where nothing is');
     await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, old]); await open('#library/' + book); await until(() => document.querySelector('.lib-title')); must(await page.evaluate(id => AX.store.get('place.' + id).block, book) === now, 'The place you were at is lost');
@@ -158,8 +158,8 @@ try {
   await runner.check('one of them leads to where it was; left out it is gone, and comes back', async () => {
     const one = page.locator('.wait-one', { hasText: 'trusting a single figure' }); await one.hover(); await one.locator('.wait-out').click(); await until(() => document.querySelectorAll('.wait-one').length === 1); must((await theirs()).length === 2, 'It is still in the book');
     await page.locator('#toast button').click(); await until(() => document.querySelectorAll('.wait-one').length === 2); must((await theirs()).some(x => x[0] === 'trusting a single figure' && x[2] === 'gone'), 'It came back as something else');
-    await one.hover(); await one.locator('.wait-was').click(); await until(() => /^#reader\//.test(location.hash) && [...document.querySelectorAll('.page-flow p, article p')].some(p => /before they wrote a figure down/.test(p.innerText.replace(/\u00ad/g, ''))));
-    must(await page.evaluate(() => { const p = [...document.querySelectorAll('.page-flow p, article p')].find(x => /before they wrote a figure down/.test(x.innerText.replace(/\u00ad/g, ''))).getBoundingClientRect(); return p.top >= 0 && p.bottom <= innerHeight; }), 'The paragraph is not in sight');
+    await one.hover(); await one.locator('.wait-was').click(); await until(() => /^#reader\//.test(location.hash) && [...document.querySelectorAll('.book .blk')].some(p => /before they wrote a figure down/.test(p.innerText.replace(/\u00ad/g, ''))));
+    must(await page.evaluate(() => { const p = [...document.querySelectorAll('.book .blk')].find(x => /before they wrote a figure down/.test(x.innerText.replace(/\u00ad/g, ''))).getBoundingClientRect(); return p.top >= 0 && p.bottom <= innerHeight; }), 'The paragraph is not in sight');
   });
 
   await runner.check('one Step back in its details returns the mark that went, and Undo sends it on', async () => {
