@@ -38,7 +38,7 @@
 .set-wrong .set-line { padding: var(--s-2) 0; } .set-wrong .set-name { color: var(--ground-ink); min-width: 0; overflow-wrap: anywhere; }
 .set-wrong a.set-name { margin: 0; padding: 0; justify-self: start; height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; }
 .set-wrong .set-what { justify-content: space-between; min-width: 0; } .set-wrong-said { display: flex; flex-direction: column; min-width: 0; } .set-wrong .set-what > .word { flex: none; margin-right: 0; }
-.set-wrong .set-line > .set-name { margin-right: var(--s-4); }
+.set-wrong .set-line > .set-name { margin-right: var(--s-4); } .set-two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .set-wrong h2 { margin: 0; padding: var(--s-2) 0 var(--s-1); font: inherit; font-size: var(--t-2); color: var(--ground-soft); } .set-line + h2 { padding-top: var(--s-4); border-top: 1px solid var(--rule); }
 .set-wrong-acts { display: flex; flex: none; gap: var(--s-4); } .set-wrong-acts > .word { margin-right: 0; }
 /* What the app is built with: a line each, as the rows above, opening in place. The page scrolls, never the notice. */
