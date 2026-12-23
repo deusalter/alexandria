@@ -323,15 +323,15 @@ function composeAnew(agent, request, lost) {
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
   const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === ctrl) { coming = null; none(); } };
   toast('Asked ' + name + '.');
-  const now = arrangeState('morning');
+  const now = arrangeState('morning'), worn = () => state.theme + ' ' + state.light, was = worn();
   if (standing) now.state.morningPage = standing;
   askServer('/api/arrange', { agent, request, ...now }, {
     ctrl, otherwise: 'progress', onFail: fail, unfinished: fail,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', look = d => d.verb === 'theme.switch';
-      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : look(d) || here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', chose = worn() !== was; // you put on another theme or light yourself since: it stays
+      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : d.verb === 'theme.switch' ? !chose : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);
       coming = null;
       Promise.resolve(here() ? travel(lay) : lay()).then(did => {
