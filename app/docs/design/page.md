@@ -72,6 +72,8 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Days** (`Alt D`) shows what you wrote as the manuscript itself, standing open and seen from its head: a leaf for every two hundred words, in the order you wrote them, with the months around the edge, or the years once there are several. A thin book stands half closed and opens as it grows. Where words were taken out a stub is left; words that came in whole are dotted leaves, and what stood there before the days began is fainter. Left and right go from day to day, up and down from month to month, and the first words of that day stand under the spine; *Enter* opens the manuscript as that day began. A length you set moves only the right-hand cover. A theme may give the leaves its own line (`--leaf-bend`, `--leaf-pen`): Zwischenraum and Engine rule them straight. Nothing is counted in a row, and a day without writing is a gap.
 
+**Only the page** (`Alt P`) takes away everything but the lines you write: the bar, the foot, the margins, an open panel, a book beside it. The caret and the page do not move. The same key or *Esc* brings all of it back as it was. What you call for still comes (find, a note at the caret), and trouble with saving is still told.
+
 **Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
 
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
