@@ -380,6 +380,12 @@ try {
   await check('a quotation mark beside italics, a note mark, code, a picture or a citation turns the way the words beside it say', () => {
     for (const [typed, set] of [
       ['The *drug*". Then.', 'The drug\u201d. Then.'],
+      ['\'*"Hamlet"* bores me,\'', '\u2018\u201cHamlet\u201d bores me,\u2019'],
+      ['\'"Yes," she said.\'', '\u2018\u201cYes,\u201d she said.\u2019'],
+      ['[^1]"Hello," she said.', '\u201cHello,\u201d she said.'],
+      ['![a](b.png)"Hello."', 'a\u201cHello.\u201d'], // the picture's words, then yours
+      ['A half-*"truth"* and/*"or"*.', 'A half-\u201ctruth\u201d and/\u201cor\u201d.'],
+      ['Wait\u2014*"...and then."*', 'Wait\u2014\u201c\u2026and then.\u201d'],
       ['It is "a drug[^1]". Then.', 'It is \u201ca drug\u201d. Then.'],
       ["It is 'a **drug**'. Then.", 'It is \u2018a drug\u2019. Then.'],
       ['*"drug"* here.', '\u201cdrug\u201d here.'],

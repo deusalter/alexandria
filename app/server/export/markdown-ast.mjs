@@ -106,8 +106,11 @@ export function smartenText(input) {
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
   // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
-  rule(`((?:^|[\\s(\\[{\\u2018])${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
-  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018'])`, '$1\u201C');
+  // A single mark that itself opens may stand between: '"Yes," she said.'
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
+  // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
+  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
   rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
@@ -167,8 +170,9 @@ function applySmartTypographyToInlines(nodes) {
       else if (node.type === 'lineBreak') leaves.push(null);
       else if (node.children) collect(node.children);
       // Code, a picture, a note mark or a citation stands where a word would: a mark after it closes.
-      // The stand-in is only read; what it stands for is never changed.
-      else leaves.push({ text: 'a' });
+      // The stand-in is only read; what it stands for is never changed. A note mark or picture that
+      // begins a paragraph stands for no word: what follows it opens.
+      else if (node.type === 'code' || leaves.at(-1)) leaves.push({ text: 'a' });
     }
   };
   collect(nodes);
