@@ -197,7 +197,7 @@ export async function note(P, at) {
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
   };
-  const named = () => begun && body.text() === begun.says && say(true, true);
+  const nameIn = () => begun && body.text() === begun.says && say(true, true);
   /** Nothing of yours is on the page. */
   const blank = text => !text.trim() || text === given;
 
@@ -317,7 +317,7 @@ export async function note(P, at) {
         toast('There is already a note called ' + name + '.');
         if (title.value === asked) {
           title.value = asked = '';
-          named();
+          nameIn();
           text = body.text();
         }
         fit();
@@ -398,7 +398,7 @@ export async function note(P, at) {
     } catch (e) {
       if (title.value === asked) {
         title.value = stem(P.path);
-        named();
+        nameIn();
         await write();
       }
       fit();
@@ -409,14 +409,14 @@ export async function note(P, at) {
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
-  title.addEventListener('input', () => (fit(), named()));
+  title.addEventListener('input', () => (fit(), nameIn()));
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
       title.value = P.path ? stem(P.path) : '';
-      named();
+      nameIn();
       fit();
       title.blur();
     }
