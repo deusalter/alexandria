@@ -258,6 +258,7 @@ try {
     put('Garden/Shelf.md', latin);
     await page.keyboard.type('Said on the shelf.');
     await waitForCondition(() => kept('Said on the shelf.'), 'what you wrote is not kept');
+    await page.waitForFunction(() => /yours, /.test(decodeURIComponent(location.hash))); // the page goes there a moment after the file is made
     must(fs.readFileSync(path.join(root, 'Garden/Shelf.md')).equals(latin), 'the other bytes are gone');
   });
 
