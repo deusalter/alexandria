@@ -20,22 +20,26 @@ const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
-function runsInto(parent, text, from, to, spans, points, soften) {
+// readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
+function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
+  readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans, { s, e }];
   const cuts = new Set([from, to]);
   for (const x of spans) { if (x.s > from && x.s < to) cuts.add(x.s); if (x.e > from && x.e < to) cuts.add(x.e); }
   for (const p of points) if (p.at > from && p.at < to) cuts.add(p.at);
   const at = [...cuts].sort((a, b) => a - b);
-  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; parent.append(p.el); });
+  let over = null;                                   // the reading these words stand under
+  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; (over?.el || parent).append(p.el); });
   // Words are broken over the whole stretch first, so a mark that ends inside a word does not change where it breaks.
   const soft = soften(text.slice(from, to));
   const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
   for (let i = 0; i < at.length - 1; i++) {
     const s = at[i], e = at[i + 1];
     let node = document.createTextNode(soft.slice(pos(s), pos(e)));
-    for (const x of spans.filter((q) => q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+    for (const x of spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
       node = h(x.tag, { class: x.cls, ...x.data }, node);
     }
-    parent.append(node); drop(e);
+    const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
+    (over?.el || parent).append(node); if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
   }
 }
 
@@ -83,7 +87,7 @@ export function setBlock(b, o = {}) {
   const spans = spansFor(b, marks, text.length);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
-  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
+  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
   else if (kind === 'verse') {
@@ -164,6 +168,6 @@ export function setNote(f, o = {}) {
     paras.map((p, i) => { const el = h('p', { class: 'fpara' });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
-      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t));
+      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
