@@ -20,7 +20,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
+/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -33,6 +33,12 @@ export function dialogue(act) {
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', role: 'status', 'aria-live': 'polite', hidden: true });
+  /** Two of them at once: both names are pressed, and what it costs stands beside them. Choosing a third lets go of the first. */
+  const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
+  const pick = id => {
+    if (!now.two) return { agent: id };
+    return now.two.includes(id) ? {} : { two: [now.two[1], id] };
+  };
   const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() }, 'Errand');
   const form = h('form', { class: 'dl-form' }, line, send),
     beside = h('div', { class: 'dl-beside', hidden: true });
@@ -92,7 +98,7 @@ export function dialogue(act) {
   function rows() {
     const writing = !!line.value.trim() || !now.turns.length;
     who.hidden = running() || who.childElementCount < 2 || !writing;
-    sendOff.hidden = !act.errand || !!now.slip || !!now.turns.length || !line.value.trim() || line.disabled;
+    sendOff.hidden = !act.errand || !!now.two || !!now.slip || !!now.turns.length || !line.value.trim() || line.disabled;
     send.hidden = !!now.slip;
     if (now.slip) now.slip.ready();
     foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
@@ -163,10 +169,10 @@ export function dialogue(act) {
             type: 'button',
             class: 'mk-name',
             'data-agent': id,
-            'aria-pressed': String(id === now.agent),
+            'aria-pressed': String(pressed(id)),
             onmousedown: e => e.preventDefault(), // the question keeps the focus
             onclick: () => {
-              draw({ agent: id });
+              draw(pick(id));
               if (now.slip) now.slip.look();
               line.focus();
             },
@@ -174,6 +180,25 @@ export function dialogue(act) {
           agentName(id),
         ),
       ),
+      ...(act.two && !now.turns.length && choice.length > 1
+        ? [
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'dl-two',
+                'aria-pressed': String(!!now.two),
+                onmousedown: e => e.preventDefault(),
+                onclick: () => {
+                  draw({ two: now.two ? null : [now.agent, choice.find(id => id !== now.agent)] });
+                  line.focus();
+                },
+              },
+              choice.length > 2 ? 'Two' : 'Both',
+            ),
+            now.two ? h('span', { class: 'du-calls', role: 'status' }, '4 calls') : null,
+          ].filter(Boolean)
+        : []),
     );
     form.hidden = busy;
     beside.hidden = !now.slip;
@@ -213,6 +238,10 @@ export function dialogue(act) {
     },
     get agent() {
       return now.agent;
+    },
+    /** The two that were chosen, or null. */
+    get two() {
+      return now.two || null;
     },
     get words() {
       return line.value;

@@ -12,7 +12,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
-import { listOutbound, listProposedNotes, setExclusion } from '../server/memory/index.mjs';
+import { listOutbound, listProposedNotes, proposeNote, setExclusion } from '../server/memory/index.mjs';
 
 let failed = 0;
 const servers = new Set();
@@ -323,6 +323,35 @@ try {
     await at.srv.close();
   });
 
+  await check('taken while the other still reads, a claim gets the objection when it comes; and no agent can write one for another', async () => {
+    const at = await open('early');
+    const { until, letGo } = hold();
+    setConversationRunner(agents([], async (one, signal) => { if (one.read) await orStopped(until, signal); }));
+    const { id } = await at.ask();
+    await at.until(id, (c) => c.turns.slice(1).every((t) => t.read?.status === 'streaming'));
+    await at.call('PUT', `/api/two/${id}/claims/turn-2/c1`, { state: 'taken' });
+    assert.equal((await listProposedNotes(at.dir, {}))[0].disputed, undefined);
+    letGo();
+    await at.until(id);
+    assert.deepEqual((await listProposedNotes(at.dir, {}))[0].disputed, { agent: 'codex', note: 'codex reads it the other way.' });
+    const forged = await proposeNote(at.dir, 'claude', { target: 't-harbour-1:1', note: 'So it was.', disputed: { agent: 'codex', note: 'Never said.' } });
+    assert.equal(forged.disputed, undefined);
+    await at.srv.close();
+  });
+
+  await check('words you marked too can be asked about while your notes stay private, and both readings know which words they are', async () => {
+    const at = await open('marked');
+    const made = await at.call('POST', '/api/annotations', { workId: 'w-harbour', textId: 't-harbour-1', target: 't-harbour-1:1', kind: 'highlight', quote: LAMP, start: 0, end: LAMP.length });
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+    await setExclusion(at.dir, 'all:notes', true, { label: 'All your notes' });
+    const seen = [];
+    setConversationRunner(agents(seen));
+    await at.until((await at.ask({ prompt: 'Why does he say this?', anchor: { ref: 't-harbour-1:1', quote: LAMP } })).id);
+    assert.equal(seen.length, 4);
+    for (const s of seen) assert.ok(s.prompt.includes('It is asked about these words: "' + LAMP), s.read ? 'reading' : 'answering');
+    await at.srv.close();
+  });
+
   await check('only these two answer in it: the ordinary routes leave it alone, and an id in capitals is the same one', async () => {
     const at = await open('routes');
     const { until, letGo } = hold();
@@ -373,6 +402,17 @@ try {
     await at.until((await at.ask({ prompt: 'Why?', anchor: { ref: 't-harbour-1:0', quote: LAMP } })).id);
     assert.equal(seen.length, 4);
     for (const s of seen) assert.ok(material(s.prompt).includes(`${LAMP} The end of the log.`), material(s.prompt));
+    await at.srv.close();
+  });
+
+  await check('lines of a long poem that were chosen together are found in it', async () => {
+    const lines = Array.from({ length: 60 }, (_, i) => `Verse ${i} sings of the oil and the tide`);
+    const at = await open('poem', { harbour: [lines.join('\n')] });
+    const seen = [];
+    setConversationRunner(agents(seen));
+    await at.until((await at.ask({ prompt: 'Why?', anchor: { ref: 't-harbour-1:0', quote: lines.slice(50, 52).join('\n') } })).id);
+    assert.equal(seen.length, 4);
+    for (const s of seen) assert.ok(material(s.prompt).includes(lines[51]) && material(s.prompt).includes(lines[53]), material(s.prompt).slice(0, 300));
     await at.srv.close();
   });
 

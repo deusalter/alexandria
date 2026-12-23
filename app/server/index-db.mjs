@@ -10,6 +10,17 @@ import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '.
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
+
+/** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
+function partingOf(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [];
+  const asked = turns.findLastIndex((t, i) => t?.by === 'you' && turns.slice(i + 1).some((x) => x?.status === 'done' && x.by !== 'you'));
+  for (const t of turns.slice(asked + 1)) {
+    const c = t?.by !== 'you' && Array.isArray(t?.claims) && t.claims.find((x) => x?.said?.stance === 'disagree');
+    if (c) return { by: safeToString(t.by), text: safeToString(c.text), against: safeToString(c.said.by) };
+  }
+  return null;
+}
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -4450,6 +4461,7 @@ export class ArchiveIndex extends EventEmitter {
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
+        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s) } : {}),
         residue: {
           gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],

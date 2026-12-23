@@ -848,10 +848,10 @@ export async function seenErrand(archiveDir, id) {
   return getErrand(archiveDir, id);
 }
 
-/** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched. */
-/** disputed: { agent, note } is what another agent holds against it. */
+/** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched.
+    disputed: { agent, note } is what another agent holds against it. */
 export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, disputed = null) {
-  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason, disputed });
+  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason }, { disputed });
   await updateProposedNoteStatus(archiveDir, note.id, 'accepted');
   return note.id;
 }

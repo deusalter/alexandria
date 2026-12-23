@@ -1,21 +1,36 @@
 /* Two agents on one question: the book between them. The leaf, the threads and the marks are the mind's (mind.css). */
-.duo { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
-.duo-spread { --mid: minmax(0, 1.16fr); position: relative; z-index: 0; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--mid) minmax(0, 1fr); column-gap: calc(56 * var(--u)); width: 100%; max-width: calc(1640 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
-.du-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
-.mind .du-q { grid-column: 1 / -1; font: 400 var(--t-6)/1.14 var(--f-you); color: var(--ground-ink); text-align: center; text-wrap: balance; overflow-wrap: anywhere; margin: calc(28 * var(--u)) auto var(--s-2); max-width: 30em; }
+.duo { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.duo > .fd-foot { min-height: calc(56 * var(--u)); }
+.duo-spread { --mid: minmax(0, 1.16fr); position: relative; z-index: 0; min-height: 0; display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) var(--mid) minmax(0, 1fr); column-gap: calc(56 * var(--u)); width: 100%; max-width: calc(1640 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
+.du-head { display: contents; }
+.du-ask { grid-column: 1 / -1; display: grid; justify-items: center; padding: calc(28 * var(--u)) 0 var(--s-2); }
+.mind .du-q { font: 400 var(--t-6)/1.14 var(--f-you); color: var(--ground-ink); text-align: center; text-wrap: balance; overflow-wrap: anywhere; margin: 0; max-width: 30em; }
+.mind .du-q:focus { outline: none; }
 .mind .du-q.long { font-size: var(--t-5); line-height: 1.24; }
-.mind .du-who { font: 600 var(--t-3)/1 var(--f-label); padding: var(--s-3) 0; }
-.mind .du-who:last-child { grid-column: 3; }
+.du-earlier, .mind .du-about { max-width: min(100%, 44em); padding: var(--s-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ground-soft); text-decoration: none; font-size: var(--t-3); line-height: 1.4; }
+.du-earlier { font-family: var(--f-you); }
+.mind .du-about { font-family: var(--f-text); }
+.du-earlier:hover, .mind .du-about:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
+.mind .du-who { position: relative; grid-area: 2 / 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); font: 600 var(--t-3)/1.3 var(--f-label); padding: var(--s-3) 0; min-width: 0; }
+.mind .du-who.r { grid-column: 3; }
 .duo .mk-name[data-agent=claude] { color: var(--v-claude, var(--p-claude)); }
 .duo .mk-name[data-agent=codex] { color: var(--v-codex, var(--p-codex)); }
 .duo .mk-name[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }
-.du-rows { grid-area: 2 / 1 / 3 / -1; overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4) var(--s-7); display: grid; align-content: start; row-gap: var(--s-5); mask-image: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); }
-.du-book { grid-area: 2 / 2; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; z-index: 1; }
+.du-none { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-1); font: 400 var(--t-2)/1.4 var(--f-label); color: var(--ground-ink); }
+.du-none.empty { position: absolute; top: calc(100% + var(--s-5)); inset-inline: 0; z-index: 1; }
+.du-none > span:first-child { flex-basis: 100%; }
+.du-none .mbt { padding-inline: 0 var(--s-2); text-decoration: underline; text-underline-offset: 4px; }
+.du-calls { font: 400 var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.du-rows { grid-area: 3 / 1 / 4 / -1; overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4) var(--s-7); display: grid; align-content: start; row-gap: var(--s-5); mask-image: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); }
+.du-book { grid-area: 3 / 2; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; z-index: 1; }
+.du-book[hidden] { display: none; }
 .du-book > * { grid-area: 1 / 1; }
 .du-book > .leaf { margin-top: var(--s-3); }
+.du-book > .pick { padding-inline: calc(12 * var(--u)); }
 .leaf.mid::before { inset-inline: calc(-10 * var(--u)); }
 .du-point { display: grid; grid-template-columns: minmax(0, 1fr) var(--mid) minmax(0, 1fr); column-gap: calc(56 * var(--u)); align-items: start; }
-.du-side { min-width: 0; margin: 0 calc(-1 * var(--s-4)); }
+.du-side { position: relative; grid-area: 1 / 1; min-width: 0; margin: 0 calc(-1 * var(--s-4)); }
+.du-side.r { grid-column: 3; }
 .du-side:not(.said) { padding-top: calc(var(--t-2) + var(--s-2)); }
 .du-say { display: block; position: relative; width: 100%; text-align: left; text-wrap: pretty; padding: var(--s-2) var(--s-4); }
 .duo .du-say { font-size: var(--t-3); line-height: 1.5; }
@@ -23,12 +38,57 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 .du-say.voice:hover { background: var(--wash-1); }
 .mind .du-stance { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: 0 var(--s-4) var(--s-2); }
 .mind .du-point[data-stance=disagree] .du-stance { font-weight: 600; color: var(--ground-ink); }
+.du-by { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .duo .ec-acts { padding: var(--s-2) 0 0; }
 .duo .ec-none { padding-top: var(--s-2); }
 .threads g[data-agent=claude] { --thread: var(--p-claude); }
 .threads g[data-agent=codex] { --thread: var(--p-codex); }
 .threads g[data-agent=antigravity] { --thread: var(--p-antigravity); }
+/* Both answers as they were given. */
+.whole > .du-rows { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(96 * var(--u)); }
+.whole > .du-rows > .du-whole { max-width: 38em; }
+.whole { grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr); column-gap: calc(48 * var(--u)); }
+.du-whole > p { margin: 0 0 var(--s-4); font-size: var(--t-4); line-height: 1.5; text-wrap: pretty; }
 .duo .fd-foot > .mbt { justify-self: start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
+.duo .fd-foot > .mbt[aria-pressed=true] { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .duo .fd-foot > .eo-away { justify-self: end; margin: 0 calc(-1 * var(--s-3)) 0 0; }
+.duo .fd-foot > .mbt:hover { color: var(--ground-ink); }
 .duo .fd-foot .fd-step { font: var(--t-2)/1 var(--f-label); }
-.du-book > .pick { padding-inline: calc(12 * var(--u)); }
+.du-reply { grid-column: 1 / -1; justify-self: center; width: min(100%, 46em); display: flex; align-items: center; gap: var(--s-3); border-bottom: 1px solid var(--ground-ink); margin-bottom: var(--s-3); }
+.du-reply:focus-within { border-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
+.du-reply .dl-line { flex: 1; min-width: 0; max-height: 9em; color: var(--ground-ink); }
+/* In the margin: a disputed claim has the objection under it. */
+.gloss .gx-other { margin: var(--s-2) 0 0; padding-top: var(--s-2); border-top: 1px solid var(--rule); }
+.gx-other .mk-name { display: block; }
+.gloss a.gloss-toggle { text-decoration: none; }
+.dl-who .dl-two { color: inherit; }
+.dl-who .du-calls { flex-basis: 100%; padding: var(--s-2) 0; color: var(--ink-soft); }
+
+/* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
+@media (max-width: 859px) {
+  .duo-spread { grid-template: auto minmax(0, 5fr) auto minmax(0, 7fr) / minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(24 * var(--u)); }
+  .du-ask { padding-top: var(--s-4); }
+  .du-book { grid-area: 2 / 1 / 3 / -1; }
+  .mind .du-who { grid-row: 3; padding: var(--s-3) var(--s-4) var(--s-2); }
+  .du-none.empty { inset-inline: var(--s-4); }
+  .mind .du-who.r { grid-column: 2; }
+  .du-rows { grid-area: 4 / 1 / 5 / -1; }
+  .du-point { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(24 * var(--u)); }
+  .du-side { margin: 0; }
+  .du-side.r { grid-column: 2; }
+  .whole { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+  .mind .whole .du-who { grid-row: 2; padding-inline: 0; }
+  .whole > .du-rows { grid-area: 3 / 1 / 4 / -1; column-gap: calc(24 * var(--u)); }
+}
+@media (max-width: 619px) {
+  .du-who:not(:has(.du-none, .ans-pulse)) { display: none; }
+  .du-none.empty { position: static; }
+  .duo-spread:not(.whole) .du-who.r { grid-area: auto / 1 / auto / -1; }
+  .du-point { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); }
+  .du-side, .du-side.r { grid-area: auto; }
+  .du-side.said { margin-inline-start: var(--s-6); }
+  .du-side:not(.said) { padding-top: 0; }
+  .du-by { position: static; width: auto; height: auto; clip-path: none; font: 600 var(--t-2)/1.4 var(--f-label); padding: var(--s-1) var(--s-4) 0; }
+  .du-stance .du-by { padding: 0; }
+}

@@ -216,6 +216,7 @@ on('address', () => { if (open) open.hash = whereOf(open.about); });
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
+    two: true,
     send: words => send(o, words),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
@@ -281,6 +282,7 @@ export function openAsk() {
 function send(o, words) {
   const named = addressee(words), agent = named || o.view.agent, say = withoutHandle(words);
   if (!say) return false;
+  if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }
   if (!agent) { // sent before it was known who is here
     findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
     return false;
@@ -298,6 +300,22 @@ function send(o, words) {
   return true;
 }
 
+/** The question goes to two at once, and their answers have a page of their own. The words stay here until it is on its way. */
+async function askTwo(o, prompt) {
+  if (o.off) return;
+  o.off = true;
+  draw(o, '');
+  try {
+    const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
+    if (open === o) closeAsk();
+    draft = '';
+    go('#two/' + c.id);
+  } catch (e) {
+    o.off = false;
+    if (open === o) draw(o, e.message || 'That could not be sent.');
+  }
+}
+
 // ---------- the answer ----------
 const answerOf = s => [s.response, s.reply, s.text].map(x => (Array.isArray(x) ? x.join('\n\n') : x)).find(x => typeof x === 'string') || '';
 /** The turns of a conversation. The archive's list has the first question and answer, and what followed them; whole() has the rest. */
@@ -306,6 +324,8 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
     .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
 const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
+const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
+  : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
@@ -336,8 +356,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
   run.stop = () => { ctrl.abort(); o.letGoBy = performance.now() + 10000; ended('stopped'); };
-  const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
-    : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
+  const anchor = anchorOf(about);
   const known = !!(retry && o.id); // the archive has the question already
   askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
     ctrl, otherwise: 'delta', letGoBy: o.letGoBy, onFail: message => ended('failed', message),
@@ -393,14 +412,23 @@ function openOut(o, show = true) {
 const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
 /** A conversation as it stands in the margin: the first words of its last answer, and what was asked. */
 export function glossOf(s) {
+  if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36);
   const el = agentGloss(t ? t.by : s.agent, { kind: '', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
   el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
   return el;
 }
+/** Two answers have a page of their own. Here stands where they disagree first, or only what was asked: never one of them as if it were the answer. */
+function glossOfTwo(s) {
+  const at = s.parting;
+  const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0] }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
+    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, 'Read both'));
+}
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el) {
+  if (s.two) { go('#two/' + s.id); return null; }
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
   const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');

@@ -13,6 +13,7 @@ import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { previewOutbound, recordOutbound } from '../memory/index.mjs';
+import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
@@ -47,6 +48,7 @@ const tell = (archiveDir, id) => broadcastArchiveChange(archiveDir, [{ kind: 'tw
 
 // ---------- what both are given ----------
 
+const flat = (words) => words.replace(/\s+/g, ' ').trim();
 const PRIVATE = 'marked never to be sent to agents.';
 
 /** What is asked, and the words it is asked about, may leave: neither is private, nor taken from something private. */
@@ -54,7 +56,12 @@ async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
   const { allowed, blockedReason } = await previewOutbound(archiveDir, { prompt, place, anchor: anchor && { ...anchor, workId: anchor.workId || about.workId || undefined, title: about.title || anchor.ref } });
   if (!allowed) throw httpError(403, blockedReason || `This is ${PRIVATE}`);
-  const words = [prompt, anchor?.quote].filter(Boolean).map((text, i) => ({ id: `words-${i}`, by: 'you', text }));
+  // Words that stand in the place they are asked about, in a book that may be read, are that book's: that you marked them
+  // too, in a note of yours that stays private, takes nothing back.
+  const place_ = anchor?.quote && about.blocks.find((b) => b.isAnchored);
+  const its = place_ ? await readPlaces(archiveDir, [{ ref: place_.ref }], await privacyOf(archiveDir)) : [];
+  const quote = its.some((p) => flat(p.whole).includes(flat(anchor.quote))) ? '' : anchor?.quote;
+  const words = [prompt, quote].filter(Boolean).map((text, i) => ({ id: `words-${i}`, by: 'you', text }));
   if ((await filterPriorTurnsForPrivacy(archiveDir, null, words)).excludedIds.size) throw httpError(403, `Your question holds words ${PRIVATE}`);
 }
 
@@ -69,7 +76,7 @@ async function bothOf(archiveDir, raw) {
 /** Where in a long paragraph the words stand that were asked about or found: { from, to }, its beginning when there are none, or nothing for the whole of it. */
 function around(whole, excerpt) {
   if (whole.length <= LONG_PASSAGE) return {};
-  const words = excerpt.replace(/^\s*…\s*|\s*…\s*$/g, '');
+  const words = excerpt.replace(/^\s*…\s*|\s*…\s*$/g, '').replace(/[\r\n\t]/g, ' ');
   const at = Math.max(0, whole.replace(/[\r\n\t]/g, ' ').indexOf(words.slice(0, 60)));
   let from = Math.max(0, at - 60);
   let to = Math.min(whole.length, from + LONG_PASSAGE);
@@ -196,12 +203,13 @@ function answerPrompt({ agent, question, quote, passages, earlier }) {
   ].join('\n');
 }
 
-function readPrompt({ agent, question, passages, claims }) {
+function readPrompt({ agent, question, quote, passages, claims }) {
   const nonce = crypto.randomBytes(8).toString('hex');
   return [
     `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asked a question about their books, and another agent answered it with the claims below. You had the same passages.`,
     '',
     `The question: ${question}`,
+    ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
     'Go through its claims one by one and say of each what the passages bear out. Rules:',
     '- First judge for yourself what they say to the question, then hold each claim against that.',
@@ -305,7 +313,7 @@ async function read(archiveDir, id, agent, signal) {
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, excluded, purpose: 'conversation:read',
-    prompt: readPrompt({ agent, question: question.text, passages, claims: other.claims }),
+    prompt: readPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: other.claims }),
     items: [...itemsOf(thread, question, passages), { ref: `${id}:${other.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[other.by]}`, text: other.text }],
   });
   const said = new Map();
@@ -348,11 +356,13 @@ async function run(archiveDir, id, controllers) {
   await change(archiveDir, id, (t) => toRead.forEach((agent) => { turnOf(t, agent).read = { status: 'streaming' }; }));
   await both(toRead.map((agent) => async () => {
     const got = await read(archiveDir, id, agent, controllers[agent].signal).catch(whyNot);
-    await change(archiveDir, id, (t) => {
+    await change(archiveDir, id, async (t) => {
       const mine = turnOf(t, agent);
       mine.read = { status: got.status || 'done', at: new Date().toISOString(), ...(got.error ? { error: got.error } : {}), ...(got.outboundId ? { outboundId: got.outboundId } : {}) };
       const other = lastRound(t).answers.find((x) => x.by !== agent);
       if (got.said) for (const c of other.claims) if (got.said.has(c.id)) c.said = got.said.get(c.id);
+      // Taken before this was read: the objection still goes to it.
+      if (got.said) for (const c of other.claims) if (c.proposalId && c.said?.stance === 'disagree') await disputeProposedNote(archiveDir, c.proposalId, { agent, note: c.said.why });
     });
   }));
 }

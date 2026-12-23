@@ -317,6 +317,7 @@ function one(page, id, chosenId) {
   function settle() {
     if (!spread.isConnected || !book) return;
     if (book.view) settleLeaf(book);
+    else book.settle?.();
     tie();
   }
   /** The thread runs from the claim to its words, for as long as the claim is in sight. */

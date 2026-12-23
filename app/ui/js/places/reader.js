@@ -21,10 +21,13 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
 
 // What agents said about this chapter: thoughts from their memory, and answers you asked for here.
-/** A claim you took from an errand, signed by who made it. */
+/** A claim you took from an errand or from two agents, signed by who made it. Where the other one disputes it, that
+    stands beside the name, so that it is seen when the margin is folded too, and the objection below. */
 function takenNote(x) {
   const { lead: text, rest } = lead(x.text, 34);
-  const el = agentGloss(x.agent, { kind: '', text, fullText: rest ? x.text : null, foot: h('a', { href: '#errands/' + x.errand }, 'from an errand') });
+  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(x.disputed.agent) + ' disagrees' : '', text, fullText: rest ? x.text : null,
+    foot: /^s-/.test(x.from) ? h('a', { href: '#two/' + x.from }, 'asked of two agents') : h('a', { href: '#errands/' + x.from }, 'from an errand') });
+  if (x.disputed) el.querySelector('.gf').before(h('p', { class: 'gx-other', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name', 'data-agent': x.disputed.agent }, agentName(x.disputed.agent)), ' ', x.disputed.note));
   el.dataset.taken = x.id;
   return { agent: x.agent, target: x.target, el };
 }

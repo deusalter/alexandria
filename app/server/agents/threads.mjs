@@ -169,13 +169,10 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
           const fullBlockId = blockSpec.includes(':') ? blockSpec : `${textId}:${blockSpec}`;
           const numMatch = blockSpec.match(/(\d+)$/);
           const blockNum = numMatch ? Number(numMatch[1]) : NaN;
-          idx = blocks.findIndex((b, i) => {
-            if (!b) return false;
-            if (b.id === blockSpec || b.id === fullBlockId) return true;
-            if (b.n !== undefined && String(b.n) === blockSpec) return true;
-            if (!Number.isNaN(blockNum) && (b.n === blockNum || i + 1 === blockNum)) return true;
-            return false;
-          });
+          // Its own address first: a count is only a guess, and where paragraphs are counted from 0 it finds the one before.
+          idx = blocks.findIndex((b) => b && (b.id === blockSpec || b.id === fullBlockId));
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks[blockNum - 1] ? blockNum - 1 : -1;
         }
         if (idx < 0 && quote) {
           const needle = quote.replace(/\s+/g, ' ').trim().slice(0, 60);

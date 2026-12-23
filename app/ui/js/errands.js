@@ -194,13 +194,13 @@ export function slip({ book, agent, question, cancel, gone }) {
 }
 
 // ---------- what you took ----------
-/* Claims you took stand in the margin of the book, signed. They are asked for once, and again when an errand changes. */
+/* Claims you took, from an errand or from two agents, stand in the margin of the book, signed. They are asked for once, and again when an errand changes. */
 let taken = null;
 function loadTaken() {
   return api('GET', '/api/proposals?status=accepted').then(
     r => {
       const was = JSON.stringify(taken || []);
-      taken = r.proposals.filter(p => /^e-\d+: /.test(p.reason || ''));
+      taken = r.proposals.filter(p => !p.source && /^[es]-\d+: /.test(p.reason || ''));
       if (JSON.stringify(taken) !== was) emit('taken');
     },
     () => {},
@@ -208,11 +208,12 @@ function loadTaken() {
 }
 export const takenAgain = () => taken && loadTaken();
 on('errands', takenAgain);
-/** Those that stand beside one of these paragraphs: { id, agent, target, text, errand }. */
+on('two:changed', takenAgain);
+/** Those that stand beside one of these paragraphs: { id, agent, target, text, from, disputed? }. from: the errand or the conversation. disputed: { agent, note }, what the other of two agents holds against it. */
 export function takenBeside(has) {
   if (!taken) {
     taken = [];
     loadTaken();
   }
-  return taken.filter(p => has(p.target)).map(p => ({ id: p.id, agent: p.agent, target: p.target, text: p.note, errand: p.reason.split(':')[0] }));
+  return taken.filter(p => has(p.target)).map(p => ({ id: p.id, agent: p.agent, target: p.target, text: p.note, from: p.reason.split(':')[0], disputed: p.disputed || null }));
 }

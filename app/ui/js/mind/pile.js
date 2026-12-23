@@ -1,5 +1,6 @@
 /* Your books lying in a pile, spines towards you, and your folders on top of them as sheets of paper: for choosing one
    of them, or none. A book is as thick and as long as it is, in its own cloth. The one you choose slides out. */
+import { byline } from '../byline.js';
 import { h } from '../dom.js';
 
 const light = colour => {
@@ -32,10 +33,19 @@ const lie = t => {
   };
 };
 /** A book of yours as a thing in a pile. */
-export const spine = w => ({ id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm });
+export const spine = w => ({ id: w.id, name: w.short || w.title, by: byline(w), cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm });
 /** Books that lie there closed, with nothing to choose: each opens where href(id) says. */
-export const closed = ({ side, label, things, href }) =>
-  h('nav', { class: `pick ${side}`, 'aria-label': label }, things.map(t => h('a', { href: href(t.id), 'data-by': t.by || null, ...lie(t) }, h('span', null, t.name))));
+export function closed({ side, label, things, href }) {
+  const rows = things.map(t => ({ by: t.by, el: h('a', { href: href(t.id), ...lie(t) }, h('span', null, t.name)) }));
+  return Object.assign(h('nav', { class: `pick ${side}`, 'aria-label': label }, rows.map(r => r.el)), { settle: () => signed(rows) });
+}
+/** Once they are on the page: who wrote a book is said only where there is room for the whole of it. */
+function signed(rows) {
+  const said = rows.filter(r => r.by);
+  for (const r of said) r.el.dataset.by = r.by;
+  const long = said.filter(r => r.el.scrollWidth > r.el.clientWidth);
+  for (const r of long) delete r.el.dataset.by;
+}
 
 /* many(id): several may be chosen, and this says which are; then there is no any, and choose(id) is told of every press.
    side: 'l' or 'r'. things: [{ id, name, by?, cloth?, thick?, long? }], thick and long in millimetres; without a cloth it is
@@ -95,12 +105,6 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
   mark();
   return Object.assign(el, {
     chosen: () => (many ? rows.filter(r => r.cloth && many(r.id)).map(r => r.el) : on == null ? null : now()),
-    /** Once it is on the page: who wrote a book is said only where there is room for it. */
-    settle() {
-      const said = rows.filter(r => r.by);
-      for (const r of said) r.el.dataset.by = r.by;
-      const long = said.filter(r => r.el.scrollWidth > r.el.clientWidth);
-      for (const r of long) delete r.el.dataset.by;
-    },
+    settle: () => signed(rows),
   });
 }
