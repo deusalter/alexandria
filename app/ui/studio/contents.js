@@ -3,14 +3,15 @@
 import { h } from '../reader/set.js';
 import { add, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sections } from './text.js';
 
-// o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), num(n), say(text, act), meta(), undo(), redo(), onClose(from) }
+// o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), undo(), redo(), onClose(from) }
 export function makeContents(o) {
   const { view, draft } = o, st = () => view.state; let open = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null;
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, 'aria-label': name, placeholder: name, autocomplete: 'off', ...more });
   const title = field('pp-book', 'Title of the manuscript', { onchange: () => { const t = title.value.trim(); if (t) draft.patch({ title: t }).catch(() => o.say('The title could not be saved.')); else title.value = o.meta().title; } });
   const unkept = () => o.say('The number could not be saved.'), goal = (name, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': name, title: name, placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
-  const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.meta().targetWords, (n) => draft.patch({ targetWords: n }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.meta().dayTarget, (n) => draft.patch({ dayTarget: n }).then(later, unkept));
-  const top = h('div', { class: 'pp-top' }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal), h('span', null, day, ' today of ', dayGoal)), h('nav', { class: 'pp-out', 'aria-label': 'This manuscript' }, o.ways.map(([name, to]) => h('a', { href: to }, name))));
+  const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.goals().words, (n) => o.want(n ? { targetWords: n } : { targetWords: null, targetDate: null }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.goals().day, (n) => o.want({ dayTarget: n }).then(later, unkept)),
+    by = h('input', { type: 'date', class: 'pp-goal pp-date', 'aria-label': 'The day you want it by', title: 'The day you want it by', onchange: () => o.want({ targetDate: by.value || null }).then(later, () => o.say('The day could not be saved.')) }), until = h('span', { class: 'pp-until' }, ' by ', by);
+  const today = h('span', null, day, ' today of ', dayGoal), top = h('div', { class: 'pp-top' }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal, until), today), h('nav', { class: 'pp-out', 'aria-label': 'This manuscript' }, o.ways.map(([name, to]) => h('a', { href: to }, name))));
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const name = field('pp-name', 'Name', { onchange: () => { const r = rows[on]; if (r && !r.scene) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '3', 'aria-label': 'What happens in it', placeholder: 'What happens in it', onchange: () => { const r = rows[on]; if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(rows[on]?.s.n)?.target, (n) => { draft.tell(rows[on].s.n, { target: n }); later(); });
@@ -36,7 +37,7 @@ export function makeContents(o) {
     }
     list.replaceChildren(...out, gap); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && r.scene == null); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
   }
-  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.num(Math.max(0, o.today())); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); if (document.activeElement !== title) title.value = o.meta().title; }
+  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; if (document.activeElement !== by) by.value = d || ''; by.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = o.meta().title; }
   function choose(i, into = 'nearest') {
     if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on]; r.el.setAttribute('aria-selected', 'true'); list.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into });
     card.hidden = r.scene != null; if (card.hidden) return; const ch = r.s.kind === 'chapter', m = draft.more.get(r.s.n); if (document.activeElement !== name) name.value = r.s.title; name.placeholder = o.generic(r.i, st()); about.hidden = long.parentNode.hidden = !ch; if (document.activeElement !== about) about.value = (ch && m?.summary) || ''; if (ch) long.textContent = o.num(o.words(r.s)) + ' words'; chapterGoal.sync();
@@ -94,7 +95,7 @@ export function makeContents(o) {
   list.addEventListener('focus', () => { gap.hidden = true; });
 
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; was = o.spot(); open = true; el.hidden = false; resize(); rows = []; draw(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; was = o.spot(); open = true; el.hidden = false; resize(); rows = []; draw(); o.noteDay(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); open = false; clearTimeout(wait); el.hidden = true; if (!quiet) o.onClose(from); else o.onClose(null); }
-  return { el, show, close, draw, later, resize, commit, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
+  return { el, show, close, draw, sums, later, resize, commit, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
 }

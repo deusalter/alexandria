@@ -112,7 +112,7 @@ async function main() {
     await copySeededSubset(tempArchive);
     const archiveIndex = await loadArchiveRefIndex(tempArchive);
 
-    await check('All 5 recorded rearrange replies validate cleanly against real archive refs and quotes', () => {
+    await check('All 6 recorded rearrange replies validate cleanly against real archive refs and quotes', () => {
       for (const [verbName, fx] of Object.entries(fixtures)) {
         const res = validateDirectives(fx.reply.do, {
           scope: 'shell',
@@ -436,6 +436,22 @@ async function main() {
       assert.deepEqual(mixedBeside.valid[0].params.beside, ['a-001']);
       assert.ok(mixedBeside.refused.some((r) => /a-999/.test(r.reason)));
       assert.ok(mixedBeside.refused.some((r) => /is a work/i.test(r.reason)));
+    });
+
+    await check('draft.aim needs a manuscript you have, a length or a number for the day, and a real day', () => {
+      const ask = (params) => validateDirectives([{ verb: 'draft.aim', target: null, params, why: 'Asked for.' }], { scope: 'shell', agent: 'claude', archiveIndex });
+      const manuscript = 'ms-field-notes';
+      for (const params of [{ words: 90000 }, { words: 90000, until: '2027-03-01' }, { day: 500 }, { words: 90000, until: '2027-03-01', day: 500 }]) {
+        assert.deepEqual(ask({ manuscript, ...params }).valid[0]?.params, { manuscript, ...params });
+      }
+      for (const params of [
+        { manuscript: 'ms-ghost', words: 9 }, { manuscript: 'ms-field-notes/01', words: 9 }, { manuscript: 'w-moby-dick', words: 9 }, { words: 9 },
+        { manuscript }, { manuscript, until: '2027-03-01' }, { manuscript, day: 5, until: '2027-03-01' }, { manuscript, words: 9, until: '2027-02-30' }, { manuscript, words: 9, until: 'soon' },
+      ]) {
+        const { valid, refused } = ask(params);
+        assert.equal(valid.length, 0, JSON.stringify(params));
+        assert.ok(refused.length > 0);
+      }
     });
 
     // Live endpoint test with recorded replies and kept arrangement persistence.

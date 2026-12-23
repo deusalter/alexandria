@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { dayOf } from './manuscripts/days.mjs';
 import {
   safeResolve,
   ensureDir,
@@ -46,6 +47,7 @@ const SHELL_VERBS = new Set([
   'thread.follow',
   'page.fold',
   'desk.set',
+  'draft.aim',
   'graph.direct',
   'view.keep',
   'view.revert',
@@ -297,6 +299,7 @@ const ARCHIVE_REF_VERBS = new Set([
   'page.fold',
   'library.group',
   'desk.set',
+  'draft.aim',
 ]);
 
 const ARCHIVE_VERB_CLAUSES = {
@@ -305,6 +308,7 @@ const ARCHIVE_VERB_CLAUSES = {
   'page.fold': 'fold a chapter to key paragraphs',
   'library.group': 'group Library works by an idea',
   'desk.set': 'set reference material beside a chapter',
+  'draft.aim': 'show a target for a manuscript',
 };
 
 function filterShellVocabForClient(vocab, state) {
@@ -515,6 +519,7 @@ export function buildArrangePrompt({
   const hasVerb = (v) => Boolean(supportedSet && supportedSet.has(v));
   const shellHints = [];
   if (hasVerb('desk.set')) shellHints.push('put notes/passages beside the open chapter -> desk.set');
+  if (hasVerb('draft.aim')) shellHints.push(`a target for a manuscript, a length by a day or words in a day -> draft.aim (today is ${dayOf(Date.now())})`);
   if (hasVerb('passages.gather')) shellHints.push('compare passages or contradicting notes side by side -> passages.gather');
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');

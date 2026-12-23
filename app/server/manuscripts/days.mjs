@@ -123,7 +123,7 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
 // They never change, so it is worked out once.
 const between = new Map(), KEPT = 5000;
 // began: when the record begins, and empty: whether the manuscript was empty then. -> { before, sittings: [{ at, until, added, out, began, n }] }
-async function fromVersions(archiveDir, msId, { began, empty, current }) {
+async function fromVersions(archiveDir, msId, { began, empty, current, from }) {
   const dir = manuscriptVersionsDir(archiveDir, msId), textDir = manuscriptVersionsTextDir(archiveDir, msId), list = [];
   for (const e of await listDirSafe(dir)) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
@@ -138,6 +138,7 @@ async function fromVersions(archiveDir, msId, { began, empty, current }) {
   for (let i = 0; i < list.length; i++) {
     const a = byN(list[i]), last = i === list.length - 1, b = last ? null : byN(list[i + 1]), key = last ? null : [root, list[i].id, list[i + 1].id].join('\n');
     for (const [n, e] of a) seen.add(n + ' ' + e.textFile);
+    if (from && !last && dayOf(Date.parse(list[i + 1].at)) < from) continue;       // over before the days that are asked for
     let told = key && between.get(key);
     if (!told) {
       const parts = []; let whole = true;
@@ -167,7 +168,7 @@ export async function writingDays(archiveDir, msId, draft, { from = null, to = n
   assertManuscriptId(msId); for (const d of [from, to]) if (d !== null && !isDay(d)) throw httpError(400, 'from and to must be days like 2026-12-22.');
   const { manuscript, texts } = draft, current = new Map(manuscript.chapters.map((c) => [Number(c.n), texts[two(c.n)]?.text ?? '']));
   await noted(archiveDir, msId); const lines = (await readAll(archiveDir, msId)).sort((a, b) => (a.from < b.from ? -1 : 1)), first = lines.find((l) => l.before !== undefined);
-  const old = await fromVersions(archiveDir, msId, { began: first?.from ?? null, empty: first?.before === 0, current }).catch(() => ({ before: null, sittings: [] }));
+  const old = await fromVersions(archiveDir, msId, { began: first?.from ?? null, empty: first?.before === 0, current, from }).catch(() => ({ before: null, sittings: [] }));
   const all = new Map(), at = (day) => { if (!all.has(day)) all.set(day, { day, written: 0, out: 0 }); return all.get(day); };
   for (const l of lines) {
     const d = at(l.day); d.written += whole(l.written); d.out += whole(l.out); if (whole(l.elsewhere)) d.elsewhere = (d.elsewhere || 0) + whole(l.elsewhere);

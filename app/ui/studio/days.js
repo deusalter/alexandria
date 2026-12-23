@@ -102,5 +102,5 @@ export function makeDays(o) {
 
   function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); }
   function close() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
-  return { el, show, close, draw, get open() { return open; }, destroy() { open = false; cancelAnimationFrame(going); el.remove(); } };
+  return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { open = false; cancelAnimationFrame(going); el.remove(); } };
 }

@@ -60,6 +60,9 @@ const context = shell => ({
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
+  // A target an agent has laid over your own: yours again as soon as you set one yourself.
+  aim: id => (hand.layout.laid.aim?.manuscript === id ? hand.layout.laid.aim : null),
+  aimed: () => hand.userSuperseded('draft.aim', null, { noRender: true }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
