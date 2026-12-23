@@ -201,7 +201,7 @@ export { wordsIn } from './count.js';
 export const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
 export function scenes(state, s) {
   if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1, note = false; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
-  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim() && !(note && /^(\t| {2,})/.test(l.text))) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
+  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
   shut(); return out;
 }
 // One scene to another place in its chapter. The breaks between them stay where they are.

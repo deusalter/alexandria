@@ -97,7 +97,7 @@ export function mount(host, route, ctx) {
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
   const air = () => Math.round(geo.line * 2.75);
   function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
-  const spot = () => ({ sel: st().selection, top: view.scrollDOM.scrollTop });
+  let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
   function back(p) { view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
 
@@ -155,6 +155,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   function update(u) {
+    if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
     draft.changed(u); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) wrote(); }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());

@@ -101,6 +101,8 @@ await Promise.all([
     equal(await go(1, 2, 2, 1), ['Dawn[^1].\n\n***\n\nNoon[^2], as said[^1].\n\nLate.\n\n[^1]: One.\n[^2]: Two.', 'Sea[^1].\n\n***\n\nDusk.\n\n[^1]: Salt.', 'Dusk.', true], 'the last to the end');
     equal(await go(1, 0, 3, 0), ['Noon[^2], as said[^1].\n\nLate.\n\n***\n\nDusk.\n\n[^1]: One.\n[^2]: Two.', 'Dawn[^1].\n\n[^1]: One.', 'Dawn[^1].', true], 'the first into an empty chapter');
     equal(await go(2, 0, 4, 1), ['', 'x\n\n***\n\nSea[^1].\n\n[^1]: Salt.', 'Sea[^1].', true], 'the only one, and a chapter without words stays'); equal(await go(1, 1, 1, 0), null, 'not to its own');
+    await run(p, () => fresh({ '01': 'A[^1].\n\n[^1]: a\n***\n\nB.', '02': 'C.' })); equal((await go(1, 0, 2, 1)).slice(0, 2), ['B.', 'C.\n\n***\n\nA[^1].\n\n[^1]: a'], 'a footnote with a break right under it goes along'); equal((await go(1, 1, 2, 1)).slice(0, 2), ['A[^1].\n\n[^1]: a', 'C.\n\n***\n\nB.'], 'and stays when the scene below it goes');
+    await run(p, () => fresh({ '01': 'A[^1].\n\n***\n\nM.\n\n[^1]: a\nB.', '02': 'C.' })); equal((await go(1, 1, 2, 1)).slice(0, 2), ['A[^1].\n\n[^1]: a', 'C.\n\n***\n\nM.\n\n[^1]: a\nB.'], 'one that nobody can tell from the words under it is there twice, and not gone');
     await run(p, () => fresh({ '01': 'A[^1].\n\n[^1]: a\n\n#\n\nB[^2].\n\n[^2]: b\n\n    more b', '02': 'C.' })); equal((await go(1, 1, 2, 1)).slice(0, 2), ['A[^1].\n\n[^1]: a', 'C.\n\n#\n\nB[^2].\n\n[^2]: b\n\n    more b'], 'footnotes that stand between scenes, and one of two paragraphs'); equal(await run(p, () => M.scenes(v.state, M.section(v.state, 0)).length), 2, 'the second paragraph of a footnote is no scene');
   }),
 ]);

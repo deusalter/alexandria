@@ -88,15 +88,16 @@ export const follow = EditorState.transactionFilter.of((tr) => {
 
 // ---- a scene to another chapter ----
 // Scene i of the chapter s goes to the place `at` among the scenes of the chapter t, with one of the breaks beside it and
-// with its footnotes. A footnote another scene shows as well stays there too.
+// with its footnotes. A footnote another scene shows as well stays there too, and one that nothing here can be sure of is
+// rather there twice than gone.
 export function carryScene(state, s, i, t, at) {
   const own = scenes(state, s), its = scenes(state, t), doc = state.doc; if (!own[i] || t.kind !== 'chapter' || t.i === s.i || at < 0 || at > its.length) return null;
   const { from, to } = own[i], next = own[i + 1], A = next || !i ? from : own[i - 1].to, B = next ? next.from : to;       // what goes, and what is cut
   const text = slice(doc, s.body, s.end), raw = slice(doc, from, to), scene = apart(raw), still = apart(slice(doc, s.body, A) + '\n\n' + slice(doc, B, s.end)).shown, there = slice(doc, t.body, t.end), theirs = apart(there);
   const ids = new Set([...scene.shown, ...scene.notes.filter((n) => n.loose).map((n) => n.id)]), taken = new Set([...theirs.shown, ...theirs.notes.map((n) => n.id)]), used = new Set([...taken, ...ids]), as = new Map(); for (const id of ids) if (taken.has(id)) as.set(id, free(used));
   let words = '', last = 0; for (const n of scene.notes) if (!n.loose) { words += raw.slice(last, n.from).replace(/\n+$/, ''); last = n.to; } words = renamed((words + raw.slice(last)).replace(/^\n+/, ''), as);
-  const inside = (n) => s.body + n.from >= A && s.body + n.to <= B, goes = (n) => !n.loose && scene.shown.has(n.id) && !still.has(n.id), notes = apart(text).notes, more = [{ from: A, to: B }];
-  const come = notes.filter((n) => !n.loose && scene.shown.has(n.id)).map((n) => sign(n.text, as.get(n.id) || n.id)), stay = notes.filter((n) => !n.loose && inside(n) && !goes(n)).map((n) => n.text);
+  const inside = (n) => s.body + n.from >= A && s.body + n.to <= B, held = (n) => n.loose && s.body + n.from >= from && s.body + n.to <= to, goes = (n) => (!n.loose || (inside(n) && !held(n))) && scene.shown.has(n.id) && !still.has(n.id), notes = apart(text).notes, more = [{ from: A, to: B }];
+  const come = notes.filter((n) => !held(n) && scene.shown.has(n.id)).map((n) => sign(n.text, as.get(n.id) || n.id)), stay = notes.filter((n) => inside(n) && (held(n) ? still.has(n.id) : !goes(n))).map((n) => n.text);
   for (const run of runs(text, notes.filter((n) => !inside(n)))) if (run.some(goes)) without(text, run, goes, s.body, more);
   const sort = [slice(doc, A, B), there, text].map((x) => x.split('\n').find((l) => BREAK.test(l))).find(Boolean)?.trim() || '***', gap = '\n\n' + sort + '\n\n', into = !its.length ? t.body : at < its.length ? its[at].from : its.at(-1).to;
   more.push({ from: into, insert: state.toText(!its.length ? words + (there.trim() ? '\n\n' : '') : at < its.length ? words + gap : gap + words) });

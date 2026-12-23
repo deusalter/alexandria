@@ -1,6 +1,7 @@
 // The structure of a manuscript: its parts, its chapters and the scenes of the open one, each with a line as long as it
 // is. Going through it moves the page behind; moving something in it moves the words. Below it, the one chosen.
 import { offer } from '../js/mind/templates.js';
+import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
 import { add, bodyOf, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sections } from './text.js';
 import { carryScene } from './carry.js';
@@ -70,13 +71,18 @@ export function makeContents(o) {
   // ---- changing it ----
   // A scene at the edge of its chapter goes on into the next one, however long you hold the key; leap: a chapter at a time.
   function next(r, d) { let i = r.i + d; const l = st().field(places); while (l[i] && l[i].kind !== 'chapter') i += d; return l[i] ? section(st(), i) : null; }
+  // What you move takes the place along that Esc goes back to, when that is in it.
+  function send(t, r) {
+    const s = section(st(), r.i), { from, to } = r.scene != null ? scenes(st(), s)[r.scene] : { from: s.name, to: section(st(), r.i + reach(st(), r.i) - 1).end }, at = was ? was.sel.main.head : -1;
+    view.dispatch({ ...t, scrollIntoView: false }); if (at >= from && at <= to) was.sel = EditorSelection.cursor(Math.min(st().selection.main.head + at - from, st().doc.length));
+  }
   function shift(d, leap) {
     const r = rows[on]; if (!r) return; const state = st(); let t = null, key = r.key;
     if (r.scene != null) {
       const s = section(state, r.i), to = r.scene + d; if (!leap && to >= 0 && to < scenes(state, s).length) { t = moveScene(state, s, r.scene, to); key = `s${s.n}.${to}`; }
       else { const c = next(r, d), at = c && d < 0 ? scenes(state, c).length : 0; t = c && carryScene(state, s, r.scene, c, at); key = c && `s${c.n}.${at}`; }
     } else { const l = state.field(places), k = reach(state, r.i); let to = d < 0 ? r.i - 1 : r.i + k + 1; if (r.s.kind === 'part') { if (d < 0) while (to > 0 && l[to].kind !== 'part') to--; else { while (to < l.length && l[to].kind !== 'part') to++; } } if (to >= 0 && to <= l.length) t = move(state, r.i, to); }
-    if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(key); see(rows[on]); }
+    if (t) { send(t, r); draw(key); see(rows[on]); }
   }
   function leap(d) { if (!open || document.activeElement !== list || rows[on]?.scene == null) return false; was ||= o.spot(); shift(d, true); return true; }
   function fresh(kind) {
@@ -105,7 +111,7 @@ export function makeContents(o) {
   list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; });
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
-    const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (drag.r.scene != null) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && x.scene == null && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
+    const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && x.scene == null && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
     const may = rows.filter((x) => drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : x.scene == null); if (e.clientY < box.top + 30) list.scrollTop -= 12; else if (e.clientY > box.bottom - 30) list.scrollTop += 12;
     const next = may.find((x) => { const r = x.el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); drag.to = next || null; drag.at = true;
@@ -115,9 +121,9 @@ export function makeContents(o) {
     const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
-    if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
-    if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(`s${g.r.s.n}.${to}`); } return; }
-    const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(g.r.key); see(rows[on]); }
+    if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
+    if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { send(t, g.r); draw(`s${g.r.s.n}.${to}`); } return; }
+    const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { send(t, g.r); draw(g.r.key); see(rows[on]); }
   }
   list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));
   list.addEventListener('focus', () => { gap.hidden = true; });
