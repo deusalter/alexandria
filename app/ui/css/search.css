@@ -36,5 +36,5 @@
 .fi-title { margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
 .fi-go { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
 .fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
-.fi-text.mk-you { font-family: var(--f-you); } 
+.fi-text.mk-you, .fi-title.mk-you { font-family: var(--f-you); }
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
