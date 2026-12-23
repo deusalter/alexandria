@@ -12,7 +12,8 @@ const here = (p) => p.waitForFunction(() => AX.state.page?.view);
 const words = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).slice(1));
 const caret = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 8), h); });
 const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
-const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+// A file can be on its way to another name, or not listed yet, while it is looked at: then it is looked at again.
+const within = async (what, name) => { let why = ''; for (let i = 0; i < 160; i++) { try { if (what()) return; why = ''; } catch (e) { why = ' (' + e.message + ')'; } await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name + why); };
 const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
 
 // Four at a time: each opens the whole app.
