@@ -51,7 +51,19 @@ export function base(lang) {
 /** What a language is called in English: “French”. Or null. */
 export function languageOf(lang) { const b = base(lang); if (['und', 'mul', 'mis', 'zxx'].includes(b)) return null; return NAMES.get(b) || nameIn(b) || (b.length > 3 ? String(lang).trim() : null); }
 
-/** Only voices that are on this computer: one that is not would send the words to somebody. Those that speak the language of the text, when there are any. */
+// The letters tell a language where nobody wrote it down: the one to take first, then the others written with them.
+const LETTERS = Object.entries({ Greek: 'el grc', Cyrillic: 'ru uk bg sr be mk kk ky mn tg tt', Arabic: 'ar fa ur ps sd ug ku ks', Hebrew: 'he yi arc', Syriac: 'syr', Devanagari: 'hi sa mr ne', Bengali: 'bn as', Tamil: 'ta', Thai: 'th', Armenian: 'hy', Georgian: 'ka', Ethiopic: 'am ti', Hangul: 'ko', Hiragana: 'ja', Katakana: 'ja', Han: 'zh ja ko' })
+  .map(([script, langs]) => [new RegExp('\\p{Script=' + script + '}', 'gu'), langs.split(' ')]);
+const NOT_ROMAN = new Set(LETTERS.flatMap(([, langs]) => langs).filter((l) => !['sr', 'kk', 'tt', 'ku'].includes(l)));
+
+/** The language a paragraph is in: what the book says, unless its letters are of another one. '' when nobody can tell, 'roman' when only its letters can. */
+export function tongueOf(text, lang) {
+  const is = base(lang), told = ['und', 'mul', 'mis', 'zxx'].includes(is) ? '' : is, x = text.slice(0, 600), many = (re) => x.match(re)?.length || 0, roman = many(/\p{Script=Latin}/gu);
+  let most = null, n = roman; for (const [re, langs] of LETTERS) { const k = many(re); if (k > n) { n = k; most = langs; } } if (most?.[0] === 'zh' && many(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)) most = ['ja'];
+  if (most) return most.includes(told) ? told : most[0]; return roman && NOT_ROMAN.has(told) ? 'roman' : told;
+}
+
+/** Only voices that are on this computer: one that is not would send the words to somebody. And only those that speak the language: nobody is read in a wrong one. */
 export function voicesFor(all, lang) {
-  const own = all.filter((v) => v.localService === true), same = own.filter((v) => base(v.lang) === base(lang)); return same.length ? same : own;
+  const own = all.filter((v) => v.localService === true), is = base(lang); return !is ? own : own.filter((v) => (is === 'roman' ? !NOT_ROMAN.has(base(v.lang)) : base(v.lang) === is));
 }
