@@ -35,3 +35,8 @@ export function noteIds(used) {
     return id;
   };
 }
+
+/** The id of a removed note that comes back when another one has its id: named after it, and known before it comes. */
+export function idBeside(id, raw) {
+  return `${id}-${crypto.createHash('sha256').update(String(raw).trim()).digest('hex').slice(0, 6)}`;
+}

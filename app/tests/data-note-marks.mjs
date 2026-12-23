@@ -10,7 +10,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { getExclusions, isExcluded, listAlike, setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { listSyncConflicts, reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { previewConversationOutbound } from '../server/agents/threads.mjs';
-import { restoreAnnotation } from '../server/writes.mjs';
+import { deleteAnnotation, restoreAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 const made = [];
@@ -112,6 +112,25 @@ try {
       await setExclusion(dir, secret, false);
       assert.equal(await isExcluded(dir, secret), false, 'It is opened by itself');
       assert.equal(await isExcluded(dir, 'a-001'), true);
+      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
+    }
+  });
+
+  await check('a removed private note is still private when it comes back after the one with the old id was opened', async ({ dir, rows, put, notes }) => {
+    for (const open of [setAllowance, (at, ref) => setExclusion(at, ref, false)]) {
+      await rows(FILE, row('a-001', 'zarf public'), row('a-001-0a1b2c', 'zarf secret', 'gulls', 35));
+      await put('.trash/two.jsonl', `${JSON.stringify(row('a-001', 'zarf older', 'river', 25))}\n`);
+      await put('.trash/before.jsonl', `${JSON.stringify(row('a-001', 'zarf public, as it was'))}\n`);
+      await setExclusion(dir, 'a-001');
+      const { trash } = await deleteAnnotation(dir, 'a-001-0a1b2c');
+      await open(dir, 'a-001');
+      assert.equal((await getExclusions(dir)).items.length, 2, 'What the open note was before is not another one');
+      await restoreAnnotation(dir, 'a-001-0a1b2c', { trash, workId: 'w-quay' });
+      const { annotation } = await restoreAnnotation(dir, 'a-001', { trash: 'two.jsonl', workId: 'w-quay' });
+      assert.equal((await notes()).length, 3);
+      for (const id of ['a-001-0a1b2c', annotation.id]) assert.equal(await isExcluded(dir, id), true, id);
+      assert.equal(await isExcluded(dir, 'a-001'), false);
+      assert.deepEqual(await told(dir, ['zarf public', 'zarf secret', 'zarf older']), ['zarf public']);
       await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
     }
   });
