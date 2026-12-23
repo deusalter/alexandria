@@ -170,8 +170,8 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const gy = down * u, over = 10 * u, gx = across * u, named = sets.length > 1, line = 20 * u;
   // What is left over goes between the columns, up to a limit.
   const pitch = (c, w) => w + (n > c && c > 1 ? Math.max(gx, Math.min(w * .7, (W - c * w) / (c - 1))) : gx);
-  // A name has the width up to the next one in its row, or up to the edge.
-  const wide = (j, c, w) => { const s = begins[j], next = begins[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w); };
+  // A name has the width up to the next one in its row, or up to the edge and a little of the margin.
+  const wide = (j, c, w) => { const s = begins[j], next = begins[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u; };
   function lines(name, room) {
     if (!name || nameWide(name) <= room) return 1;
     let k = 1, said = ''; for (const word of name.split(' ')) { const more = said ? said + ' ' + word : word; if (said && nameWide(more) > room) { k++; said = word; } else said = more; } return k;
