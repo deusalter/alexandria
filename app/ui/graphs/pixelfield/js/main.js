@@ -5,6 +5,7 @@ import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { composeFor, facts, lettering, moments, hexOf } from '../../composed.js';
 import { yours } from '../../yours.js';
+import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
@@ -313,10 +314,16 @@ function splatCurrents() {
   AGG.flowArr = new Float32Array(pts); R.setFlow(AGG.flowArr);
 }
 function buildTraces(station) {
+  const made = traces(station, (p) => p.n, () => 1);
+  AGG.routeArr = made.routes; R.setRoutes(AGG.routeArr); AGG.termArr = made.terms; R.setTerms(AGG.termArr);
+}
+// how many bridges a pair has, and how much of its trace is laid (looking back, not all of either)
+function traces(station, count, laid) {
   // red traces: one orthogonal staircase per bridged pair, with its elbow at a hashed point along the way
   const rv = [];
   for (const p of AGG.red) {
-    const thick = p.n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
+    const n = count(p); if (!n) continue;
+    const thick = n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
     const hh = (n) => { const x = Math.sin((p.a * 31 + p.b * 17 + n * 7.3) * 12.9898) * 43758.5453; return x - Math.floor(x); };
     const f1 = 0.3 + 0.4 * hh(1), mx = p.ax + (p.bx - p.ax) * f1, my = p.ay + (p.by - p.ay) * f1;
     const knots = [[p.ax, p.ay], [mx, my], [p.bx, p.by]];
@@ -326,19 +333,18 @@ function buildTraces(station) {
       if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) { vs.push([x1, y0]); } else { vs.push([x0, y1]); }
       vs.push([x1, y1]);
     }
-    let arc = 0;
+    let arc = 0; const whole = vs.reduce((s, q, i) => s + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), part = laid(p) * whole, from = dir ? 0 : whole - part, to = dir ? part : whole;
     for (let i = 0; i + 1 < vs.length; i++) {
       const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
-      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(p.n, 255);
-      rv.push(x0, y0, arc, pk, p.ax, p.ay, p.bx, p.by, x1, y1, arc + len, pk, p.ax, p.ay, p.bx, p.by); arc += len;
+      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(n, 255), a = clamp((from - arc) / len, 0, 1), b = clamp((to - arc) / len, 0, 1);
+      if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk, p.ax, p.ay, p.bx, p.by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk, p.ax, p.ay, p.bx, p.by); arc += len;
     }
     p.verts = vs;
   }
-  AGG.routeArr = new Float32Array(rv); R.setRoutes(AGG.routeArr);
   // stations: a red square on each motif that sends or receives bridges; its side grows with the count
   const tv = [];
   for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, station[c] <= 6 ? 3 : 5, 4);
-  AGG.termArr = new Float32Array(tv); R.setTerms(AGG.termArr);
+  return { routes: new Float32Array(rv), terms: new Float32Array(tv) };
 }
 
 // ------------------------------------------------------------------ renderer
@@ -352,6 +358,31 @@ catch (err) {
   throw err;
 }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
+
+// ------------------------------------------------------------------ looking back (../../came.js)
+// The land, the currents and the red traces are printed again for the moment that is shown, twenty times a second while
+// it moves; the things and their lines are found by the card.
+const came = createCame(g, { wake: () => sched.wake() });
+const isThere = (i) => !came.on || came.there(i) >= 0.5;
+const past = { at: came.at, version: 0, flow: null, routes: null, printed: 0, first: new Float32Array(C).fill(-9) };
+const begun = (c) => (came.on ? clamp((came.at - past.first[c]) / 0.35, 0, 1) : 1);   // of a shape's title
+function lookBack(now) {
+  if (!state.loaded || AGG.gen || state.original || (!came.on && past.at === came.at)) return;
+  if (past.version !== came.version) {
+    past.version = came.version; R.setCame(came); past.first.fill(EVER);
+    for (let i = 0; i < N; i++) past.first[comm[i]] = Math.min(past.first[comm[i]], came.things[i]);
+    for (const p of [...AGG.pairs, ...AGG.red]) p.came = came.tieList(p.edges);
+  } else if (past.at === came.at && past.flow === AGG.flowArr && past.routes === AGG.routeArr) return;
+  if (came.on && past.at !== came.at && now - past.printed < 48) return;
+  past.printed = now; past.at = R.back = came.at; past.flow = AGG.flowArr; past.routes = AGG.routeArr;
+  if (!came.on) { R.setFlow(AGG.flowArr); R.setRoutes(AGG.routeArr); R.setTerms(AGG.termArr); R.computeField(bounds, FS1, FS2, false); return; }
+  for (const p of AGG.pairs) p.came ??= came.tieList(p.edges); for (const p of AGG.red) p.came ??= came.tieList(p.edges);
+  const flow = AGG.flowArr.slice(), each = AGG.pairs.length ? flow.length / AGG.pairs.length : 0;
+  AGG.pairs.forEach((p, k) => { const share = came.upTo(p.came) / p.n; if (share < 1) for (let q = k * each + 3, end = (k + 1) * each; q < end; q += 4) flow[q] *= share; });
+  const station = new Float32Array(C); for (const p of AGG.red) { const n = came.upTo(p.came); station[p.a] += n; station[p.b] += n; }
+  const made = traces(station, (p) => came.upTo(p.came), (p) => clamp((came.at - p.came[0]) / 0.7, 0, 1));
+  R.setFlow(flow); R.setRoutes(made.routes); R.setTerms(made.terms); R.computeField(bounds, FS1, FS2, false);
+}
 
 // ------------------------------------------------------------------ view state
 let Wc = innerWidth, Hc = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
@@ -436,9 +467,9 @@ function semantics(r, P) {
   return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeMinN, routeCull };
 }
 function sizeOf(i, sem, focusOn) {
-  const f = focus[i] / 255, focused = focusOn && f > 0.6;
-  if (rank[i] >= sem.showCount && !focused) return 0;
-  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK);
+  const f = focus[i] / 255, focused = focusOn && f > 0.6, fresh = came.on ? came.isNew(i) : 0;
+  if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
+  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
   if (focused) s = Math.max(s, 3);
   return Math.min(s, 13);
@@ -816,9 +847,9 @@ function drawOverlay(v, sem, now) {
       c.lastPlace = { tag: placed.b.tag, ci: placed.ci };
       placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       occ.push(placed.q); letterOcc.push(placed.q);
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3] });
+      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
-      const tf = sem.titleFade;
+      const tf = sem.titleFade * begun(c.k); if (tf < 0.03) return;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
       if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
@@ -839,7 +870,7 @@ function drawOverlay(v, sem, now) {
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
-    if (ctxC >= 0) {
+    if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
       const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
@@ -1168,7 +1199,7 @@ function pickNode(sx, sy) {
 }
 function clusterAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy); let best = -1, bd = Infinity;
-  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd) { bd = d; best = c.k; } }
+  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd && begun(c.k) > 0.5) { bd = d; best = c.k; } }
   return best;
 }
 function titleAt(sx, sy) {
@@ -1853,7 +1884,7 @@ function frame(now, dt, wind) {
     }
   }
 
-  stepArrangement(now);
+  stepArrangement(now); lookBack(now);
   // camera, ambient
   if (state.ambient) ambientTick(now);
   const moving = updateCamera(dt, now); state.camMoving = moving;
@@ -2970,12 +3001,14 @@ window.graph = {
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
+  ...mine.through(came.door),
 };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   const v = state.view, sem = state.sem; if (!v || !sem || !state.loaded) return -1;
   let best = -1, near = 7;
   const test = (e, stub) => {
+    if (came.on && came.tieThere(e) < 0.5) return;
     const [ax, ay] = toBuf(v, X[src[e]], Y[src[e]]), [bx, by] = toBuf(v, X[dst[e]], Y[dst[e]]);
     const x0 = bufToCss(v, ax), y0 = bufToCss(v, ay), x1 = bufToCss(v, bx), y1 = bufToCss(v, by);
     if (x < Math.min(x0, x1) - 8 || x > Math.max(x0, x1) + 8 || y < Math.min(y0, y1) - 8 || y > Math.max(y0, y1) + 8) return;
@@ -3091,7 +3124,7 @@ applyPalette(null);
 function isBusy() {
   if (mine.busy()) return true;
   const now = performance.now();
-  if (!loadDone || AGG.gen) return true;
+  if (!loadDone || AGG.gen || past.at !== came.at) return true;
   if (ARR.anim || ARR.proposal) return true;
   if (ARR.st.develop && !state.original && !REDUCED) {
     const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;

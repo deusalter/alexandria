@@ -4,6 +4,7 @@
 import { beginPrograms, withConstants } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
 import { wardrobe, dress } from '../../composed.js';
+import { ALWAYS, CAME, EVER } from '../../came.js';
 
 const VS_FULL = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -24,12 +25,14 @@ layout(location=0) in vec2 aCorner;
 layout(location=1) in vec3 aDir;
 layout(location=2) in float aW;
 layout(location=3) in float aYear;
-uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent;
+layout(location=4) in float aCame;
+uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent, uAt;
 out vec2 vUV; flat out vec3 vDir; flat out float vW, vRec;
+${CAME}
 void main(){
   float f = clamp(uYear - aYear + 1.0, 0.0, 1.0);
-  vW = aW * f * f * (3.0 - 2.0 * f);
-  vRec = aYear >= uRecent ? 1.0 : 0.0;
+  vW = aW * f * f * (3.0 - 2.0 * f) * hasCome(aCame, uAt);
+  vRec = uAt < 1e8 ? 2.0 * isNew(aCame, uAt) : aYear >= uRecent ? 1.0 : 0.0;
   float dn = dot(aDir, uN);
   vec2 uv = vec2(dot(aDir, uS), dot(aDir, uT)) / max(dn, 1e-3);
   float h = uSigma * 3.0 * (1.0 + dot(uv, uv)) * 1.15 / max(dn, 0.3);
@@ -885,6 +888,7 @@ export async function createRenderer() {
     const inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) { inst[5 * i] = dirs[3 * i]; inst[5 * i + 1] = dirs[3 * i + 1]; inst[5 * i + 2] = dirs[3 * i + 2]; inst[5 * i + 3] = nw[i]; inst[5 * i + 4] = year[i]; }
     R.splatQ = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW); attr(1, 3, 20, 0); attr(2, 1, 20, 12); attr(3, 1, 20, 16); });
+    R.came = gl.createBuffer(); gl.bindVertexArray(R.splatQ.vao); R.comes(new Float32Array(Math.max(1, N)).fill(ALWAYS)); attr(4, 1, 0, 0); gl.bindVertexArray(null);
     R.L = arr(RES.L, fmt2); R.F = arr(budget.resF, fmt2); R.C = arr(budget.resC, fmt1);
     R.readT = tex2(RES.READ, RES.READ, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); R.readF = fbo(R.readT);
     // the strata table: sixteen year heights per massif, four texels to a massif
@@ -923,11 +927,13 @@ export async function createRenderer() {
   };
 
   // splat the three scales onto the six faces, read back if asked, then add league and furlong into the chain layer
+  R.comes = (came) => { gl.bindBuffer(gl.ARRAY_BUFFER, R.came); gl.bufferData(gl.ARRAY_BUFFER, came, gl.STATIC_DRAW); };   // the day of each record (../../came.js)
+  R.at = EVER;
   R.splat = function (year, readBack) {
     const w = R.world;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD);
     gl.useProgram(P.splat.p); gl.bindVertexArray(R.splatQ.vao);
-    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, 2025);
+    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, 2025); gl.uniform1f(P.splat.u.uAt, R.at);
     [R.L, R.F, R.C].forEach((K, k) => {
       gl.uniform1f(P.splat.u.uSigma, w.sig[k]);
       for (let f = 0; f < 6; f++) {
@@ -1063,7 +1069,7 @@ export async function createRenderer() {
       return pr;
     }
     let foldSum = 0; for (let i = 0; i < 48; i++) foldSum += S.mf[i];
-    const key = `${R.made ? R.made.n : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
+    const key = `${R.made ? R.made.n : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
     if (pr.ready && pr.key === key) return pr;
     pr.pendKey = key;
     gl.bindFramebuffer(gl.FRAMEBUFFER, pr.f);

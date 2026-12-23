@@ -6,7 +6,7 @@ const TAU = Math.PI * 2, FRONT = -Math.PI / 2;
 const turnBetween = (from, to) => { let d = (to - from) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 
 export const ring = ({ S, C, reduced }) => (notes) => {
-  const { count, folders, weight, x, y, r, seen } = notes;
+  const { count, folders, weight, x, y, r, seen, begun } = notes;
   const lanes = Math.max(4, Math.min(9, Math.round(2.6 + Math.sqrt(count) / 7)));
   const laneR = (l) => INNER + (OUTER - INNER) * (l + 0.5) / lanes;
   // a stretch for each folder: the small ones get more than their share, or nobody could read their names
@@ -76,9 +76,11 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     under(pen, dim) {
       if (shown <= 0) return;
       pen.strokeStyle = '#f3ead2'; pen.lineWidth = 0.7;
-      for (let l = 0; l < lanes; l++) { pen.globalAlpha = shown * (0.3 - 0.16 * dim); pen.beginPath(); for (const a of arcs) line(pen, laneR(l), a.from, a.from + a.span); pen.stroke(); }
+      // a folder's stretch is ruled when its first note comes, from its middle to both ends
+      const to = (pen, R) => arcs.forEach((a, f) => { if (begun[f] > 0) line(pen, R, a.mid - a.span * begun[f] / 2, a.mid + a.span * begun[f] / 2); });
+      for (let l = 0; l < lanes; l++) { pen.globalAlpha = shown * (0.3 - 0.16 * dim); pen.beginPath(); to(pen, laneR(l)); pen.stroke(); }
       pen.globalAlpha = shown * (0.62 - 0.3 * dim); pen.lineWidth = 1;
-      pen.beginPath(); for (const a of arcs) { line(pen, INNER - 0.012, a.from, a.from + a.span); line(pen, OUTER + 0.012, a.from, a.from + a.span); } pen.stroke();
+      pen.beginPath(); to(pen, INNER - 0.012); to(pen, OUTER + 0.012); pen.stroke();
       pen.globalAlpha = 1;
     },
     dots(pen, shade) {

@@ -2,6 +2,7 @@
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
+import { createCame, EVER } from '../../came.js';
 import { HOSTED, hosted } from '../../hosted.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
@@ -605,7 +606,45 @@ function quoteOf(i) {
 const cellLabel = (i) => W.g.nodes[i].label;
 
 // ------------------------------------------------------------------------------ picking and focus
-function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N ? s : -1; }
+function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N && isThere(s) ? s : -1; }
+// ------------------------------------------------------------------ looking back (../../came.js)
+let came = null, glazed = null;   // glazed: what the window was last told of when each came
+const isThere = (i) => !came?.on || came.there(i) >= 0.5;
+/** The panes are given their days when somebody looks back, and their years again afterwards. */
+function glaze() {
+  const now = came?.on ? came.things : W.yearF;
+  if (glazed && glazed.W === W && glazed.now === now && glazed.version === came.version) return;
+  const first = !glazed && !came?.on;
+  glazed = { W, now, version: came?.version };
+  if (!first) R.uploadCame(now);
+}
+/** A wire is soldered when the first relation it stands for has come: from one end to the other, in the course of that day. */
+const soldered = {};   // bloom, lot, focus: { list, segs, studs }, as they were given to the renderer
+let firstTies = { version: -1 }, wasBack = false;
+function solder() {
+  if (!came || (!came.on && !wasBack)) return;
+  wasBack = came.on;
+  if (firstTies.version !== came.version || firstTies.W !== W) {
+    firstTies = { version: came.version, W, bloom: new Map(), lot: new Map() };
+    for (let e = 0; e < W.E; e++) for (const [of, m] of [[W.cl, firstTies.bloom], [W.lot, firstTies.lot]]) {
+      const a = of[W.src[e]], b = of[W.dst[e]]; if (a === b) continue;
+      const k = Math.min(a, b) + ' ' + Math.max(a, b) + (W.ep[e] >= 2 ? ' agent' : ' human');
+      if (!(m.get(k) <= came.ties[e])) m.set(k, came.ties[e]);
+    }
+  }
+  let changed = false;
+  for (const [name, set] of Object.entries(soldered)) {
+    let ends = false;
+    for (const s of set.list) {
+      const tie = s.e !== undefined ? came.ties[s.e] : firstTies[name].get(s.agg.a + ' ' + s.agg.b + ' ' + s.part) ?? EVER;
+      const t = came.on ? Math.min(1, Math.max(0, (came.at - Math.max(tie, came.things[s.from], came.things[s.to])) / 0.8)) : 1, reveal = t >= 1 ? 1e9 : s.total * t * t * (3 - 2 * t);
+      if (R.seamData[s.id * 8 + 4] !== reveal) { R.seamData[s.id * 8 + 4] = reveal; changed = true; }
+      s.studs.forEach((k, end) => { const is = t > (end ? 0 : 0.97) ? 1 : 0; if (k >= 0 && set.studs[k * 5 + 4] !== is) { set.studs[k * 5 + 4] = is; ends = true; } });
+    }
+    if (ends) R.setSeams(name, set.segs, set.studs);
+  }
+  if (changed) R.uploadSeams();
+}
 const focusTarget = new Float32Array(1), focusShown = new Float32Array(1);
 let focusDirty = true;
 function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
@@ -623,14 +662,14 @@ function applyFocus() {
     W.fT.fill(0.0); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
+    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
     W.fT[sel] = 0.8; W.rimT[sel] = 1;
     if (hov >= 0 && hov !== sel) W.rimT[hov] = 0.85;
   } else if (dimByHover) {
     W.fT.fill(0.32); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.38;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
+    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
     W.fT[hov] = 0.78; W.rimT[hov] = 1;
   } else {
     W.fT.fill(0.5); W.rimT.fill(0);
@@ -745,7 +784,7 @@ function seamGeometry(seams, base) {
     const q = id * 8;
     pd[q] = s.style; pd[q + 1] = s.metal; pd[q + 2] = s.width; pd[q + 3] = s.conf;
     pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = s.n ? strength(s.n, most) : 0.3;
-    s.total = cum; s.id = id; s.pts = pts;
+    s.total = cum; s.id = id; s.pts = pts; s.studs = [s.studTo ? studs.length / 5 : -1, s.studFrom ? studs.length / 5 + (s.studTo ? 1 : 0) : -1];
     const sr = Math.max(2.2, s.width * 0.95 + 0.8);
     if (s.studTo) { const p = pts[pts.length - 1]; studs.push(p[0], p[1], sr, s.metal, 1); s.studToAt = p; }
     if (s.studFrom) { const p = pts[0]; studs.push(p[0], p[1], sr, s.metal, 1); s.studFromAt = p; }
@@ -785,7 +824,7 @@ function buildBloomSeams() {
   }
   bloomSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.bloom);
-  R.setSeams('bloom', segs, studs);
+  R.setSeams('bloom', segs, studs); soldered.bloom = { list, segs, studs };
 }
 // mid: one cable per pair of lots in view (works opening into their relations), routed lazily
 const lotCache = new Map();
@@ -814,7 +853,7 @@ function updateLotSeams(now) {
   }
   lotSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.lot);
-  R.setSeams('lot', segs, studs);
+  R.setSeams('lot', segs, studs); soldered.lot = { list, segs, studs };
   if (lotKey && key !== lotKey) lotKey = '';
 }
 // hover / selection: the cell's own relations, at most 40, by what they say
@@ -842,7 +881,7 @@ function buildFocusSeams(i) {
   }
   focusSeams = { list, targets: new Set(list.map((s) => s.to)), cell: i, rest, drawn };
   const [segs, studs] = seamGeometry(list, SEAM_BASE.focus);
-  R.setSeams('focus', segs, studs);
+  R.setSeams('focus', segs, studs); soldered.focus = { list, segs, studs };
 }
 
 // ------------------------------------------------------------------------------ chrome, occupancy, names, inscriptions
@@ -975,7 +1014,7 @@ function placeNames(occupied, alpha, panels = []) {
     const el = nameEls[c];
     const ref = nameRef[c];
     const hub = W.motifNode[c];
-    if (pinShown.has(hub) || (state.lit && state.lit.has(hub))) { nameGoal[c] = 0; continue; }
+    if (pinShown.has(hub) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) { nameGoal[c] = 0; continue; }
     const [bx, by] = toScreen(W.cx[c], W.cy[c]);
     const [hx, hy] = hub >= 0 ? toScreen(W.incX[hub], W.incY[hub]) : [bx, by];
     const Rpx = W.clR[c] * state.zoom;
@@ -1192,7 +1231,7 @@ function placePins(keep, occupied, panels) {
   const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
-    if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
+    if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
     const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
@@ -1710,7 +1749,9 @@ function initRestoration() {
     recEl.addEventListener('pointerenter', () => { rest.recordHover = true; });
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
+  came = createCame(W.g, sched); came.onChange(() => { if (state.selected >= 0) applyFocus(); });
   window.graph = {
+    ...came.door,
     wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
@@ -3098,6 +3139,7 @@ function frame(now, dt, wind) {
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
   lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
+  glaze(); solder(); if (came?.on) { lastView.back = true; lastView.year = came.at; }
   R.draw(lastView);
   updateHud(dt);
 }
