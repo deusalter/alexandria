@@ -3,7 +3,7 @@
 // type, and goes with the paragraph or with Esc. Your agent is asked only after your yes, and that is asked for here, once.
 import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
-import { keyLabel } from '../js/commands.js';
+import { keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
 import { pictureIn } from '../studio/picture.js';
@@ -127,7 +127,7 @@ export function makeNear(room) {
     if (it.asks) return drawAsks();
     const held = el?.contains(document.activeElement), agent = it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
-    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, title: keyLabel('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
+    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '', 'aria-keyshortcuts': '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, ...keyed('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
     el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.short || it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
   }
   // The folded slip in this width: so many lines of its words, and a name that is whole.
