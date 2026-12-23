@@ -18,7 +18,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
+import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
 
@@ -148,7 +148,8 @@ function cleanDirectiveForStore(d) {
   };
 }
 
-function saveState() {
+// drawn false: the page still shows what was there, and what it was taken from is still needed to draw it.
+function saveState(drawn = true) {
   const isAct = e => e.status === 'applied' || e.status === 'sent';
   const activeEntries = hand.log.filter(isAct);
   const inactiveEntries = hand.log.filter(e => !isAct(e)).slice(-MAX_STORED_HISTORY);
@@ -170,7 +171,7 @@ function saveState() {
       ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
     }));
   const anyOn = effectiveActive().length > 0 || graphActiveAll().length > 0;
-  if (!anyOn) hand.base = null;
+  if (!anyOn && drawn) hand.base = null;
   store.set('hand.state', { base: anyOn ? hand.base : null, nextBatch, nextN, log: keptLog }, { immediate: true });
 }
 
@@ -314,7 +315,7 @@ function derive(upto) {
     if (d.verb === 'theme.switch') { st.theme = p.theme; if (p.light) st.light = p.light; else if (!themes[p.theme].conditions.includes(st.light)) st.light = themes[p.theme].conditions[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
-    if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
+    if (LAID[d.verb] && !isOver(e)) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
     if (d.verb === 'library.order') { delete st.laid.shelves; delete st.by.shelves; st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
@@ -367,7 +368,7 @@ function apply(st, opts = {}) {
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
   if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you); }
-  if (!opts.noRender) redraw();
+  if (!opts.noRender) redraw({ waits: true });
   drawStamp(); if (!opts.keepHand && !document.getElementById('hand').hidden) draw();
 }
 hand.applyLayout = function () {
@@ -381,7 +382,10 @@ hand.applyLayout = function () {
   drawStamp();
 };
 
-function active() { return hand.log.filter(e => e.status === 'applied'); }
+/** What was laid out for one day (LAID, over) is done with after it, and is signed and stepped back on its own page. */
+const isOver = e => !!LAID[e.d.verb]?.over?.(e.d.params || {});
+const isHere = e => !LAID[e.d.verb]?.over || (!isOver(e) && LAID[e.d.verb].in(e.d.params));
+function active() { return hand.log.filter(e => e.status === 'applied' && !isOver(e)); }
 function effectiveActive() { return active().filter(x => x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert'); }
 
 function sentence(d) {
@@ -453,7 +457,8 @@ function sentence(d) {
 hand.sentence = sentence;
 
 // ---------- the executor ----------
-hand.direct = function (list) {
+/** stay: what is laid out elsewhere waits there, and you are not taken to it. */
+hand.direct = function (list, { stay = false } = {}) {
   if (!Array.isArray(list)) list = [list];
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
@@ -498,12 +503,13 @@ hand.direct = function (list) {
   // What was laid out is shown: you are taken there, and Step back takes you back.
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
-  if (to) laid.from = state.route.hash;
+  if (to && !stay) laid.from = state.route.hash;
   if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
-  const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
-  apply(derive(), { noRender: !!(to || from) });
+  const from = !to && !stay && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
+  const nothing = results.every(r => r.status === 'refused'); // then nothing has changed, and the place you are in is not drawn again: you may be writing in it
+  apply(derive(), { noRender: !!(to || from) || nothing });
   saveState();
-  if (to) go(to);
+  if (to && !stay) go(to);
   else if (from) backTo(from);
   const applied = hand.log.filter(x => x.batch === batchId && (x.status === 'applied' || x.status === 'sent'));
   if (applied.length) {
@@ -517,56 +523,69 @@ hand.direct = function (list) {
 };
 
 /** What gave way to these comes back. Then where you were before the first of them took you to the page you are on, or nothing. */
-const whence = entries => {
-  entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
-  return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
-};
-function stepBackEntries(entries) {
+const giveBack = entries => entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
+const cameFrom = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+const whence = entries => { giveBack(entries); return cameFrom(entries); };
+// What is taken back is decided and saved at once. Only how it looks may wait for the page to turn
+// (mind/travel.js, given as `show`), so a window closed in between loses nothing, not even the place you go back
+// to. Each step is still drawn as it left things, one after another, and asks where to go only then: a step waiting
+// before it may move you first.
+const now = draw => draw();
+function takeBack(entries, show, then) {
+  giveBack(entries);
+  const left = derive(), made = hand.log.length; // how this step left things
+  saveState(false);
+  const back = cameFrom(entries);
+  if (back) { store.set('lastPlace', back); store.set('lastPlaceState', null); }
+  return show(() => {
+    const from = cameFrom(entries);
+    apply(hand.log.length === made ? left : derive(), { noRender: !!from }); // unless an agent has acted since
+    saveState();
+    then();
+    return from ? backTo(from) : true;
+  });
+}
+function stepBackEntries(entries, show = now) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
   });
-  const from = whence(entries);
-  apply(derive(), { noRender: !!from });
-  saveState();
   const last = entries[entries.length - 1];
-  toast('Stepped back: ' + sentence(last.d));
-  return from ? backTo(from) : true;
+  return takeBack(entries, show, () => toast('Stepped back: ' + sentence(last.d)));
 }
 
-hand.stepBack = function () {
-  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
+hand.stepBack = function (show) {
+  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert' && isHere(x));
   const last = candidates.pop();
   if (!last) { toast('No agent change to step back.'); return false; }
   const batchEntries = last.batch != null
     ? hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === last.batch && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert')
     : [last];
-  return stepBackEntries(batchEntries.length ? batchEntries : [last]);
+  return stepBackEntries(batchEntries.length ? batchEntries : [last], show);
 };
 
-hand.stepBackBatch = function (batchId) {
-  if (batchId == null) return hand.stepBack();
+hand.stepBackBatch = function (batchId, show) {
+  if (batchId == null) return hand.stepBack(show);
   const batchEntries = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.batch === batchId && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
   if (!batchEntries.length) { toast('No agent change to step back.'); return false; }
-  return stepBackEntries(batchEntries);
+  return stepBackEntries(batchEntries, show);
 };
 
-hand.revertAll = function () {
+hand.revertAll = function (show = now) {
   if (!hand.anyActive()) { toast('No agent change to revert.'); return; }
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
-  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent'), from = whence(active);
+  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent');
   active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
-  apply(derive(), { noRender: !!from });
-  saveState();
-  const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
-  toast('Reverted: as it was before any agent touched it.');
-  return from ? backTo(from) : true;
+  return takeBack(active, show, () => {
+    const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
+    toast('Reverted: as it was before any agent touched it.');
+  });
 };
 
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
 hand.keep = function () {
-  const act = effectiveActive(), last = act.at(-1);
+  const act = effectiveActive().filter(e => !LAID[e.d.verb]?.over), last = act.at(-1);
   if (!last) return;
   const { title, lookName } = last.d.params, name = title || lookName || brief(last.d), by = AGENT_ALIAS[last.d.agent];
   hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, directives: act.map(x => structuredClone(x.d)) });
@@ -754,7 +773,8 @@ function brief({ verb, target: t, params: p }) {
 hand.brief = brief;
 function drawStamp() {
   const s = document.getElementById('stamp');
-  const act = effectiveActive();
+  // A page made for the day takes the place of the one before it: only the last is signed.
+  const act = effectiveActive().filter(isHere).filter((e, i, all) => !LAID[e.d.verb]?.over || !all.slice(i + 1).some(x => x.d.verb === e.d.verb)), last = act.at(-1);
   if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
   document.body.dataset.arranged = agents[0];
@@ -764,9 +784,9 @@ function drawStamp() {
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
-    h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
-    h('button', { type: 'button', class: 'st-back', onclick: () => travel(hand.stepBack) }, 'Step back'),
-    isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
+    h('span', { class: 'st-what', title: sentence(last.d) }, pull && pull.label ? pull.label : brief(last.d)),
+    h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
+    isKept(act) || LAID[last.d.verb]?.over ? '' : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',
@@ -795,16 +815,17 @@ function draw() {
       e.status === 'refused' && !(e.graphRefused || []).length ? h('div', { class: 'hw label' }, 'Refused: ' + e.why) : e.status !== 'applied' && e.status !== 'refused' ? h('div', { class: 'hw label' }, e.statusNote || STATUS[e.status] || e.status) : null));
   });
   const idle = !hand.anyActive();
-  el.append(h('div', { class: 'label lh' }, 'What was done'), log,
+  if (!hand.log.length) el.append(h('p', { class: 'hand-none' }, 'Nothing yet'));
+  else el.append(h('div', { class: 'label lh' }, 'What was done'), log,
     h('div', { class: 'hand-ctl' },
-      h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.stepBack) }, 'Step back one'),
-      h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.revertAll) }, 'Revert all'),
+      h('button', { type: 'button', disabled: idle, onclick: () => hand.stepBack(travel) }, 'Step back one'),
+      h('button', { type: 'button', disabled: idle, onclick: () => hand.revertAll(travel) }, 'Revert all'),
       holdBtn('Hold: as it was (U)', null, idle)));
   if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { type: 'button', class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
     h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
 }
-hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
+hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else dispatchEvent(new Event('resize')); };
 let handFrom = null;
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
@@ -815,7 +836,7 @@ hand.toggle = function (show) {
   }
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
   if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
-  if (graphHost.shown) dispatchEvent(new Event('resize'));
+  dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
   if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
   else if (el.contains(document.activeElement) || document.activeElement === document.body) {
     const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
@@ -831,7 +852,7 @@ hand.start = function () {
   const saved = store.get('hand.state', null);
   if (saved && Array.isArray(saved.log) && saved.log.length) {
     hand.log = saved.log
-      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string')
+      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string' && !isOver(e))
       .map((e, idx) => ({
         n: Number(e.n) || idx + 1,
         batch: Number(e.batch) || 1,
@@ -854,7 +875,7 @@ hand.start = function () {
     if (hasActive) {
       const b = saved.base;
       hand.base = b && themes[b.theme]
-        ? { theme: b.theme, light: themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
+        ? { theme: b.theme, light: followsComputer() ? lightFor(b.theme) : themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
         : { theme: state.theme, light: state.light };
       apply(derive(), { noRender: true });
     } else {
@@ -886,7 +907,7 @@ hand.start = function () {
   window.alexandria = {
     direct: hand.direct, describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
-    stepBack: hand.stepBack, stepBackBatch: hand.stepBackBatch, revert: hand.revertAll, views: () => hand.views, bounds: BOUNDS,
+    stepBack: () => hand.stepBack(), stepBackBatch: id => hand.stepBackBatch(id), revert: () => hand.revertAll(), views: () => hand.views, bounds: BOUNDS,
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),
   };
 };

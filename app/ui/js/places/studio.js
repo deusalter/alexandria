@@ -6,11 +6,13 @@ import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
+import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { voice } from '../aloud.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
@@ -42,6 +44,7 @@ function syncLive(force = false) {
   emit('manuscripts:changed', { id });
 }
 on('search:open', () => syncLive());
+on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 // Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
 on('elsewhere', ({ changes, own }) => {
@@ -57,7 +60,7 @@ const remarks = id => answersFor(to => {
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, local: window.localStorage, api, remarks, go,
+  A, store, local: window.localStorage, api, voice, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(),
@@ -67,7 +70,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
@@ -88,8 +91,11 @@ export function mount(main, route, shell) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
+    const from = document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen()) it.studio.focus(); });
+    // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
+    const gone = (e) => e && e !== from && !e.contains(it.host);
+    it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   return {
@@ -103,6 +109,8 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
+    again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }

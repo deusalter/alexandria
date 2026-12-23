@@ -204,6 +204,37 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     assert.equal(okInner.ok, true);
     assert.equal(okInner.exact, 1);
 
+    // Inside a blockquote of one line or several, as a quotation of its own or as the whole of it
+    const bare = innerCopy.markdown.replace(innerCopy.marker, '').trim(), words = innerCopy.quotation.quote;
+    const inBlock = [
+      `> Before it.\n> ${bare} ${innerCopy.marker}`,
+      `> ${bare} ${innerCopy.marker}`,
+      `> ${words} ${innerCopy.marker}`,
+      `> Before it.\n>\n> And then: ${bare} ${innerCopy.marker}\n> After it.`,
+    ];
+    for (const md of inBlock) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `As it was copied: ${md}`);
+      const changed = await verifyQuotations(archiveDir, { markdown: md.replace('will not forget', 'will forget') });
+      assert.deepEqual([changed.ok, changed.changed], [false, 1], `Changed: ${md}`);
+    }
+    // Words that are not in the book, above the copied ones or after their closing mark, stand in the quotation too
+    for (const md of [
+      `> It is not true that\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n>\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n> ${words} [@k, 3] ${innerCopy.marker}`,
+      `> Before it.\n> ${bare} nor ever will ${innerCopy.marker}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [false, 1], `Words added: ${md}`);
+    }
+    // A sentence that ends in a quoted word, on one line: the whole of it is read, and a changed one is not excused by its last word
+    const ends = await copyQuotationFromReader(archiveDir, { workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:3', start: 0, end: words.indexOf('”') + 1 });
+    if (words.indexOf('”') < 0) throw new Error('the block has no inner quotation');
+    const line = `> ${ends.quotation.quote} ${ends.marker}`;
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line })).ok, true);
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line.replace('He said', 'She said') })).changed, 1);
+
     const tamperCases = [
       // Tampered whole block with inner quotes
       innerCopy.markdown.replace('will not forget', 'will forget'),
@@ -543,6 +574,21 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       () => createProject(archiveDir, { id: proj.id, title: 'Active Duplicate' }),
       (e) => e && e.statusCode === 409
     );
+  });
+});
+
+await check('A quotation, a title and a tag that hold a line separator (U+2028, U+2029) are kept whole, also when the note is saved again', async () => {
+  await withTempDir(async (dir) => {
+    const project = await createProject(dir, { title: 'Lines' }), quote = 'The lorries came down\u2028before light.\u2029Nobody spoke.', title = 'Two lines\u2028of a title', tags = ['a\u2028b'];
+    const note = await createResearchNote(dir, project.id, { kind: 'evidence', title, tags, links: [{ quote, workId: 'w-x', textId: 't-x-1' }, { workId: 'w-y', quote }] });
+    const same = (n) => assert.deepEqual([n.title, n.tags, n.links.map((l) => [l.workId, l.quote])], [title, tags, [['w-x', quote], ['w-y', quote]]]);
+    same(note);
+    same((await listResearchNotes(dir, project.id))[0]);
+    same(await updateResearchNote(dir, project.id, note.id, { body: 'Written later.' }));
+    const [file] = await fs.readdir(path.join(dir, 'scholar', 'projects', project.id, 'notes'));
+    const text = await fs.readFile(path.join(dir, 'scholar', 'projects', project.id, 'notes', file), 'utf8');
+    assert.equal(text.match(/^title:/gm).length, 1);
+    same((await listResearchNotes(dir, project.id))[0]);
   });
 });
 

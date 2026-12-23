@@ -699,6 +699,29 @@ await check('Regression: real streamAgentReply path (useMcp=false), chapter & bl
       assert.equal(autoLoc.json.entry.blockId, 't-charts-1:0');
       assert.equal(autoLoc.json.entry.page, 'p. 42');
 
+      // A quotation is looked for in the chapter you name, and in the footnotes when the text does not have it
+      const tides = path.join(archiveDir, 'books', 'w-tides');
+      const chapter = (n, footnote) => ({
+        id: `t-tides-${n}`, workId: 'w-tides', n, title: `Part ${n}`,
+        blocks: [{ id: `t-tides-${n}:0`, n: 0, type: 'para', page: n * 10, text: 'The harbour master wrote down the hour of every tide.' }],
+        footnotes: [{ id: `t-tides-${n}:fn1`, mark: '1', paragraphs: ['See the almanac.', footnote] }],
+      });
+      await fs.mkdir(path.join(tides, 'text'), { recursive: true });
+      await fs.writeFile(path.join(tides, 'meta.json'), JSON.stringify({ id: 'w-tides', title: 'Tide Tables', author: 'Eleanor Vance' }));
+      await fs.writeFile(path.join(tides, 'text', '001.json'), JSON.stringify(chapter(1, 'His clock ran four minutes slow.')));
+      await fs.writeFile(path.join(tides, 'text', '002.json'), JSON.stringify(chapter(2, 'The hour of every tide is lost for that year.')));
+      const cell = async (more) => {
+        const { status, json } = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, { rowKey: 'w-tides', questionId: q1.id, ...more });
+        return status === 201 ? [json.entry.textId, json.entry.blockId, json.entry.page || ''] : status;
+      };
+      const twice = 'the hour of every tide';
+      assert.deepEqual(await cell({ quote: twice }), ['t-tides-1', 't-tides-1:0', 'p. 10'], 'the first place, in the text');
+      assert.deepEqual(await cell({ quote: twice, textId: 't-tides-2' }), ['t-tides-2', 't-tides-2:0', 'p. 20'], 'in the chapter you name');
+      assert.deepEqual(await cell({ quote: twice, blockId: 't-tides-2:0' }), ['t-tides-2', 't-tides-2:0', 'p. 20'], 'in the paragraph you name');
+      assert.deepEqual(await cell({ quote: 'His clock ran four minutes slow.' }), ['t-tides-1', 't-tides-1:fn1', ''], 'in a footnote');
+      assert.equal(await cell({ quote: 'His clock ran four minutes slow.', textId: 't-tides-2' }), 400, 'not in that chapter');
+      assert.equal(await cell({ quote: twice, blockId: 't-tides-3:0' }), 404, 'no such paragraph');
+
       // (d) Kept agent-proposed entry preserves agent provenance & attributes agent's short note in Word and CSV exports
       const keptNote = (await listResearchNotes(archiveDir, proj.id)).find((n) => n.proposedBy === 'claude');
       assert.ok(keptNote, 'Agent-proposed note exists');
@@ -710,6 +733,27 @@ await check('Regression: real streamAgentReply path (useMcp=false), chapter & bl
       const keptCsv = (await exportReadingTableCsv(archiveDir, proj.id, { includeProposed: false })).buffer.toString('utf8');
       assert.ok(keptCsv.includes('Proposed by Claude Code, kept'), 'CSV export preserves agent provenance after Keep');
       assert.ok(keptCsv.includes('Claude Code: Via streamAgentReply'), 'CSV export attributes agent short note');
+
+      // (e) The agent's note written anew is yours: the passage is still the agent's find, the words beside it are not
+      const noteUrl = `/api/scholar/projects/${proj.id}/notes`, noteFile = path.join(archiveDir, 'scholar', 'projects', proj.id, 'notes', `${keptNote.id}.md`);
+      const exported = async () => [(await exportReadingTableCsv(archiveDir, proj.id)).buffer.toString('utf8'), readZipEntries((await exportReadingTableDocx(archiveDir, proj.id)).buffer).get('word/document.xml').toString('utf8')];
+      const yours = async (words, how) => { for (const text of await exported()) { assert.ok(text.includes(words), `${how}: your words are there`); assert.ok(!text.includes(`Claude Code: ${words}`), `${how}: and not under the agent's name`); assert.ok(text.includes('Proposed by Claude Code, kept'), `${how}: whose find it was is still said`); } };
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: 'What I make of it' });
+      await yours('What I make of it', 'edited in the app');
+      const { note: was } = (await srv.reqJson('GET', `${noteUrl}/${keptNote.id}`)).json;
+      await srv.reqJson('DELETE', `${noteUrl}/${keptNote.id}`);
+      const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = was;
+      assert.equal((await srv.reqJson('POST', noteUrl, { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).status, 201);
+      await yours('What I make of it', 'taken away and brought back');
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: keptNote.title });
+      assert.ok((await exported())[0].includes(`Claude Code: ${keptNote.title}`), 'the agent\'s own words again are the agent\'s');
+      await fs.writeFile(noteFile, (await fs.readFile(noteFile, 'utf8')).replace(/^title: .*$/m, 'title: Written in the file'));
+      await yours('Written in the file', 'edited in the file');
+      // A note kept before proposedTitle was written down
+      await fs.writeFile(noteFile, (await fs.readFile(noteFile, 'utf8')).replace(/^title: .*$/m, 'title: As the agent put it').replace(/^proposedTitle: .*\r?\n/m, ''));
+      assert.ok((await exported())[0].includes('Claude Code: As the agent put it'), 'an older note is the agent\'s until you change it');
+      await srv.reqJson('PATCH', `${noteUrl}/${keptNote.id}`, { title: 'As I put it' });
+      await yours('As I put it', 'an older note, edited');
     } finally {
       await srv.close();
     }

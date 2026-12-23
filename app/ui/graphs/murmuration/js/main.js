@@ -12,6 +12,8 @@ import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
+import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -301,12 +303,12 @@ function flockCenter(k, t) {
 // ------------------------------------------------------------------------------------------------
 // Edge levels and bundles
 const eLevel = new Uint8Array(E);
-const rb = new Map(), fb = new Map();
+const rb = new Map(), fb = new Map(), supposed = new Map();   // supposed: how many of them are an agent's
 for (let e = 0; e < E; e++) {
   const a = T.edges[e * 2], b = T.edges[e * 2 + 1];
   const ca = T.nodeCluster[a], cb = T.nodeCluster[b], ra = roostOf[a], rbb = roostOf[b];
-  if (ca !== cb) { eLevel[e] = 2; const key = Math.min(ca, cb) * 4096 + Math.max(ca, cb); fb.set(key, (fb.get(key) || 0) + 1); }
-  else if (ra !== rbb) { eLevel[e] = 1; const key = Math.min(ra, rbb) * 65536 + Math.max(ra, rbb); rb.set(key, (rb.get(key) || 0) + 1); }
+  if (ca !== cb) { eLevel[e] = 2; const key = Math.min(ca, cb) * 4096 + Math.max(ca, cb); fb.set(key, (fb.get(key) || 0) + 1); if (T.edgeProvenance[e] > 1) supposed.set('f' + key, (supposed.get('f' + key) || 0) + 1); }
+  else if (ra !== rbb) { eLevel[e] = 1; const key = Math.min(ra, rbb) * 65536 + Math.max(ra, rbb); rb.set(key, (rb.get(key) || 0) + 1); if (T.edgeProvenance[e] > 1) supposed.set('r' + key, (supposed.get('r' + key) || 0) + 1); }
   else eLevel[e] = 0;
 }
 // each flock's three strongest ties: these get a band (and, in flight, a stream of birds)
@@ -317,9 +319,9 @@ for (let c = 0; c < C; c++) {
   for (const [d] of ds.slice(0, 3)) pairKeys.add(Math.min(c, d) * 4096 + Math.max(c, d));
 }
 const bundles = [];
-for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c }); }
+for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('r' + key) || 0) > n) }); }
 const flockBundles = [];
-for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c }; bundles.push(B); flockBundles.push(B); }
+for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('f' + key) || 0) > n) }; bundles.push(B); flockBundles.push(B); }
 flockBundles.sort((a, b) => b.n - a.n);
 const NBUN = bundles.length;
 
@@ -433,7 +435,37 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-const { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+/* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
+let made = null, worn = null;
+const plain = { pBird, pEdge, pBun, pComp };
+const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
+async function wear(composition) {
+  const c = composition && composeFor('murmuration', composition, { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } }), look = c ? letter(c) : null;
+  const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
+  made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
+  let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
+  style.textContent = made ? made.css : ''; return true;
+}
+const skyAt = (sky, x, y, time = STILL, group = 0) => sky.value('colour', { x, y, time, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group });
+// the water mirrors the sky and is darker the more it is looked down into, as the shader has it
+const waterAt = (sky, x, below, time = STILL) => sky.value('colour', { x, y: -0.72 + below * 1.15, time, high: clamp(below * 1.15 / 1.72, 0, 1), water: 1, hills: 0, near: 0, group: 0 }).map((v) => v * 0.6);
+/** What stands behind a name: soft, and firm where the sky alone would not let it be read. */
+const halo = ({ halo: h, firm }, ...soft) => [...(firm ? [1, 1, 1, 2, 2, 3] : []), ...soft].map((px) => `0 0 ${px}px ${h}`).join(', ');
+/** Names that can be read on this sky, and years that can be read on this water: now, and whenever else it changes. */
+function letter({ parts }) {
+  const sky = parts.sky, when = moments(sky, REDUCED);
+  const l = lettering(when.flatMap((t) => spots(60).map(([x, y], i) => skyAt(sky, x, 0.15 + y * 0.8, t, i % Math.max(1, C))))), glow = halo(l, 2, 7, 16);
+  const w = lettering(when.flatMap((t) => spots(24).map(([x, y]) => waterAt(sky, x, 0.08 + y * 0.05, t)))), shine = halo(w, 3, 9);
+  const dusk = [0.24, 0.15].map((most) => shade(waterAt(sky, 0, 0.3), most));   // the water near you, where the lanterns lie
+  const ties = tiesOf({ parts }, l.dark ? [0.62, 0.62, 0.6] : [0.05, 0.05, 0.06], l.dark ? 0.5 : 0.55);
+  const css = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
+    ${l.firm ? `body .cap i, body .cap.on-dark i, body .cap b, body .cap.on-dark b, body .lab { -webkit-text-stroke: 3px ${l.halo} !important; paint-order: stroke fill; }` : ''}
+    body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }
+    body #years, body #years *, body #rulernote, body #rulernote * { color: ${w.ink} !important; text-shadow: ${shine} !important; } body #years > span::before { background: ${w.ink} !important; opacity: .7; }
+    ${w.firm ? `body #years, body #years *, body #rulernote, body #rulernote * { -webkit-text-stroke: 3px ${w.halo} !important; paint-order: stroke fill; }` : ''}`;
+  return { parts, letters: l, dusk, ties, css };
+}
 
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
@@ -465,9 +497,10 @@ gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, F, false, 0, 0); gl.
 const bunVAO = gl.createVertexArray();
 gl.bindVertexArray(bunVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const bAB = new Float32Array(Math.max(1, NBUN) * 4), bInfo = new Float32Array(Math.max(1, NBUN) * 4), bClu = new Float32Array(Math.max(1, NBUN) * 2);
-bundles.forEach((b, k) => { bAB.set([b.ax, b.ay, b.bx, b.by], k * 4); bInfo.set([b.n, b.ra, b.rb, b.level], k * 4); bClu.set([b.ca, b.cb], k * 2); });
-for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 2]]) {
+const bAB = new Float32Array(Math.max(1, NBUN) * 4), bInfo = new Float32Array(Math.max(1, NBUN) * 4), bClu = new Float32Array(Math.max(1, NBUN) * 4);
+const mostTies = [0, 1].map((level) => bundles.reduce((n, b) => (b.level === level ? Math.max(n, b.n) : n), 1));
+bundles.forEach((b, k) => { bAB.set([b.ax, b.ay, b.bx, b.by], k * 4); bInfo.set([b.n, b.ra, b.rb, b.level], k * 4); bClu.set([b.ca, b.cb, strength(b.n, mostTies[b.level]), b.agent], k * 4); });
+for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 4]]) {
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, F, false, 0, 0); gl.vertexAttribDivisor(loc, 1);
 }
@@ -551,7 +584,7 @@ const FOCUS_MAX = 40;
 const fTargetR = new Uint8Array(N).fill(128), fTargetG = new Uint8Array(N);
 const fShownR = new Float32Array(N).fill(128), fShownG = new Float32Array(N);
 let focusNode = -1, focusDirty = true, focusOn = 0, focusInfo = null, linkEdge = -1, litSet = null, pinSettleT = 0, lastFree = null;
-const hasAlone = () => linkEdge >= 0 || !!(litSet && litSet.size);
+const hasAlone = () => linkEdge >= 0 || !!litSet;   // an empty set too: then none of the books stands out
 const focusActive = () => focusNode >= 0 || hasAlone();
 function relationsOf(i) {
   const groups = new Map();
@@ -585,7 +618,7 @@ function syncFocus() {
     for (const g of focusInfo.groups) for (const it of g.items) fTargetR[it.j] = 90;
     for (const e of focusInfo.drawn) { eselD[e] = 1; const jn = T.edges[e * 2] === i ? T.edges[e * 2 + 1] : T.edges[e * 2]; fTargetR[jn] = 220; fTargetG[jn] = 255; }
     fTargetR[i] = fTargetG[i] = 255; pinSettleT = REDUCED ? 0 : 1.4;
-  } else if (litSet && litSet.size) {
+  } else if (litSet) {
     focusNode = -1; focusInfo = null; fTargetR.fill(20); fTargetG.fill(0);
     for (const j of litSet) { fTargetR[j] = 235; fTargetG[j] = 255; } pinSettleT = REDUCED ? 0 : 1.4;
   } else { focusNode = -1; focusInfo = null; fTargetR.fill(128); fTargetG.fill(0); }
@@ -757,7 +790,7 @@ function render() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, absT.fbo);
   gl.viewport(0, 0, absT.w, absT.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
   const rz = relZ();
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
@@ -767,7 +800,7 @@ function render() {
   gl.uniform1f(pBun.u.uG0, 0.42 * smooth(1.6, 2.6, rz) * (1 - 0.75 * smooth(6, 10, rz)));
   gl.uniform1f(pBun.u.uG1, 0.36 * (1 - 0.7 * smooth(2.6, 5, rz)));
   gl.uniform1f(pBun.u.uWScale, 0.11);
-  gl.uniform1f(pBun.u.uFocusOn, focusOn);
+  gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
   if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
   // single relations
@@ -778,7 +811,7 @@ function render() {
   gl.uniform1f(pEdge.u.uRoostG, 0.10 + 0.22 * smooth(2.5, 7, rz) + 0.1 * smooth(8, 14, rz));
   gl.uniform1f(pEdge.u.uNearG, 0.5 * smooth(5.5, 9, rz));
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
-  gl.uniform1f(pEdge.u.uFocusOn, focusOn);
+  gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTies, made.ties);
   gl.bindVertexArray(edgeVAO);
   if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
   // birds
@@ -793,6 +826,7 @@ function render() {
   gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
+  if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
   gl.bindVertexArray(birdVAO);
   if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
   gl.disable(gl.BLEND);
@@ -814,6 +848,7 @@ function render() {
   gl.uniform3fv(pComp.u.uWB, WB);
   gl.uniform3fv(pComp.u.uFwd, skyCam.fwd); gl.uniform3fv(pComp.u.uRight, skyCam.right); gl.uniform3fv(pComp.u.uUp, skyCam.up);
   gl.uniform1f(pComp.u.uTanH, skyCam.tanH); gl.uniform1f(pComp.u.uAspect, W / H);
+  if (made) { dress(gl, worn, pComp, decoTime, REDUCED, 9); bindTex(gl, 4, tClu, pComp.u.uClu ?? null); gl.uniform1i(pComp.u.uFlocks, C); gl.uniform4f(pComp.u.uCam, cam.x, cam.y, H / 2 / cam.zoom, W / H); }
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindVertexArray(null);
@@ -1368,6 +1403,7 @@ const ownOf = cl.map(() => []); for (let i = 0; i < N; i++) ownOf[T.nodeCluster[
 const inflate = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
 const hitsR = (rects, r) => hitsAny(rects, r[0], r[1], r[2], r[3]);
 function isDarkAt(y) {
+  if (made) return made.letters.dark;
   if (!ui.deco) return false;
   if (sunEl < -5.5) return true;
   if (sunEl < -4.0) return y < HORIZON_Y * 0.48;
@@ -1868,6 +1904,10 @@ canvas.addEventListener('pointerup', (e) => {
   }
   down = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.dragging = false; cam.vx = cam.vy = 0; cam.keys.clear(); down = null; };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (app && !mine.opened(e.clientX, e.clientY)) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
 let lastClick = 0;
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
@@ -1882,6 +1922,14 @@ canvas.addEventListener('wheel', (e) => {
   zoomAt(Math.exp(step), e.clientX, e.clientY, true);
 }, { passive: false });
 
+// What lay under the pointer when a flock last came down for it.
+let landed = null;
+/** Its birds come down somewhere else than they flew, so it stays while the pointer rests: or it would lift, come under the pointer and land again, for ever. */
+function staysDown(other) {
+  if (!landed || ui.hoverC < 0 || Math.abs(cam.logZ - landed.logZ) > 0.02) return false;
+  const [x, y] = toScreen(landed.x, landed.y);
+  return Math.hypot(pointer.x - x, pointer.y - y) <= (other ? 3 : 40);
+}
 function updateHover(dt) {
   if (ui.ambient || !pointer.in || cam.dragging || ui.page >= 0) {
     if (!pointer.in && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.2) ui.hoverC = -1; }
@@ -1891,10 +1939,14 @@ function updateHover(dt) {
   const n = pickNode(pointer.x, pointer.y);
   if (n !== ui.hoverN) { ui.hoverN = n; if (ui.sel < 0 && !hasAlone()) syncFocus(); }
   canvas.style.cursor = (n >= 0 || (app && pickLink(pointer.x, pointer.y) >= 0)) ? 'pointer' : '';
-  const c = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const under = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const c = under !== ui.hoverC && staysDown(under >= 0) ? ui.hoverC : under;
   if (c !== ui.hoverCcand) { ui.hoverCcand = c; ui.hoverCt = 0; }
   ui.hoverCt += dt;
-  if (c >= 0 && ui.hoverCt > 0.22) { ui.hoverC = c; ui.hoverCleave = 0; }
+  if (c >= 0 && ui.hoverCt > 0.22) {
+    ui.hoverC = c; ui.hoverCleave = 0;
+    if (c === under) { const [x, y] = toWorld(pointer.x, pointer.y); landed = { x, y, logZ: cam.logZ }; }
+  }
   if (c !== ui.hoverC && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.0) ui.hoverC = -1; }
 }
 
@@ -2490,7 +2542,9 @@ if (HOSTEDQ) document.body.classList.add('hosted');
 }
 $('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
-document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
+// Until its face has come a name is as wide as another one: it is measured again, and put in its place again.
+const faceCame = () => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) { f.cw = 0; f.gen = -1; } drawLegend(); chromeDirty = true; if (sched) sched.nudge(); };
+document.fonts.ready.then(faceCame); document.fonts.addEventListener('loadingdone', faceCame);
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
   const el = $('#streamrate'); if (el) el.textContent = sr;
@@ -2529,7 +2583,7 @@ function frame(now, dt, wind) {
   const q = gpuBegin();
   if (REDUCED) {
     // a still: the simulation runs only when something changed, all at once, with the clock stopped
-    let sig = (ui.deco ? 1 : 0) + (focusDirty ? 0.5 : 0) + focusNode * 1e-3 + linkEdge * 1e-4 + (litSet ? litSet.size * 0.017 : 0) + WX.wind * 13;
+    let sig = (ui.deco ? 1 : 0) + (focusDirty ? 0.5 : 0) + focusNode * 1e-3 + linkEdge * 1e-4 + (litSet ? 0.009 + litSet.size * 0.017 : 0) + WX.wind * 13;
     for (const k of cl) sig += k.S * 1.3 + k.cx * 1e-3 + k.cy * 7e-3 + k.scale * 3 + k.mass * 5 + k.dim * 7 + k.gild * 11 + k.c * k.S;
     for (const p of pairs) sig += p.onT * 0.37;
     if (sig !== rmSig || focusDirty) {
@@ -2612,13 +2666,14 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
 yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
+  wear: async (composition) => { const ok = await wear(composition); sched.wake(); return ok; },
   direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
   request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },
@@ -2634,7 +2689,7 @@ window.graph = {
   dismiss: () => { sched.wake(); return choreo.dismissProposal(); },
   get log() { return choreo.log; },
 };
-let app = null;
+let app = null, farX = FIT_X, farY = FIT_Y;   // where the camera goes to show all of it, or nearly, when your notes are to be seen too
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   let best = -1, near = 7;
@@ -2668,12 +2723,20 @@ if (HOSTED) app = mine.join({
     }
     flyTo(cx - (fx - W / 2) / z, cy + (fy - H / 2) / z, z, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.85);
   },
+  // From as far as all of it is seen, moved no further than these need to come into the free part.
+  face(list, free) {
+    lastFree = free; chromeDirty = true; cam.brought = true;
+    const edge = Math.min(60, 0.12 * Math.min(free.w, free.h)), xs = list.map((i) => W / 2 + (homeX[i] - FIT_X) * fitZoom), ys = list.map((i) => H / 2 - (homeY[i] - FIT_Y) * fitZoom);
+    const over = (all, from, size) => { const mid = (Math.min(...all) + Math.max(...all)) / 2; return mid - clamp(mid, from + edge, from + size - edge); };
+    farX = FIT_X + over(xs, free.x, free.w) / fitZoom; farY = FIT_Y - over(ys, free.y, free.h) / fitZoom;
+    flyTo(farX, farY, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7);
+  },
   at(i) { if (i < 0 || i >= N) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(v.x, v.y, v.zoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * W / cam.zoom; cam.y -= dy * H / cam.zoom; },
   zoom: (times) => { cam.brought = false; zoomBy(times); },
-  whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
+  whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; farX = FIT_X; farY = FIT_Y; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
 });
 // embed bridge: accept { type: 'graph.direct', list: [...] } strictly from window.parent (when embedded, or self when top-level),
 // replying with exact shape { type: 'graph.directed', ok, applied, refused: [{ index, verb, reason }] }.
@@ -2694,7 +2757,7 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 

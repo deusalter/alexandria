@@ -10,6 +10,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { normalizeAgentId } from './store.mjs';
+import { linePrint } from '../sync/merge.mjs';
 
 const PROPOSALS_REL = ['proposals', 'notes.jsonl'];
 const PROPOSALS_COUNTER_REL = ['proposals', '.counters.json'];
@@ -187,9 +188,14 @@ export async function deleteProposedNote(archiveDir, id) {
     const removed = rows[idx].obj;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const trashPath = safeResolve(archiveDir, 'trash', 'proposals', `${stamp}-${removed.id}.json`);
-    await atomicWriteJson(trashPath, { deletedAt: new Date().toISOString(), proposal: removed });
+    await atomicWriteJson(trashPath, { deletedAt: new Date().toISOString(), proposal: removed, was: linePrint(removed) });
     rows.splice(idx, 1);
-    await writeRows(filePath, rows);
+    try {
+      await writeRows(filePath, rows);
+    } catch (err) {
+      await fs.unlink(trashPath).catch(() => {}); // it was not removed
+      throw err;
+    }
     return { ok: true, id: removed.id, trashPath };
   });
 }
