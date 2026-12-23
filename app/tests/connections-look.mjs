@@ -18,6 +18,7 @@ import { buildLearningProfile } from '../server/connections/learning.mjs';
 import { getDiscoverySettings, listDiscoveries, saveDiscovery, updateDiscoverySettings } from '../server/connections/store.mjs';
 import { canonicalPairKey } from '../server/connections/text-utils.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { loadStaticVectorModel } from '../server/vectors.mjs';
 import { listOutbound, setExclusion } from '../server/memory/privacy.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 
@@ -461,8 +462,9 @@ try {
     const a = agentThat({ words: null });
     for (let i = 0; i < 4; i++) await one(dir, a, { unasked: true, maxAttempts: 3 });
     const sent = a.prompts.map((p) => p.replace(/(A|LIBRARY|PASSAGES?)_[0-9a-f]{12}/g, '$1'));
-    // Taken from the code as it was measured (docs/quality-eval/discoveries.md): a change here is a change of what was measured.
-    assert.deepEqual([sent.length, crypto.createHash('sha256').update(JSON.stringify(sent)).digest('hex').slice(0, 16)], [8, 'bcdf43e68b447866']);
+    // Taken from the code as it was measured (docs/quality-eval/discoveries.md), with the word vectors and without them.
+    // A change here is a change of what was measured.
+    assert.deepEqual([sent.length, crypto.createHash('sha256').update(JSON.stringify(sent)).digest('hex').slice(0, 16)], [8, (await loadStaticVectorModel({ archiveDir: dir })) ? 'cf584c019f9ea647' : 'bcdf43e68b447866']);
   });
 
   await check('two looks at once do not begin with the same passage', async () => {
