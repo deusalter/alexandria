@@ -45,7 +45,7 @@ export function openBook(ctx, id) {
       if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
     }
     const language = t.lang || work.lang || lang(work.language), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
-    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !work.machineReading, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.

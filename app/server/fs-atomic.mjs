@@ -1,11 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
-const DEFAULT_STALE_TMP_AGE_MS = 10 * 60 * 1000;
-const ATOMIC_TMP_RE = /^\..+\.(\d+)\.[0-9a-f]{8,16}\.tmp$/i;
 const TRANSIENT_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const IMMEDIATE_FAIL_CODES = new Set(['ENOSPC', 'EDQUOT', 'EROFS']);
 const IGNORABLE_DIR_SYNC_CODES = new Set([
@@ -445,30 +444,17 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   return trashPath;
 }
 
-function isProcessDead(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (err) {
-    return Boolean(err && err.code === 'ESRCH');
-  }
-}
-
 /**
- * Remove orphaned atomic temp files (.<name>.<pid>.<hex>.tmp) left behind by
- * crashed processes or older than maxAgeMs. Never touches normal archive files
- * or active temp files from live processes younger than maxAgeMs.
+ * Put away the unfinished saves a crash left behind. One may hold the only copy of someone's words, so none is ever
+ * deleted: an old one whose process is gone goes to the archive's trash if it is empty or the same as its file, and
+ * every other one stays where it is (the archive check names it).
  */
-export async function cleanupStaleTempFiles(dirPath, opts = {}) {
-  const maxAgeMs =
-    typeof opts?.maxAgeMs === 'number' && opts.maxAgeMs >= 0
-      ? opts.maxAgeMs
-      : DEFAULT_STALE_TMP_AGE_MS;
-  const recursive = opts?.recursive !== false;
-  const removed = [];
-  const now = Date.now();
+export async function cleanupStaleTempFiles(archiveDir, opts = {}) {
+  const ageMs = typeof opts?.maxAgeMs === 'number' && opts.maxAgeMs >= 0 ? opts.maxAgeMs : UNFINISHED_AGE_MS;
+  const base = path.resolve(archiveDir);
+  const synced = isSyncedFolder(base);
+  const moved = [];
+  const left = [];
 
   async function walk(currentDir) {
     let entries;
@@ -477,47 +463,28 @@ export async function cleanupStaleTempFiles(dirPath, opts = {}) {
     } catch {
       return;
     }
-
     for (const entry of entries) {
       const fullPath = path.join(currentDir, entry.name);
-      if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
-        if (recursive) await walk(fullPath);
+        if (!(currentDir === base && entry.name === '.trash')) await walk(fullPath);
         continue;
       }
-      if (!entry.isFile()) continue;
-
-      const match = ATOMIC_TMP_RE.exec(entry.name);
-      if (!match) continue;
-
-      const pid = Number(match[1]);
-      let stale = isProcessDead(pid);
-      if (!stale) {
-        if (maxAgeMs === 0) {
-          stale = true;
-        } else {
-          try {
-            const st = await fs.lstat(fullPath);
-            if (now - st.mtimeMs >= maxAgeMs) stale = true;
-          } catch {
-            continue;
-          }
-        }
-      }
-
-      if (stale) {
-        try {
-          await fs.unlink(fullPath);
-          removed.push(fullPath);
-        } catch {
-          // Best-effort cleanup; ignore ENOENT or locked files.
-        }
+      if (!entry.isFile() || !UNFINISHED_RE.test(entry.name)) continue;
+      try {
+        const found = await weighUnfinished(fullPath, { synced, ageMs });
+        if (!found) continue;
+        if (found.kind === 'spare' && processIsGone(found.pid)) {
+          await moveToTrash(base, fullPath);
+          moved.push(fullPath);
+        } else left.push(fullPath);
+      } catch {
+        left.push(fullPath); // locked or unreadable: it stays
       }
     }
   }
 
-  await walk(path.resolve(dirPath));
-  return { removed };
+  await walk(base);
+  return { moved, left };
 }
 
 /**
@@ -603,8 +570,8 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
-export function todayIso() {
-  const d = new Date();
+/** The day it is here, or was at `d`. */
+export function todayIso(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');

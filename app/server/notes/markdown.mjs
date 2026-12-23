@@ -63,6 +63,21 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?\^[A-Za-z0-9-]+$/.test(s);
+function stripTrailingBlockId(s) {
+  let i = s.length - 1;
+  while (i >= 0) {
+    const c = s.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) i--;
+    else break;
+  }
+  if (i === s.length - 1 || i < 0 || s.charCodeAt(i) !== 94) return s; // '^'
+  if (i === 0) return '';
+  const prev = s.charCodeAt(i - 1);
+  if (prev !== 32 && prev !== 9) return s; // ' ' or '\t'
+  return s.slice(0, i).trimEnd();
+}
+
 /**
  * Extract the first `maxChars` characters of prose after front matter and headings,
  * preserving the person's exact words without re-formatting.
@@ -94,21 +109,27 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
 
-    // Skip ATX headings, thematic breaks, and Setext heading lines
+    // Skip ATX headings, thematic breaks, Setext heading lines, and standalone block IDs
     if (/^#{1,6}(?:[ \t]+|$)/.test(trimmed)) continue;
     if (/^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/.test(trimmed)) continue;
     if (i + 1 < lines.length && /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/.test(lines[i + 1].trim())) {
       i++;
       continue;
     }
+    if (isStandaloneBlockId(trimmed)) continue;
+    const first = stripTrailingBlockId(trimmed);
+    if (!first) continue;
 
-    const collected = [trimmed];
-    let totalLen = trimmed.length;
+    const collected = [first];
+    let totalLen = first.length;
     for (let j = i + 1; j < lines.length && totalLen < maxChars; j++) {
-      const next = lines[j].trim();
+      const nextRaw = lines[j].trim();
+      if (!nextRaw) break;
+      if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
+      if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
+      if (isStandaloneBlockId(nextRaw)) break;
+      const next = stripTrailingBlockId(nextRaw);
       if (!next) break;
-      if (/^#{1,6}(?:[ \t]+|$)/.test(next)) break;
-      if (/^(`{3,}|~{3,})/.test(next)) break;
       collected.push(next);
       totalLen += 1 + next.length;
     }
@@ -473,11 +494,12 @@ function computeYamlBlockScalarLines(fmLines) {
 /**
  * Determine whether `col` on a YAML front-matter line lies inside a single-quoted
  * or double-quoted scalar, returning `'`, `"`, or `null` (unquoted plain scalar).
+ * `open` is the quote of a scalar that began on a line above and has not closed.
  */
-function detectEnclosingYamlQuote(line, col) {
-  const kv = matchYamlKeyValuePrefix(line);
+function detectEnclosingYamlQuote(line, col, open = null) {
+  const kv = open ? null : matchYamlKeyValuePrefix(line);
   let start = kv && kv.prefixLen <= col ? kv.prefixLen : 0;
-  if (start === 0) {
+  if (start === 0 && !open) {
     // Skip leading YAML sequence prefixes (`- `, `- - `) when col lies inside a
     // quoted mapping key inside a sequence item (e.g. `- '[[Old]]': v`).
     while (start < col) {
@@ -486,9 +508,9 @@ function detectEnclosingYamlQuote(line, col) {
       start += seq[0].length;
     }
   }
-  let quote = null;
+  let quote = open;
   let flowDepth = 0;
-  let atScalarStart = true;
+  let atScalarStart = !open;
 
   for (let k = start; k < col && k < line.length; k++) {
     const ch = line[k];
@@ -539,6 +561,54 @@ function detectEnclosingYamlQuote(line, col) {
     }
   }
   return quote;
+}
+
+/** Where the quote open as `line` begins is closed, or -1. */
+function closingQuoteAt(line, quote) {
+  for (let k = 0; k < line.length; k++) {
+    if (quote === '"' && line[k] === '\\') k++;
+    else if (line[k] === quote) {
+      if (quote === "'" && line[k + 1] === "'") k++;
+      else return k;
+    }
+  }
+  return -1;
+}
+
+/** A line that reads as the next property or list item, with its indentation. */
+const YAML_ENTRY_RE = /^([ \t]*)(?:-(?:[ \t]|$)|[^\s#'"[\]{}-][^:]*:(?:[ \t]|$)|(?:"[^"]*"|'[^']*')[ \t]*:(?:[ \t]|$))/;
+
+/**
+ * For each front matter line, the quote still open as it begins: a quoted value may run over several lines. It is
+ * carried only when it really closes before the next property, so a stray one (`title: 'Tis the season`) reaches
+ * nothing below it.
+ */
+function computeYamlCarriedQuotes(fmLines, blockFlags) {
+  const carried = new Array(fmLines.length).fill(null);
+  let valueNext = false;
+  for (let i = 0; i < fmLines.length; i++) {
+    if (blockFlags[i]) continue;
+    const line = fmLines[i];
+    const startsValue = valueNext || /^[ \t]*-[ \t]/.test(line) || Boolean(matchYamlKeyValuePrefix(line));
+    if (line.trim() && !/^[ \t]*#/.test(line)) valueNext = /:[ \t]*$/.test(line);
+    if (!startsValue) continue;
+    const quote = detectEnclosingYamlQuote(line, line.length);
+    if (!quote) continue;
+    const indent = /^[ \t]*/.exec(line)[0].length;
+    for (let j = i + 1; j < fmLines.length; j++) {
+      const entry = YAML_ENTRY_RE.exec(fmLines[j]);
+      if (entry && entry[1].length <= indent) break;
+      const at = closingQuoteAt(fmLines[j], quote);
+      if (at < 0) continue;
+      if (/^[ \t]*($|#|[,\]}])/.test(fmLines[j].slice(at + 1))) {
+        carried.fill(quote, i + 1, j + 1);
+        i = j;
+        valueNext = false;
+      }
+      break;
+    }
+  }
+  return carried;
 }
 
 function isThematicBreak(trimmed) {
@@ -1209,6 +1279,44 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   }
 
   // 2. Wiki-links & embeds: `[[...]]` and `![[...]]` (in body AND inside YAML front matter properties)
+  let fmQuoteCache = null;
+  const getFrontMatterQuote = (offset) => {
+    if (!fmQuoteCache) {
+      const fmStart = frontMatter.startOffset;
+      const fmEnd = frontMatter.endOffset;
+      const fmFirstNl = text.indexOf('\n', fmStart);
+      const fmBodyStart = fmFirstNl === -1 ? fmEnd : fmFirstNl + 1;
+      const fmBodyLines = [];
+      const lineStartToIdx = new Map();
+      let pos = fmBodyStart;
+      while (pos <= fmEnd) {
+        const nl = text.indexOf('\n', pos);
+        const lineEnd = nl === -1 || nl > fmEnd ? fmEnd : nl;
+        const idx = fmBodyLines.length;
+        lineStartToIdx.set(pos, idx);
+        fmBodyLines.push(text.slice(pos, lineEnd).replace(/\r$/, ''));
+        if (nl === -1 || nl >= fmEnd) break;
+        pos = nl + 1;
+      }
+      const blockFlags = computeYamlBlockScalarLines(fmBodyLines);
+      fmQuoteCache = {
+        fmBodyLines,
+        lineStartToIdx,
+        blockFlags,
+        carried: computeYamlCarriedQuotes(fmBodyLines, blockFlags),
+      };
+    }
+    const { fmBodyLines, lineStartToIdx, blockFlags, carried } = fmQuoteCache;
+    const lineStart = text.lastIndexOf('\n', offset) + 1;
+    const targetFmLineIdx = lineStartToIdx.get(lineStart);
+    const yamlLine =
+      targetFmLineIdx !== undefined
+        ? fmBodyLines[targetFmLineIdx]
+        : text.slice(lineStart, text.indexOf('\n', offset) === -1 ? text.length : text.indexOf('\n', offset)).replace(/\r$/, '');
+    if (targetFmLineIdx !== undefined && blockFlags[targetFmLineIdx] === 1) return null;
+    return detectEnclosingYamlQuote(yamlLine, offset - lineStart, carried[targetFmLineIdx] ?? null);
+  };
+
   const wikiRe = /(!)?\[\[([^\r\n\[\]]+?)\]\]/g;
   let m;
   wikiRe.lastIndex = frontMatter.hasFrontMatter ? frontMatter.startOffset : frontMatter.bodyOffset;
@@ -1225,6 +1333,13 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     const innerStart = start + (isEmbed ? 3 : 2);
     const innerEnd = end - 2;
     const parsed = parseWikiInner(inner);
+    const yamlQuote = inFrontMatter ? getFrontMatterQuote(start) : null;
+    const unescapeYaml = (s) => {
+      if (s == null || !yamlQuote) return s;
+      if (yamlQuote === "'") return s.replace(/''/g, "'");
+      if (yamlQuote === '"') return s.replace(/\\(["\\])/g, '$1');
+      return s;
+    };
     const line = offsetToLine(lineOffsets, start);
     const sent = extractLinkSentence(text, start, end, lineOffsets);
     const snippet = sent.text.slice(0, 240);
@@ -1238,11 +1353,11 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       innerEnd,
       targetStart: innerStart,
       targetEnd: innerStart + parsed.targetLengthInInner,
-      target: parsed.target,
-      subpath: parsed.subpath,
-      heading: parsed.heading,
+      target: unescapeYaml(parsed.target),
+      subpath: unescapeYaml(parsed.subpath),
+      heading: unescapeYaml(parsed.heading),
       blockId: parsed.blockId,
-      alias: parsed.alias,
+      alias: unescapeYaml(parsed.alias),
       pipeEscaped: parsed.pipeEscaped,
       line,
       snippet,
@@ -1251,6 +1366,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       sentenceEnd: sent.end,
       external: false,
       inFrontMatter,
+      yamlQuote,
     };
 
     links.push(record);
@@ -1649,33 +1765,6 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
   const parsed = parseMarkdown(text);
   const edits = [];
-  let fmCache = null;
-
-  const getFrontMatterCache = () => {
-    if (fmCache) return fmCache;
-    const fmStart = parsed.frontMatter.startOffset;
-    const fmEnd = parsed.frontMatter.endOffset;
-    const fmFirstNl = text.indexOf('\n', fmStart);
-    const fmBodyStart = fmFirstNl === -1 ? fmEnd : fmFirstNl + 1;
-    const fmBodyLines = [];
-    const lineStartToIdx = new Map();
-    let pos = fmBodyStart;
-    while (pos <= fmEnd) {
-      const nl = text.indexOf('\n', pos);
-      const lineEnd = nl === -1 || nl > fmEnd ? fmEnd : nl;
-      const idx = fmBodyLines.length;
-      lineStartToIdx.set(pos, idx);
-      fmBodyLines.push(text.slice(pos, lineEnd).replace(/\r$/, ''));
-      if (nl === -1 || nl >= fmEnd) break;
-      pos = nl + 1;
-    }
-    fmCache = {
-      fmBodyLines,
-      lineStartToIdx,
-      blockFlags: computeYamlBlockScalarLines(fmBodyLines),
-    };
-    return fmCache;
-  };
 
   for (const link of parsed.links) {
     if (link.external) continue;
@@ -1690,23 +1779,10 @@ export function rewriteLinksInMarkdown(content, rewriter) {
       const trailWs = originalSlice.match(/\s*$/)[0];
       let nextTarget = result.target;
       // Preserve valid YAML escaping when rewriting a wiki-link inside quoted front matter
-      if (link.inFrontMatter) {
-        const { fmBodyLines, lineStartToIdx, blockFlags } = getFrontMatterCache();
-        const lineStart = text.lastIndexOf('\n', link.start) + 1;
-        const targetFmLineIdx = lineStartToIdx.get(lineStart);
-        const yamlLine =
-          targetFmLineIdx !== undefined
-            ? fmBodyLines[targetFmLineIdx]
-            : text.slice(lineStart, text.indexOf('\n', link.start) === -1 ? text.length : text.indexOf('\n', link.start)).replace(/\r$/, '');
-        const inBlockScalar = targetFmLineIdx !== undefined && blockFlags[targetFmLineIdx] === 1;
-        if (!inBlockScalar) {
-          const quote = detectEnclosingYamlQuote(yamlLine, link.start - lineStart);
-          if (quote === "'") {
-            nextTarget = nextTarget.replace(/'/g, "''");
-          } else if (quote === '"') {
-            nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-          }
-        }
+      if (link.yamlQuote === "'") {
+        nextTarget = nextTarget.replace(/'/g, "''");
+      } else if (link.yamlQuote === '"') {
+        nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
       }
       edits.push({
         start: link.targetStart,

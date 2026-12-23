@@ -37,7 +37,7 @@ import {
   getNotesPrivacy,
   readPrivacyDoc,
 } from '../server/notes/privacy.mjs';
-import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteJson, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 
 let failed = 0;
 
@@ -1339,6 +1339,120 @@ async function run() {
       assert.equal(bigOut.changes, 2500);
       assert.ok(bigOut.content.includes("  - '[[Bob''s]]'"));
       assert.ok(elapsedMs < 2000, `Expected linear-time rewrite for 2,500 front-matter links, took ${Math.round(elapsedMs)}ms`);
+    });
+
+    await check('extractOpening strips trailing Obsidian ^block-id tokens and skips standalone block-id lines', async () => {
+      const p1 = parseMarkdown('# Title\n\nThe quiet harbour at dawn. ^pond-1\n\nSecond paragraph.');
+      assert.equal(p1.opening, 'The quiet harbour at dawn.');
+
+      const p2 = parseMarkdown('# Title\n\n^orphan-1\n\nFirst line of opening\ncontinues here. ^para-2\n');
+      assert.equal(p2.opening, 'First line of opening continues here.');
+
+      const p3 = parseMarkdown('Compute x^2 and note ^mid inside text. ^end-3\n');
+      assert.equal(p3.opening, 'Compute x^2 and note ^mid inside text.');
+
+      const p4 = parseMarkdown('Standalone quote\n^after-quote\n\nNext para');
+      assert.equal(p4.opening, 'Standalone quote');
+
+      const p5 = parseMarkdown('- ^list-id\n\nActual prose after list block id.');
+      assert.equal(p5.opening, 'Actual prose after list block id.');
+
+      const t0 = performance.now();
+      const longSpaces = parseMarkdown('a' + ' '.repeat(80000) + 'b ^long-id');
+      assert.ok(performance.now() - t0 < 500, 'stripTrailingBlockId must stay linear on long whitespace');
+      assert.ok(longSpaces.opening.startsWith('a') && !longSpaces.opening.includes('^long-id'));
+    });
+
+    await check('chained rename after apostrophe in single-quoted YAML updates links and preserves backlinks', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-apos-chain-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n\n## Part\n' });
+        await createNote(sub, {
+          path: 'Ref.md',
+          content: [
+            '---',
+            "sgl: 'See [[Old]]'",
+            "arr: ['[[Old#Part|label]]', \"[[Old]]\"]",
+            'items:',
+            "  - '[[Old]]': value",
+            'block: |',
+            '  [[Old]]',
+            '---',
+            'Body [[Old]].',
+          ].join('\n'),
+        });
+
+        // 1st rename: Old -> O'Brien (escapes single quotes to '' inside single-quoted YAML)
+        await moveNoteOrFolder(sub, 'Old.md', "O'Brien.md");
+        const after1 = await getNote(sub, 'Ref.md');
+        assert.ok(after1.content.includes("sgl: 'See [[O''Brien]]'"), after1.content);
+        assert.ok(after1.content.includes("arr: ['[[O''Brien#Part|label]]', \"[[O'Brien]]\"]"), after1.content);
+        assert.ok(after1.content.includes("  - '[[O''Brien]]': value"), after1.content);
+        assert.ok(after1.content.includes("  [[O'Brien]]"), after1.content);
+
+        // Verify ALL single-quoted YAML links resolve (zero unresolved links) between renames
+        const blAfter1 = await getBacklinks(sub, "O'Brien.md");
+        assert.ok(
+          blAfter1.backlinks.filter((b) => b.sourcePath === 'Ref.md').length >= 6,
+          `Expected all 6 links from Ref.md to resolve as backlinks, got ${blAfter1.backlinks.length}`
+        );
+        const unresolved1 = await getUnresolvedLinks(sub);
+        assert.equal(
+          unresolved1.links.length,
+          0,
+          `Expected 0 unresolved links after apostrophe rename, got ${JSON.stringify(unresolved1.links)}`
+        );
+
+        // 2nd rename: O'Brien -> O'Malley (must match ''-escaped single-quoted links too)
+        await moveNoteOrFolder(sub, "O'Brien.md", "O'Malley.md");
+        const after2 = await getNote(sub, 'Ref.md');
+        assert.ok(after2.content.includes("sgl: 'See [[O''Malley]]'"), after2.content);
+        assert.ok(after2.content.includes("arr: ['[[O''Malley#Part|label]]', \"[[O'Malley]]\"]"), after2.content);
+        assert.ok(after2.content.includes("  - '[[O''Malley]]': value"), after2.content);
+        assert.ok(after2.content.includes("  [[O'Malley]]"), after2.content);
+        assert.ok(after2.content.includes("Body [[O'Malley]]."), after2.content);
+
+        // 3rd rename: O'Malley -> Malley (plain name without apostrophe)
+        await moveNoteOrFolder(sub, "O'Malley.md", 'Malley.md');
+        const after3 = await getNote(sub, 'Ref.md');
+        assert.ok(after3.content.includes("sgl: 'See [[Malley]]'"), after3.content);
+        assert.ok(after3.content.includes("arr: ['[[Malley#Part|label]]', \"[[Malley]]\"]"), after3.content);
+        assert.ok(after3.content.includes("  - '[[Malley]]': value"), after3.content);
+        assert.ok(after3.content.includes('  [[Malley]]'), after3.content);
+        assert.ok(after3.content.includes('Body [[Malley]].'), after3.content);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+    await check('a quoted front matter value on two lines is escaped by a rename like one on a single line', async () => {
+      const md = "---\na: 'begins\n  and [[Old]] ends'\nb: \"begins\n  [[Old]]\"\nc: plain words\n  'tis [[Old]]\nd: [[Old]]\n---\nBody.\n";
+      const out = rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: `O'Malley "x"` } : null)).content;
+      assert.ok(out.includes(`and [[O''Malley "x"]] ends'`), out);
+      assert.ok(out.includes(`[[O'Malley \\"x\\"]]"`), out);
+      assert.ok(out.includes(`d: [[O'Malley "x"]]`), out);
+    });
+
+    await check('a stray apostrophe in one property reaches nothing below it', async () => {
+      const to = (md) => rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: "O'Neil" } : null)).content;
+      for (const above of ["title: 'Tis the season", "title: The season\n  - 'tis here", "a:\n  b: 'twas\n  c: it's"]) {
+        const sent = to(`---\n${above}\nrelated: "[[Old]]"\nplain: [[Old]]\nlast: the dogs'\n---\nBody.\n`);
+        assert.ok(sent.includes(`related: "[[O'Neil]]"\nplain: [[O'Neil]]`), sent);
+      }
+      const found = parseMarkdown("---\ntitle: 'Tis\nrelated: '[[It''s]]'\n---\n").links.map((l) => l.target);
+      assert.deepEqual(found, ["It's"]);
+    });
+
+    await check('a file another program makes while a new note is written out is not replaced', async () => {
+      const other = path.join(tmpArchive, 'memory', 'notes', 'Raced.md');
+      setAtomicFsHooks({ sync: async (fh) => { await fsp.writeFile(other, 'theirs'); await fh.sync(); } });
+      try {
+        await assert.rejects(createNote(tmpArchive, { path: 'Raced.md', content: 'mine' }), (err) => err.statusCode === 409);
+      } finally {
+        resetAtomicFsHooks();
+      }
+      assert.equal(await fsp.readFile(other, 'utf8'), 'theirs');
+      assert.deepEqual((await fsp.readdir(path.dirname(other))).filter((name) => name.endsWith('.tmp')), []);
     });
   } finally {
     closeNoteIndex(tmpArchive);

@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { picturesOf } from '../manuscripts/pictures.mjs';
+import { captioned, pictureIn } from '../../ui/studio/picture.js';
 
 /**
  * Strip illegal XML 1.0 control characters so user text can never break OOXML or XHTML.
@@ -81,6 +83,8 @@ export function surnameOf(author) {
  * Applied only to exported output — source files in the archive are never touched.
  */
 export function smartenText(input) {
+  // \uE000 parts the runs of a paragraph (see below): the rules look across it at the letters on the other side.
+  const S = '\uE000*', HE = '\\p{Script=Hebrew}', rule = (from, to, flags = 'gu') => { s = s.replace(new RegExp(from, flags), to); };
   let s = String(input ?? '');
   if (!s) return s;
 
@@ -88,27 +92,33 @@ export function smartenText(input) {
   s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
   s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
   s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
-  // Ellipsis
   s = s.replace(/\.\.\./g, '\u2026');
 
+  // Hebrew writes its abbreviations with the same signs, before the last letter or after any; a quotation may also
+  // follow a prefix, and is one when its other mark comes. What could be either stays as it was typed.
+  rule(`(${HE}\\p{M}*${S})"(?=${S}${HE}\\p{M}*(?!${S}\\p{L}))`, '$1\u05F4');
+  rule(`(${HE}\\p{M}*${S})'(?=${S}${HE})`, '$1\u05F3');
+  rule(`(${HE}\\p{M}*${S})"(?=${S}${HE}[^"]*"(?!${S}${HE}))`, '$1\u201C');
+  // Chinese and Japanese put no space before a quotation: there the marks open and close by turns.
+  const marks = s.split('"').length - 1, east = s.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length || 0;
+  if (marks && marks % 2 === 0 && east * 4 > s.length) s = s.replace(/"([^"]*)"/g, '\u201C$1\u201D');
+
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
-  // or after em/en-dash only when starting a word (so `"What the--"?` and `(he cried "No--")` close properly).
-  s = s.replace(/(^|[\s(\[{\u2018])"(?=\S)/g, '$1\u201C');
-  s = s.replace(/([\u2014\u2013])"(?=[A-Za-z0-9\u00C0-\u024F\u2018'])/g, '$1\u201C');
+  // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
+  rule(`(^|[\\s(\\[{\\u2018\\uE000])"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018'])`, '$1\u201C');
   // Remaining double quotes are closing.
-  s = s.replace(/"/g, '\u201D');
+  rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
   // Apostrophe inside words (don't, l'homme, O'Connor)
-  s = s.replace(/([A-Za-z0-9\u00C0-\u024F])'(?=[A-Za-z0-9\u00C0-\u024F])/g, '$1\u2019');
+  rule(`([\\p{L}\\p{M}\\p{N}]${S})'(?=${S}[\\p{L}\\p{N}])`, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
-  s = s.replace(/(^|[\s(\[{\u2014\u2013\u201C])'(?=\d{2}s?\b|(?:tis|twas|twere|twill|em|cause|round|til)\b)/gi, '$1\u2019');
+  rule(`(^|[\\s(\\[{\\u2014\\u2013\\u201C\\uE000])'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  s = s.replace(/(^|[\s(\[{\u201C])'(?=\S)/g, '$1\u2018');
-  s = s.replace(/([\u2014\u2013])'(?=[A-Za-z0-9\u00C0-\u024F\u201C"])/g, '$1\u2018');
+  rule(`(^|[\\s(\\[{\\u201C\\uE000])'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
-  s = s.replace(/'/g, '\u2019');
-
-  return s;
+  return s.replace(/'/g, '\u2019');
 }
 
 /**
@@ -178,26 +188,7 @@ function applySmartTypographyToInlines(nodes) {
       idx++;
     }
     const joined = group.map((leaf) => leaf.text).join(SEP);
-    // Temporarily run smartenText ignoring the private-use separator between adjacent text nodes.
-    let s = joined;
-    s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
-    s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
-    s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
-    s = s.replace(/\.\.\./g, '\u2026');
-    // Opening double quote before non-whitespace (after dashes only before a word start so `"No--"?` closes).
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2018${SEP}])"(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u201C');
-    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)"(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u2018'])`, 'g'), '$1\u201C');
-    s = s.replace(/"/g, '\u201D');
-    // Apostrophe inside words (possibly across SEP)
-    s = s.replace(new RegExp(`([A-Za-z0-9\\u00C0-\\u024F]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F])`, 'g'), '$1\u2019');
-    // Elided leading apostrophe ('90s, 'tis, etc.)
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u201C${SEP}])'(?=${SEP}*(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, 'gi'), '$1\u2019');
-    // Opening single quote
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u201C${SEP}])'(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u2018');
-    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u201C"])`, 'g'), '$1\u2018');
-    s = s.replace(/'/g, '\u2019');
-
-    const split = s.split(SEP);
+    const split = smartenText(joined).split(SEP);
     for (let k = 0; k < group.length; k++) {
       group[k].text = split[k] ?? '';
     }
@@ -597,6 +588,7 @@ export function isFootnoteLazyContinuation(line) {
   const om = isOrderedListLine(line);
   if (om && parseInt(om[2], 10) === 1) return false;
   if (isVerseLine(line)) return false;
+  if (pictureIn(line)) return false;
   return true;
 }
 
@@ -798,6 +790,16 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
+    // A picture on a line of its own, when its file is there; without it the caption stands as words.
+    const pictureAt = (l) => { const p = options.pictures && pictureIn(l), picture = p && options.pictures.get(p.src); return picture ? { p, picture } : null; };
+    const found = pictureAt(line);
+    if (found) {
+      const inlines = parseInlines(found.p.caption.trim(), options);
+      blocks.push({ type: 'figure', picture: found.picture, src: found.p.src, alt: inlinesToPlainText(inlines).trim(), inlines });
+      i++;
+      continue;
+    }
+
     // Paragraph (or Setext H1 heading if followed by ===; `---` is kept as a scene break)
     const paraLines = [];
     while (i < lines.length) {
@@ -822,6 +824,7 @@ function parseBlocksFromLines(lines, options) {
           isBlockquoteLine(cur) ||
           isUnorderedListLine(cur) ||
           (omCur && parseInt(omCur[2], 10) === 1) ||
+          pictureAt(cur) ||
           isVerseLine(cur))
       ) {
         break;
@@ -1048,11 +1051,11 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 /**
  * Parse a chapter's Markdown into `{ blocks, footnotes }`.
  */
-export function parseMarkdown(raw, { smartTypography = true } = {}) {
+export function parseMarkdown(raw, { smartTypography = true, pictures = null } = {}) {
   const normalized = stripHtmlComments(String(raw ?? '').replace(/\r\n?/g, '\n'));
   const lines = normalized.split('\n');
   const { bodyLines, footnoteRaw } = extractFootnoteDefinitions(lines);
-  const blocks = parseBlocksFromLines(bodyLines, { smartTypography });
+  const blocks = parseBlocksFromLines(bodyLines, { smartTypography, pictures });
 
   const footnotes = new Map();
   for (const [label, fnText] of footnoteRaw.entries()) {
@@ -1243,7 +1246,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
-    const countableText = stripHtmlComments(rawText);
+    const countableText = captioned(stripHtmlComments(rawText));
 
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
@@ -1280,7 +1283,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: meta.started || todayIso(),
       file: fileName,
       rawText,
-      words: wordCount(stripHtmlComments(rawText)),
+      words: wordCount(captioned(stripHtmlComments(rawText))),
     });
   }
 
@@ -1316,6 +1319,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     started: meta.started || todayIso(),
     parts,
     chapters: selectedChapters,
+    pictures: await picturesOf(msDir, selectedChapters.map((c) => c.rawText)),
     words: totalWords,
   };
 }

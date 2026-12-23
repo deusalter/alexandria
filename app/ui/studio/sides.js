@@ -5,7 +5,8 @@ import { pattern } from '../reader/book.js';
 import { layoutMargins } from '../reader/margin.js';
 import { undo, redo } from '../vendor/codemirror/commands.js';
 import { bodyOf, indexAt, places, section, sectionOf } from './text.js';
-import { lines, pieces } from './setting.js';
+import { directionOf, languageOf, speak } from '../js/script.js';
+import { directionAt, lines, pieces } from './setting.js';
 
 const REF = /\[\^([^\]\s]+)\](?!:)/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
@@ -50,6 +51,8 @@ export function makeSides(o) {
   const prints = (d) => d?.text.includes('@') ? pieces(d.text).map((p) => p.kind === 'cite' && o.printed?.(d.start + p.from)?.html || '').join('\n') : '';
   // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
   const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
+  // It runs the way of its own words, and an empty one the way of the paragraph it belongs to.
+  const runs = (it) => { it.el.dir = directionOf(it.what === 'cite' ? it.words.textContent || '' : it.text) || directionAt(view.state, Math.min(it.from, view.state.doc.length)); speak(it.el, languageOf(it.what === 'cite' ? it.words.textContent : it.text)); };
   function make(x) {
     if (x.kind === 'cite') { const words = h('div', { class: 'nt' }), el = h('div', { class: 'fnote cited', role: 'button', onclick: () => o.press?.(it.from) }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words), it = { ...x, el, words, block: x.key, kind: 'book', what: 'cite', order: 1 }; it.anchor = at(it); show(it, true); return it; }
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
@@ -70,7 +73,8 @@ export function makeSides(o) {
   // Set as it will print, and as it is written while you write it. A citation inside your sentence gives up its full stop.
   const inside = (c, after) => c.alone && /^(?:[.,;:!?\])”’"']|[ \t]+\p{Ll})/u.test(after) ? c.html.replace(/\.((?:<\/[^>]+>)*)$/, '$1') : c.html;
   function show(it, force) {
-    if (it.what === 'cite') { it.words.innerHTML = it.text; it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
+    runs(it);
+    if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
     const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = inside(c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
@@ -79,9 +83,9 @@ export function makeSides(o) {
   function write(it) {
     const typed = oneLine(it.words.textContent), text = it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
     const at = it.from, here = stands(it);   // one that is gone is put in again, and nothing else is written over
-    if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; it.key = 'n' + at; return; }
+    if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; runs(it); it.key = 'n' + at; return; }
     const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s, o.printed).defs.get(it.id), ref = `[^${it.id}]`; it.text = text; if (!s) return;
-    view.dispatch({ changes: [...(here ? [] : [{ from: at, insert: ref }]), d ? { from: d.start, to: d.to, insert: text } : { from: s.end, insert: defLine(st, s, it.id, text) }], userEvent: 'input.note' }); if (!here) { it.from = at; it.to = at + ref.length; }
+    view.dispatch({ changes: [...(here ? [] : [{ from: at, insert: ref }]), d ? { from: d.start, to: d.to, insert: text } : { from: s.end, insert: defLine(st, s, it.id, text) }], userEvent: 'input.note' }); if (!here) { it.from = at; it.to = at + ref.length; } runs(it);
   }
   // Footnotes are kept together at the end of their chapter, one to a line.
   function defLine(st, s, id, text) {

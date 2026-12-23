@@ -25,6 +25,17 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+/**
+ * The whole body, when it had all arrived before the sender went and nobody has read any of it: a save made as
+ * the window closes is still a save, however late it is read.
+ */
+function arrivedWhole(req) {
+  const declared = Number(req.headers['content-length']);
+  if (!req.complete || !(declared > 0) || req.readableLength !== declared) return null;
+  const all = req.read();
+  return all?.length === declared ? all : null;
+}
+
 export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -40,6 +51,39 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
       }
     }
 
+    const finishEnd = () => {
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        reject(httpError(413, 'Request body is too large.'));
+        return;
+      }
+      resolve(Buffer.concat(chunks, total));
+    };
+
+    const finishAbort = () => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      reject(httpError(400, 'Request was aborted.'));
+    };
+
+    if (req.aborted || (req.destroyed && !req.readableEnded)) {
+      const all = tooLarge ? null : arrivedWhole(req);
+      if (!all || all.length > maxBytes) {
+        finishAbort();
+        return;
+      }
+      chunks.push(all);
+      total = all.length;
+      finishEnd();
+      return;
+    }
+    if (req.readableEnded) {
+      finishEnd();
+      return;
+    }
+
     req.on('data', (chunk) => {
       if (settled) return;
       total += chunk.length;
@@ -52,26 +96,21 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
       chunks.push(chunk);
     });
 
-    req.on('end', () => {
-      if (settled) return;
-      settled = true;
-      if (tooLarge) {
-        reject(httpError(413, 'Request body is too large.'));
-        return;
-      }
-      resolve(Buffer.concat(chunks, total));
-    });
+    req.on('end', finishEnd);
 
     req.on('error', (err) => {
       if (settled) return;
       settled = true;
+      chunks.length = 0;
       reject(err);
     });
 
-    req.on('aborted', () => {
+    req.on('aborted', finishAbort);
+
+    req.on('close', () => {
       if (settled) return;
-      settled = true;
-      reject(httpError(400, 'Request was aborted.'));
+      if (req.readableEnded) finishEnd();
+      else finishAbort();
     });
   });
 }
@@ -92,6 +131,43 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
       }
     }
 
+    const finishEnd = () => {
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        parts.length = 0;
+        reject(httpError(413, 'Request body is too large.'));
+        return;
+      }
+      const tail = decoder.end();
+      if (tail) parts.push(tail);
+      const joined = parts.join('');
+      parts.length = 0;
+      resolve(joined);
+    };
+
+    const finishAbort = () => {
+      if (settled) return;
+      settled = true;
+      parts.length = 0;
+      reject(httpError(400, 'Request was aborted.'));
+    };
+
+    if (req.aborted || (req.destroyed && !req.readableEnded)) {
+      const all = tooLarge ? null : arrivedWhole(req);
+      if (!all || all.length > maxBytes) {
+        finishAbort();
+        return;
+      }
+      parts.push(decoder.write(all));
+      finishEnd();
+      return;
+    }
+    if (req.readableEnded) {
+      finishEnd();
+      return;
+    }
+
     req.on('data', (chunk) => {
       if (settled) return;
       const chunkBytes = typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.length;
@@ -104,19 +180,7 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
       parts.push(typeof chunk === 'string' ? chunk : decoder.write(chunk));
     });
 
-    req.on('end', () => {
-      if (settled) return;
-      settled = true;
-      if (tooLarge) {
-        reject(httpError(413, 'Request body is too large.'));
-        return;
-      }
-      const tail = decoder.end();
-      if (tail) parts.push(tail);
-      const joined = parts.join('');
-      parts.length = 0;
-      resolve(joined);
-    });
+    req.on('end', finishEnd);
 
     req.on('error', (err) => {
       if (settled) return;
@@ -125,11 +189,12 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
       reject(err);
     });
 
-    req.on('aborted', () => {
+    req.on('aborted', finishAbort);
+
+    req.on('close', () => {
       if (settled) return;
-      settled = true;
-      parts.length = 0;
-      reject(httpError(400, 'Request was aborted.'));
+      if (req.readableEnded) finishEnd();
+      else finishAbort();
     });
   });
 

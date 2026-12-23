@@ -7,6 +7,7 @@ import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { footnotes } from '../studio/sides.js';
+import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
 import { along } from './quoting.js';
 
@@ -100,14 +101,14 @@ export function makeCiting(room) {
   // The words being typed, or the citation the caret stands in. Headings never take citations.
   const inBody = (state, pos) => { const s = section(state, indexAt(state, pos)); return !!s && s.kind === 'chapter' && pos > s.head; };
   function look(state) {
-    const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), t = typed(line.text.slice(0, r.head - line.from)); if (!t) return null;
-    const from = line.from + t.at, rest = line.text.slice(r.head - line.from), within = /^[^[\]\n]*\]/.exec(rest), before = line.text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
+    const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
+    const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
     return { from, to: r.head + tail.length, query, place, inside: !!opened, end: opened ? r.head + within[0].length : null };
   }
   function offer(view) {
     if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
-    if (!rows.length) { sources().then(() => offer(room.view()), () => {}); if (!known) return; }
+    if (!rows.length) { sources().then(() => { if (rows.length) offer(room.view()); }, () => {}); return hide(true); }
     const used = new Map(); for (const w of printed.works) used.set(w.id, 20); const same = at && at.from === now.from && at.query === now.query; at = now; list = match(rows, now.query, used).slice(0, MOST);
     if (!list.length) return hide(true); if (!same) on = 0; if (box.hidden) side(view); draw(view);
   }
@@ -166,7 +167,7 @@ export function makeCiting(room) {
     learnStyles: () => room.api('GET', '/api/styles').then((l) => { styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
-    put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter' || s.body <= s.head) return; const pos = Math.max(at, s.body), gap = pos > s.body && /\S/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },
+    put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter' || s.body <= s.head) return; const pos = Math.max(at, s.body), gap = pos > s.body && /[^\s[(]/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },
     // What prints as a note, for the margin; what a citation inside a footnote prints as.
     all: (state) => state.field(all, false) || null, notes: (state) => (state.field(all, false) || []).filter((c) => c.note), at: (pos) => room.view().state.field(all).find((c) => c.from === pos) || null,
     destroy() { dead = true; clearTimeout(timer); clearTimeout(sample); box.remove(); },

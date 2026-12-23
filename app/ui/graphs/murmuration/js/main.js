@@ -8,10 +8,12 @@
 import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
+import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -301,12 +303,12 @@ function flockCenter(k, t) {
 // ------------------------------------------------------------------------------------------------
 // Edge levels and bundles
 const eLevel = new Uint8Array(E);
-const rb = new Map(), fb = new Map();
+const rb = new Map(), fb = new Map(), supposed = new Map();   // supposed: how many of them are an agent's
 for (let e = 0; e < E; e++) {
   const a = T.edges[e * 2], b = T.edges[e * 2 + 1];
   const ca = T.nodeCluster[a], cb = T.nodeCluster[b], ra = roostOf[a], rbb = roostOf[b];
-  if (ca !== cb) { eLevel[e] = 2; const key = Math.min(ca, cb) * 4096 + Math.max(ca, cb); fb.set(key, (fb.get(key) || 0) + 1); }
-  else if (ra !== rbb) { eLevel[e] = 1; const key = Math.min(ra, rbb) * 65536 + Math.max(ra, rbb); rb.set(key, (rb.get(key) || 0) + 1); }
+  if (ca !== cb) { eLevel[e] = 2; const key = Math.min(ca, cb) * 4096 + Math.max(ca, cb); fb.set(key, (fb.get(key) || 0) + 1); if (T.edgeProvenance[e] > 1) supposed.set('f' + key, (supposed.get('f' + key) || 0) + 1); }
+  else if (ra !== rbb) { eLevel[e] = 1; const key = Math.min(ra, rbb) * 65536 + Math.max(ra, rbb); rb.set(key, (rb.get(key) || 0) + 1); if (T.edgeProvenance[e] > 1) supposed.set('r' + key, (supposed.get('r' + key) || 0) + 1); }
   else eLevel[e] = 0;
 }
 // each flock's three strongest ties: these get a band (and, in flight, a stream of birds)
@@ -317,9 +319,9 @@ for (let c = 0; c < C; c++) {
   for (const [d] of ds.slice(0, 3)) pairKeys.add(Math.min(c, d) * 4096 + Math.max(c, d));
 }
 const bundles = [];
-for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c }); }
+for (const [key, n] of rb) { const a = roosts[Math.floor(key / 65536)], b = roosts[key % 65536]; bundles.push({ ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 0, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('r' + key) || 0) > n) }); }
 const flockBundles = [];
-for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c }; bundles.push(B); flockBundles.push(B); }
+for (const [key, n] of fb) { if (!pairKeys.has(key)) continue; const a = cl[Math.floor(key / 4096)], b = cl[key % 4096]; const B = { ax: a.cx, ay: a.cy, bx: b.cx, by: b.cy, n, ra: a.R, rb: b.R, level: 1, ca: a.c, cb: b.c, agent: +(2 * (supposed.get('f' + key) || 0) > n) }; bundles.push(B); flockBundles.push(B); }
 flockBundles.sort((a, b) => b.n - a.n);
 const NBUN = bundles.length;
 
@@ -433,7 +435,37 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-const { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+/* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
+let made = null, worn = null;
+const plain = { pBird, pEdge, pBun, pComp };
+const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
+async function wear(composition) {
+  const c = composition && composeFor('murmuration', composition, { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } }), look = c ? letter(c) : null;
+  const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
+  made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
+  let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
+  style.textContent = made ? made.css : ''; return true;
+}
+const skyAt = (sky, x, y, time = STILL, group = 0) => sky.value('colour', { x, y, time, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group });
+// the water mirrors the sky and is darker the more it is looked down into, as the shader has it
+const waterAt = (sky, x, below, time = STILL) => sky.value('colour', { x, y: -0.72 + below * 1.15, time, high: clamp(below * 1.15 / 1.72, 0, 1), water: 1, hills: 0, near: 0, group: 0 }).map((v) => v * 0.6);
+/** What stands behind a name: soft, and firm where the sky alone would not let it be read. */
+const halo = ({ halo: h, firm }, ...soft) => [...(firm ? [1, 1, 1, 2, 2, 3] : []), ...soft].map((px) => `0 0 ${px}px ${h}`).join(', ');
+/** Names that can be read on this sky, and years that can be read on this water: now, and whenever else it changes. */
+function letter({ parts }) {
+  const sky = parts.sky, when = moments(sky, REDUCED);
+  const l = lettering(when.flatMap((t) => spots(60).map(([x, y], i) => skyAt(sky, x, 0.15 + y * 0.8, t, i % Math.max(1, C))))), glow = halo(l, 2, 7, 16);
+  const w = lettering(when.flatMap((t) => spots(24).map(([x, y]) => waterAt(sky, x, 0.08 + y * 0.05, t)))), shine = halo(w, 3, 9);
+  const dusk = [0.24, 0.15].map((most) => shade(waterAt(sky, 0, 0.3), most));   // the water near you, where the lanterns lie
+  const ties = tiesOf({ parts }, l.dark ? [0.62, 0.62, 0.6] : [0.05, 0.05, 0.06], l.dark ? 0.5 : 0.55);
+  const css = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
+    ${l.firm ? `body .cap i, body .cap.on-dark i, body .cap b, body .cap.on-dark b, body .lab { -webkit-text-stroke: 3px ${l.halo} !important; paint-order: stroke fill; }` : ''}
+    body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }
+    body #years, body #years *, body #rulernote, body #rulernote * { color: ${w.ink} !important; text-shadow: ${shine} !important; } body #years > span::before { background: ${w.ink} !important; opacity: .7; }
+    ${w.firm ? `body #years, body #years *, body #rulernote, body #rulernote * { -webkit-text-stroke: 3px ${w.halo} !important; paint-order: stroke fill; }` : ''}`;
+  return { parts, letters: l, dusk, ties, css };
+}
 
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
@@ -441,7 +473,7 @@ gl.bindVertexArray(birdVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const SEG = 10;
+const SEG = 48;
 const ts = new Float32Array((SEG + 1) * 4);
 for (let s = 0; s <= SEG; s++) ts.set([s / SEG, -1, s / SEG, 1], s * 4);
 const tsBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.bufferData(gl.ARRAY_BUFFER, ts, gl.STATIC_DRAW);
@@ -465,27 +497,33 @@ gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, F, false, 0, 0); gl.
 const bunVAO = gl.createVertexArray();
 gl.bindVertexArray(bunVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const bAB = new Float32Array(Math.max(1, NBUN) * 4), bInfo = new Float32Array(Math.max(1, NBUN) * 4), bClu = new Float32Array(Math.max(1, NBUN) * 2);
-bundles.forEach((b, k) => { bAB.set([b.ax, b.ay, b.bx, b.by], k * 4); bInfo.set([b.n, b.ra, b.rb, b.level], k * 4); bClu.set([b.ca, b.cb], k * 2); });
-for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 2]]) {
+const bAB = new Float32Array(Math.max(1, NBUN) * 4), bInfo = new Float32Array(Math.max(1, NBUN) * 4), bClu = new Float32Array(Math.max(1, NBUN) * 4);
+const mostTies = [0, 1].map((level) => bundles.reduce((n, b) => (b.level === level ? Math.max(n, b.n) : n), 1));
+bundles.forEach((b, k) => { bAB.set([b.ax, b.ay, b.bx, b.by], k * 4); bInfo.set([b.n, b.ra, b.rb, b.level], k * 4); bClu.set([b.ca, b.cb, strength(b.n, mostTies[b.level]), b.agent], k * 4); });
+for (const [loc, data, n] of [[1, bAB, 4], [2, bInfo, 4], [3, bClu, 4]]) {
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, F, false, 0, 0); gl.vertexAttribDivisor(loc, 1);
 }
 gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
+const finest = () => Math.min(window.devicePixelRatio || 1, 2);
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() {
+  DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
+  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  skyDirty = true;
+}
 function resize() {
   if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
   const prevFit = fitZoom;
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
   uiScale = clamp(Math.min(W / 1440, H / 900), 0.86, 1.38);
   vpScale = clamp(Math.sqrt((W * H) / (1600 * 1000)), 0.82, 1.50);
   document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(3));
-  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
-  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
-  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
-  skyDirty = true;
+  pixels();
   computeFit();
   if (initDone) {
     if (!cam.fly && prevFit > 0 && Math.abs(cam.zoom - prevFit) / prevFit < 0.04) {
@@ -752,7 +790,7 @@ function render() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, absT.fbo);
   gl.viewport(0, 0, absT.w, absT.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
   const rz = relZ();
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
@@ -762,7 +800,7 @@ function render() {
   gl.uniform1f(pBun.u.uG0, 0.42 * smooth(1.6, 2.6, rz) * (1 - 0.75 * smooth(6, 10, rz)));
   gl.uniform1f(pBun.u.uG1, 0.36 * (1 - 0.7 * smooth(2.6, 5, rz)));
   gl.uniform1f(pBun.u.uWScale, 0.11);
-  gl.uniform1f(pBun.u.uFocusOn, focusOn);
+  gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
   if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
   // single relations
@@ -773,7 +811,7 @@ function render() {
   gl.uniform1f(pEdge.u.uRoostG, 0.10 + 0.22 * smooth(2.5, 7, rz) + 0.1 * smooth(8, 14, rz));
   gl.uniform1f(pEdge.u.uNearG, 0.5 * smooth(5.5, 9, rz));
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
-  gl.uniform1f(pEdge.u.uFocusOn, focusOn);
+  gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTies, made.ties);
   gl.bindVertexArray(edgeVAO);
   if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
   // birds
@@ -788,6 +826,7 @@ function render() {
   gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
+  if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
   gl.bindVertexArray(birdVAO);
   if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
   gl.disable(gl.BLEND);
@@ -809,6 +848,7 @@ function render() {
   gl.uniform3fv(pComp.u.uWB, WB);
   gl.uniform3fv(pComp.u.uFwd, skyCam.fwd); gl.uniform3fv(pComp.u.uRight, skyCam.right); gl.uniform3fv(pComp.u.uUp, skyCam.up);
   gl.uniform1f(pComp.u.uTanH, skyCam.tanH); gl.uniform1f(pComp.u.uAspect, W / H);
+  if (made) { dress(gl, worn, pComp, decoTime, REDUCED, 9); bindTex(gl, 4, tClu, pComp.u.uClu ?? null); gl.uniform1i(pComp.u.uFlocks, C); gl.uniform4f(pComp.u.uCam, cam.x, cam.y, H / 2 / cam.zoom, W / H); }
   gl.bindVertexArray(triVAO);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindVertexArray(null);
@@ -1363,6 +1403,7 @@ const ownOf = cl.map(() => []); for (let i = 0; i < N; i++) ownOf[T.nodeCluster[
 const inflate = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
 const hitsR = (rects, r) => hitsAny(rects, r[0], r[1], r[2], r[3]);
 function isDarkAt(y) {
+  if (made) return made.letters.dark;
   if (!ui.deco) return false;
   if (sunEl < -5.5) return true;
   if (sunEl < -4.0) return y < HORIZON_Y * 0.48;
@@ -2329,14 +2370,14 @@ function updateMarks() {
 function drawNotationLayer() {
   const want = ui.deco && (choreo.active() || choreo.proposal) && !choreo.untouched;
   if (!want && !notationOn) return;
-  const w = Math.round(W * DPR), h = Math.round(H * DPR);
+  const w = Math.round(W * finest()), h = Math.round(H * finest());
   if (notation.width !== w || notation.height !== h) { notation.width = w; notation.height = h; }
   ng.clearRect(0, 0, w, h);
   notationOn = want;
   notationRects = [];
   if (!want) return;
   ng.globalAlpha = 1 - smooth(4, 7, relZ());
-  notationRects = choreo.drawNotation(ng, toScreen, cam.zoom, isDarkAt, DPR, capRects);
+  notationRects = choreo.drawNotation(ng, toScreen, cam.zoom, isDarkAt, finest(), capRects);
 }
 const scoreEl = $('#score'), arrMarkEl = $('#arr-mark');
 const verbWord = (d) => d.verb;
@@ -2604,14 +2645,17 @@ sched = createRest({
   keepWind: () => ui.ambient,
   onResize: resize,
   onShow: () => { skyDirty = true; chromeDirty = true; },
+  travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
+  onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
 yearsHost.appendChild(rulerNote);
 // the executor, for a model (or a person at the console): window.graph.direct([...directives])
 window.graph = {
+  wear: async (composition) => { const ok = await wear(composition); sched.wake(); return ok; },
   direct: (list, opt) => { sched.wake(); return choreo.direct(list, opt); },
   describe: () => choreo.describe(), compose: (agent, req, flock) => choreo.compose(agent, req, flock == null ? targetFlock() : choreo.byName(flock)),
   request: (agent, req, flock) => { sched.wake(); return request(agent, req, flock == null ? targetFlock() : choreo.byName(flock)); },

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { bare, plain } from '../bare.mjs';
 import {
   ensureNoteIndexReady,
   notesRootDir,
@@ -18,6 +19,7 @@ import {
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
 import { matchExclusion } from './privacy.mjs';
+import { hiddenLink } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -119,7 +121,7 @@ function scrubExcludedLinksInText(text, links, exclusions, privacyDoc, archiveMa
   toRedact.sort((a, b) => b.length - a.length);
   let out = text;
   for (const raw of toRedact) {
-    out = out.split(raw).join('[private note]');
+    out = out.split(raw).join(hiddenLink(raw));
   }
   return out;
 }
@@ -157,7 +159,7 @@ async function scrubLinksInText(
             const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
             const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
             if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
-              return '[private note]';
+              return hiddenLink(rawMatch);
             }
           }
           return rawMatch;
@@ -171,7 +173,7 @@ async function scrubLinksInText(
             const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
             const enriched = { ...l, resolvedPath: resolved.resolvedPath, candidates: resolved.candidates };
             if (isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, enriched, sourcePath)) {
-              return '[private note]';
+              return hiddenLink(rawMatch);
             }
           }
           return rawMatch;
@@ -545,9 +547,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 }
 
 function buildOrFtsExpr(rawQuery) {
-  const tokens = String(rawQuery || '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+  const tokens = bare(rawQuery)
+    .normalize('NFKC')
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu) || [];
   const unique = [...new Set(tokens.filter((t) => t.length >= 2))].slice(0, 12);
@@ -608,6 +609,7 @@ export async function searchAllowedLinkedNotes(
         FROM notes_fts
         JOIN files f ON f.path = notes_fts.path
         WHERE notes_fts MATCH ?
+        ORDER BY rank
         LIMIT 250
       `).all(ftsExpr);
       for (const r of ftsRows) {
@@ -619,10 +621,7 @@ export async function searchAllowedLinkedNotes(
   }
 
   // 2. Also match folder/path/title tokens via files table (e.g., querying folder name "garden" + "code word")
-  const queryTokens = String(query)
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
+  const queryTokens = plain(query)
     .split(/\s+/)
     .filter((t) => t.length >= 2)
     .slice(0, 8);
@@ -634,7 +633,7 @@ export async function searchAllowedLinkedNotes(
       LIMIT 5000
     `).all();
     for (const r of fileRows) {
-      const metaHay = `${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`.toLowerCase();
+      const metaHay = plain(`${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`);
       if (queryTokens.some((tok) => metaHay.includes(tok))) {
         considerPath(r.path);
       }
@@ -643,7 +642,7 @@ export async function searchAllowedLinkedNotes(
 
   // Read and score ONLY allowed candidate notes (bounded to 80 files for speed).
   const hits = [];
-  const normQuery = query.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const normQuery = plain(query);
   const scoreTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
 
   for (const relPath of [...candidatePaths].slice(0, 80)) {
@@ -664,7 +663,7 @@ export async function searchAllowedLinkedNotes(
     const haystack = `${n.folder} ${n.title} ${(n.tags || []).join(' ')} ${n.content}`;
     const score = typeof scoreText === 'function'
       ? scoreText(haystack, normQuery, scoreTokens)
-      : (haystack.toLowerCase().includes(normQuery) ? 10 : 0);
+      : (plain(haystack).includes(normQuery) ? 10 : 0);
     if (score <= 0) continue;
 
     const snippet = typeof makeSnippet === 'function'

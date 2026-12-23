@@ -8,7 +8,7 @@ import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
-import { linkTo, toast } from '../pieces.js';
+import { announce, linkTo, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { askServer } from '../stream.js';
@@ -203,7 +203,10 @@ export function mount(main, r, ctx) {
   if (!known.installed) findAgents();
   if (!known.items) {
     const slow = setTimeout(
-      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      () => {
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        announce('Reading the agents’ memory');
+      },
       600,
     );
     load().then(() => {
@@ -248,6 +251,7 @@ function bring(agent) {
 /** The three agents, each saying what it takes you to be. */
 function voices(page, front) {
   const none = !known.items.length;
+  page.append(h('h1', { class: 'sr-only' }, 'Agents’ memory'));
   page.classList.add('scroller', 'voices');
   if (none) page.classList.add('none');
   if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
@@ -257,7 +261,7 @@ function voices(page, front) {
     page.append(
       h(
         'section',
-        { class: 'vc', 'data-agent': agent },
+        { class: 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
         h(
           'h2',
           { class: 'voice', 'data-agent': agent },

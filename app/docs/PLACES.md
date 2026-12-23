@@ -64,11 +64,14 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
 | `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
 | `places/agents-see.js` | in Settings, under Agents: what they may read, what was sent to them, and the command that lets each read the archive |
+| `morning.js`, `places/morning.js` | the morning page, `#morning`: what can stand on it and what the app makes of it by itself; how it is drawn ([design/morning.md](design/morning.md)) |
 | `places/export.js` | Export: `#export/<manuscript>`. The pages of what will be saved, and Save. The pages come from `ui/desk/press.js` |
 | `places/bring-in.js` | Bringing a draft in: `#bring-in`. The draft and its cuts, before any of it is kept, from `ui/desk/bringin.js` |
 | `places/sources.js` | Sources: `#sources`, or `#sources/<source>` with that one open. What you cite, finished where it is listed, from `ui/desk/sources.js` |
 | `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
 | `places/versions.js` | A page two computers wrote on: `#versions/<conflict>`. Both versions as one text that parts where they differ (`two.js`), and the ways to settle it. `versions.js` knows what there is and hangs the tab on the page it is about |
+| `places/all-days.js` | The whole archive on an earlier day: `#days`. The pages that are not as they were, each leading to its own earlier days, and the way back to that day |
+| `places/days.js` | A page on an earlier day: `#days/<file>`. `edge.js` is its edge of days, for any list of versions; `beside.js` draws two texts as one, here and for two versions |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
 | `ui/studio/` | the Studio: a whole manuscript in one editor (CodeMirror), its structure, notes, search, versions, and a book beside it. `places/studio.js` gives it the archive and an address |

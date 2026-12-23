@@ -172,10 +172,12 @@
 
   Delete "$INSTDIR\resources\app.asar"
   Delete "$INSTDIR\resources\book.ico"
+  Delete "$INSTDIR\resources\THIRD-PARTY-LICENSES.txt"
   Delete "$INSTDIR\resources\elevate.exe"
   Delete "$INSTDIR\resources\app-update.yml"
   RMDir /r "$INSTDIR\resources\app.asar.unpacked"
   RMDir /r "$INSTDIR\resources\starter-library"
+  RMDir /r "$INSTDIR\resources\models"
 
   ; Non-recursive RMDir only removes these folders when completely empty.
   RMDir "$INSTDIR\resources"

@@ -55,6 +55,8 @@ html[data-light=night] .book .plate img { filter: brightness(.86); }
 /* Paragraph numbers are how a note or an agent names a place. They wait in the margin until it is pointed at. */
 html[data-theme] .book .pn { left: auto; right: calc(100% + 14px); top: 0; width: auto; font: var(--t-1)/var(--line) var(--f-label); font-size-adjust: none; font-variant-numeric: lining-nums tabular-nums; opacity: 0; transition: opacity var(--m-1, 120ms); text-align: end; }
 html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { opacity: 1; }
+/* A reading printed over words: small, upright, and never part of what you select or copy. */
+.book rt { font-size: .5em; line-height: 1; font-style: normal; font-weight: 400; letter-spacing: 0; text-indent: 0; user-select: none; }
 .book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline-start: .04em; font-variant-numeric: lining-nums; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
@@ -89,8 +91,12 @@ html[data-theme] .book .margin.right .note[data-no]::before { all: unset; }
 html[data-theme] .book .margin.right .note[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
 html[data-theme] .book .margin.right .note[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
 .book mark[data-no]::after { padding-inline-start: .12em; }
-.book .who[data-no]::after { content: attr(data-no); margin-inline-start: .5em; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
-.book .tethers .no { font: calc(11px * var(--u, 1)) var(--f-label); fill: currentColor; text-anchor: end; }
+.book .who-no { margin-inline-start: .5em; font-style: normal; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
+.book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
+.book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
+.book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
+.book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
+html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
@@ -112,7 +118,7 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .reader-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s-2); text-align: center; color: var(--ground-ink); opacity: 0; animation: wait-seen .3s .35s forwards; } @keyframes wait-seen { to { opacity: 1; } }
 .wait-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; max-width: 24em; text-wrap: balance; } .wait-whose { font-family: var(--f-text); font-style: italic; font-size: var(--t-3); opacity: .75; }
 .book:not(.reading-now) .furniture > .at-edge { display: none; }
-.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(1px * var(--ax-scale, 1)); }
+.reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
 .reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
@@ -126,7 +132,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { unicode-bidi: isolate; font-style: italic; margin-inline-end: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }

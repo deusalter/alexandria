@@ -221,9 +221,19 @@ if (bridge) {
 
   bridge.onFlushBeforeQuit(async () => {
     bodyEl.readOnly = true;
-    const ok = await saveEntry({ hideOnSuccess: false });
+    // A save already under way may hold less than is written here now, so go on until the slip is
+    // empty. It stops if quitting is called off (the slip is editable again).
+    let ok;
+    do {
+      ok = await saveEntry({ hideOnSuccess: false });
+    } while (ok && bodyEl.readOnly && bodyEl.value.trim());
     if (!ok) bodyEl.readOnly = false;
-    bridge.sendQuitFlushReady(ok);
+    bridge.sendQuitFlushReady(ok && !bodyEl.value.trim());
+  });
+
+  // The save is still under way; what you add meanwhile is kept for the next one.
+  bridge.onStayed?.(() => {
+    bodyEl.readOnly = false;
   });
 
   bridge

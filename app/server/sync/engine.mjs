@@ -23,15 +23,17 @@ import {
   computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
-  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { copyIn } from './pages.mjs';
+import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
   mergeStateJson,
+  splitMark,
 } from './merge.mjs';
 
 const PEER_HEARTBEAT_MS = 20_000;
@@ -53,6 +55,7 @@ const USER_SCAN_ROOTS = [
   'discoveries',
   'scholar',
   'summons',
+  'templates',
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -507,8 +510,16 @@ export async function reconcileSyncArchive(
   const mergedRelPaths = [];
 
   const seenConflictIds = new Set();
+  let sliceSteps = 0;
+  const maybeYieldSlice = async () => {
+    sliceSteps += 1;
+    if (sliceSteps % 25 === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
 
   async function inspectDirectory(dirAbs, relPrefix, { recursive = true } = {}) {
+    await maybeYieldSlice();
     const dirStat = await safeStat(dirAbs);
     visitedDirMtimes.set(dirAbs, dirStat ? dirStat.mtimeMs : -1);
     const entries = await safeReadDir(dirAbs);
@@ -612,10 +623,32 @@ export async function reconcileSyncArchive(
     }
 
     // 2. Inspect each file in this directory.
+    const isOrdinaryBookChapterDir = relPrefix.startsWith('books/') && relPrefix.endsWith('/text');
     for (const entry of fileEntries) {
+      await maybeYieldSlice();
       const name = entry.name;
       const relPath = relPrefix ? `${relPrefix}/${name}` : name;
       const fullPath = path.join(dirAbs, name);
+
+      // In `books/*/text/`, still inspect every filename for conflict copies and cloud placeholders
+      // in small slices, without stat'ing thousands of clean numbered chapter JSON files.
+      if (isOrdinaryBookChapterDir) {
+        const namePlaceholder = detectCloudPlaceholder(name, null);
+        const nameConflict =
+          !name.startsWith('.') &&
+          !isSyncTempFile(name) &&
+          !collisionSecondaryNames.has(name) &&
+          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true });
+        if (!namePlaceholder && !nameConflict) {
+          if (!name.startsWith('.') && !isSyncTempFile(name)) {
+            const portableProblems = checkPortableFilename(name);
+            if (portableProblems.length > 0) {
+              nameIssues.push({ relPath, reasons: portableProblems });
+            }
+          }
+          continue;
+        }
+      }
 
       // Cloud placeholders (including dot-prefixed `.file.icloud`)
       const st = await safeStat(fullPath);
@@ -640,9 +673,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
-        allowAmbiguous: isStructuredArchiveDir(relPrefix),
-      });
+      const parsedConflict = await copyIn(relPrefix, dirAbs, name, siblingFileNames);
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -940,14 +971,31 @@ function scheduleIncompleteRetry(archiveDir, state) {
   state.retryTimer = timer;
 }
 
+async function syncConflict(base, conflictId) {
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  return conflicts.find((c) => c.id === conflictId) || null;
+}
+
+// An unfinished save the archive check found beside its page: two versions, settled like any other two.
+async function unfinishedConflict(base, id) {
+  const pair = await unfinishedPair(base, id);
+  if (!pair) return null;
+  const { item, saved, other } = pair;
+  const domain = classifyArchiveFile(item.target).domain;
+  return {
+    id, kind: 'file-copy', provider: 'alexandria', domain, title: friendlyTitleForPath(item.target, domain),
+    relPath: item.target, otherRelPath: item.file, openRoute: item.href, detectedAt: item.since, detail: item.problem,
+    currentMtime: saved.mtime.toISOString(), otherMtime: other.mtime.toISOString(), currentBy: 'Saved file', otherBy: 'Unfinished save',
+  };
+}
+
 /**
  * Load full side-by-side detail (both texts + line diff + allowed actions) for one conflict id.
  */
 export async function getSyncConflictDetail(archiveDir, conflictId) {
   const base = path.resolve(archiveDir);
-  invalidateSyncCache(base);
-  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
-  const item = conflicts.find((c) => c.id === conflictId);
+  const item = String(conflictId).startsWith('chk-') ? await unfinishedConflict(base, conflictId) : await syncConflict(base, conflictId);
   if (!item) return null;
 
   const currentAbs = safeResolve(base, ...item.relPath.split('/'));
@@ -981,7 +1029,7 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
     otherText = othRead ? othRead.buf.toString('utf8') : '';
     currentRev = curRead ? contentRevision(curRead.buf) : null;
     otherRev = othRead ? contentRevision(othRead.buf) : null;
-    currentBy = null;
+    currentBy = item.currentBy || null;
     otherBy = item.otherBy || null;
   }
 
@@ -1160,9 +1208,17 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         // Keep current's records + all non-conflicting records from both sides, AND append each
         // conflicting `other` record with a deterministic unique id inside the SAME .jsonl file!
         const extraLines = [];
+        if (detail.domain === 'annotations') {
+          const split = new Set(merged.recordConflicts.map((rc) => rc.id));
+          finalText = finalText.split('\n').map((line) => {
+            let rec = null;
+            try { rec = JSON.parse(line); } catch { return line; }
+            return split.has(rec?.id) ? JSON.stringify(splitMark(rec)) : line;
+          }).join('\n');
+        }
         for (const rc of merged.recordConflicts) {
           const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
-          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
+          const cloned = { ...(detail.domain === 'annotations' ? splitMark(rc.other) : rc.other), id: `${rc.id}-${suffix}` };
           extraLines.push(JSON.stringify(cloned));
         }
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
@@ -1354,18 +1410,19 @@ export function startSyncMonitor(
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
     .catch(() => {});
 
-  // Defer background reconciliation briefly so cold startup and indexing never share the event loop.
+  // Defer background reconciliation well past cold startup so cold indexing and initial
+  // requests never share the event loop; reconcileSyncArchive also yields in small slices.
   const runDeferredReconcile = () => {
     state.initTimer = null;
     if (state.stopped) return;
     if (typeof isBusy === 'function' && isBusy()) {
-      state.initTimer = setTimeout(runDeferredReconcile, 1500);
+      state.initTimer = setTimeout(runDeferredReconcile, 5000);
       if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
       return;
     }
     reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged }).catch(() => {});
   };
-  state.initTimer = setTimeout(runDeferredReconcile, 2000);
+  state.initTimer = setTimeout(runDeferredReconcile, 15_000);
   if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
 
   const hb = setInterval(() => {

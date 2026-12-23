@@ -51,7 +51,7 @@ kit.registerTheme({
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const k = kit.scale, L = Math.max(10, P.left.getBoundingClientRect().right - pageR.left + Math.round((P.page.classList.contains('narrow') ? 2 : 13) * k));
       const R = Math.min(pageR.width - 10, (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
-      const T = bodyR.top - pageR.top + Math.round(22 * z);
+      const T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
       const H = Math.ceil(bodyR.height + 30 * z);
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
       el.append(leaf); P.page.style.setProperty('--z-l', L + 'px'); P.page.style.setProperty('--z-t', T + 'px'); P.page.style.setProperty('--z-b', Math.max(0, Math.floor(T + H - (bodyR.bottom - pageR.top))) + 'px'); P.page.style.setProperty('--z-w', R - L + 'px');

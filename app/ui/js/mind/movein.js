@@ -369,6 +369,8 @@ function copying(page) {
 
 // ---------- what came of it ----------
 const isNote = p => /^memory\/notes\/.+\.(md|markdown|txt)$/i.test(p);
+/** The chapter beside which one from Obsidian was kept: it says there that it has two versions. */
+const toChapter = p => { const m = /^manuscripts\/([^/]+)\/(\d+)-/.exec(p || ''); return m && `#studio/${enc(m[1])}/${m[2]}`; };
 const toNote = p => `${HOME}/n/${enc(p.replace(/^memory\/notes\//, ''))}`;
 function report(page) {
   const R = S.report,
@@ -425,8 +427,9 @@ function report(page) {
       ),
       some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
-        isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : from(x),
+        isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
       ),
+      some('file is a sync program’s copy of another one', 'files are sync programs’ copies of other ones', R.syncCopies, x => from(x, last(x.of))),
       // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
       some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
       some(

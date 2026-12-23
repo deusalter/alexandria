@@ -268,6 +268,42 @@ try {
     must((await offered()).includes('Essays'), 'a folder they may read is not offered');
   });
 
+  await runner.check('an agent may lay your notes out too: side by side, on a path, and beside a chapter', async () => {
+    const [text, a, b] = [book.node.ref.split(':')[0], pond.ref, margin.ref];
+    const to = place => page.evaluate(p => (location.hash = '#' + p), place);
+    const lay = (verb, params) =>
+      page.evaluate(d => window.alexandria.direct([d])[0], { agent: 'claude', verb, target: {}, params, reason: 'You asked.' });
+    const shown = async (verb, params, where) => {
+      const r = await lay(verb, params);
+      must(r.status === 'applied', r.why);
+      await page.waitForFunction(
+        where =>
+          [...document.querySelectorAll(where + ' .lf-words')].some(
+            w => w.textContent === 'He measures everything. I used to read this as thrift, and now I think again.',
+          ),
+        where,
+      ); // drawn, without its marks
+      const names = await page.locator(where + ' .lf-book').allTextContents();
+      must(names.includes('On keeping a pond') && names.includes('Margins'), names.join());
+    };
+    await to('library');
+    await shown('passages.gather', { title: 'Kept', passages: [{ ref: a }, { ref: b }] }, '.ga-row');
+    await shown('desk.set', { chapter: text, beside: [b, a] }, '.dk');
+    const r = await lay('thread.follow', {
+      title: 'Kept',
+      stops: [
+        { ref: a, why: 'First.' },
+        { ref: book.node.ref, why: 'Then.' },
+        { ref: b, why: 'Last.' },
+      ],
+    });
+    must(r.status === 'applied', r.why);
+    await page.waitForFunction(
+      () => decodeURIComponent(location.hash).endsWith('/Reading/On keeping a pond.md') && document.querySelector('.path .pa-why'),
+    );
+    await page.evaluate(() => window.alexandria.revert());
+  });
+
   await runner.check('without a book, there is still something to find between two of your notes', async () => {
     alone = await startRealServer();
     const folder = path.join(alone.archiveDir, 'memory/notes/Essays');

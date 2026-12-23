@@ -496,6 +496,28 @@ export async function clearManifestJournal(archiveDir) {
   await fsp.rm(journalPath, { force: true }).catch(() => {});
 }
 
+/**
+ * Note one imported file in its vault's record. A file's record is replaced when it is imported again, so
+ * the entries that got their date from the file's time are also kept in `datesFromFiles`
+ * (path in the archive -> that date) until the file says its own date.
+ */
+export function recordImportedFile(vaultEntry, relPath, entry) {
+  const keep = (rel, date) => {
+    if (!rel || !date) return;
+    if (!vaultEntry.datesFromFiles || typeof vaultEntry.datesFromFiles !== 'object') vaultEntry.datesFromFiles = {};
+    vaultEntry.datesFromFiles[rel] = date;
+  };
+  for (const e of [vaultEntry.files[relPath], entry]) {
+    if (!e) continue;
+    keep(e.destRelPath, e.dateFromFile);
+    keep(e.lastConflictCopy, e.copyDateFromFile);
+  }
+  if (entry.action === 'daybook' && !entry.dateFromFile && vaultEntry.datesFromFiles) {
+    delete vaultEntry.datesFromFiles[entry.destRelPath];
+  }
+  vaultEntry.files[relPath] = entry;
+}
+
 export async function readManifest(archiveDir) {
   const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
   let raw;
@@ -549,7 +571,7 @@ export async function readManifest(archiveDir) {
       if (!ve.manuscriptsByFolder || typeof ve.manuscriptsByFolder !== 'object') ve.manuscriptsByFolder = {};
 
       if (rec.type === 'file' && typeof rec.relPath === 'string' && rec.entry && typeof rec.entry === 'object') {
-        ve.files[rec.relPath] = rec.entry;
+        recordImportedFile(ve, rec.relPath, rec.entry);
       } else if (rec.type === 'manuscript' && typeof rec.folder === 'string' && typeof rec.msId === 'string') {
         ve.manuscriptsByFolder[rec.folder] = rec.msId;
       } else if (rec.type === 'vaultMeta') {
@@ -813,7 +835,8 @@ export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
 
   let n = 2;
   while (true) {
-    candidate = path.join(dir, `${stem} (from Obsidian ${dateStr}) ${n}${ext}`);
+    // Inside the brackets: a name that ends in " 2" looks like a copy made by iCloud.
+    candidate = path.join(dir, `${stem} (from Obsidian ${dateStr}, ${n})${ext}`);
     if (!(await statIfExists(candidate))) return candidate;
     n += 1;
   }
