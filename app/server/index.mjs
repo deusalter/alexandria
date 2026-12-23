@@ -56,7 +56,8 @@ function isLongRunningAgentRoute(pathname) {
     pathname === '/api/summon' ||
     pathname.startsWith('/api/summon/') ||
     pathname === '/api/arrange' ||
-    pathname.startsWith('/api/arrange/')
+    pathname.startsWith('/api/arrange/') ||
+    pathname === '/api/compositions/ask'
   );
 }
 
@@ -77,7 +78,8 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname.startsWith('/api/archive/')) return [];
-  // Templates are not indexed: saving or filling one in must not rescan the archive.
+  // Neither compositions nor templates are indexed: saving or filling one in must not rescan the archive.
+  if (pathname === '/api/compositions' || pathname.startsWith('/api/compositions/')) return [];
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
