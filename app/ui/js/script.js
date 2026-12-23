@@ -33,9 +33,10 @@ export const EAST = /^(ja|ko|zh-)/;
 // lines where that script allows, and to read it aloud. Latin letters tell nothing, and null is said.
 const BEYOND = /[\u0370-\u1DFF\u1F00-\u1FFF\u2E80-\uFEFF]/, count = (text, re) => text.match(re)?.length || 0;
 const ONLY_SIMPLE = /[们这说时为对过发经进问门见车长东马书话语谁请让认识员现间题样实从个几关开气电无业产农历压厅严]/u, ONLY_FULL = /[們這說對發經學國會來與點體實從擇區單圖聲關鐵兩變讀賣歡觀應當歸爲麼嗎臺灣齊]/u;
+const HEBREW = /[\u0591-\u05B3\u05B5\u05B6\u05B9-\u05BB\u05C1]/;   // signs that Yiddish does not use
 const SCRIPTS = [
   ['ar', /\p{Script=Arabic}/gu, (t) => (/[ٹڈڑںے]/.test(t) ? 'ur' : /[پچژگ]/.test(t) || (/[کی]/.test(t) && !/[كيىة]/.test(t)) ? 'fa' : 'ar'), ['ar', 'fa', 'ur', 'ps', 'ckb', 'ug', 'sd']],
-  ['he', /\p{Script=Hebrew}/gu, (t) => (/[ײױװ]|אַ|אָ/.test(t) ? 'yi' : 'he'), ['he', 'yi']],
+  ['he', /\p{Script=Hebrew}/gu, (t) => (/[ײױװ]/.test(t) || (/אַ|אָ/.test(t) && !HEBREW.test(t)) ? 'yi' : 'he'), ['he', 'yi']],
   ['el', /[\p{Script=Greek}]/gu, () => 'el', ['el', 'grc']],
   ['ru', /\p{Script=Cyrillic}/gu, (t) => (/[їєґ]/i.test(t) ? 'uk' : /ў/i.test(t) ? 'be' : /[ђћџљњј]/i.test(t) ? 'sr' : 'ru'), ['ru', 'uk', 'be', 'sr', 'bg', 'mk', 'kk', 'ky', 'mn', 'tg']],
   ['hi', /\p{Script=Devanagari}/gu, () => 'hi', ['hi', 'mr', 'ne', 'sa']],
