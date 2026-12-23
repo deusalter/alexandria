@@ -11,6 +11,7 @@ import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
 import { exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { previewExport } from '../server/export/preview.mjs';
 import { parseDraftBuffer } from '../server/export/draft-import.mjs';
 import { parseMarkdown } from '../server/export/markdown-ast.mjs';
 
@@ -46,6 +47,11 @@ try {
   await check('EPUB has a table, and the poem after it is still a poem', async () => {
     const zip = new AdmZip((await exportManuscriptEpub(dir, id)).buffer), x = zip.getEntries().find((e) => /ch001\.xhtml$/.test(e.entryName)).getData().toString('utf8');
     assert.equal(x.match(/<th scope="col"/g).length, 3); assert.equal(x.match(/<td/g).length, 6); assert.match(x, /<td class="right"[^>]*><p>1854<\/p>/); assert.match(x, /<div class="verse"/); assert.match(x, /Bacon<sup/);
+  });
+  await check('what is shown before saving has the table too', async () => {
+    for (const format of ['docx', 'epub', 'pdf']) {
+      const { html } = await previewExport(dir, id, format), t = /<table[\s\S]*?<\/table>/.exec(html.replace(/\u00AD/g, ''))?.[0] || ''; assert.deepEqual([...t.matchAll(/<t[hd][ >][\s\S]*?<\/t[hd]>/g)].map((m) => plain(m[0]).replace(/&#\d+;|\u200B/g, '')), ['Writer', 'Year', 'On reading', 'Thoreau', '1854', 'a | b', 'Bacon1', '', 'weigh & consider'], format);
+    }
   });
   await check('from Word and from Markdown it comes back with every cell in its place', async () => {
     const want = ['| Writer | Year | On *reading* |', '| --- | ---: | :---: |', '| Thoreau | 1854 | a \\| b |', '| Bacon[^1] |  | **weigh** & consider |'].join('\n');
