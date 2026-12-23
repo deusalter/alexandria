@@ -10,7 +10,7 @@ export async function prepare(dir) {
 export default async ({ page, place }) => {
   if (!place.startsWith('reader')) return;
   await page.waitForSelector('.page.reader [data-block]');
-  const block = await page.evaluate(() => [...document.querySelectorAll('.page.reader p[data-block]')].filter((b) => b.textContent.length > 200)[1].dataset.block);
+  const block = await page.evaluate(() => { const seen = [...document.querySelectorAll('.page.reader .column [data-block]')].filter((b) => { const r = b.getBoundingClientRect(); return r.top > 160 && r.bottom < innerHeight - 200 && b.textContent.trim().length > 20; }); return (seen[1] || seen[0]).dataset.block; });
   const at = path.join(archive, 'memory', 'agents', 'claude'); fs.mkdirSync(at, { recursive: true });
   fs.appendFileSync(path.join(at, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-look', agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: block, title: 'A remark that came while you read', text: 'It stands beside the paragraph it is about, and the page has not moved.' }) + '\n');
   await page.locator('.gloss', { hasText: 'A remark that came' }).first().waitFor({ timeout: 12000 });
