@@ -39,7 +39,7 @@ await Promise.all([
       // As the citations of a manuscript come from the desk: every one with its place, and those in a footnote known by it.
       const cites = (state) => [...state.doc.toString().matchAll(/\[@\w+(?:, \d+)?\]/g)].map((m, k) => { const foot = /^\[\^/.test(state.doc.lineAt(m.index).text); return { from: m.index, to: m.index + m[0].length, raw: m[0], note: !foot, alone: foot, name: '', html: '<i>Work</i> ' + (k + 1) + '.' }; }), out = [];
       fresh({ '01': 'Opening.[^1]\n\n[^1]: See [@holm, 12].', '02': 'Later [@holm, 12].[^1]\n\n[^1]: Or [@holm, 12] again.' }, { cites }); out.push(seen(take(0, v.state.doc.length).html)); const at2 = at('Later') + 2; out.push(seen(take(at2, at2).html)); out.push(seen(take(at('Opening'), at('Opening') + 12).html));
-      fresh({ '01': 'First.[^1]\n\nSecond [@holm, 12].\n\n[^1]: See [@holm, 12]. Also [@lind, 4] in it.' }, { cites }); out.push(seen(take(at('First'), at('First') + 10).html), seen(take(at('Second'), at('Second') + 18).html)); return out;
+      fresh({ '01': 'First.[^1]\n\nSecond [@holm, 12].\n\n[^1]: See [@holm, 12]. Also [@lind, 4] in it.' }, { cites }); out.push(seen(take(at('First'), at('First') + 10).html), seen(take(at('Second'), at('Second') + 19).html)); return out;
     });
     equal(got, ['Name 1 / Opening.1 / Name 2 / Later.23 / 1 See Work 1. / 2 Work 2. / 3 Or Work 3 again.', 'Later.12 / 1 Work 2. / 2 Or Work 3 again.', 'Opening.1 / 1 See Work 1.', 'First.1 / 1 See Work 2. Also Work 3 in it.', 'Second.1 / 1 Work 1.'], 'as read');
   }),

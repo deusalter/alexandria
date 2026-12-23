@@ -9,9 +9,9 @@ export const OURS = '<meta name="generator" content="Alexandria">';     // by th
 const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/, ITEM = /^(\s*)(?:[-*+]|(\d{1,3})[.)])\s+(?=\S)/, HEAD = /^(#{1,3})\s+(?=\S)/, RULE = /^\s*\|?\s*:?-{3,}/;
 const safe = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), way = (t) => (directionOf(t) === 'rtl' ? ' dir="rtl"' : '');
 // What follows a word without a space: the end, a space, a point, or a sign that closes something.
-const CLOSES = /^[*_"']*(?:$|[\s.,;:!?)\]}”’»…])/;
+const CLOSES = /(?:[*_"']|<!--[\s\S]*?-->)*(?:$|[\s.,;:!?)\]}”’»…])/y, closes = (t, at) => { CLOSES.lastIndex = at; return CLOSES.test(t); };
 // Without the notes to self and the marks of quotations, and without the space that stood before them.
-const bare = (t) => t.replace(/\\<!--|([ \t]?)<!--[\s\S]*?-->/g, (m, gap, at) => (m[0] === '\\' ? m : gap && !CLOSES.test(t.slice(at + m.length, at + m.length + 12)) ? gap : ''));
+const bare = (t) => t.replace(/\\<!--|([ \t]?)<!--[\s\S]*?-->/g, (m, gap, at) => (m[0] === '\\' ? m : gap && !closes(t, at + m.length) ? gap : ''));
 
 // markdown: what `leaving` gives. printed: the citations in it, in order: { raw, note, html, name, alone, foot }; foot is
 // the id of the footnote it stands in. -> HTML, or null when there is nothing in it that plain words do not say.
