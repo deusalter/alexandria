@@ -50,7 +50,9 @@ function over(ref) {
 function reader(rules) {
   const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
   const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
-  return { may: ref => first([ref, ...over(ref)]), mayAbove: ref => first(over(ref)) };
+  const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
+  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
@@ -111,7 +113,7 @@ export function mayRead(host) {
   async function draw() {
     if (!rules) return;
     const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const said = new Map([...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
+    const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
       const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
