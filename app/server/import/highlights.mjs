@@ -1931,7 +1931,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
 
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, res.workId, res.match.target, res.match.start, res.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: res.workId,
@@ -2172,8 +2172,9 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       acceptedRowIndices.add(idx);
       if (!isDuplicate) {
         state.seenExact.add(sig);
+        const importKey = item.importKey || makeImportKey(item);
         const ann = {
-          id: state.allocAnnotationId(),
+          id: state.allocAnnotationId([importKey, hit.workId, hit.match.target, hit.match.start, hit.match.end]),
           date: item.date || todayIso(),
           kind: item.note ? 'note' : 'highlight',
           workId: hit.workId,
@@ -2187,7 +2188,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
           motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
           links: [],
           source: item.source || 'kindle',
-          importKey: item.importKey || makeImportKey(item),
+          importKey,
           ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
         };
         if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);

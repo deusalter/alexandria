@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 import { importHighlightsBuffer } from '../server/import/highlights.mjs';
+import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { setAllowance, setExclusion, isExcluded } from '../server/memory/index.mjs';
 
 let passed = 0;
@@ -33,6 +34,7 @@ async function check(name, fn) {
 const note = async (dir, words, quote = 'stone quay') =>
   (await createAnnotation(dir, { textId: 't-quay-1', block: 1, quote, kind: 'note', note: words })).annotation;
 const notesFile = (dir) => path.join(dir, 'notes', 'w-quay.jsonl');
+const clip = (words, at) => `The Quay (Ann Marsh)\n- Your Highlight on Location ${at}-${at + 1} | Added on Monday, March 3, 2025 9:15:00 AM\n\n${words}\n==========\n`;
 const lines = async (dir) => (await fs.readFile(notesFile(dir), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 try {
@@ -92,12 +94,28 @@ try {
   await check('highlights that come in after a note was removed get ids of their own', async (dir) => {
     const gone = await note(dir, 'One');
     await deleteAnnotation(dir, gone.id, { rev: gone.rev });
-    const clip = (words, at) => `The Quay (Ann Marsh)\n- Your Highlight on Location ${at}-${at + 1} | Added on Monday, March 3, 2025 9:15:00 AM\n\n${words}\n==========\n`;
     await importHighlightsBuffer(dir, Buffer.from(clip('stone quay held the river', 10) + clip('gulls went over it twice', 20)), 'My Clippings.txt');
     const ids = (await lines(dir)).map((n) => n.id);
     assert.equal(ids.length, 2);
     assert.equal(new Set([...ids, gone.id]).size, 3);
-    for (const id of ids) assert.match(id, /^a-\d{3}-[0-9a-f]{8}$/);
+    for (const id of ids) assert.match(id, /^a-hl-[0-9a-f]{16}$/);
+  });
+
+  await check('the same highlights imported on two computers stay one after a sync, and the private one private', async (dir) => {
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-note-ids-'));
+    made.push(other);
+    await fs.cp(dir, other, { recursive: true });
+    await note(other, 'Only there');
+    const clippings = Buffer.from(clip('stone quay held the river', 10) + clip('gulls went over it twice', 20));
+    await importHighlightsBuffer(dir, clippings, 'My Clippings.txt');
+    const kept = (await lines(dir))[0];
+    await setExclusion(dir, kept.id);
+    await importHighlightsBuffer(other, clippings, 'My Clippings.txt');
+    await fs.copyFile(notesFile(other), path.join(dir, 'notes', 'w-quay.sync-conflict-20261222-101010-ABCDEFG.jsonl'));
+    await reconcileSyncArchive(dir);
+    const all = await lines(dir);
+    assert.deepEqual(all.map((n) => n.quote).sort(), ['gulls went over it twice', 'stone quay', 'stone quay held the river']);
+    for (const n of all) assert.equal(await isExcluded(dir, n.id), n.quote === kept.quote, n.quote);
   });
 } finally {
   for (const dir of made) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

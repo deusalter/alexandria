@@ -71,7 +71,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/starters-left.json       starter books still to be added, kept while they are copied in; if a copy is cut short they are offered again (safe to delete)
 ```
 
-Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>-<tail>` (never given twice; older ones are `a-<n>`), manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
+Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>-<tail>` (never given twice; older ones are `a-<n>`; an imported highlight is `a-hl-<hash>`, the same on every computer), manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
 
 ## Endpoints
 
