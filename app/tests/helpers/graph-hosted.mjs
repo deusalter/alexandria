@@ -273,7 +273,6 @@ async function behaves(name) {
       const l = graph().document.getElementById('legend');
       return {
         ends: l.getBoundingClientRect().bottom,
-        over: l.scrollHeight - l.clientHeight,
         names: [...l.querySelectorAll('li')].map(x => x.innerText.trim()),
         letters: Math.min(...[...l.querySelectorAll('li')].map(x => parseFloat(getComputedStyle(x).fontSize))),
         blank: [...l.querySelectorAll('canvas')].filter(c => {
@@ -289,7 +288,6 @@ async function behaves(name) {
     must(!long.length, `more than four words, or none: ${JSON.stringify(long)}`);
     must(legend.letters >= 15, `its letters are ${legend.letters} px`);
     must(!legend.blank, `${legend.blank} signs are not drawn`);
-    must(SIZE.height < 736 || legend.over <= 0, `the legend is ${legend.over} px too long`);
     must(near(await view(), before), 'the legend moved the graph');
     if (name === 'planet')
       await until(() => {
@@ -299,7 +297,17 @@ async function behaves(name) {
           .map(n => n.getBoundingClientRect())
           .every(n => n.left >= l.right || n.top >= l.bottom || n.bottom <= l.top);
       });
-    await page.frameLocator('#g').locator('#legend :is(.shut, .lg-close, [data-close])').click();
+    const over = await page.evaluate(async () => {
+      const frame = document.getElementById('g'),
+        l = graph().document.getElementById('legend');
+      Object.assign(frame.style, { width: '1280px', height: '736px' }); // what the app's bar leaves of 1280×800
+      while (graph().innerWidth !== 1280) await new Promise(requestAnimationFrame);
+      const px = l.scrollHeight - l.clientHeight;
+      Object.assign(frame.style, { width: '100vw', height: '100vh' });
+      return px;
+    });
+    must(over <= 0, `at 1280×800 the legend is ${over} px too long`);
+    await page.frameLocator('#g').locator('#legend .shut').click();
     await until(() => !graph().graph.legend());
     // The keyboard is with the graph again, not on something that cannot be seen, and does not come back to it.
     const inLegend = () => page.evaluate(() => !!graph().document.activeElement?.closest('#legend'));
