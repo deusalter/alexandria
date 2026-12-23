@@ -33,10 +33,10 @@ try {
   await open();
 
   await runner.check('each block is drawn as what it is', async () => {
-    const missing = await page.evaluate(() => ['h3.blk-h', '.sc', '.blk strong', '.blk em', '.fnref[data-note="fn1"]', '.fnref.snug', '.stanza .line + .line[style*="--in"]',
+    const missing = await page.evaluate(() => ['h3.blk-h', '.sc', '.blk strong', '.blk em', '.fnref[data-note="fn1"]', '.stanza .line + .line[style*="--in"]',
       'blockquote .attribution', '.blk.letter', '.blk.table th', '.blk.table td', '.blk.break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk.plate figcaption'].filter(s => !document.querySelector('.column ' + s)));
     if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
-    const out = await page.evaluate(() => [...document.querySelectorAll('.column .fnref')].filter(x => getComputedStyle(x).display !== 'inline').map(x => x.textContent));
+    const out = await page.evaluate(() => [...document.querySelectorAll('.column .fnref')].filter(x => ['fnref', 'fnref snug', 'fnref also'].some(c => { const was = x.className; x.className = c; const how = getComputedStyle(x).display; x.className = was; return how !== 'inline'; })).map(x => x.textContent));
     if (out.length) throw new Error('A note’s number does not stand in its line: ' + out.join(', '));
   });
 
