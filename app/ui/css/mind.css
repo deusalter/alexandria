@@ -631,7 +631,7 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 /* As large as the page, whatever size a theme gives an agent beside a text. */
 .pictures .sh .sh-say.mk-agent[data-agent] { font-size: var(--t-3); line-height: var(--l-3); }
 .sh-say p { margin: 0; display: inline; }
-.sh-say .mk-name { margin-right: var(--s-3); }
+.sh-say .mk-name { margin-inline-end: var(--s-3); }
 .sh-acts { grid-area: acts; display: flex; align-items: center; gap: var(--s-1); padding-top: var(--s-2); height: fit-content; color: var(--ground-ink); }
 .sh-who { grid-area: say; display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--s-2); min-height: var(--control-h); font: var(--t-2)/var(--l-2) var(--f-label); color: var(--ground-soft); }
 .sh-who p { margin: 0; }
