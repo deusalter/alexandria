@@ -505,7 +505,7 @@ export async function contents(P) {
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
   const late = h('div', { class: 'fp-lates' }, missing());
-  const stop = on('versions:changed', () => (P.page.isConnected ? late.replaceChildren(...missing()) : stop()));
+  P.stop.push(on('versions:changed', () => late.replaceChildren(...missing())));
   P.leaf.append(
     h(
       'div',
