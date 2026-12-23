@@ -221,9 +221,9 @@ try {
   });
 
   await runner.check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
-    const p = await ctx.newPage(), told = [];
+    const told = [];
     for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) {
-      await p.setViewportSize({ width, height: 800 }); await open(p, '#library', '&theme=lucubration&light=night');
+      const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, '#library', '&theme=lucubration&light=night');
       await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
       const words = await p.evaluate(() => [...document.querySelectorAll('#head :is(.place, .tool:not([hidden]))')].map((w) => {
         const line = document.createRange(); line.selectNodeContents(w); const b = line.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(w).color; c.fillRect(0, 0, 1, 1);
@@ -239,9 +239,9 @@ try {
           for (let i = 0; i < d.length; i += 4) { const under = [d[i], d[i + 1], d[i + 2]], a = ink[3] / 255; least = Math.min(least, light(under.map((x, n) => ink[n] * a + x * (1 - a))) / light(under)); }
           return { word, at, least: Math.round(least * 100) / 100 };
         });
-      }, { words, picture, at: `${width} at ${text}` }));
+      }, { words, picture, at: `${width} at ${text}` })); await p.close();
     }
-    await p.close(); ok(told.length === 30, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < 5.5);
+    ok(told.length === 30, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < 5.5);
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
