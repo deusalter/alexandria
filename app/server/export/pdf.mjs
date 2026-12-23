@@ -522,6 +522,8 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     const lines = getLineRects(pEl);
     const totalLines = lines.length;
     if (totalLines < minOrphans + minWidows) return { action: 'moveAll' };
+    // A line reaches lower than its letters, by half the leading, and that has to be on the page too.
+    maxBottom -= Math.max(0, pEl.getBoundingClientRect().bottom - lines[totalLines - 1].bottom);
 
     let fittingLines = 0;
     for (const ln of lines) {
