@@ -108,7 +108,7 @@ export function setting(o = {}) {
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
       if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind');
-      const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (deep) cls.push('deep' + deep); const digits = li && /\d+/.exec(li)?.[0].length; if (digits > 1) attributes.style = `--sign: max(1.5em, calc(${digits}ch + .62em))`; if (kind === 'line' && x.li) cls.push('in-li');
+      const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (deep) cls.push('deep' + deep); const digits = li && /\d+/.exec(li)?.[0].length; if (digits > 2) attributes.style = `--sign: calc(${digits}ch + .62em)`; if (kind === 'line' && x.li) cls.push('in-li');
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
