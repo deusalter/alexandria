@@ -128,12 +128,27 @@ try {
 
   await check('also when one page of it comes back from an earlier day', async () => {
     const d = await draft();
-    const { snapshot } = await captureArchiveSnapshot(d.dir, { auto: true, day: '2026-12-01', now: Date.parse('2026-12-01T10:00:00Z'), machineTag: 'm-one' });
+    const day = await captureArchiveSnapshot(d.dir, { auto: true, day: '2026-12-01', now: Date.parse('2026-12-01T10:00:00Z'), machineTag: 'm-one' });
     await d.save([[1, 'One']]);
     await d.put('02-notes.md', YOURS);
     assert.deepEqual(await words(d), [[1, 'First.'], [2, YOURS.trim()]]);
-    await restorePageVersion(d.dir, { relPath: `manuscripts/${d.id}/02-toll.md`, versionId: `snap:${snapshot.id}` });
+    await restorePageVersion(d.dir, { relPath: `manuscripts/${d.id}/02-toll.md`, versionId: `snap:${day.id}` });
     assert.deepEqual(await words(d), [[1, 'First.'], [2, 'The toll.'], [3, YOURS.trim()]]);
+  });
+
+  await check('also when a window that has not heard of one of them saves', async () => {
+    const d = await draft();
+    await d.save([[1, 'One']]);
+    await d.put('02-notes.md', YOURS);
+    const { texts: seen } = await getDraft(d.dir, d.id);
+    await d.put('02-other.md', 'Mine too.\n');
+    await saveDraft(d.dir, d.id, {
+      base: { '01': seen['01'].rev, '02': seen['02'].rev },
+      order: [{ n: 1, title: 'One' }, { n: 2, title: 'Notes' }],
+      texts: { '02': 'My own notes, and more.\n' },
+    });
+    assert.deepEqual(await words(d), [[1, 'First.'], [2, 'My own notes, and more.'], [3, 'Mine too.']]);
+    await eachInItsOwn(d);
   });
 
   await check('a chapter that you bring back never gets the file of another one', async () => {
@@ -143,10 +158,11 @@ try {
       await d.put('02-toll-house.md', YOURS);
       await restoreVersion(d.dir, d.id, d.version, { n: 2 });
       await d.put('03-toll-house.md', 'Mine too.\n');
-      await d.save([[1, 'One'], [3, 'Toll House'], [4, 'Toll House']]);
+      await d.save([[1, 'One'], [3, 'Toll House'], [4, 'Toll House']], { 4: 'The fourth.\n' });
       assert.equal((await d.chapter(3)).text, YOURS);
       await d.save([[1, 'One'], [2, 'Toll House'], [3, 'Toll House'], [4, 'Toll House']], texts);
-      assert.deepEqual(await words(d), [[1, 'First.'], [2, 'The toll.'], [3, YOURS.trim()], [4, 'Mine too.']], JSON.stringify(texts));
+      assert.deepEqual(await words(d), [[1, 'First.'], [2, 'The toll.'], [3, YOURS.trim()], [4, 'The fourth.']], JSON.stringify(texts));
+      assert.equal(await d.read('03-toll-house.md'), 'Mine too.\n');
       await eachInItsOwn(d);
     }
   });

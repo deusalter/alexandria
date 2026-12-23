@@ -447,27 +447,44 @@ export async function discoverUnlistedChapters(
   return discovered;
 }
 
+/** Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. */
+export function fileOwners(chapters) {
+  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map();
+  for (const c of chapters) if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
+  return { give: (name, n) => owners.set(key(name), Number(n)), another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n) };
+}
+
 /**
- * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name. Then the chapter
- * keeps its own until that one is gone. What an interrupted save left under the name has the chapter's words, those it had
- * or those it gets now (`next`), and is not in the way. One that comes back has none now: it gets the one it had then (`had`),
- * or, when that is taken too, one with a number behind.
+ * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name, or another chapter
+ * (`theirs`), whatever is in it. Then the chapter keeps its own until that one is gone. What an interrupted save left under the
+ * name has the chapter's words, those it had or those it gets now (`next`), and is not in the way. One that comes back has none
+ * now: it gets the one it had then (`had`), or, when that is taken too, one with a number behind.
  */
-export async function chapterNameBeside(msDir, wanted, own, next = null, had = null) {
-  if (own ? isSameFileName(own, wanted) : !had) return wanted;
+export async function chapterNameBeside(msDir, wanted, own, { next = null, had = null, theirs = () => false } = {}) {
   const read = (name) => fs.readFile(safeResolve(msDir, name)).catch((err) => {
     if (err?.code === 'ENOENT') return null;
     throw err;
   });
-  const there = await read(wanted);
-  if (!there || next?.equals(there)) return wanted;
-  if (own) {
+  if (own && !theirs(own)) {
+    if (isSameFileName(own, wanted)) return wanted;
+    if (theirs(wanted)) return own;
+    const there = await read(wanted);
+    if (!there || next?.equals(there)) return wanted;
     const mine = await read(own);
     return !mine || there.equals(mine) ? wanted : own;
   }
-  let name = had;
-  for (let i = 2, taken; (taken = await read(name)) && !next?.equals(taken); i++) name = wanted.replace(/\.md$/i, `-${i}.md`);
-  return name;
+  const free = async (name) => {
+    if (theirs(name)) return false;
+    const there = await read(name);
+    return !there || Boolean(next?.equals(there));
+  };
+  if (!own && !had && !theirs(wanted)) return wanted;
+  if (await free(wanted)) return wanted;
+  if (had && await free(had)) return had;
+  for (let i = 2; ; i++) {
+    const name = wanted.replace(/\.md$/i, `-${i}.md`);
+    if (await free(name)) return name;
+  }
 }
 
 /**
