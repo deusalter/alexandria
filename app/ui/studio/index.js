@@ -107,8 +107,8 @@ export function mount(host, route, ctx) {
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
   const air = () => Math.round(geo.line * 2.75);
   function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
-  const spot = () => ({ sel: st().selection, top: view.scrollDOM.scrollTop });
-  function back(p) { view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
+  let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
+  function back(p) { if (p.top == null) return go(p.sel.main.head, { focus: false, y: geo.H * .42 }); /* it has gone elsewhere */ view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
 
   // ---- what stays while you write ----
@@ -149,7 +149,7 @@ export function mount(host, route, ctx) {
   // ---- keys ----
   const doing = {
     'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'mod+alt+p': () => desk?.pictures.choose(), 'alt+w': () => desk?.near.open(), 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
-    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
+    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => contents.leap(-1) || step(-1), 'alt+pagedown': () => contents.leap(1) || step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   // In a panel Tab goes round, as it does in Search: a panel is the last thing in the window, so past its end the keyboard would be nowhere.
@@ -181,6 +181,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   function update(u) {
+    if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
