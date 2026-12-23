@@ -1322,7 +1322,7 @@ function buildLegend() {
   const land = `<span class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</span>`;
   writeKey(W.g, {
     name: 'Planet',
-    things: [[land, 'more things, higher land']],
+    things: [[land, 'more things, higher land'], ['<svg class="ms" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2.5L12 11.5H2z" fill="#1b1512" stroke="#f3eedb" stroke-width="1.2"/></svg>', 'summit of a book']],
     thing: (t) => markSample(TYPE_NAMES.indexOf(t), true),
     hand: (p) => { const k = PROV_NAMES.indexOf(p); return markSample(2, true, k) + lineSample(KIND.echoes, k, 34); },
     ties: [[routeSample(), 'many ties together']],

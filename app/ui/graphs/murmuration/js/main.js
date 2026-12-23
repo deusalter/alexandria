@@ -2536,7 +2536,8 @@ if (HOSTEDQ) document.body.classList.add('hosted');
   const sign = (m) => `<canvas data-m="${m}"></canvas>`;
   writeKey(G, {
     name: 'Murmuration',
-    things: [[sign('flock'), 'a book, in flight'], [sign('roost'), 'a book, landed'], [sign('hub'), 'book or author'], [sign('node'), 'what is in them'], [sign('hyp'), 'supposed by an agent']],
+    things: [[sign('flock'), 'a book, in flight'], [sign('roost'), 'a book, landed'], [sign('hub'), 'book or author'], [sign('node'), 'what is in them']],
+    thing: (t) => t === 'hypothesis' || t === 'discovery' ? sign('hyp') : '',
     hand: (p) => sign('prov-' + PROVS.indexOf(p)),
     ties: [[sign('bundle'), 'many ties together']],
     tie: (k) => sign(k === 'bridges' ? 'bridge' : k === 'inferred' ? 'inf' : k === 'links' ? 'k-echoes' : 'k-' + k),

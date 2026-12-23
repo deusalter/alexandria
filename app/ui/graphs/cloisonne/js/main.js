@@ -1447,7 +1447,7 @@ function buildLegend() {
     name: 'Cloisonné',
     things: [
       ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
-      ['<span class="chip area"></span>', 'more ties, larger'],
+      ['<span class="chip area"></span><span class="chip area"></span>', 'more ties, larger'],
       ['<span class="pearl big"></span>', 'has words to read'],
       ['<span class="chip dark"></span>', 'nothing'],
     ],
@@ -1455,7 +1455,7 @@ function buildLegend() {
     ties: [[seamSample('agg', 0), 'many ties together']],
     tie: wire,
   });
-  if (foils.length) $('#legend .signs > ul').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
+  if (foils.length) $('#legend .signs ul:last-child').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
 }
 $('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 // the year scale

@@ -24,7 +24,7 @@ const TIES = {
   inferred: 'supposed by an agent',
   bridges: 'discovery',
 };
-const HANDS = { book: 'a book', human: 'you', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+const HANDS = { book: 'from a book', human: 'yours', claude: 'Claude’s', codex: 'Codex’s', antigravity: 'Antigravity’s' };
 
 /** The signs of those that are there; those that share a sign share a line. */
 function rows(names, there, sign) {
@@ -48,18 +48,17 @@ function grow() {
 addEventListener('resize', grow);
 
 /** name: the graph's. thing, hand, tie: the sign (HTML) of a kind of thing, of whoever made it, of a kind of tie.
-    things, hands, ties: signs of its own, each with its name, before those. */
-export function writeKey(graph, { name, thing, hand, tie, things = [], hands = [], ties = [] }) {
+    things, ties: signs of its own, each with its name, before those. */
+export function writeKey(graph, { name, thing, hand, tie, things = [], ties = [] }) {
   const types = new Set(graph.nodes.map(n => n.type)),
     makers = new Set([...graph.nodes, ...graph.edges].map(x => x.provenance)),
     kinds = new Set(graph.edges.map(e => e.kind));
   const key = document.createElement('div');
   key.className = 'key';
   key.innerHTML =
-    `<h2>${name}</h2><div class="signs"><div>` +
+    `<h2>${name}</h2><div class="signs">` +
     list('What a thing is', [...things, ...rows(THINGS, types, thing)]) +
-    list('Who made it', [...hands, ...rows(HANDS, makers, hand)]) +
-    `</div>${list('How things are joined', [...ties, ...rows(TIES, kinds, tie)])}</div>`;
+    `<div>${list('How things are joined', [...ties, ...rows(TIES, kinds, tie)])}${list('Who made it', rows(HANDS, makers, hand))}</div></div>`;
   document.getElementById('legend').innerHTML = '<button type="button" class="shut" aria-label="Close">×</button>';
   document.getElementById('legend').append(key);
   grow();
