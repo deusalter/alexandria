@@ -578,8 +578,8 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
-export function todayIso() {
-  const d = new Date();
+/** The day it is here, or was at `d`. */
+export function todayIso(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
