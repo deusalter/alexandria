@@ -320,6 +320,9 @@ Each event names the note it is about by the note's `uids`, and applies to every
     ]
   }
   ```
+- **`GET /api/scholar/returns?for=chapter&textId=<id>`** brings back only what a paragraph of that chapter answers, or what you linked to one of its paragraphs yourself: usually nothing, and never more than two, whatever `limit` says. Each item also says where:
+  `"at": { "blockId": "t-walden-1:41", "start": 118, "end": 166, "words": [[139, 142], [161, 164]] }`
+  `start` and `end` enclose the statement that answers, `words` the words that met, all counted in the block's own text (its lines joined by a line break). For a paragraph you linked, `at` is the whole of it and `words` is empty. `reason.label` is "Echoes this chapter" for another book and "Earlier in this book" for the same one. The search runs on this computer without an agent, and is slower the first time a chapter is opened. While the books are still being read in, nothing comes back.
 - **`POST /api/scholar/returns/shown`** (`{ surface: 'today'|'chapter', contextRef?, items: [{ annotationId, workId?, lead?, reasonKind? }] }`) — Example answer:
   `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
 - **`POST /api/scholar/returns/:annotationId/action`** (`{ action: 'keep'|'let-go'|'answer'|'restore', workId?, text?, title?, projectId?, questionId?, relation? }`) — Example answer (`action: 'answer'` to Your memory):
