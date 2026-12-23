@@ -111,7 +111,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
-@media (min-width: 1200px) and (max-width: 1799px) {
+@media (min-width: 1200px) and (max-width: 1539px) {
   body.hand-open .nts { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
   body.hand-open .nt-side { display: none; }
 }
