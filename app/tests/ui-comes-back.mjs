@@ -7,30 +7,31 @@ import fs from 'node:fs';
 import { launchBrowser, createRunner, startRealServer, ALL_THEMES } from './ui-harness.mjs';
 import { makeArchive, openWatched } from './helpers/still.mjs';
 
-const runner = createRunner(), ROUNDS = 3;
+const runner = createRunner(), WARM = 8, EACH = 3; // rounds before the first count, and between the counts: the browser itself goes on preparing scripts for some eight
 const MAY = { nodes: 8, listeners: 0.9, documents: 0.3, kB: 100 }; // left behind by one round, both times it is measured
 const drawn = { rest: 120, moving: true };
 let srv = null, browser = null, dir = null;
 
 /** Goes round again and again; what each round leaves behind, twice, and what of it is too much. */
-async function leaves(app, name, round, rounds = ROUNDS) {
+async function leaves(app, name, round, warm = WARM, rounds = EACH) {
   const at = [];
-  for (let n = 0; n < 3 * rounds; n++) {
+  for (let n = 0; n < warm + 2 * rounds; n++) {
+    if (n >= warm && (n - warm) % rounds === 0) at.push(await app.held());
     await round(n);
     await app.go('#library'); await app.quiet('Library', drawn);
-    if (n % rounds === rounds - 1) at.push(await app.held());
   }
+  at.push(await app.held());
   const each = Object.fromEntries(Object.keys(MAY).map((k) => [k, [1, 2].map((r) => Math.round(((at[r][k] - at[r - 1][k]) / rounds) * 10) / 10)]));
   console.log(`  ${name}: a round leaves ${Object.entries(each).map(([k, v]) => `${v.join(' and ')} ${k}`).join(', ')} (of ${at[2].nodes} nodes, ${at[2].listeners} listeners, ${at[2].documents} documents, ${at[2].kB} kB)`);
   return Object.keys(MAY).filter((k) => Math.min(...each[k]) > MAY[k]).map((k) => `${each[k].join(' and ')} ${k}`).join(', ');
 }
 
 /** The places one after another, and then, if something is left behind, which of them it is. */
-async function comesBack(app, name, places) {
+async function comesBack(app, name, places, warm) {
   const visit = async ([place, how], n) => { if (typeof how === 'string') await app.go(how); else await how(app, n); await app.quiet(place, drawn); };
-  if (!(await leaves(app, name, async (n) => { for (const p of places) await visit(p, n); }))) return;
+  if (!(await leaves(app, name, async (n) => { for (const p of places) await visit(p, n); }, warm))) return;
   const by = [];
-  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n)); if (left) by.push(`${p[0]} (${left})`); }
+  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n), 2); if (left) by.push(`${p[0]} (${left})`); }
   assert.fail(`every round leaves something behind: ${by.join('; ') || 'no place by itself, only all together'}`);
 }
 
@@ -55,20 +56,20 @@ try {
     const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json();
     const { blocks } = await get('/api/texts/' + (await get('/api/corpus.json')).works[0].anchorTexts[0]);
     const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
-    assert.ok(words.length >= 120, `${words.length} words to search for`);
+    assert.ok(words.length >= 200, `${words.length} words to search for`);
     const app = await openWatched(browser, srv, { named: false });
     const left = await leaves(app, 'Forty searches', async (n) => {
       await app.page.keyboard.press('/');
       await app.page.waitForFunction(() => document.activeElement?.matches('input'));
       for (let i = n * 40; i < n * 40 + 40; i++) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, words[i]); await app.quiet('Search', { rest: 40, moving: true }); }
       await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
-    }, 1);
+    }, 3, 1);
     assert.equal(left, '', 'forty more searches leave');
     await app.context.close();
   });
   await Promise.all(Object.entries(lanes).map(async ([name, places]) => {
     const app = await openWatched(browser, srv, { named: false });
-    await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places));
+    await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places, name.startsWith('The Graph') ? 3 : WARM)); // its rounds are long: eleven themes and a graph
     await runner.check(`${name}: no errors`, async () => assert.deepEqual(app.errors, []));
     await app.context.close();
   }));
