@@ -69,13 +69,13 @@ try {
       // Only some are lit.
       const control = (op, more) => page.evaluate(m => postMessage(m, location.origin), { type: 'graph.control', op, ...more });
       const both = async (how, names, one = false) => {
-        await page.evaluate(() => window.written.clear());
         let all = [];
         const missing = () => names.filter(n => !all.includes(n));
         for (const end = Date.now() + 30000; Date.now() < end && (!all.length || missing().length > one); await page.waitForTimeout(200))
           all = await said();
         must(missing().length <= one, `${how}, ${missing()} is not named: ${all.join(' | ').slice(0, 400)}`);
       };
+      await control('clear');
       await control('whole');
       await control('find', { text: chapters[0] });
       await both(
@@ -83,7 +83,6 @@ try {
         [BOOK, OTHER].map(b => `${b} · ${chapters[0]}`),
         name === 'planet', // the other may lie behind it
       );
-      await control('clear');
       await control('link', { id: between });
       await both(
         'tied',
