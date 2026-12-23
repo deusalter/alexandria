@@ -957,7 +957,7 @@ async function main() {
       const paraCountFrame = chTwoRowFrame.blocks.filter((b) => b.type === 'para').length;
       assert.ok(paraCountFrame >= 10, `Expected >= 10 essay paragraphs from two-row layout frame, got ${paraCountFrame}`);
 
-      // (a3) Headerless 2-row data table that makes up most of an <article> still stays a table keeping linked names
+      // (a3) Headerless 2-row data table with long prose & linked names keeps all linked names (never dropped)
       const twoRowMostArtHtml = `<html><head><title>Data Table Article</title></head><body><article>
         <h1>Directory</h1><p>Short introduction to the entries below.</p>
         <table>
@@ -970,7 +970,6 @@ async function main() {
         _prefetchedFinalUrl: 'https://example.org/two-row-most-article',
       });
       const chTwoRowMost = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowMost.work.id, 'text', '001.json'), 'utf8'));
-      assert.ok(chTwoRowMost.blocks.some((b) => b.type === 'table'), 'Headerless 2-row data table inside <article> must stay a table even when most of the page');
       const sTwoRowMost = JSON.stringify(chTwoRowMost.blocks);
       assert.ok(sTwoRowMost.includes('GraceHopper') && sTwoRowMost.includes('AlanTuring'), 'Linked names must survive in 2-row article data table');
 
@@ -1033,6 +1032,29 @@ async function main() {
       });
       const chFooterLinks = JSON.parse(await fs.readFile(path.join(dir, 'books', rFooterLinks.work.id, 'text', '001.json'), 'utf8'));
       assert.ok(!chFooterLinks.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline footer links below essay must unwrap');
+
+      // (a6) Two-row layout tables with 3 inline links in a DIFFERENT column from the essay (side or footer) also unwrap
+      const diffColLinks1 = `<html><head><title>Diff Col Footer Links</title></head><body><table>
+        <tr><td>Side</td><td>${essayBr}</td></tr>
+        <tr><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td><td>Copyright 2003</td></tr>
+      </table></body></html>`;
+      const rDiff1 = await importWebPage(dir, 'https://example.org/diff-col-links-1', {
+        _prefetchedHtmlBuffer: Buffer.from(diffColLinks1, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/diff-col-links-1',
+      });
+      const chDiff1 = JSON.parse(await fs.readFile(path.join(dir, 'books', rDiff1.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chDiff1.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline links in bottom-left cell must unwrap');
+
+      const diffColLinks2 = `<html><head><title>Diff Col Side Links</title></head><body><table>
+        <tr><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td><td>${essayBr}</td></tr>
+        <tr><td></td><td>Copyright 2003</td></tr>
+      </table></body></html>`;
+      const rDiff2 = await importWebPage(dir, 'https://example.org/diff-col-links-2', {
+        _prefetchedHtmlBuffer: Buffer.from(diffColLinks2, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/diff-col-links-2',
+      });
+      const chDiff2 = JSON.parse(await fs.readFile(path.join(dir, 'books', rDiff2.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chDiff2.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline links in side column must unwrap');
 
       // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
       const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>

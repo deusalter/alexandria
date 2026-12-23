@@ -1256,9 +1256,6 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       let hasColspan = false;
       let hasHeadingTag = false;
       let hasVerticalNavCell = false;
-      const longProseCols = new Set();
-      const inlineLinkCols = new Set();
-      const colNonEmptyCount = new Map();
       let maxCellChars = 0;
       const NAV_CELL_WORDS_RE = /\b(?:home|about|contact|archive|blog|essays?|articles?|index|login|sign\s*in|subscribe|rss|feed|search|privacy|terms|menu|previous|next)\b/i;
       const cellHasProseBreaks = (cell) => {
@@ -1310,8 +1307,7 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
               if (cells.length > maxCols) maxCols = cells.length;
               if (cells.length < minCols) minCols = cells.length;
             }
-            for (let ci = 0; ci < cells.length; ci++) {
-              const c = cells[ci];
+            for (const c of cells) {
               if (tagName(c) === 'th') hasTh = true;
               const cs = parseInt(getAttr(c, 'colspan'), 10);
               if (Number.isFinite(cs) && cs > 1) hasColspan = true;
@@ -1320,23 +1316,9 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
               const txtLen = txt.length;
               if (txtLen > maxCellChars) maxCellChars = txtLen;
               if (txtLen === 0) hasEmptyOrImgOnlyCell = true;
-              else colNonEmptyCount.set(ci, (colNonEmptyCount.get(ci) || 0) + 1);
-              if (txtLen > 500 && cellHasProseBreaks(c)) {
-                hasLongProseCell = true;
-                longProseCols.add(ci);
-              }
+              if (txtLen > 500 && cellHasProseBreaks(c)) hasLongProseCell = true;
               if (findFirstTag(c, 'table')) hasNestedTable = true;
-              const links = countLinks(c);
-              if (links >= 3) {
-                if (isNavLinkCell(c)) {
-                  hasVerticalNavCell = true;
-                } else if (!findFirstTag(c, 'br') && !findFirstTag(c, 'li') && !findFirstTag(c, 'div') && !findFirstTag(c, 'p')) {
-                  const st = computeTextStats(c, { insideArticle, pageHasMainArticle });
-                  if (st.linkDensity > 0.6 && st.totalChars - st.linkChars < 200 && st.pCount === 0) {
-                    inlineLinkCols.add(ci);
-                  }
-                }
-              }
+              if (isNavLinkCell(c)) hasVerticalNavCell = true;
             }
           } else if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot') {
             walkTable(ch);
@@ -1345,32 +1327,18 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
       };
       walkTable(node);
       const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
-      let hasAllEmptySpacerCol = false;
-      for (let ci = 0; ci < maxCols; ci++) {
-        if (!colNonEmptyCount.get(ci)) {
-          hasAllEmptySpacerCol = true;
-          break;
-        }
-      }
-      let hasDataLinkCol = false;
-      for (const ci of inlineLinkCols) {
-        if (!longProseCols.has(ci)) {
-          hasDataLinkCol = true;
-          break;
-        }
-      }
-      // Decide purely from the table's own cells (never its surroundings) whether a 2-row table without <th>
-      // is a genuine data table (uniform columns, no colspan/headings/nav-list/all-empty spacer col, holding
-      // a mostly-links data column separate from the long prose column, or compact non-empty cells).
+      // Decide purely from the table's own cells: keep a 2-row table without <th> as a table only when it is
+      // a compact uniform non-empty grid (maxCellChars < 1200, no colspan/headings/nav-list). Longer essay cells
+      // always unwrap into paragraphs, and collectCells never drops non-nav inline linked names.
       const isPureDataTable2Row =
         rowCount === 2 &&
         !hasNestedTable &&
         !hasColspan &&
         !hasHeadingTag &&
         !hasVerticalNavCell &&
-        !hasAllEmptySpacerCol &&
+        !hasEmptyOrImgOnlyCell &&
         minCols === maxCols &&
-        (hasDataLinkCol || (!hasEmptyOrImgOnlyCell && maxCellChars < 1200));
+        maxCellChars < 1200;
       const isMultiColLayoutTable =
         !hasTh &&
         maxCols >= 2 &&
