@@ -65,11 +65,11 @@ export function hiddenLink(raw) {
 /** The text with every link to a closed name hidden. `names` is what `closedNames` answered. */
 function hideIn(text, names) {
   const closed = (target) => {
-    // A web address is no name of yours, whatever its path says. "Ashes: a memoir" is a title, not an address.
-    if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
-    // As it stands first: a title may hold a #.
-    if (names.has(fold(target))) return true;
     const t = targetName(target);
+    // A title first, as it stands or without its heading: it may hold a # or begin like an address ("Data: a diary").
+    if (names.is(fold(target)) || names.is(t)) return true;
+    // A web address is no name of yours, whatever its path says.
+    if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
     return Boolean(t) && (names.has(t) || names.has(bare(t)));
   };
   const address = (url) => closed(url.replace(/^<|>$/g, ''));
@@ -94,6 +94,12 @@ function hideIn(text, names) {
       const file = bare(name.replace(/\/$/, '').split('/').pop());
       return file.length >= 4 && w.includes(file);
     });
+  };
+  /** Whether the words of a link break off partway through a closed name, after words of your own. */
+  const breaksOff = (words) => {
+    const w = fold(words).replace(/\.\.\.$/, '').trim();
+    return [...w.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)]
+      .some(({ index }) => w.length - index >= 4 && names.some((name) => name.startsWith(w.slice(index))));
   };
   return text
     .replace(WIKI, (raw, bang, inner) => {
@@ -120,7 +126,7 @@ function hideIn(text, names) {
     })
     .replace(CUT_ADDRESS_END, (raw, url) => (begins(url) ? '](…' : raw))
     .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw))
-    .replace(CUT_WORDS, (raw, words, rest) => ((rest ? says(words) : begins(words)) ? '[…' : raw))
+    .replace(CUT_WORDS, (raw, words, rest) => (says(words) || (!rest && (begins(words) || breaksOff(words))) ? '[…' : raw))
     // Where the address was hidden, your words for it stay only if they do not say the name.
     .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
 }
@@ -194,6 +200,7 @@ export async function closedNames(archiveDir) {
 
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
+    is: (name) => names.has(name),
     has: (name) => names.has(name)
       || (!open.has(name) && folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`))),
     /** For what is left of a cut link, where only part of a name is there to compare. */

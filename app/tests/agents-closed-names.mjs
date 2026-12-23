@@ -117,6 +117,20 @@ await check('a title with a colon is a title, and a cut link keeps no words that
       assert.ok(!/\[Mari|[Ll]edger\]\(|quiet\/Mari|%20ledger\.md/.test(sent), JSON.stringify([cut, sent]));
     }
   }
+  // A title that begins like an address.
+  await ensureDir(path.join(dir, 'manuscripts', 'ms-data'));
+  await atomicWriteJson(path.join(dir, 'manuscripts', 'ms-data', 'manuscript.json'), { id: 'ms-data', title: 'Data: a love story' });
+  await setExclusion(dir, 'ms-data', true, { label: 'Data: a love story' });
+  assert.equal(await hideClosedNames(dir, '[[Data: a love story]], [[data: A Love Story#One|my notes]] and <data:text/plain,x>'),
+    '[[…]], [[…|my notes]] and <data:text/plain,x>');
+  // Words of your own around the name, cut anywhere after it has begun.
+  const longer = 'Over it in [the Marigold ledger I keep](../quiet/Marigold%20ledger.md) again.';
+  for (let i = 0; i < longer.indexOf(']('); i++) {
+    for (const cut of [longer.slice(0, i), `${longer.slice(0, i)}…`, `- a-1: ${longer.slice(0, i)}\n- a-2: next`]) {
+      const sent = await hideClosedNames(dir, cut);
+      assert.ok(!sent.includes('Mari'), JSON.stringify([cut, sent]));
+    }
+  }
 });
 
 await check('a prompt is sent without the closed names', async () => {
