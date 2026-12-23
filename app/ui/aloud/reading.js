@@ -23,15 +23,17 @@ export function makeReading(o) {
   const block = (range) => { const n = range?.startContainer; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.blk, .text-head, .cm-content'); };
   const still = matchMedia('(prefers-reduced-motion: reduce)'), over = (el, how) => el?.animate?.(how, { duration: FADE, easing: 'ease-out' });
   const COMES = { '--lit': ['var(--ink-soft)', 'var(--ink)'], '--glow': ['transparent', 'var(--lamplight, transparent)'] }, GOES = { '--out': ['var(--ink)', 'var(--ink-soft)'] };
+  // A paragraph is set anew when you mark something in it: the light goes to the new one.
+  const anew = new MutationObserver(() => { if (shown?.range.collapsed) draw(false); });
   function light(is, key) {
     const was = shown, el = block(is.said), again = was?.key === key; marks?.aloud.clear(); marks?.['aloud-word'].clear(); marks?.aloud.add(is.said); if (is.word) marks?.['aloud-word'].add(is.word);
     if (was?.first && was.first !== is.first) was.first.classList.remove('said-first'); is.first?.classList.add('said-first'); shown = { key, range: is.said, el, first: is.first }; if (again) return;
-    root.classList.add('hearing', 'lamp'); clearTimeout(going); marks?.['aloud-out'].clear(); if (still.matches || !was) return;
+    root.classList.add('hearing', 'lamp'); anew.observe(root, { childList: true, subtree: true }); clearTimeout(going); marks?.['aloud-out'].clear(); if (still.matches || !was) return;
     marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { ...COMES, ...GOES }); else { over(el, COMES); over(was.el, GOES); }
   }
   function dark() {
-    marks?.['aloud-word'].clear(); if (!shown) return; shown.first?.classList.remove('said-first'); shown = null; for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going);
-    root.classList.remove('lamp'); going = setTimeout(() => root.classList.remove('hearing'), FADE);
+    marks?.['aloud-word'].clear(); if (!shown) return; const { range, first } = shown; shown = null; first?.classList.remove('said-first'); for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going); anew.disconnect();
+    root.classList.remove('lamp'); marks?.['aloud-out'].add(range); going = setTimeout(() => { marks?.['aloud-out'].clear(); root.classList.remove('hearing'); }, FADE);
   }
 
   // The page goes with the voice, unless you have gone somewhere else on it yourself.
@@ -50,7 +52,7 @@ export function makeReading(o) {
   function pace(d) { const now = voice.wish().speed, to = d > 0 ? SPEEDS.find((x) => x > now + .01) : SPEEDS.findLast((x) => x < now - .01); if (to) voice.set({ speed: to }); o.say(`${to || now}×`); }
   const off = voice.hear((what) => { if (dead) return; if (what === 'state') dress(); if (what === 'wish' || lang !== spoken()) { lang = spoken(); o.onVoice?.(); } if (['word', 'sentence', 'state'].includes(what)) draw(what !== 'state'); });
   function press() { free(); if (here()?.on) voice.pause(); else page.begin(); }
-  const gone = (e) => { if (!near.parentElement.contains(e.target) && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
+  const gone = (e) => { if (!near.parentElement.contains(e.target) && !e.target.closest?.('.type-line') && !(e.type === 'keydown' && (e.altKey || /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key)))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   for (const k of KINDS) root.addEventListener(k, gone, { capture: true, passive: true });
   voice.mouth = o.say;
 
@@ -67,6 +69,6 @@ export function makeReading(o) {
   return {
     press, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; off(); dark(); clearTimeout(going); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; off(); dark(); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }
