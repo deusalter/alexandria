@@ -97,6 +97,7 @@ export function mount(main, route, shell) {
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    goOn: el => el === it.studio.view?.contentDOM && (it.studio.focus(), true), // you were writing: the caret, not only the page
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }

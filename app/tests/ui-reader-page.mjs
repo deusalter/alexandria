@@ -171,6 +171,10 @@ await t.together([
       const now = gap(), by = el.style.getPropertyValue('--open-by'); el.style.removeProperty('--open-by'); out.push([gap(), now]); if (by) el.style.setProperty('--open-by', by); } return out; });
     const sum = (k) => gaps.reduce((n, x) => n + x[k], 0); ok(gaps.length > 5 && gaps.every(([was, now]) => now <= was + .05) && sum(1) < sum(0) * .85, 'gaps before and now: ' + JSON.stringify(gaps.map((x) => x.map((n) => +n.toFixed(2)))));
   }),
+  () => check('an agent\'s change or another theme leaves the keyboard on the page you read', async () => {
+    const p = await t.page(M + '10'), there = () => p.evaluate(() => document.activeElement === AX.state.place.focus()); await p.evaluate(() => AX.state.place.focus().focus()); equal(await there(), true, 'to begin with');
+    await p.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 21 }, reason: 'Larger letters.' }]); }); await p.waitForSelector('#stamp:not([hidden])'); equal(await there(), true, 'after the change'); await p.evaluate(() => AX.userSetTheme('glossa')); equal(await there(), true, 'in the other theme');
+  }),
   () => check('what stands at the foot can be seen and pressed while you read; the vine keeps clear of your words and of the scroll bar', async () => {
     const p = await t.page(M + '10'); await p.evaluate(() => AX.userSetTheme('mordant')); await select(p, 't-moby-dick-10:2', 'But being now'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note as wide as the margin, and wider, so that it has to go on'); await press(p, 'Escape', 'ArrowDown');
     await p.waitForFunction(() => document.querySelector('.reading-host').classList.contains('away')); await p.waitForFunction(() => { const o = +getComputedStyle(document.querySelector('.read-foot .acts')).opacity; return o > .5 && o < .7; }); await p.waitForSelector('.book[data-text="t-moby-dick-10"] .m-vine circle', { state: 'attached' });
