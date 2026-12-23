@@ -39,7 +39,6 @@ body.hosted #entry,
 body.hosted #seek,
 body.hosted #leaf,
 body.hosted #loading,
-body.hosted .alone { display: none !important; }
 body.hosted #legend { bottom: max(3vh, var(--foot, 0px)); max-height: calc(97vh - max(3vh, var(--foot, 0px))); }
 
 /* ---------------------------------------------------------------- minimal title & legend mark */

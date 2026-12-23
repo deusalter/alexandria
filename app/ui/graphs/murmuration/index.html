@@ -258,7 +258,7 @@ body.embed #score { right: 18px; bottom: 20px; }
 body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
 /* hosted mode (?embed=1&hosted=1): inside the app shell; no graph chrome of our own — only the picture, labels and in-picture marks */
 body.hosted #legend { max-height: calc(100vh - 26px - max(26px, var(--foot, 0px))); }
-body.hosted .alone, body:not(.hosted) #legend .shut { display: none; }
+body:not(.hosted) #legend .shut { display: none; }
 #legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
 #legend .shut:hover { color: var(--h-claude); }
 #legend:focus { outline: none; }
