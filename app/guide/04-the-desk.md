@@ -14,6 +14,6 @@ Write. After a few seconds everything but the words leaves the window, and it re
 
 Each time you sit down to write, a version is kept of the text as you found it, and another before you cut a long passage. `Alt V` shows them day by day, and the one you choose shows you, on the page itself, what you have taken out and put in since.
 
-What you write and cut in one sitting is in none of them, and only *Undo* brings it back. If you are about to take a chapter apart, press `Alt V`, write a name and press *Keep*.
+What you write and cut in one sitting, up to some two hundred words at a time, is in none of them, and only *Undo* brings it back. If you are about to take a chapter apart, press `Alt V`, write a name and press *Keep*.
 
 `Ctrl E` makes a *Book* of the whole, which is a PDF, or an *E-book*, or a *Word* file.
