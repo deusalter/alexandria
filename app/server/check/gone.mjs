@@ -60,15 +60,16 @@ const isCopyOf = (stampFor, t, rel) => t.startsWith('.trash/') && Boolean(t.star
 
 /**
  * What the trash knows of the marks of one book: `removed` are the prints of those you removed, letter for letter, and
- * `copies` whatever lies there, a mark by itself or the whole file: [when, whether a mark is in it, whether by itself].
+ * `copies` whatever lies there, a mark by itself or the whole file: [when, whether a mark is in it, whether it was removed].
  */
 async function marksTrashed(base, trash, rel, inCloud) {
   const { trashStampFor } = await import('../history/engine.mjs');
-  const { start } = removedMarkName(path.posix.basename(rel, '.jsonl'));
+  const { start, end } = removedMarkName(path.posix.basename(rel, '.jsonl'));
   const copies = [];
   for (const [t, when] of trash) {
-    const alone = t.startsWith('.trash/') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
-    if (!alone && !isCopyOf(trashStampFor, t, rel)) continue;
+    const one = t.startsWith('.trash/') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
+    if (!one && !isCopyOf(trashStampFor, t, rel)) continue;
+    const alone = one && t.endsWith(end); // without that ending it may be the wording before a change
     if (isOnlineOnly(await statOrNull(at(base, t)), inCloud)) { copies.push([when, () => true, alone]); continue; } // it is not fetched to be asked
     const ids = new Set(marksIn(await fs.readFile(at(base, t)).catch(() => Buffer.alloc(0))).map((m) => m.id));
     copies.push([when, (id) => ids.has(id), alone]);

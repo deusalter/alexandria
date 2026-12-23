@@ -532,8 +532,13 @@ export async function stopCheckScheduler(archiveDir) {
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
-  // What the app wrote since the last reading is known the next time it starts.
-  const own = ownWritten(a.dir);
-  const state = Object.keys(own).length ? await readState(a.dir) : null;
-  if (state?.checkedAt) await writeState(a.dir, { ...state, written: joinWritten(state.written, own) }).catch(() => {});
+  await keepWritten(a.dir).catch(() => {});
+}
+
+/** What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. */
+export async function keepWritten(dir) {
+  const own = ownWritten(path.resolve(dir));
+  if (!Object.keys(own).length) return;
+  const state = await readState(dir);
+  await writeState(dir, { ...state, written: joinWritten(state.written, own) });
 }
