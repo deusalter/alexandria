@@ -2582,7 +2582,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             type: rb.kind === 'h' ? 'heading' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
-            ...((bi === 0 && firstRepeatsTitle) || (rb.opens && rb.kind === 'h') ? { duplicateTitle: true } : {}),
+            ...(bi === 0 && (firstRepeatsTitle || (sec.opens && rb.opens === sec.opens && rb.kind === 'h')) ? { duplicateTitle: true } : {}),
             page: rb.page,
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),

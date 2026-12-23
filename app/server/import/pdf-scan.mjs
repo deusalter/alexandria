@@ -13,19 +13,19 @@ export async function isScan(doc, { OPS, Util }) {
   for (const at of asked) {
     const page = await doc.getPage(at), { width, height } = page.getViewport({ scale: 1 });
     const { fnArray, argsArray } = await page.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] }));
-    let m = [1, 0, 0, 1, 0, 0], hidden = false, words = -1, covered = 0, picture = -1;
+    let m = [1, 0, 0, 1, 0, 0], hidden = false, words = false, covered = 0, over = 0;
     const stack = [];
     fnArray.forEach((fn, i) => {
       if (fn === OPS.save) stack.push(m);
       else if (fn === OPS.restore) m = stack.pop() || m;
       else if (fn === OPS.transform) m = Util.transform(m, argsArray[i]);
       else if (fn === OPS.setTextRenderingMode) hidden ||= argsArray[i][0] === 3;
-      else if (fn === OPS.showText) words = i;
-      else if (fn === OPS.paintImageXObject || fn === OPS.paintImageMaskXObject) { covered += Math.abs(m[0] * m[3] - m[1] * m[2]); picture = i; }
+      else if (fn === OPS.showText) words = true;
+      else if (fn === OPS.paintImageXObject || fn === OPS.paintImageMaskXObject) { const area = Math.abs(m[0] * m[3] - m[1] * m[2]); covered += area; if (words) over += area; }
     });
-    if (words < 0) continue;
+    if (!words) continue;
     withWords++;
-    if (covered >= width * height * 0.8 && (hidden || picture > words)) scans++;
+    if ((hidden ? covered : over) >= width * height * 0.8) scans++;
   }
   return scans > 0 && scans * 2 > withWords;
 }
@@ -112,14 +112,19 @@ function printedNumbers(tops, feet) {
 const UNITS = 'chapter lecture book part section letter canto essay act discourse stave'.split(' ');
 // "CHAPTEE XI", "CHAPTER ILI.", "LECTURES IV AND V": the word for a part of a book and what stands for its number.
 function unitOf(text) {
-  const m = /^[^\p{L}\p{N}]{0,4}(\p{Lu}\p{L}{2,8})[.,:]?\s+(.{1,40})$/u.exec(text);
+  const m = /^[^\p{L}\p{N}]{0,4}(\p{Lu}\p{L}{2,8})[.,:]?\s+(.{1,80})$/u.exec(text);
   if (!m) return null;
   const word = m[1].toLowerCase();
   const unit = UNITS.find((u) => word === u || word === `${u}s` || (u.length > 5 && Math.abs(word.length - u.length) <= 1 && word[0] === u[0] && likeness(word, u) >= 0.6));
-  return unit ? { unit: unit[0].toUpperCase() + unit.slice(1), many: word.endsWith('s') && word !== unit, number: m[2] } : null;
+  if (!unit) return null;
+  // "CHAPTER I. Of the Bridge" and "Chapter I — Of the Bridge" say the title in the same line.
+  const said = /^([\p{L}\p{N}|!-]{1,12})\s*(?:[.:]\s+|\s?[—–]\s*|\s-\s*)(\p{Lu}.{2,})$/u.exec(m[2]), titled = said && isNumbered(said[1]);
+  if (!titled && m[2].length > 40) return null;
+  return { unit: unit[0].toUpperCase() + unit.slice(1), many: word.endsWith('s') && word !== unit, number: titled ? said[1] : m[2], title: titled ? said[2] : '' };
 }
 
 const LIKE_A_NUMBER = /^\W*(?:\d{1,3}|[IVXLCivxlcmnHYUTKJj1|!\s]{1,9})\W*$/;
+const isNumbered = (text) => LIKE_A_NUMBER.test(text) || Boolean(wordNumberToInt(text.replace(/\W+$/, '')));
 // What a number was before it was misread, given the one before it. An unlikely one is not guessed at.
 const MISREAD = { l: 'I', L: 'I', 1: 'I', i: 'I', '|': 'I', '!': 'I', T: 'I', t: 'I', j: 'I', J: 'I', n: 'II', H: 'II', m: 'III', U: 'II', u: 'II', Y: 'V', y: 'V', v: 'V', x: 'X', K: 'X' };
 const oneOff = (a, b) => {   // the same but for one letter
@@ -168,12 +173,23 @@ export function readScan(pages, pdfLabels) {
   });
   pages.forEach((p, i) => { p.printed = labels[i]; p.pageLabel = labels[i] || String(p.page); });
 
+  // Nothing that may be a line of the text is ever taken for a head, nor any head that has one above it.
+  const lineLength = median(rows.flatMap((r, i) => r.filter((x) => x.x1 - x.x0 > pages[i].width * 0.6).map((x) => x.text.length))) || 60;
+  const prose = (row) => {
+    const words = row.text.split(' '), long = words.filter((w) => /\p{L}{4}/u.test(w));
+    return row.text.length >= lineLength * 0.5 && words.length >= 5 && upperShare(row.text) < 0.5 && long.filter((w) => /^\P{L}*\p{Ll}/u.test(w)).length * 2 >= long.length;
+  };
+  const above = (i, row) => rows[i].slice(0, rows[i].indexOf(row));
+  const isLabel = (w, i) => Boolean(labels[i]) && (w.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase() === labels[i] || numberIn(w.replace(/[^\p{L}\p{N}°|!]+/gu, '')) === Number(labels[i]));
+  const edges = (row) => [row.text.split(' ')[0], row.text.split(' ').at(-1)];
   // The heads that are certain: they say what a neighbour's says, in the same place, or bear the number of their page.
-  const bears = (row, i) => labels[i] && row.text.length <= 90 && [row.text.split(' ')[0], row.text.split(' ').at(-1)].some((w) => w === labels[i] || numberIn(w.replace(/[^\p{L}\p{N}°|!]+/gu, '')) === Number(labels[i]));
-  const heads = tops.map((own, i) => own.find((row) => bears(row, i) || (row.letters.length >= 4 && !(row.at > 0.12 && unitOf(row.text)) && near(i, 6, (j) => tops[j].some((x) => Math.abs(x.at - row.at) <= 0.04 && likeness(x.letters, row.letters) >= 0.6)))) || null);
-  // "CHAPTER V." and "CHAPTER VI." stand alike too, but lower than the heads do.
+  // "To" and "is" can be 10 and 15, and a short line of the text can be there twice: these wait for the others (below).
+  const bears = (row, i) => row.text.length <= 90 && !prose(row) && edges(row).some((w) => isLabel(w, i) && (/\d/.test(w) || row.lines.some((l) => l.text === w) || upperShare(row.text) >= 0.6));
+  const alike = (row, i) => row.letters.length >= 4 && !(row.at > 0.12 && unitOf(row.text)) && (row.letters.length >= 8 || upperShare(row.text) >= 0.6) && near(i, 6, (j) => tops[j].some((x) => (Math.abs(x.at - row.at) <= 0.04 && likeness(x.letters, row.letters) >= 0.6) || (rows[i][0] === row && row.at < x.at && rows[i].filter(prose).length >= 4 && likeness(x.letters, row.letters) >= 0.75)));
+  const heads = tops.map((own, i) => own.find((row) => (bears(row, i) || alike(row, i)) && !above(i, row).some(prose)) || null);
+  // "CHAPTER V." and "CHAPTER VI." stand alike too, but lower than the heads do. (Higher is a page that was cut closer.)
   const usual = (i) => { const at = []; for (let j = Math.max(0, i - 8); j <= i + 8 && j < pages.length; j++) if (heads[j]) at.push(heads[j].at); return at.length >= 3 ? median(at) : null; };
-  heads.map((h, i) => (h && usual(i) !== null && Math.abs(h.at - usual(i)) > 0.05 ? i : -1)).forEach((i) => { if (i >= 0) heads[i] = null; });
+  heads.map((h, i) => (h && usual(i) !== null && h.at - usual(i) > 0.05 ? i : -1)).forEach((i) => { if (i >= 0) heads[i] = null; });
   const gapOf = (i, row) => (rows[i][rows[i].indexOf(row) + 1]?.y ?? Infinity) - row.y;
   const certain = heads.map((h, i) => (h ? { at: h.at, gap: gapOf(i, h) / pages[i].height, letters: h.letters } : null));
   const full = rows.filter((r) => r.length >= 5).length, hasHeads = certain.filter(Boolean).length >= Math.max(3, full * 0.3);
@@ -184,7 +200,7 @@ export function readScan(pages, pdfLabels) {
       if (!head) {
         // One too garbled to be known by its words stands in the same place, as far from the text. A title page has none.
         const at = usual(i);
-        if (at !== null && rows[i].filter((r) => r.x1 - r.x0 > page.width * 0.6).length >= 4) head = tops[i].find((row) => Math.abs(row.at - at) <= gap * 0.4 && gapOf(i, row) / page.height >= gap * 0.7) || null;
+        if (at !== null && rows[i].filter((r) => r.x1 - r.x0 > page.width * 0.6).length >= 4) head = tops[i].find((row) => Math.abs(row.at - at) <= gap * 0.4 && gapOf(i, row) >= Math.max(gap * page.height * 0.7, step * 1.25) && !above(i, row).some(prose) && (!prose(row) || edges(row).some((w) => /\d/.test(w) && isLabel(w, i)))) || null;
       }
       if (!head) return;
       const gone = new Set(rows[i].splice(0, rows[i].indexOf(head) + 1).flatMap((r) => r.lines));   // and the stains above it
@@ -192,10 +208,12 @@ export function readScan(pages, pdfLabels) {
       rows[i].head = head;
     });
   }
+  const left = (i) => median(rows[i].filter((r) => r.x1 - r.x0 > pages[i].width * 0.5).map((r) => r.x0)) || pages[i].width;
   pages.forEach((page, i) => {
     const gone = new Set();
     for (const row of feet[i].slice().reverse()) {
-      const number = labels[i] && row.text.length <= 8 && (row.text === labels[i] || numberIn(row.text.replace(/[^\p{L}\p{N}]+/gu, '')) === Number(labels[i]));
+      // "is." can end a page, on page 15 too: a number read as letters stands apart from the text.
+      const number = row.text.length <= 8 && isLabel(row.text, i) && (/\d/.test(row.text) || row.x0 - left(i) > pages[i].width * 0.15 || row.y - (rows[i][rows[i].indexOf(row) - 1]?.y ?? -Infinity) >= step * 1.25);
       // "Digitized by …" stands under page after page. A note that names the same book as the one before it does not.
       let near = 0, same = 0;
       for (let j = Math.max(0, i - 4); j <= i + 4 && j < pages.length; j++) if (j !== i && feet[j].length) { near++; if (feet[j].some((x) => Math.abs(x.at - row.at) <= 0.03 && likeness(x.letters, row.letters) >= 0.7)) same++; }
@@ -224,17 +242,18 @@ export function readScan(pages, pdfLabels) {
   }));
 
   // A head all through the book is the book's own name, and no chapter's.
+  const headed = (r) => Boolean(r.head) && r.head.letters.length > 1 && !(r.head.text.length <= 8 && (numberIn(r.head.text.replace(/[^\p{L}\p{N}]+/gu, '')) || isRoman(r.head.text.replace(/\W+/g, ''))));
   const allThrough = (letters) => { const at = certain.flatMap((c, i) => (c && likeness(c.letters, letters) >= 0.75 ? [i] : [])); return at.length > 2 && at.at(-1) - at[0] > pages.length * 0.6; };
   const found = [], bare = [];
   rows.forEach((r, i) => {
     const inside = r.filter((row) => unitOf(row.text)).length > 2 || [r.head, ...r.slice(0, 3)].some((row) => row && /contents/i.test(row.text) && row.text.length < 40);   // a table of contents
-    const prose = r.filter((row) => row.x1 - row.x0 > (column[i].x1 - column[i].x0) * 0.85).length;
+    const wide = r.filter((row) => row.x1 - row.x0 > (column[i].x1 - column[i].x0) * 0.85).length;
     r.forEach((row, k) => {
-      const top = k <= 3 && !r.head, u = !inside && row.text.length <= 48 && (centred(row, i) || (top && /^\W*\p{Lu}{4}/u.test(row.text))) && unitOf(row.text);
-      if (u && u.number.split(/\s*(?:,|&|\band\b)\s*/i).every((x) => !x || LIKE_A_NUMBER.test(x) || wordNumberToInt(x.replace(/\W+$/, ''))) && (top ? row.at > 0.1 : alone(r, k))) { found.push({ i, k, row, u }); return; }
+      const top = k <= 3 && !headed(r), u = !inside && row.text.length <= 90 && (centred(row, i) || (top && /^\W*\p{Lu}{4}/u.test(row.text))) && unitOf(row.text);
+      if (u && u.number.split(/\s*(?:,|&|\band\b)\s*/i).every((x) => !x || isNumbered(x)) && (top ? row.at > 0.1 : alone(r, k))) { found.push({ i, k, row, u }); return; }
       const known = KNOWN_PART.test(row.text) && (!inside || /contents/i.test(row.text));
-      if (!r.head && k <= (known ? 5 : 2) && row.at >= 0.12 && centred(row, i) && isWords(row.text) && !allThrough(row.letters) && found.at(-1)?.i !== i) {
-        const follows = hasHeads && !inside && prose >= 3 && [1, 2, 3, 4, 5, 6].filter((d) => rows[i + d]?.head && likeness(rows[i + d].head.letters, row.letters) >= 0.75).length >= (labels[i] ? 1 : 2);
+      if (!headed(r) && k <= (known ? 5 : 2) && row.at >= 0.12 && centred(row, i) && isWords(row.text) && !allThrough(row.letters) && found.at(-1)?.i !== i) {
+        const follows = hasHeads && !inside && wide >= 3 && [1, 2, 3, 4, 5, 6].filter((d) => rows[i + d]?.head && likeness(rows[i + d].head.letters, row.letters) >= 0.75).length >= (labels[i] ? 1 : 2);
         const said = found.at(-1)?.known && i - found.at(-1).i <= 3 && likeness(found.at(-1).row.letters, row.letters) >= 0.8;   // a leaf with only the word, and the word again
         if ((known || follows) && !said) found.push({ i, k, row, known });
         return;
@@ -252,7 +271,10 @@ export function readScan(pages, pdfLabels) {
   }
 
   const last = {}, openings = [];
-  const deep = found.some((f) => f.u && /^(?:Book|Part)$/.test(f.u.unit)) && found.some((f) => f.u && !/^(?:Book|Part)$/.test(f.u.unit));
+  // A part holds the chapters, unless the parts come after the first of them and count from one again and again.
+  const units = found.filter((f) => f.u), first = (test) => units.findIndex((f) => test(f.u.unit)), isOther = (x) => !/^(?:Book|Part)$/.test(x);
+  const small = first(isOther) >= 0 && first((x) => x === 'Part') > first(isOther) && units.filter((f) => f.u.unit === 'Part' && numeral(f.u.number) === 1).length > 1;
+  const outer = (x) => x === 'Book' || (x === 'Part' && !small), deep = units.some((f) => outer(f.u.unit)) && units.some((f) => !outer(f.u.unit));
   let inside = false;
   for (const [at, f] of found.entries()) {
     const r = rows[f.i], own = openings.at(-1);
@@ -262,21 +284,24 @@ export function readScan(pages, pdfLabels) {
     if (f.u || f.bare) {
       const unit = f.u?.unit || 'Chapter', after = found.slice(at + 1).find((x) => x.u?.unit === unit)?.u, ns = f.u ? numbersOf(f.u, last[unit] || 0, after && isRoman(after.number.replace(/^\W+|\W+$/g, ''))) : [f.n];
       if (ns.every(Boolean)) { last[unit] = ns.at(-1); label = `${unit}${ns.length > 1 ? 's' : ''} ${ns.length > 1 ? `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}` : ns[0]}`; }
-      if (/^(?:Book|Part)$/.test(unit)) { inside = true; for (const k of Object.keys(last)) if (k !== unit) delete last[k]; } else if (deep && inside) depth = 1;
+      if (outer(unit)) { inside = true; for (const k of Object.keys(last)) if (k !== unit) delete last[k]; } else if (deep && inside) depth = 1;
+      if (small && unit === 'Part') depth++; else if (small) delete last.Part;
       const under = [];
       for (let k = f.k + 1; k < r.length && under.length < 4; k++) {
         const row = r[k], capitals = upperShare(row.text) >= 0.55, words = row.text.split(' ').filter((w) => w.length > 3);
         if (under.length && row.y - under.at(-1).y > Math.max(step, under.at(-1).height) * 1.75) break;
-        if (!centred(row, f.i) || !isWords(row.text) || unitOf(row.text) || !(capitals || (row.x1 - row.x0 < (column[f.i].x1 - column[f.i].x0) * 0.8 && words.length && words.every((w) => /^\P{L}*\p{Lu}/u.test(w)) && !/[,;]$/.test(row.text)))) break;
+        // A title in the line of the number can go on under it, from the same edge: "The Paradoxes of Chris-", "tianity".
+        const goes = Boolean(f.u?.title) && Math.abs(row.x0 - f.row.x0) <= pages[f.i].width * 0.02 && row.x1 < f.row.x1, broken = goes && /\p{L}-$/u.test((under.at(-1) || f.row).text);
+        if (!(centred(row, f.i) || goes) || !isWords(row.text) || unitOf(row.text) || !(capitals || broken || (row.x1 - row.x0 < (column[f.i].x1 - column[f.i].x0) * 0.8 && words.length && words.every((w) => /^\P{L}*\p{Lu}/u.test(w)) && !/[,;]$/.test(row.text)))) break;
         under.push(row); taken.add(row);
       }
-      title = under.map((x) => x.text).join(' ');
+      title = [f.u?.title, ...under.map((x) => x.text)].filter(Boolean).join(' ').replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
     } else title = f.row.text;
     for (const row of taken) mark(row, depth + 1, taken);   // "CHAPTER V." and its title are one heading
     title = title.replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^'"]+$/gu, '').slice(0, 160);
     openings.push({ page: pages[f.i].page, line: f.row.lines[0], label, title: title || label || f.row.text, depth, rows: taken, chapter: !f.known });
   }
-  const noWord = (w) => { const bare = w.replace(/[^\p{L}\p{N}]+/gu, ''); return !/\p{L}{2}/u.test(bare) || /^[[(]/.test(w) || Boolean(numberIn(bare) || isRoman(bare)); };
+  const noWord = (w, i) => { const bare = w.replace(/[^\p{L}\p{N}]+/gu, ''); return !/\p{L}{2}/u.test(bare) || /^[[(]|\d/.test(w) || isLabel(bare, i) || Boolean(isRoman(bare)); };
   openings.forEach((o, k) => {
     // The title was read once, over the chapter, and once more on every other page of it: what most of them say is right.
     // Unless the contents say it as it stands: a head can be misread the same way every time.
@@ -284,17 +309,18 @@ export function readScan(pages, pdfLabels) {
     const borneOut = rows.slice(0, openings.find((x) => x.chapter)?.page - 1 || 0).some((r) => r.some((row) => row.letters === own && !o.rows.has(row)));
     for (let i = o.page; i < (openings[k + 1]?.page ?? pages.length + 1) - 1; i++) {
       const words = (rows[i].head?.text || '').split(' ');
-      while (words.length && noWord(words[0])) words.shift();
-      while (words.length && noWord(words.at(-1))) words.pop();
+      while (words.length && noWord(words[0], i)) words.shift();
+      while (words.length && noWord(words.at(-1), i)) words.pop();
       const text = words.join(' ').replace(/[\s.,:;*^'"]+$/, ''), letters = lettersOf(text);
       if (letters && (likeness(letters, own) >= 0.7 || oneOff(letters, own)) && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
     }
     const best = [...said].sort((a, b) => b[1].n - a[1].n)[0];
     if (best && !borneOut && best[0] !== own && best[1].n >= 3 && best[1].n > (said.get(own)?.n || 0)) o.title = upperShare(o.title) >= 0.85 ? best[1].text.toUpperCase() : best[1].text;
-    for (const row of o.rows) for (const l of row.lines) l.opens = o;
-    delete o.rows;
   });
-  return openings.filter((o) => o.chapter).length >= 2 ? openings : [];
+  const trusted = openings.filter((o) => o.chapter).length >= 2 ? openings : [];
+  for (const o of trusted) for (const row of o.rows) for (const l of row.lines) l.opens = o;
+  for (const o of openings) delete o.rows;
+  return trusted;
 }
 
 /** The blocks of a scan by its own parts, and by its pages where it has none that can be trusted. */
@@ -308,11 +334,15 @@ export function partsOfScan(blocks, openings, pages, bookTitle, leaves = 40) {
   let from = blocks.findIndex((b) => b.page >= first.page);
   if (from < 0 || from > end) from = end;
   add(bookTitle || 'Opening', 0, from);
-  for (let page = first.page; from < end; page += leaves) {
-    let to = blocks.findIndex((b, i) => i >= from && b.page >= page + leaves);
+  // Two volumes in one file count from one twice: no part goes over that.
+  const nth = (page) => (/^\d+$/.test(pages[page - 1]?.printed) ? Number(pages[page - 1].printed) : null);
+  const upTo = (page) => { let was = nth(page); for (let p = page + 1; p < page + leaves; p++) { const n = nth(p); if (n !== null && was !== null && n < was) return p; was = n ?? was; } return page + leaves; };
+  for (let page = first.page, next; from < end; page = next) {
+    next = upTo(page);
+    let to = blocks.findIndex((b, i) => i >= from && b.page >= next);
     if (to < 0 || to > end) to = end;
     if (to === from) continue;
-    const a = pages[page - 1], b = pages[Math.max(page, Math.min(page + leaves - 1, blocks[to - 1].endPage || blocks[to - 1].page)) - 1];
+    const a = pages[page - 1], b = pages[Math.max(page, Math.min(next - 1, blocks[to - 1].endPage || blocks[to - 1].page)) - 1];
     const name = a.pageLabel === b.pageLabel ? `Page ${a.pageLabel}` : `Pages ${a.pageLabel}–${b.pageLabel}`;
     add(name, from, to);
     from = to;
@@ -320,7 +350,7 @@ export function partsOfScan(blocks, openings, pages, bookTitle, leaves = 40) {
 
   starts.forEach(({ o, at }, k) => {
     const to = starts[k + 1]?.at ?? blocks.length, above = o.depth ? starts.slice(0, k).findLast((s) => s.o.depth < o.depth)?.o.title : '';
-    add(o.title, at, to, { depth: o.depth, tocPath: above ? [above, o.title] : [o.title], ...(o.label ? { label: o.label } : {}) });
+    add(o.title, at, to, { opens: o, depth: o.depth, tocPath: above ? [above, o.title] : [o.title], ...(o.label ? { label: o.label } : {}) });
   });
   return parts;
 }
