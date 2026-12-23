@@ -12,6 +12,7 @@ import {
   normalizeHref,
   parseInlines,
   parseMarkdown,
+  verseEms,
   smartenText,
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
@@ -300,8 +301,8 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         afterBreak = true;
       } else if (block.type === 'verse') {
         // Never hyphenate verse lines
-        const lines = (block.lines || [])
-          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}${block.indents?.[i] ? ` style="margin-inline-start:${block.indents[i] * 0.5}em"` : ''}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
+        const ems = verseEms(block.indents), lines = (block.lines || [])
+          .map((ln, i) => `<p class="verse-line"${way(block.ways?.[i])}${ems[i] ? ` style="margin-inline-start:${ems[i]}em"` : ''}>${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
           .join('');
         out.push(`<div class="flow-block verse"${way({ dir: block.dir })}>${lines}</div>`);
         afterBreak = true;

@@ -169,14 +169,16 @@ const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013\uE000]))?
 
 // In a note of yours a citation stands by itself at the start of the note or after a full stop, and after "See", a comma or
 // a bracket it is part of what you say. After any other word of yours it is an aside, and takes brackets.
-const ALONE = /(?:^|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
-const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|on|of|to|at|with|and|or|than|is|are|cites?|quotes?|quoting|citing|after|following))[*_]*\s*$/iu;
+const ALONE = /(?:^[*_]*|\[[^\]\n]*@[^\]\n]*\]|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
+const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|and|or|cites?|quotes?|quoting|citing|following))[*_]*\s*$/iu;
 function inNote(before) {
-  const said = before.split(/\n[ \t]*\n/).at(-1).split(/^[ \t]*\[\^[^\]\s]+\]:/m).at(-1).replace(/^[ \t]*(?:>[ \t]*)+/gm, '').replace(/\s+/g, ' ').trimStart();
+  const said = before.split(/\n[ \t]*\n/).at(-1).split(/^[ \t]*\[\^[^\]\s]+\]:/m).at(-1).replace(/^[ \t]*(?:>[ \t]*)+/gm, '').split(/^[ \t]*(?:[-+*]|\d{1,3}[.)])[ \t]+/m).at(-1).replace(/\s+/g, ' ').trimStart();
   return LED_TO.test(said) ? 'led' : ALONE.test(said) ? 'alone' : 'aside';
 }
+// An address keeps its own brackets; one that only closes after it is not its own.
+const ADDRESS = /((?:https?:\/\/|www\.|doi:\s?|\b10\.\d{4,}\/)(?:[^\s()]|\([^\s()]*\))+)/i;
 function asAside(runs) {
-  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '').replace(/\(/g, '[').replace(/\)/g, ']') }));
+  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '').split(ADDRESS).map((t, i) => (i % 2 ? t : t.replace(/\(/g, '[').replace(/\)/g, ']'))).join('') }));
   const last = all.findLast((x) => x.text); if (last && !SHORTENED.test(all.map((x) => x.text).join('').trimEnd())) last.text = last.text.replace(/\.$/, '');
   return [{ text: '(' }, ...all, { text: ')' }];
 }

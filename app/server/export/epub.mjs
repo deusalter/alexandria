@@ -7,6 +7,7 @@ import {
   normalizeHref,
   parseInlines,
   parseMarkdown,
+  verseEms,
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
@@ -703,8 +704,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
   return out;
 }
 
-/** How far in a line of a poem stands: half an em for every space before it. */
-const verseIndent = (n, dir) => (n ? ` style="margin-${dir === 'rtl' ? 'right' : 'left'}: ${n * 0.5}em"` : '');
+const verseIndent = (ems, dir) => (ems ? ` style="margin-${dir === 'rtl' ? 'right' : 'left'}: ${ems}em"` : '');
 
 function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true, firstAfterHeading = false } = {}) {
   const parts = [], way = (w) => wayAttrs(w, ctx.book, { xml: true });
@@ -729,7 +729,7 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       parts.push(`<blockquote${way(block)}>\n${inner}\n</blockquote>`);
       afterBreak = true;
     } else if (block.type === 'verse') {
-      const lines = (block.lines || []).map((ln, i) => `<p${way(block.ways?.[i])}${verseIndent(block.indents?.[i], block.ways?.[i]?.dir || block.dir || ctx.book?.dir)}>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
+      const ems = verseEms(block.indents), lines = (block.lines || []).map((ln, i) => `<p${way(block.ways?.[i])}${verseIndent(ems[i], block.ways?.[i]?.dir || block.dir || ctx.book?.dir)}>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
       parts.push(`<div class="verse"${way({ dir: block.dir })}>\n${lines}\n</div>`);
       afterBreak = true;
     } else if (block.type === 'table') {

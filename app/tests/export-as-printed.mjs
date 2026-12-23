@@ -27,6 +27,8 @@ try {
   await saveManuscriptChapter(dir, ms.id, 1, { title: 'One', text: [
     'It is older than print.[^a] And so on.[^b] Then.[^c] And.[^d] Last.[^e]', '', '> Books must be read.', '', '| There is no frigate', '|   To take us', '', '## Inside', '', 'Words.', '', '```', '## not a heading', '```', '', '### Deeper', '', '1. First', '2. Second', '',
     '[^a]: The eye halts [@walden, 109]. It goes back.', '[^b]: See [@walden, 110], where he says so; cf. [@walden, 111].', '[^c]: [@walden, 112].', '[^d]: He agrees. [@walden, 113]', '[^e]: Weigh and', '    consider [@essays, 292].', ''].join('\n') });
+  await source('memory', { type: 'article-journal', title: 'Drawing from Memory', author: [{ family: 'Ames', given: 'Ada' }], 'container-title': 'Journal of Reading', volume: '19', page: '4-6', DOI: '10.1016/S0022-5371(80)90628-3', issued: { 'date-parts': [[1980]] } });
+  await saveManuscriptChapter(dir, ms.id, 2, { title: 'Two', text: ['A.[^f] B.[^g] C.[^h] D.[^i] E.[^j]', '', '| first line', `|${' '.repeat(71)}said far to the right`, `|${' '.repeat(36)}halfway`, '', '1. One', '   - inner', '2. Two', '', 'Then.', '', '- only', '', '[^f]: The eye halts [@memory], and halts again.', '[^g]: [@walden, 1] [@walden, 2].', '[^h]: That is what the mind is made of [@walden, 3].', '[^i]: *[@walden, 6]*', '[^j]: Two of them:', '', '    - [@walden, 4]', '    - [@walden, 5]', ''].join('\n') });
   const epub = new AdmZip((await exportManuscriptEpub(dir, ms.id)).buffer), entry = (re) => epub.getEntries().filter((x) => re.test(x.entryName)).map((x) => x.getData().toString('utf8')).join('\n');
   const docx = new AdmZip((await exportManuscriptDocx(dir, ms.id)).buffer), part = (n) => docx.getEntry('word/' + n).getData().toString('utf8');
   const book = await buildBook(dir, ms.id), html = typeof book === 'string' ? book : book.html, chapter = entry(/ch001\.xhtml$/), css = entry(/\.css$/);
@@ -45,6 +47,15 @@ try {
     assert.match(html, /<p class="verse-line" style="margin-inline-start:1em">\s*To take us<\/p>/);
     assert.match(plain(part('document.xml').replace(/<w:br\/>/g, '|').replace(/<w:t[^>]*> {2}/g, '__')), /frigate\|__To take us/);
   });
+  await check('an address in a note keeps its brackets, and what stands by itself in italics, in a list or after another gets none', () => {
+    for (const [kind, x] of [['EPUB', entry(/ch002\.xhtml$/)], ['Word', part('footnotes.xml')], ['PDF', html]]) {
+      const t = plain(x); assert.ok(t.includes('[1980]') && t.includes('10.1016/S0022-5371(80)90628-3)') && !t.includes('[80]'), kind + ': ' + t.slice(t.indexOf('The eye halts (Ada'), t.indexOf('The eye halts (Ada') + 200));
+      assert.ok(/, 1\. Ibid\., 2\./.test(t), kind + ', side by side'); assert.ok(t.includes('made of (ibid., 3).'), kind + ', after a sentence'); assert.ok(!/\(ibid\., [456]\)/i.test(t), kind + ', by itself');
+    }
+  });
+  await check('a line far to the right stays on the page, and the others keep their place beside it', () => {
+    assert.match(html, /margin-inline-start:12em">\s*said far/); assert.match(html, /margin-inline-start:6em">\s*halfway/); assert.match(entry(/ch002\.xhtml$/), /margin-left: 12em">\s*said far/);
+  });
   await check('a quotation is set in, with no line beside it', () => {
     assert.ok(!/blockquote[^{}]*\{[^}]*border-(?:left|right|inline-start): *[\d.]/.test(css + html), 'EPUB or PDF');
     assert.ok(!/w:styleId="Quote"(?:(?!<\/w:style>)[\s\S])*w:pBdr/.test(part('styles.xml')), 'Word');
@@ -55,10 +66,11 @@ try {
   });
   await check('in Word a heading inside a chapter is not heavier than the chapter, and a list has air around it', () => {
     assert.ok(!/w:styleId="Heading2"(?:(?!<\/w:style>)[\s\S])*<w:b\/>/.test(part('styles.xml')), 'bold');
-    const items = part('document.xml').match(/<w:p>(?:(?!<\/w:p>)[\s\S])*ListParagraph(?:(?!<\/w:p>)[\s\S])*<\/w:p>/g); assert.equal(items.length, 2); assert.match(items[0], /w:before="160"/); assert.match(items[1], /w:after="160"/);
+    const items = part('document.xml').match(/<w:p>(?:(?!<\/w:p>)[\s\S])*ListParagraph(?:(?!<\/w:p>)[\s\S])*<\/w:p>/g).map((p) => [plain(p), /w:before="160"/.test(p), /w:after="160"/.test(p)]);
+    assert.deepEqual(items, [['First', true, false], ['Second', false, true], ['One', true, false], ['inner', false, false], ['Two', false, true], ['only', true, true]]);
   });
   await check('in Markdown the headings of a chapter stand below it, and code stays as it is', async () => {
-    const md = (await exportManuscriptMarkdown(dir, ms.id)).content; assert.deepEqual(md.match(/^#+ .*$/gm), ['# The Slow Reader', '## One', '### Inside', '## not a heading', '#### Deeper', '## Bibliography']);
+    const md = (await exportManuscriptMarkdown(dir, ms.id)).content; assert.deepEqual(md.match(/^#+ .*$/gm), ['# The Slow Reader', '## One', '### Inside', '## not a heading', '#### Deeper', '## Two', '## Bibliography']);
   });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
 console.log('failed: ' + failed);

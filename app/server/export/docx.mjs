@@ -292,7 +292,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
   const out = [];
   let afterBreakOrHeading = firstAfterHeading;
 
-  for (const block of blocks || []) {
+  for (const [at, block] of (blocks || []).entries()) {
     if (block.type === 'heading') {
       const level = Math.max(1, Math.min(4, block.level));
       const styleName = `Heading${level}`;
@@ -359,7 +359,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
 
     if (block.type === 'list') {
       const numId = block.ordered ? ctx.addOrderedList(block.start) : 1;
-      const all = block.items || [], airy = ctx.preset === 'essay';
+      const all = block.items || [], airy = ctx.preset === 'essay', above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
       for (const [ii, itemBlocks] of all.entries()) {
         for (let bi = 0; bi < itemBlocks.length; bi++) {
           const itemBlock = itemBlocks[bi];
@@ -369,7 +369,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
               pStyle: 'ListParagraph',
               way: itemBlock,
               ...(bi === 0 ? { numId, ilvl: 0 } : { ind: { left: 720 } }),
-              ...(airy && ii === 0 && bi === 0 ? { spacing: { before: 160 } } : airy && ii === all.length - 1 && bi === itemBlocks.length - 1 ? { spacing: { after: 160 } } : {}),
+              ...((b, a) => (b || a ? { spacing: { ...(b ? { before: 160 } : {}), ...(a ? { after: 160 } : {}) } } : {}))(above && ii === 0 && bi === 0, below && ii === all.length - 1 && bi === itemBlocks.length - 1),
             }));
           } else {
             out.push(...renderBlocks([itemBlock], ctx, chapterFootnotes, { sceneBreakGlyph, isQuote }));
