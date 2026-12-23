@@ -149,6 +149,20 @@ try {
     assert.ok(/ is\./.test(text) && !/THE FORD/.test(text), 'the last word is there, and no head');
   });
 
+  await check('Two pages that begin alike, or with one word, lose nothing; a head in small letters goes all the same', async () => {
+    const pages = [], alike = { 6: 'morning', 8: 'evening' }, alone = { 10: 'To.', 15: 'is.' };
+    for (let n = 1; n <= 24; n++) {
+      const lines = body(n, alike[n] ? 60 : 82);
+      if (alike[n]) lines[0][0] = `and when the keeper of the bridge came back in the ${alike[n]}`;
+      pages.push([...(alike[n] ? [] : alone[n] ? [[alone[n], 68, 10, 60]] : [head(n % 2 ? `THE FORD ${n}` : `${n} THE FORD`)]), ...lines]);
+    }
+    const { all } = await read(scan(pages, { title: 'The Ford' }), 'alike.pdf'), text = all.replace(/\s+/g, ' ');
+    const lost = ['came back in the morning', 'came back in the evening', 'To. ', 'is. '].filter((line) => !text.includes(line)); assert.deepEqual(lost, []);
+    assert.ok(!/THE FORD/.test(text), 'no head');
+    const said = 'what the keeper of the bridge wrote down', small = Array.from({ length: 24 }, (_, i) => [[said, 40, 10, 110], ...body(i + 1)]);
+    assert.ok(!(await read(scan(small, { title: 'Small Letters' }), 'small.pdf')).all.includes(said), 'a head in small letters');
+  });
+
   await check('A title stays when the part of the book has another name', async () => {
     const pages = Array.from({ length: 20 }, (_, i) => (i === 0 ? [['PREFACE', 130, 12, middle('PREFACE', 12)], ...body(1, 200)] : i === 12 ? [['CHAPTER I', 130, 12, middle('CHAPTER I', 12)], ...body(13, 200)] : [head(`THE FORD ${i + 1}`), ...body(i + 1)]));
     const one = await read(scan(pages, { title: 'One Chapter' }), 'one.pdf');

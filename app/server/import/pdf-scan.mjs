@@ -162,7 +162,7 @@ const isWords = (text) => (text.match(/\p{L}/gu) || []).length >= 4 && (text.mat
 export function readScan(pages, pdfLabels) {
   const rows = pages.map(rowsOf), step = median(rows.flatMap((r) => r.slice(1).map((x, i) => x.y - r[i].y).filter((d) => d > 4 && d < 35))) || 12;
   const tops = rows.map((r) => r.slice(0, 4).filter((x) => x.at <= 0.22)), feet = rows.map((r) => r.slice(-2).filter((x) => x.at >= 0.8));
-  const near = (i, reach, fn) => { for (let j = Math.max(0, i - reach); j <= i + reach && j < pages.length; j++) if (j !== i && fn(j)) return true; return false; };
+  const near = (i, reach, fn, times = 1) => { for (let j = Math.max(0, i - reach); j <= i + reach && j < pages.length; j++) if (j !== i && fn(j) && !--times) return true; return false; };
 
   // The numbers a scan's file gives its pages were read by a machine too ("4" for "iv"): what its neighbours bear out goes first.
   const read = printedNumbers(tops, feet), mostly = read.filter(Boolean).length > pages.length / 2;
@@ -179,18 +179,20 @@ export function readScan(pages, pdfLabels) {
     const words = row.text.split(' '), long = words.filter((w) => /\p{L}{4}/u.test(w));
     return row.text.length >= lineLength * 0.5 && words.length >= 5 && upperShare(row.text) < 0.5 && long.filter((w) => /^\P{L}*\p{Ll}/u.test(w)).length * 2 >= long.length;
   };
+  const gapOf = (i, row) => (rows[i][rows[i].indexOf(row) + 1]?.y ?? Infinity) - row.y;
+  const left = (i) => median(rows[i].filter((r) => r.x1 - r.x0 > pages[i].width * 0.5).map((r) => r.x0)) || pages[i].width;
+  const apart = (row, i) => row.x0 - left(i) > pages[i].width * 0.15 || gapOf(i, row) >= step * 1.25;   // "To." can be the end of a sentence
   const above = (i, row) => rows[i].slice(0, rows[i].indexOf(row));
   const isLabel = (w, i) => Boolean(labels[i]) && (w.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase() === labels[i] || numberIn(w.replace(/[^\p{L}\p{N}°|!]+/gu, '')) === Number(labels[i]));
   const edges = (row) => [row.text.split(' ')[0], row.text.split(' ').at(-1)];
   // The heads that are certain: they say what a neighbour's says, in the same place, or bear the number of their page.
   // "To" and "is" can be 10 and 15, and a short line of the text can be there twice: these wait for the others (below).
-  const bears = (row, i) => row.text.length <= 90 && !prose(row) && edges(row).some((w) => isLabel(w, i) && (/\d/.test(w) || row.lines.some((l) => l.text === w) || upperShare(row.text) >= 0.6));
-  const alike = (row, i) => row.letters.length >= 4 && !(row.at > 0.12 && unitOf(row.text)) && (row.letters.length >= 8 || upperShare(row.text) >= 0.6) && near(i, 6, (j) => tops[j].some((x) => (Math.abs(x.at - row.at) <= 0.04 && likeness(x.letters, row.letters) >= 0.6) || (rows[i][0] === row && row.at < x.at && rows[i].filter(prose).length >= 4 && likeness(x.letters, row.letters) >= 0.75)));
+  const bears = (row, i) => row.text.length <= 90 && !prose(row) && edges(row).some((w) => isLabel(w, i) && (/\d/.test(w) || (row.lines.some((l) => l.text === w) && (row.lines.length > 1 || apart(row, i))) || upperShare(row.text) >= 0.6));
+  const alike = (row, i) => row.letters.length >= 4 && !(row.at > 0.12 && unitOf(row.text)) && (row.letters.length >= 8 || upperShare(row.text) >= 0.6) && near(i, 6, (j) => tops[j].some((x) => (Math.abs(x.at - row.at) <= 0.04 && likeness(x.letters, row.letters) >= 0.6) || (rows[i][0] === row && row.at < x.at && rows[i].filter(prose).length >= 4 && likeness(x.letters, row.letters) >= 0.75)), prose(row) ? 3 : 1);   // two pages can begin alike; what might be text is a head only where it stands again and again
   const heads = tops.map((own, i) => own.find((row) => (bears(row, i) || alike(row, i)) && !above(i, row).some(prose)) || null);
   // "CHAPTER V." and "CHAPTER VI." stand alike too, but lower than the heads do. (Higher is a page that was cut closer.)
   const usual = (i) => { const at = []; for (let j = Math.max(0, i - 8); j <= i + 8 && j < pages.length; j++) if (heads[j]) at.push(heads[j].at); return at.length >= 3 ? median(at) : null; };
   heads.map((h, i) => (h && usual(i) !== null && h.at - usual(i) > 0.05 ? i : -1)).forEach((i) => { if (i >= 0) heads[i] = null; });
-  const gapOf = (i, row) => (rows[i][rows[i].indexOf(row) + 1]?.y ?? Infinity) - row.y;
   const certain = heads.map((h, i) => (h ? { at: h.at, gap: gapOf(i, h) / pages[i].height, letters: h.letters } : null));
   const full = rows.filter((r) => r.length >= 5).length, hasHeads = certain.filter(Boolean).length >= Math.max(3, full * 0.3);
   const gap = median(certain.filter(Boolean).map((c) => c.gap).filter(Number.isFinite));
@@ -208,7 +210,6 @@ export function readScan(pages, pdfLabels) {
       rows[i].head = head;
     });
   }
-  const left = (i) => median(rows[i].filter((r) => r.x1 - r.x0 > pages[i].width * 0.5).map((r) => r.x0)) || pages[i].width;
   pages.forEach((page, i) => {
     const gone = new Set();
     for (const row of feet[i].slice().reverse()) {
