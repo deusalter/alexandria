@@ -15,6 +15,9 @@
 .ask-others { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); padding: var(--s-3) var(--s-4) var(--s-3) var(--edge); border-top: 1px solid var(--rule); font-size: var(--t-2); line-height: var(--l-2); } .ask-others a { color: var(--ground-soft); text-decoration: none; padding: var(--s-1) var(--s-2); margin-left: calc(var(--s-2) * -1); } .ask-others a:hover, .ask-others a:focus-visible { color: var(--ground-ink); background: var(--wash-1); } .ask-none .ask-others { padding: var(--s-4) 0 0; margin-top: var(--s-4); border-top: 1px solid var(--rule); }
 @media (max-width: 1099px) { .page.asking { grid-template-columns: calc(280 * var(--u)) minmax(0, 1fr); } .ask-main { padding-left: var(--s-5); } }
 
+.ask-side .ask-ways { margin: 0 var(--s-4) 0 var(--edge); }
+.ask-undecided { margin-top: var(--s-4); } .ask-undecided ul { list-style: none; margin: 0; padding: 0; }
+.ask-one { --hand: var(--v-claude, var(--p-claude)); } .ask-one[data-agent=codex] { --hand: var(--v-codex, var(--p-codex)); } .ask-one[data-agent=antigravity] { --hand: var(--v-antigravity, var(--p-antigravity)); } .ask-one.waits :is(blockquote, .ask-body) { color: var(--hand); border-left-style: dotted; border-left-color: currentColor; } .ask-foot > b { font-weight: 400; color: var(--hand); } .ask-take { display: flex; gap: var(--s-4); margin-left: auto; } .ask-one > blockquote:first-child { font-size: var(--t-3); }
 /* Laying a passage from the Reader with a question or claim: one quiet leaf over the text. */
 .ev-pick { position: absolute; z-index: 26; width: calc(340 * var(--u, 1px)); max-width: calc(100% - 2 * var(--s-4)); max-height: min(calc(420 * var(--u, 1px)), calc(100% - 88 * var(--u, 1px))); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); }
 .ev-pick.busy { opacity: .65; cursor: progress; }
