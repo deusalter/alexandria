@@ -2,6 +2,7 @@
    each agent knocked out of its own bitten ground. */
 html[data-theme=mordant] {
   --ground: #F3EDDD; --ground-2: #EEE5CE; --leaf: #F3EDDD; --ink: #24201C; --ink-soft: #6e5e4c; --rule: #d8ccb2; --accent: #A93E19;
+  --chosen: 10%;
   --ground-ink: #24201C; --ground-soft: #6e5e4c;
   --ink-you: #3B2416; --p-you: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
@@ -18,6 +19,7 @@ html[data-theme=mordant] {
   --dur: 420ms; --ease: cubic-bezier(.3, .6, .1, 1);
 }
 html[data-theme=mordant][data-light=night] {
+  --chosen-ink: #9A2406; --chosen: 30%; /* an ember: seen at once, and hardly lighter than the paper */
   --ground: #100C0A; --ground-2: #1C1512; --leaf: #1C1512; --ink: #D8C8AC; --ink-soft: #9a8a74; --rule: #3a2e26; --accent: #E9A36B;
   --ground-ink: #D8C8AC; --ground-soft: #9a8a74;
   --ink-you: #E9A36B; --p-you: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
@@ -69,6 +71,11 @@ html[data-theme=mordant][data-light=night] .tether.you { stroke: var(--p-you); }
 /* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
 html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
 html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
+/* words you choose there: by day the ground is bitten deeper, by night it is lighter; what you wrote yourself stands on paper */
+html[data-theme=mordant] .mk-agent { --chosen-ink: #000; --chosen: 35%; }
+html[data-theme=mordant][data-light=night] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 18%; }
+html[data-theme=mordant] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: initial; --chosen: 10%; }
+html[data-theme=mordant][data-light=night] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: #9A2406; --chosen: 30%; }
 /* beside a page the ground is bitten less deep, so that the page is still what is seen first */
 html[data-theme=mordant][data-light=day] .margin > .gloss { --ag: color-mix(in srgb, var(--g-claude) 85%, #fff); }
 html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=codex] { --ag: color-mix(in srgb, var(--g-codex) 85%, #fff); }
