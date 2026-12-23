@@ -49,6 +49,7 @@ function plain(el, ctx) {
 
 /** fitTitle(strip): sets the title there as large as it can be. */
 export function mountClassics(page, app, fitTitle) {
+  let sure = null, asking = false; // sure: the archive's books, as they were when the list of the ten was asked for
   let books = [], guide = [], ctx = null, gone = false, drawn = '', hand = ''; // guide: that one book, or none
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf' });
@@ -66,10 +67,11 @@ export function mountClassics(page, app, fitTitle) {
     for (const b of books) { b.workId = b.workId || added.get(b.name) || null; b.offered = !b.workId; }
     for (const b of books) if (here(b)) Object.assign(b, A.get(b.workId), { id: b.id, workId: b.workId, offered: false }); // drawn as it is in your library
     // A book of your own takes you to your shelf, whether this page hears of it first or what adds it does. Those of the ten stand here beside the others for as long as you stay.
-    const { arg, hash } = state.route, other = arg !== 'classics' && A.works.find(w => !w.guide && !books.some(b => b.workId === w.id)), first = !adding.size && other; // while one of the ten is being added, the other may be that one
-    if (first) { bring(arg ? null : first.id); if (gone) return; } // not yet, while a menu is open or you write an address: until then everything stays where it is
-    else if (!other && yours() && hash === '#library') replace('#library/classics');
-    const b = chosen(), left = books.filter(x => x.offered), mine = yours() && !first, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
+    const { arg, hash } = state.route, other = arg !== 'classics' && A.works.find(w => !w.guide && !books.some(b => b.workId === w.id)), came = other && !adding.size; // while one of the ten is being added, it may be that one
+    if (!other) { if (yours() && hash === '#library') replace('#library/classics'); }
+    else if (came && sure !== A.works) follow(); // it may be one of the ten, come since they were asked for
+    else if (came) { bring(arg ? null : other.id); if (gone) return; } // not yet, while a menu is open or you write an address
+    const b = chosen(), left = books.filter(x => x.offered), mine = yours() && !came, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[2]) lead.append(...own('Add books', 'word').reverse());
@@ -88,11 +90,16 @@ export function mountClassics(page, app, fitTitle) {
   const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: shown().map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
   // What came to the archive meanwhile is drawn on the page that is here, so that the focus stays where it is.
-  const learn = got => { for (const b of got.books) if (b.workId) added.set(b.name, b.workId); else if (!adding.has(b.name)) added.delete(b.name); }; // removed since
-  const follow = () => { if (ctx && !adding.size) api('GET', '/api/starters').then(got => { if (gone) return; learn(got); books.forEach(b => { b.workId = null; }); draw(); }, () => {}); };
+  const learn = (got, works) => { sure = works; for (const b of got.books) if (b.workId) added.set(b.name, b.workId); else if (!adding.has(b.name)) added.delete(b.name); }; // removed since
+  function follow() {
+    if (!ctx || adding.size || asking) return;
+    const works = A.works; asking = true;
+    api('GET', '/api/starters').then(got => { asking = false; if (gone) return; if (works !== A.works) { follow(); return; } learn(got, works); books.forEach(b => { b.workId = null; }); draw(); }, () => { asking = false; });
+  }
+  const before = A.works;
   api('GET', '/api/starters').then(got => {
     if (gone) return;
-    learn(got);
+    learn(got, before);
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();

@@ -34,7 +34,7 @@ try {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
       await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), stood = await from();
       const done = page.waitForRequest((r) => /\/api\/import\/imp-/.test(r.url())); await page.evaluate(() => { window.was = ALEXANDRIA.works; }); told.free(); await done; await page.waitForFunction(() => ALEXANDRIA.works !== window.was); await page.waitForTimeout(400); // what adds it has read the archive again, and waits for the menu
-      const answered = page.waitForResponse((r) => r.url().endsWith('/api/starters')); ten.free(); await (await answered).finished(); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const answered = page.waitForResponse((r) => r.url().endsWith('/api/starters')); ten.free(); await (await answered).finished(); await page.waitForTimeout(400);
       ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood, `the word of the menu went from ${stood} to ${await from()}`); await page.keyboard.press('Escape'); await onShelf(page, 'Northern Soundings');
     }),
     runner.check('it is there when the ten have not been answered at all', async () => {
@@ -53,6 +53,14 @@ try {
       await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen;
       await bring('Northern Soundings'); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => w.title === 'Northern Soundings')); one.free();
       await onShelf(page, 'Northern Soundings'); ok(await page.locator('.shelf [role=option]').count() >= 2, 'the one of the ten is not beside it');
+    }),
+    runner.check('a book of the ten is not taken for one of your own by a list from before it came', async () => {
+      const { srv, page } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json(), add = (b) => fetch(`${srv.baseUrl}/api/starters/${b.name}`, { method: 'POST', headers: srv.headers });
+      let free, came, n = 0; const go = new Promise((r) => { free = r; }), seen = new Promise((r) => { came = r; });
+      await page.route('**/api/starters', async (route) => { if (n++) return route.continue(); const old = await route.fetch(); came(); await go; return route.fulfill({ response: old }); });
+      await add(books[3]); await seen; await add(books[6]); await page.waitForFunction(() => ALEXANDRIA.works.filter((w) => !w.guide).length === 2); await page.waitForTimeout(300); free();
+      await page.waitForFunction(() => location.hash !== '#library' || document.querySelectorAll('.shelf [role=option]').length < 10); await page.waitForTimeout(300);
+      const at = await stands(page); ok(at.ten && at.hash === '#library/classics', 'it left the others: ' + JSON.stringify(at));
     }),
     runner.check('a book of the ten stays beside the others, wherever it was added; one of your own then goes to your shelf', async () => {
       const { srv, page, bring } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json();
