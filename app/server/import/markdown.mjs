@@ -4,6 +4,7 @@ import {
   httpError,
   stripSoftHyphens,
   collapseProseWhitespace,
+  joinWrappedLines,
   computeSourceHash,
   inspectAndSanitizeImage,
   sanitizeAssetFilename,
@@ -916,7 +917,7 @@ function extractFootnoteDefinitions(bodyText) {
         while (peek < lines.length && !lines[peek].trim()) peek++;
         if (peek < lines.length && /^(?: {2,}|\t)\S/.test(lines[peek])) {
           if (curParaLines.length) {
-            rawParas.push(curParaLines.join(' '));
+            rawParas.push(joinWrappedLines(curParaLines));
             curParaLines = [];
           }
           i = peek;
@@ -949,7 +950,7 @@ function extractFootnoteDefinitions(bodyText) {
       break;
     }
 
-    if (curParaLines.length) rawParas.push(curParaLines.join(' '));
+    if (curParaLines.length) rawParas.push(joinWrappedLines(curParaLines));
 
     const parsedParas = rawParas.map((p) => parseMarkdownInline(p, null)).filter((p) => p.text.length > 0);
     if (parsedParas.length > 0) {
@@ -1223,7 +1224,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         const inner = lines[i].replace(/^ {0,3}>\s?/, '');
         if (!inner.trim()) {
           if (curQ.length) {
-            quoteParas.push(curQ.join(' '));
+            quoteParas.push(joinWrappedLines(curQ));
             curQ = [];
           }
         } else {
@@ -1231,7 +1232,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         }
         i++;
       }
-      if (curQ.length) quoteParas.push(curQ.join(' '));
+      if (curQ.length) quoteParas.push(joinWrappedLines(curQ));
 
       for (const qp of quoteParas) {
         const rich = parseMarkdownInline(qp, footnoteDefs);
@@ -1326,7 +1327,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         itemLines.push(lines[i].trim());
         i++;
       }
-      const rich = parseMarkdownInline(itemLines.join(' '), footnoteDefs);
+      const rich = parseMarkdownInline(joinWrappedLines(itemLines), footnoteDefs);
       if (rich.text) {
         items.push({
           kind: 'p',
@@ -1375,7 +1376,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
       i++;
     }
 
-    const rich = parseMarkdownInline(paraLines.join(' '), footnoteDefs);
+    const rich = parseMarkdownInline(joinWrappedLines(paraLines), footnoteDefs);
     if (!rich.text) continue;
     if (setextLevel > 0) {
       items.push({
