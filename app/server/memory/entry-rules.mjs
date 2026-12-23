@@ -67,12 +67,26 @@ export function idsTaken(rules, ids) {
   return new Set([...ids.carried, ...ids.given.keys(), ...[...rules.items, ...rules.allow].filter((x) => x.files).flatMap((x) => [x.ref, x.was || x.ref])]);
 }
 
-/** The files a new rule for `ref` names: that of its entry when it has no `id` in it, and those its rule had. */
+/**
+ * The files a new rule for `ref` names: that of its entry when it has no `id` in it or another file has the same
+ * one, and those its rule had.
+ */
 export function filesFor(rules, ref, ids) {
-  const { file, long } = ids.given.get(ref) || {};
+  const { file, long: other, says } = ids.given.get(ref) || {};
+  const long = other || (says && [...ids.given.values()].some((x) => x.says === says && x.file !== file));
   const before = rules.filter((x) => x.ref === ref && names(x, file)).flatMap((x) => x.files);
   const files = [...new Set([...before, ...(long ? [file] : [])])];
   return files.length ? { files } : {};
+}
+
+/**
+ * The mark of an entry that has the same `id` written in it as the entry `ref`: one of them is a copy of the other.
+ * Only one is known by that id, and which one changes as files come and go.
+ */
+export function ruleOfTwin(items, ref, ids) {
+  const { file, says } = ids.given.get(ref) || {};
+  if (!says) return null;
+  return items.find((x) => (says !== ref && x.ref === says) || x.was === says || x.files?.some((f) => f !== file && ids.wrote.get(f) === says)) || null;
 }
 
 /** Whether a rule still holds for the entry `ref` after its own was taken away: then only an opening opens it. */
@@ -87,7 +101,8 @@ export function heldByOthers(rules, before, ref, ids) {
  * - a rule that waited for its file has the id of that one when it is back;
  * - an entry that was given an `id` of its own since has a rule for that id too.
  * What you opened to agents is never opened for another file: it is listed under the id its entry has now, and given
- * up when the entry is gone and another has its id.
+ * up when the entry is gone and another has its id. When it has the id of a private one that is gone, the rule of
+ * that one waits for its file.
  */
 export function learnFiles({ items, allow }, ids) {
   let news = false;
@@ -112,6 +127,12 @@ export function learnFiles({ items, allow }, ids) {
     return id ? [{ ...rule, ref: id }] : [];
   };
   const next = { items: items.map(learn), allow: allow.flatMap(open) };
+  for (const { ref, files } of next.allow) {
+    const file = files?.find((f) => f === ids.given.get(ref)?.file);
+    if (!file || next.items.some((x) => names(x, file)) || !next.items.some((x) => x.ref === ref && x.files)) continue;
+    news = true;
+    next.items = rulesOfOthers(next.items, ref, ids, { strip: false, wait: true });
+  }
   const said = new Set(next.items.map((x) => x.ref));
   for (const [id, { file, long }] of ids.given) {
     if (long || said.has(id)) continue;

@@ -543,36 +543,93 @@ try {
     assert.equal(await fs.readFile(at('privacy/exclusions.json'), 'utf8'), before);
   });
 
-  await check('a private entry with an id of its own stays private when you copy its file, whichever of the two has the id then', async () => {
-    const text = (name) => `---\nid: h-${name.toLowerCase()}\ndate: 2025-11-01\n---\n\nThe barge of ${name}.\n`;
-    const is = async (...names) => {
-      const ids = await until(names);
-      return Object.fromEntries(await Promise.all(names.map(async (n) => [n, await isExcluded(dir, ids[n])])));
+  // Copies of an entry that has an id of its own: only one is known by it, and which one changes as files come and go.
+  const copies = (name) => {
+    const entry = (n, id = true) => `---\n${id ? `id: h-${name.toLowerCase()}\n` : ''}date: 2025-11-01\n---\n\nThe barge of ${name}.\n`;
+    const file = (n) => yours(`${name} ${n}`);
+    return {
+      put: (n, id) => put(file(n), entry(n, id)),
+      rm: (n) => fs.rm(at(file(n))),
+      edit: (n) => fs.appendFile(at(file(n)), 'And more.\n'),
+      rename: (n, to) => fs.rename(at(file(n)), at(file(to))),
+      mark: async (n) => shut((await entries())[`${name} ${n}`]),
+      open: async (n) => ask('DELETE', `/api/privacy/exclusions?ref=${(await entries())[`${name} ${n}`]}`),
+      // Waits until exactly these are there with these answers, and Settings says the same as agents are told.
+      async are(wanted, what) {
+        const end = Date.now() + 8000;
+        for (;;) {
+          const ids = Object.entries(await entries()).filter(([n]) => n.startsWith(`${name} `));
+          const rules = await ask('GET', '/api/privacy/exclusions');
+          const has = (list, id) => list.some((x) => x.ref === id);
+          const told = {}, seen = {};
+          for (const [n, id] of ids) {
+            told[n.slice(name.length + 1)] = await isExcluded(dir, id);
+            seen[n.slice(name.length + 1)] = has(rules.items, id) || (!has(rules.allow, id) && id in rules.alike);
+          }
+          try {
+            assert.deepEqual(told, wanted, what);
+            assert.deepEqual(seen, wanted, `${what}, in Settings`);
+            return;
+          } catch (err) {
+            if (Date.now() > end) throw err;
+          }
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      },
     };
-    await put(yours('Moor'), text('Moor'));
-    await put(yours('Alder'), text('Alder'));
-    await until(['Moor', 'Alder']);
-    await shut('h-moor');
-    await put(yours('Birch'), text('Moor'));
-    const ids = await until(['Birch']);
-    assert.deepEqual([ids.Birch, ids.Moor === 'h-moor'], ['h-moor', false], 'The copy has its id');
-    assert.deepEqual(await is('Moor', 'Birch', 'Alder'), { Moor: true, Birch: true, Alder: false });
-    // Each is opened by itself, and the other stays private, also when it has its id again.
-    const moor = (await entries()).Moor;
-    await ask('DELETE', '/api/privacy/exclusions?ref=h-moor');
-    assert.deepEqual(await is('Moor', 'Birch'), { Moor: true, Birch: false });
-    await fs.rm(at(yours('Birch')));
-    const end = Date.now() + 6000;
-    while ((await entries()).Moor !== 'h-moor' && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
-    assert.equal((await entries()).Moor, 'h-moor');
-    assert.deepEqual(await is('Moor'), { Moor: true });
-    // The one that has lost its id is opened, and the one that has it stays private.
-    await put(yours('Birch'), text('Moor'));
-    await until(['Birch']);
-    while ((await entries()).Moor === 'h-moor' && Date.now() < end + 6000) await new Promise((r) => setTimeout(r, 40));
-    await shut('h-moor');
-    await ask('DELETE', `/api/privacy/exclusions?ref=${moor}`);
-    assert.deepEqual(await is('Moor', 'Birch'), { Moor: false, Birch: true });
+  };
+
+  await check('a private entry with an id of its own stays private when you copy its file, whichever of the two has the id then', async () => {
+    const it = copies('Moor');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied');
+    await it.open('B');
+    await it.are({ M: true, B: false }, 'The copy opened');
+    await it.edit('B');
+    await it.are({ M: true, B: false }, 'The copy written in');
+    await it.rm('B');
+    await it.are({ M: true }, 'The copy gone');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied again');
+    await it.open('M');
+    await it.are({ M: false, B: true }, 'The first one opened');
+    await it.rm('B');
+    await it.are({ M: false }, 'The copy gone again');
+    await it.put('B');
+    await it.are({ M: false, B: true }, 'The copy back');
+  });
+
+  await check('an opened copy that gets the id of a private entry does not open that one', async () => {
+    const it = copies('Fen');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.put('C');
+    await it.are({ M: true, B: true, C: true }, 'Copied twice');
+    await it.open('C');
+    await it.are({ M: true, B: true, C: false }, 'One opened');
+    await it.rm('B');
+    await it.are({ M: true, C: false }, 'The one with the id gone');
+    await it.rename('M', 'Z');
+    await it.are({ Z: true, C: false }, 'The first one renamed');
+    await it.put('A');
+    await it.are({ A: true, Z: true, C: false }, 'Copied once more');
+  });
+
+  await check('an entry that was marked before it had an id stays marked beside a copy of it that you open', async () => {
+    const it = copies('Weir');
+    await it.put('M', false);
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Given an id, and copied');
+    await it.open('M');
+    await it.are({ M: false, B: true }, 'The first one opened');
   });
 
   await check('rules that cannot be read keep nobody from writing', async () => {

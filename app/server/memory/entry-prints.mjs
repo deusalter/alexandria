@@ -80,7 +80,8 @@ export async function withDoubted(dirAbs, rules, names, prints) {
     for (const name of names) {
       const size = (await fs.stat(path.join(dirAbs, name)).catch(() => null))?.size;
       for (const [f, was] of changed) {
-        if (f === name || size !== was.size || !same(await printOf(dirAbs, name), was)) continue;
+        // One that had these words the last time too is a copy, and the other was only written in.
+        if (f === name || size !== was.size || same(prints.files[name], was) || !same(await printOf(dirAbs, name), was)) continue;
         twins.set(f, [...(twins.get(f) || []), name]);
       }
     }

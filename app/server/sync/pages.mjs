@@ -145,7 +145,7 @@ export async function idsOfEntries(dirAbs) {
   const given = new Map();
   // Two files can have one `id` written in them, when you copied one: then only the first is known by it.
   for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) === id ? null : long, undated, says: own(rel) });
-  return { carried, besides, given, names: new Set(names) };
+  return { carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, own(name)])) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */
