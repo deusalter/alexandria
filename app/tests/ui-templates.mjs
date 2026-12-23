@@ -254,15 +254,14 @@ try {
     await page.keyboard.press('Control+Enter'); // a chapter begun where you write has it too
     await until(() => list(ms).some(f => f.startsWith('04') && chapter('04').startsWith('Where:')), 'Ctrl+Enter made an empty chapter: ' + list(ms));
     // Its name, written on the page, stands in it too, and Enter goes on to where the template left a place for you.
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowUp');
+    const heading = page.locator('.writing-page .cm-line.ed-opening').last();
+    await heading.click();
     await page.keyboard.type('Pier');
     await until(() => chapter('04').replaceAll('\r', '') === 'Where: Pier\n\n', 'the name you wrote on the page is not in its chapter: ' + JSON.stringify(chapter('04')));
     await page.keyboard.press('Enter');
     await page.keyboard.type('YY');
     await until(() => chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowUp');
+    await heading.click();
     await page.keyboard.press('End');
     await page.keyboard.type('s');
     await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');
