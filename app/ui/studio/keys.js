@@ -4,6 +4,7 @@ import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
 import { indexAt, places, section } from './text.js';
 import { LEAD, lines, pieces } from './setting.js';
+import { shift } from './shift.js';
 
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
 // The line the caret is in, the one that shows before it, and whether footnotes are hidden between the two.
@@ -81,5 +82,6 @@ const curly = EditorView.inputHandler.of((view, from, to, text) => {
 
 export const keys = [curly, Prec.high(keymap.of([
   { key: 'Enter', run: enter }, { key: 'Shift-Enter', run: softBreak }, { key: 'Mod-a', run: all }, { key: 'Mod-i', run: emphasise(1), preventDefault: true }, { key: 'Mod-b', run: emphasise(2), preventDefault: true },
+  { key: 'Alt-ArrowUp', run: shift(-1) }, { key: 'Alt-ArrowDown', run: shift(1) },
   ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: back })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: ahead })),
 ])), keymap.of([...historyKeymap, ...standardKeymap])];

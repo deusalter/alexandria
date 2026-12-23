@@ -68,11 +68,13 @@ export function mount(host, route, ctx) {
   let day = null; const today = () => { const d = new Date(), k = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; if (day?.date !== k) { day = { date: k, from: total() }; store.set('day.' + ms.id, day); } return total() - day.from; };
   const num = (n) => n.toLocaleString('en');
 
+  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(st().sliceDoc(Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
+
   // ---- the foot ----
   let telling = 0, sayTimer = 0;
   function tell() {
     if (telling) return; telling = setTimeout(() => {
-      telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const m = draft.meta, t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [];
+      telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const m = draft.meta, t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
       if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } if (m.dayTarget) bits.push(`${num(Math.max(0, today()))} of ${num(m.dayTarget)} today`); else today();
       place.replaceChildren(h('bdi', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
