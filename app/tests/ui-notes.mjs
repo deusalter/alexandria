@@ -209,9 +209,9 @@ try {
       const { theme, light } = document.documentElement.dataset, out = [];
       for (const id of themeOrder) {
         wear(id, light);
-        document.querySelector('.nc-foot').getBoundingClientRect();
-        await document.fonts.ready;
-        if (new Set([...document.querySelectorAll('.nc-foot > *')].map(el => el.offsetTop)).size !== 1) out.push(id);
+        const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
+        await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
+        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
       }
       wear(theme, light);
       return out;
