@@ -87,7 +87,7 @@ export function vocabulary(name) {
       const again = Object.entries(p.knows)
         .filter(([k, v]) => !known.includes(`    ${k}: ${v[0]}`))
         .map(([k]) => k);
-      return `"${part}": ${p.about}\n  gives\n${gives.join('\n')}\n  knows\n${known.filter(Boolean).join('\n')}${again.length ? `\n    and, as above: ${again.join(', ')}` : ''}`;
+      return `"${part}": ${p.about}\n  gives\n${gives.join('\n')}\n  knows\n${known.length ? known.filter(Boolean).join('\n') : '    nothing: it is one for the whole graph'}${again.length ? `\n    and, as above: ${again.join(', ')}` : ''}`;
     })
     .join('\n\n');
 }

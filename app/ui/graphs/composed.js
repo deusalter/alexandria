@@ -127,7 +127,7 @@ export const PARTS = {
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp with a glow around it, 2 a bright lamp', 'madeLight', 0, 2.5],
         rays: ['number', 'the fine cross of light on it: 0 none, 1 long', 'madeRays', 0, 1],
-        seen: ['number', '0.25 faint, 1 whole', 'madeSeen', 0.25, 1],
+        seen: ['number', '0.25 faint, 1 whole; it cannot be gone', 'madeSeen', 0.25, 1],
       },
     },
     sky: {
@@ -192,7 +192,7 @@ export const PARTS = {
         colour: ['colour', 'its colour', 'madeColour'],
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2.5],
-        seen: ['number', '0 not there, 1 whole; a thing itself is never less than 0.25', 'madeSeen', 0, 1],
+        seen: ['number', '0 not there, 1 whole; a thing is never gone, 0.25 at least', 'madeSeen', 0, 1],
         across: ['number', 'moved to the right within its flock, in widths of it, -1 to 1', 'madeMove.x', -1, 1],
         up: ['number', 'moved up, in widths of its flock, -1 to 1', 'madeMove.y', -1, 1],
       },
@@ -386,6 +386,11 @@ const OTHERWISE = {
   murmuration: { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } },
   pixelfield: { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: '#ece6d6' } },
   planet: { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } },
+};
+/** The same where the ground is light: the things it says nothing about are dark there. */
+export const ON_LIGHT = {
+  pixelfield: { ...OTHERWISE.pixelfield, thing: { colour: '#2a2218' } },
+  celestial: { ...OTHERWISE.celestial, star: { colour: '#2a2218' } },
 };
 /** The same, for a graph that is to wear it. otherwise: what the parts are that it says nothing about. */
 export function composeFor(graph, made, otherwise = OTHERWISE[graph]) {
@@ -630,7 +635,8 @@ export function hidden(made, truths, nodes) {
     step = Math.max(1, Math.floor(n / 400));
   let lost = 0,
     asked = 0;
-  for (let i = 0; i < n; i += step, asked++) {
+  // What it says nothing about goes by the ground (ON_LIGHT), and is found on any.
+  for (let i = 0; i < n && (made[name] || !ON_LIGHT[made.graph]); i += step, asked++) {
     const truth = of(i),
       group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
     lost += mostly(
@@ -642,7 +648,7 @@ export function hidden(made, truths, nodes) {
       }),
     );
   }
-  if (lost > asked / 10)
+  if (asked && lost > asked / 10)
     return `${name}.colour: ${lost} of ${asked} ${groups ? 'groups' : 'things'} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
   // over the glass of the window a wire lies on every colour there is, and is never lost on all of them
   if (parts.ties && made.graph !== 'cloisonne')
@@ -686,7 +692,7 @@ export function wardrobe(gl, programs, sources) {
     if (composed) {
       const made = Object.entries(sources).map(async ([name, [vs, fs]]) => [
         name,
-        await programs.another(name, into(vs, composed), into(fs, composed, true)),
+        await programs.another(name, into(vs, composed), into(fs, composed, composed.graph !== 'pixelfield')), // its squares are too large to measure a line by
       ]);
       next = Object.fromEntries(await Promise.all(made));
       next.facts = factsTexture(gl, truths);

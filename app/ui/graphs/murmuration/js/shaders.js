@@ -339,7 +339,7 @@ void main(){
   float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
   vec3 madeColour = vec3(0.75, 0.0, 0.0);
   MADE_BIRD
-  if (kind == 0) madeSeen = max(madeSeen, 0.25);   // it may be faint, and is not hidden
+  if (kind == 0) madeSeen = max(madeSeen, 0.25);   // a thing can be faint, and is never gone
   if (i == uSel || i == uSel2) madeSeen = 1.0;   // what you have chosen is there, whatever the agent thinks of it
   ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
   if (madeMove != vec2(0.0)) {   // within its flock, never out of it

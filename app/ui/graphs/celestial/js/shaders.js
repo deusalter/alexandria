@@ -79,7 +79,7 @@ void main(){
 #ifdef MADE
   vSpike = uDeco * madeRays; vLight = 0.0;
   vWhose = floor(provI);
-  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : (r > 2.0 * uDpr ? 2.4 : 1.6), madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
+  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : (uGlyph > 0.0 || r > 2.0 * uDpr ? 2.8 : 1.6), madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
   vCol = f_light(madeColour) * (1.0 + 0.35 * lit);
   vMade = vec2(min(1.0, energy * 1.25) * faintThin * uCG[clI] * vis * dim * madeSeen, madeLight * tw);
 #endif
