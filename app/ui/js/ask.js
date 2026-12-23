@@ -260,7 +260,8 @@ async function findWho(o) {
 
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
-  const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
+  const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId; // these words are asked about already
+  const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
   const o = begin(about);
