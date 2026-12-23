@@ -87,7 +87,7 @@ try {
     await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
     await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
     await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
-    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await waitForCondition(async () => { const says = await line.innerText(); return /may Claude Code read .*\? Never/.test(says) && !/Claude Code may read/.test(says); }, 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
     equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
   });
 
