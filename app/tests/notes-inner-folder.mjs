@@ -8,9 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
+import { privateGroups } from '../server/graph-private.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { getExclusions } from '../server/memory/index.mjs';
+import { listAllowedLinkedNotes } from '../server/memory/linked-notes.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { evaluateAgentAccess, readPrivacyDoc, withoutHidden } from '../server/notes/privacy.mjs';
@@ -164,6 +167,18 @@ try {
       await kept(['Opal', 'Pearl'], ['Topaz', 'Onyx', 'Tallow'], 'Another name');
       await fs.rename(at('Agate'), at('Harbour/Agate'));
       await kept(['Beryl', 'Topaz', 'Onyx', 'Opal', 'Pearl', 'Harbour'], ['Tallow'], 'Moved');
+    }));
+
+  await check('the index still has the name from before, and the rule went along already: neither the list nor the graph says it', () =>
+    made('late', { items: ['note-folder:Garnet'] }, async ({ dir, at, ask }) => {
+      await learnNoteRules(dir);
+      const graph = JSON.parse(await ask('GET', '/api/graph'));
+      const groups = async () => [...(await privateGroups(dir, graph))].map((i) => graph.clusters[i].name);
+      const list = async () => (await listAllowedLinkedNotes(dir, await getExclusions(dir), null)).notes.map((n) => n.path);
+      assert.deepEqual([await list(), await groups()], [['Fenwick/Tallow.md', 'Harbour/Pearl.md'], ['Garnet']]);
+      await fs.rename(at('Garnet'), at('Agate'));
+      await learnNoteRules(dir);
+      assert.deepEqual([await list(), await groups()], [['Fenwick/Tallow.md', 'Harbour/Pearl.md'], ['Garnet']], 'Another name');
     }));
 
   await check('any rules at all: without the hidden ones every note and folder is as private as with them, and none is left', () => {
