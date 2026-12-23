@@ -7,12 +7,13 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { atomicWriteFile, moveToTrash } from '../fs-atomic.mjs';
-import { isChapter, lookAtBooks, readChapter } from './books.mjs';
+import { backupsHere, findInBackups } from './backups.mjs';
+import { chapterIds, hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone } from './gone.mjs';
 import { hasWords, mend } from './mend.mjs';
 import { nameFor } from './names.mjs';
-import { ownFileStamp, rebuildParts } from './rebuild.mjs';
+import { ownFileStamp, rebuildParts, sparedIn } from './rebuild.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
 export const STATE_REL = ['.alexandria', 'check.json'];
@@ -185,20 +186,39 @@ async function offerEarlier(base, found, inCloud) {
   }
 }
 
-/** A book is made whole from the file it came from, when that file still gives the same book. */
-async function offerOwnFile(base, items, before, { full, until }) {
-  const known = new Map(before.map((i) => [i.id, i]));
+/**
+ * A book is made whole from the file it came from, when that file still gives the same book, and otherwise from the
+ * newest backup that has the same book.
+ */
+async function offerBooks(base, items, before, { full, until, backups }) {
+  const known = new Map((before.items || []).map((i) => [i.id, i]));
+  const others = JSON.stringify(before.backups || []) !== JSON.stringify(backups.map((b) => b.file));
   let untried = false;
+  const asked = [];
   for (const item of items) {
     const was = known.get(item.id);
     item.source = `${item.source || ''} ${await ownFileStamp(base, item.dir)}`; // its chapters are compared with it as well
-    if (!full && was?.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried) { item.fix = was.fix; continue; }
+    // What its own file gives for all of it needs no other backup.
+    const ofOwn = was?.fix.kind === 'book' && !was.fix.whole && !Object.keys(was.fix.from || {}).length && was.fix.rels.length >= item.parts?.length;
+    if (!full && was && was.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
-    const rels = (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
-    if (rels.length) item.fix = { kind: 'book', label: rels.length === 1 ? 'Bring it back' : 'Bring them back', rels };
+    const own = item.whole ? [] : (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
+    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, ids: item.ids, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
+  }
+  const found = await findInBackups(base, asked.filter((b) => b.whole || b.parts.length), { backups, until: until + TRYING_MS });
+  for (const { item, own, dir } of asked) {
+    const { from = {}, at = null, whole, without, lacks, damaged, late } = found.get(dir) || {};
+    delete item.ids;
+    if (late) item.untried = untried = true;
+    const rels = whole ? [] : await sparedIn(base, dir, [...own, ...Object.keys(from)]).catch(() => []);
+    for (const rel of Object.keys(from)) if (!rels.includes(rel)) delete from[rel];
+    if (whole && !(late && lacks)) item.fix = { kind: 'book', whole, at, ...(lacks ? { lacks, without, damaged } : {}) };
+    else if (rels.length) item.fix = { kind: 'book', rels, from, at: own.length ? null : at };
   }
   return untried;
 }
+
+const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 /** The entries for what is gone. A book whose whole folder is gone is one entry, not one for each of its files. */
 async function goneItems(base, gone, { inCloud, now }) {
@@ -210,7 +230,8 @@ async function goneItems(base, gone, { inCloud, now }) {
     const book = /^books\/[^/]+(?=\/meta\.json$)/.exec(rel)?.[0];
     const whole = book && !(await statOrNull(path.join(base, book)));
     if (g.size <= MOST_BYTES) was.set(rel, (await readHistoryObject(base, g.obj, g.sha).catch(() => null))?.toString('utf8') || '');
-    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null }));
+    const meta = whole && json(was.get(rel));
+    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, ...(meta ? { hash: hashOf(meta), ids: chapterIds(meta) } : {}) } : {}) }));
   }
   return { items, was };
 }
@@ -336,7 +357,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const file = book.parts.length === 1 ? book.parts[0].rel : book.dir;
       const stamp = book.parts.map((p) => [p.rel, p.why, ...(p.stamp || [])].join()).sort().join('|');
       found.push(makeItem('book', book.dir, {
-        file, dir: book.dir, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, source: book.key, problem: book.problem, stays: book.stays, ...(book.detail ? { detail: book.detail } : {}),
+        file, dir: book.dir, hash: book.hash, href: book.opens ? `#reader/${book.dir.split('/')[1]}` : null, parts: book.parts, meta: book.meta, source: book.key, problem: book.problem, stays: book.stays, ...(book.detail ? { detail: book.detail } : {}),
         stamp: crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16),
       }));
     }
@@ -350,7 +371,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     settledNow[item.id] = left[item.id];
     return false;
   });
-  const untried = await offerOwnFile(base, open.filter((i) => i.code === 'book'), before.items, { full, until: Date.now() + TRYING_MS });
+  const asking = open.filter((i) => i.code === 'book' || i.whole);
+  const backups = asking.length ? await backupsHere(base) : [];
+  const untried = await offerBooks(base, asking, before, { full, until: Date.now() + TRYING_MS, backups });
   await Promise.all(open.filter((i) => i.code !== 'restore').map(async (item) => {
     const named = await nameFor(base, item, inCloud, was).catch(() => null);
     delete item.known;
@@ -361,7 +384,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
-  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, books, left: settledNow };
+  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, books, backups: backups.map((b) => b.file), left: settledNow };
   const again = untried ? RETRY_MS : arriving || (inCloud && Object.values(gone).some((g) => now - g.seen < ARRIVING_MS)) ? ARRIVING_MS : 0;
   const signs = (list) => list.map((i) => `${i.id} ${i.stamp} ${i.fix.kind}`).join();
   await writeState(base, state);
