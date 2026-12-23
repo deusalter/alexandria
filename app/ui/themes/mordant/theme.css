@@ -70,6 +70,10 @@ html[data-theme=mordant][data-light=night] .tether.you { stroke: var(--p-you); }
 /* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
 html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
 html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
+/* words you choose there: by day the ground is bitten deeper, by night it is lighter; what you wrote yourself stands on paper */
+html[data-theme=mordant] .mk-agent { --chosen-ink: #000; --chosen: 35%; }
+html[data-theme=mordant][data-light=night] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 18%; }
+html[data-theme=mordant] .mk-agent :is(.your-reply, .contest, .composer) { --chosen-ink: initial; --chosen: 10%; }
 /* beside a page the ground is bitten less deep, so that the page is still what is seen first */
 html[data-theme=mordant][data-light=day] .margin > .gloss { --ag: color-mix(in srgb, var(--g-claude) 85%, #fff); }
 html[data-theme=mordant][data-light=day] .margin > .gloss[data-agent=codex] { --ag: color-mix(in srgb, var(--g-codex) 85%, #fff); }

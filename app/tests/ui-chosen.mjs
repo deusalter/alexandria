@@ -5,7 +5,7 @@ import { openBare, equal, ok } from './helpers/bare.mjs';
 
 const THEMES = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 const t = await openBare(['css/shell.css', ...THEMES.map((name) => `themes/${name}/theme.css`)]);
-const p = await t.page({ body: '<p id="words">Words you choose</p>' });
+const p = await t.page({ body: `<p id="words">Words you choose</p>${['', 'margin'].map((c) => `<div class="${c}">${['claude', 'codex', 'antigravity'].map((a) => `<article class="mk-agent gloss" data-agent="${a}"><p class="on" data-on="${a}${c && ', beside a page'}">Its words</p><div class="your-reply"><p class="on" data-on="your reply to ${a}">Yours</p></div></article>`).join('')}</div>`).join('')}` });
 const blue = await p.evaluate(() => getComputedStyle(document.createElement('p'), '::selection').backgroundColor);
 
 /** What is painted, asked of a canvas: the paper, the tint over it, and each ink against that. */
@@ -23,6 +23,9 @@ const seen = (theme, light) => p.evaluate(([theme, light]) => {
     apart = Math.min(apart, Math.hypot(...painted(bare).map((v, i) => v - under[i])));
     for (const ink of on) inks[ink] = +against(painted(bare, tint, real(ink)), under).toFixed(2);
   }
+  // Words that stand on a ground of their own: what an agent wrote, and your reply to it.
+  const clear = (c) => /^rgba\(.*, 0\)$/.test(c), groundOf = (el) => { for (let x = el; x; x = x.parentElement) { const b = getComputedStyle(x, '::before'), laid = b.content !== 'none' && b.position === 'absolute' && ['top', 'right', 'bottom', 'left'].every((k) => parseFloat(b[k]) <= 0); if (laid && !clear(b.backgroundColor)) return b.backgroundColor; const own = getComputedStyle(x).backgroundColor; if (!clear(own)) return own; } return real('--leaf'); };
+  for (const el of document.querySelectorAll('.on')) { const its = getComputedStyle(el, '::selection').backgroundColor, g = groundOf(el), under = painted(real('--leaf'), g, its), bare = painted(real('--leaf'), g); inks[el.dataset.on] = +against(painted(real('--leaf'), g, its, getComputedStyle(el).color), under).toFixed(2); const far = Math.hypot(...bare.map((v, i) => v - under[i])); if (far < apart) apart = far; }
   return { tint, inks, apart: Math.round(apart) };
 }, [theme, light]);
 
