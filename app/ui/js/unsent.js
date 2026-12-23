@@ -2,6 +2,7 @@
    (ui/studio/draft.js, ui/reader/keep.js). From here they are sent as soon as the archive answers, wherever you are, and
    until then the bar says that there are some. */
 import { A, api, putNote, refresh } from './archive.js';
+import { announce } from './pieces.js';
 import { state } from './state.js';
 
 const MANUSCRIPT = 'alexandria.unsaved.', NOTES = 'alexandria.unsaved-notes', AGAIN = [2000, 5000, 15000, 30000];
@@ -23,13 +24,23 @@ function left() {
 const reading = () => state.route?.surface === 'reader' || (state.route?.surface === 'studio' && !!document.querySelector('.desk-beside:not([hidden]) .book'));
 const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? reading() : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
 
+let said = '', saying = 0;
+/** The same aloud: once, not at every attempt, after the name of the place you came to; and once more when all of it has arrived. */
+function tell(words) {
+  if (words === said) return;
+  const arrived = !words && said.startsWith('Not saved') && !left().length;
+  said = words; clearTimeout(saying);
+  if (words || arrived) saying = setTimeout(announce, 900, words || 'Saved.');
+}
+
 /** The word in the bar: only where the place itself does not say it, and only once sending has failed. */
 function draw() {
   const el = document.getElementById('unsent'), x = left().find(y => ['no', 'refused'].includes(tried.get(y.key)?.how) && !isOpen(y));
   if (both && isOpen({ id: both })) both = null;
-  el.hidden = !x && !both; if (el.hidden) return;
+  el.hidden = !x && !both; if (el.hidden) { tell(''); return; }
   el.textContent = x ? 'Not saved' : 'Both texts kept'; el.href = x ? x.to : '#studio/' + both;
   el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : 'A chapter was changed somewhere else. Both texts are kept.';
+  tell(el.textContent + '. ' + el.title);
 }
 
 /** You have come to a place: what the one you left could not send is sent from here. */
