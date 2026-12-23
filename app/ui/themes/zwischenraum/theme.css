@@ -73,6 +73,7 @@ html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /*
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
 html[data-theme=zwischenraum] mark.hl.k-objection { text-decoration-color: var(--accent); text-decoration-style: wavy; }
+html[data-theme=zwischenraum] mark.hl.lit { text-decoration-color: var(--p-you); text-decoration-thickness: 2px; }
 html[data-theme=zwischenraum] .text-title { font-family: "Instrument Serif"; font-size: 60px; }
 html[data-theme=zwischenraum] .running { font-size: 10.5px; }
 html[data-theme=zwischenraum] .fnref, html[data-theme=zwischenraum] .fnmark { color: var(--red-light); }

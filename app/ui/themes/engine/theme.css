@@ -359,8 +359,7 @@ html[data-theme=engine] mark.hl.k-crossref {
   text-decoration-color: var(--ink-you);
 }
 html[data-theme=engine] mark.hl.lit {
-  outline: 1.5px solid var(--p-you);
-  outline-offset: 2px;
+  text-decoration-thickness: 2.8px;
 }
 
 /* Your notes (right margin): solid gules rule + Junicode italic */

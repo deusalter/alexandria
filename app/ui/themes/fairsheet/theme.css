@@ -409,8 +409,7 @@ html[data-theme=fairsheet] mark.hl.k-question {
   text-decoration-thickness: 1.4px;
 }
 html[data-theme=fairsheet] mark.hl.lit {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 2px;
+  text-decoration-thickness: 2.2px;
 }
 
 html[data-theme=fairsheet] .note {

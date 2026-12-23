@@ -351,8 +351,13 @@ html[data-theme=legenda] mark.hl.k-question {
   text-underline-offset: 3px;
 }
 html[data-theme=legenda] mark.hl.lit {
-  outline: 1.5px dotted var(--p-you);
-  outline-offset: 2px;
+  text-decoration-thickness: 2.4px;
+}
+
+html[data-theme=legenda] mark.hl.lit:is(.k-note, .k-crossref) {
+  text-decoration: none;
+  border-bottom-color: var(--p-you);
+  box-shadow: 0 1.2px 0 var(--p-you);
 }
 
 /* ------------------------------------------------------------------ RIGHT margin: Your notes (wet Admiralty blue ink) */

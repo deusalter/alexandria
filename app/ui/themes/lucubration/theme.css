@@ -423,8 +423,7 @@ html[data-theme=lucubration] mark.hl.k-question {
   text-underline-offset: .25em;
 }
 html[data-theme=lucubration] mark.hl.lit {
-  outline: 1.5px solid var(--accent);
-  outline-offset: 2px;
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 /* ---------- Provenance marks: Your notes (right) & Studio manuscript ---------- */

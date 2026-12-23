@@ -300,7 +300,8 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+/* paragraphs only: verses, quotations, letters and pictures keep the space of the page */
+html[data-theme=tacet] p.blk {
   margin-bottom: 0.35em;
 }
 
@@ -349,8 +350,8 @@ html[data-theme=tacet] mark.hl.k-question {
 }
 
 html[data-theme=tacet] mark.hl.lit {
-  outline: 2px solid var(--p-you);
-  outline-offset: 2px;
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 3px;
 }
 
 /* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
