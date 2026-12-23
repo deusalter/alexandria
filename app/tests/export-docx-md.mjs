@@ -347,6 +347,34 @@ try {
     assert.ok(opts.citationStyles.length >= 4);
   });
 
+  await check('Word is told which way each paragraph and each piece of it runs, in which language, and slants nothing that has no italics', async () => {
+    const { manuscript } = await createManuscript(tmpDir, { title: 'كتاب الترجمة', kind: 'essay' }), dir = safeResolve(tmpDir, 'manuscripts', manuscript.id), metaFile = path.join(dir, 'manuscript.json');
+    await atomicWriteJson(metaFile, { ...JSON.parse(await fs.readFile(metaFile, 'utf8')), chapters: [{ n: 1, title: 'المترجم', file: '01-a.md', status: 'drafting' }, { n: 2, title: 'Mixed', file: '02-b.md', status: 'drafting' }] });
+    await fs.writeFile(path.join(dir, '01-a.md'), 'المترجم رجل يقف *بين* بيتين (in his Book of Animals) سنة 868.[^1]\n\nThe translator *weighs* his words.\n\n1234\n\n- المترجم\n- English item.\n\n[^1]: الحيوان، ص 76', 'utf8');
+    await fs.writeFile(path.join(dir, '02-b.md'), '私は*橋*の上に立っている。\n\nนักแปล *ยืน* อยู่\n\nПереводчик *стоит*.\n\n' + 'المترجم رجل يقف بين بيتين. '.repeat(20), 'utf8');
+    const xml = validateDocxPackage((await exportManuscriptDocx(tmpDir, manuscript.id, { preset: 'essay' })).buffer).xmlText, doc = xml.get('word/document.xml');
+    const paras = [...doc.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].map((m) => m[0]), at = (w) => paras.find((p) => p.replace(/<[^>]+>/g, '').includes(w)), run = (p, w) => [...p.matchAll(/<w:r>[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => r.includes(w));
+    const ar = at('رجل يقف'); assert.match(ar, /<w:bidi\/>/); assert.match(run(ar, 'المترجم'), /<w:rtl\/><w:lang w:bidi="ar-SA"\/>/); assert.match(run(ar, 'المترجم'), /w:cs="Times New Roman"/);
+    assert.ok(!run(ar, 'in his Book').includes('<w:rtl/>') && run(ar, 'in his Book').includes('>in his Book of Animals<'), 'the Latin words run from the left, and the brackets belong to the Arabic: ' + run(ar, 'in his Book'));
+    assert.match(ar, /<w:rStyle w:val="FootnoteReference"\/><w:rtl\/><\/w:rPr><w:footnoteReference/, 'the number of its footnote runs with it');
+    assert.match(run(ar, '868'), /<w:rtl\/>/); assert.match(run(ar, 'بين<'), /<w:b\/><w:bCs\/><w:i w:val="0"\/><w:iCs w:val="0"\/>/);
+    assert.ok(!at('The translator').includes('<w:bidi/>') && /<w:i\/>/.test(run(at('The translator'), 'weighs')), 'an English paragraph is as it was'); assert.match(at('1234'), /<w:bidi\/>|(?<!bidi)<w:p>/);
+    assert.match(at('English item'), /<w:numPr>/); assert.ok(!at('English item').includes('<w:bidi/>'));
+    assert.match(xml.get('word/footnotes.xml'), /<w:bidi\/>[\s\S]*الحيوان/); assert.match(doc, /<w:titlePg\/>\s*<w:bidi\/>|<w:bidi\/>\s*<\/w:sectPr>/, 'the book opens from the right');
+    const ja = at('立っている'); assert.match(run(ja, '私'), /w:hint="eastAsia"[^>]*w:eastAsia="MS Mincho"/); assert.match(run(ja, '橋'), /<w:em w:val="dot"\/><w:lang w:eastAsia="ja-JP"\/>/); assert.ok(!run(ja, '橋').includes('<w:i/>'));
+    assert.match(run(at('นักแปล'), 'ยืน'), /<w:b\/><w:bCs\/>[\s\S]*<w:cs\/><w:lang w:bidi="th-TH"\/>/); assert.match(run(at('Переводчик'), 'стоит'), /<w:i\/><w:iCs\/><w:lang w:val="ru-RU"\/>/);
+    assert.match(xml.get('word/styles.xml'), /<w:lang w:val="en-US" w:bidi="ar-SA"\/>/);
+  });
+
+  await check('quotation marks and apostrophes in other scripts: Hebrew abbreviations keep their own signs, Chinese and Japanese quotations need no space', () => {
+    for (const [typed, set] of [
+      ['ארה"ב וד"ר כהן אמר "שלום".', 'ארה״ב וד״ר כהן אמר “שלום”.'], ['ב"הארץ" כתוב', 'ב“הארץ” כתוב'], ['מנכ"לית', 'מנכ"לית'], ["ג'ירפה", 'ג׳ירפה'],
+      ['他说"你好"，她说"再见"。', '他说“你好”，她说“再见”。'], ['彼は"はい"と言った。', '彼は“はい”と言った。'], ['он--"да"', 'он—“да”'], ["п'ять", 'п’ять'], ['قال "نعم" ثم', 'قال “نعم” ثم'], ["δ'ἔργον", 'δ’ἔργον'],
+    ]) assert.equal(smartenText(typed), set);
+    const words = (n) => n.text ?? (n.children || n.inlines || []).map(words).join('');
+    assert.equal(parseMarkdown('צה"*ל*\n\n他说"*你好*"。', { smartTypography: true }).blocks.map(words).join(''), 'צה״ל他说“你好”。');
+  });
+
   await check('smartenText and inline smart typography handle quotes, em-dashes, en-dashes, and scene breaks', async () => {
     const res = smartenText(`"Wait--" he said, 1914--1918, 'tis '90s weather --- truly...`);
     assert.ok(res.includes('\u201CWait\u2014\u201D'), `Expected em-dash in: ${res}`);

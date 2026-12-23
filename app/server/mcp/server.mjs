@@ -29,6 +29,8 @@ import {
 } from '../memory/linked-notes.mjs';
 import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
+import { realQuote } from '../agents/quotes.mjs';
+import { hideClosedNames } from '../memory/closed-names.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
@@ -940,12 +942,14 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (resolvedEx) {
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
     }
-    if (typeof args?.quote === 'string' && args.quote.trim() && !targetText.includes(args.quote.trim())) {
+    const quoted = typeof args?.quote === 'string' && args.quote.trim() ? realQuote(targetText, args.quote.trim()) : '';
+    if (quoted === null) {
       return toolResult(`Quote is not an exact substring of "${target}".`, { isError: true });
     }
 
     const proposal = await proposeNote(resolvedArchiveDir, canonicalAgent, {
       ...args,
+      ...(quoted ? { quote: quoted } : {}),
       target,
       workId: resolvedWorkId,
       textId: resolvedTextId,
@@ -1220,6 +1224,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const toolName = typeof msg.params?.name === 'string' ? msg.params.name : '';
       const toolArgs = (msg.params?.arguments && typeof msg.params.arguments === 'object') ? msg.params.arguments : {};
       const result = await dispatchTool(toolName, toolArgs);
+      // The one way an answer leaves: what you closed is not named in it.
+      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, part.text);
       return { jsonrpc: '2.0', id, result };
     }
 

@@ -94,12 +94,13 @@ function enqueueSave(archiveDir, fn) {
 
 // ---------- CLI execution (delegated to the single isolated launcher in agents/cli.mjs) ----------
 
-async function runCliAgent({ agent, bin, prompt, archiveDir, signal, onProgress, useMcp = true }) {
+async function runCliAgent({ agent, bin, prompt, typed, archiveDir, signal, onProgress, useMcp = true }) {
   let notifiedReceiving = false;
   const fullText = await streamAgentReply({
     agent,
     bin,
     prompt,
+    typed,
     archiveDir,
     signal,
     useMcp,
@@ -1113,6 +1114,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       agent,
       bin: agentBin,
       prompt,
+      typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
       signal: abortController.signal,
       onProgress,
