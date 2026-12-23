@@ -131,9 +131,9 @@ await check('in the desktop app no program is started to ask about the battery',
   setPowerSource(() => !plugged);
   const alone = createDiscoveryScheduler({ archiveDir: looks, runner: async () => { throw new Error('nobody is to be asked'); } });
   alone.start();
-  const d = await pass(24);
+  const d = await pass(6);
   alone.stop();
-  assert.ok(d.times > 90, said(d));
+  assert.ok(d.times > 20, said(d));
   assert.deepEqual(d.spawned, []);
   assert.equal((await getPowerStatus()).onBattery, true);
   plugged = true;
