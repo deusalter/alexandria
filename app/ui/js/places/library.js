@@ -78,7 +78,7 @@ function linesOf(w) {
   const mine = isManuscript(w);
   const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
   const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
-    : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '']);
+    : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '', w.scanned && !w.machineReading ? 'Pictures only' : '']);
   return { by, of };
 }
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */

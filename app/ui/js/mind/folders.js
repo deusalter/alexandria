@@ -6,10 +6,11 @@ import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { iso, longDate } from './daybook.js';
-import { toast } from '../pieces.js';
+import { announce, toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
+import { daysHref } from '../edge.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -146,7 +147,11 @@ export function column(P) {
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
-      () => mine === turn && !list.querySelector('a') && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
+      () => {
+        if (mine !== turn || list.querySelector('a')) return;
+        list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
+        announce('Reading your notes');
+      },
       600,
     );
     try {
@@ -532,6 +537,7 @@ export async function trash(P) {
           { class: 'tr-row' },
           h('span', null, t.name),
           h('i', null, t.from),
+          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
               await api('POST', t.back, { id: t.id });

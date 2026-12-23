@@ -2,7 +2,7 @@
 import { backup } from '../../desk/backup.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { every, keyLabel, run } from '../commands.js';
+import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
@@ -91,7 +91,7 @@ function agents(host) {
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -201,7 +201,7 @@ function keys(host) {
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', 'While you type']]),
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], whileTyping()]),
     PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
