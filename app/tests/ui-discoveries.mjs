@@ -137,6 +137,20 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    // A name too long for one line still ends where the page's words end, on every line it takes.
+    const short = await page.evaluate(() => {
+      const r = document.querySelector('.leaf.r'),
+        name = r.querySelector('.lf-book'),
+        was = name.textContent;
+      name.textContent = 'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races';
+      const all = document.createRange();
+      all.selectNodeContents(name);
+      const lines = [...all.getClientRects()],
+        edge = r.querySelector('.lf-view').getBoundingClientRect().right;
+      name.textContent = was;
+      return { lines: lines.length, gaps: lines.map(l => Math.round(edge - l.right)) };
+    });
+    must(short.lines > 1 && short.gaps.every(g => Math.abs(g) <= 3), `a long name stands off the edge: ${JSON.stringify(short)}`);
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
     await page.waitForFunction(() => {
       const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());

@@ -6,6 +6,7 @@ import { loadArchive, withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
+import { lastArchiveEvent } from './events.mjs';
 import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 import { VERSION } from './version.mjs';
 
@@ -180,6 +181,7 @@ function buildAgents(agentMemory, since) {
 export async function buildCorpusData(archiveDir, opts = {}) {
   const includeBlocks = opts.includeBlocks !== false;
   const includeTexts = opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks;
+  const heard = lastArchiveEvent(archiveDir); // asked before anything is read: a change made meanwhile is told of again
   const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts });
   const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
 
@@ -248,6 +250,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       name: 'Alexandria',
       version: VERSION,
       live: true,
+      ...(heard ? { heard } : {}),
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
