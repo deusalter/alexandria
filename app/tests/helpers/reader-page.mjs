@@ -322,7 +322,12 @@ await t.together(half([
     for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {
       const p = await t.page(to); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.furniture.querySelector('.lg-rule-v')); await p.evaluate(() => document.fonts.ready); await settle(p);
       const [chap, sign] = await p.evaluate(() => ['.chap', '.lg-art-mark'].map((x) => { const r = AX.state.page.page.querySelector(x)?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, mid: r.top + r.height / 2 } : null; }));
-      equal([!!chap, !!sign], [numbered, numbered], to + ': a number, a sign'); if (sign) { ok(chap.left - sign.right > 0 && chap.left - sign.right < 40, 'it stands before the number: ' + (chap.left - sign.right)); ok(Math.abs(chap.mid - sign.mid) < 24, 'at its height: ' + (chap.mid - sign.mid)); } await p.close();
+      equal([!!chap, !!sign], [numbered, numbered], to + ': a number, a sign'); if (sign) { ok(chap.left - sign.right > 0 && chap.left - sign.right < 40, 'it stands before the number: ' + (chap.left - sign.right)); ok(Math.abs(chap.mid - sign.mid) < 24, 'at its height: ' + (chap.mid - sign.mid)); }
+      if (numbered) {
+        const two = await p.evaluate(async () => { const { flow, page } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), drawn = () => ['.lg-art-mark', '.lg-rule-v'].map((x) => page.querySelectorAll(x).length); flow.setType({ turned: true }); await rest(); const first = drawn(); await flow.turn(1); await rest(); return [first, drawn(), flow.place().sheet]; });
+        equal(two, [[1, 2], [0, 2], 2], 'turned: the sign on the first page only, the rules on both');
+      }
+      await p.close();
     }
   }),
 ]));
