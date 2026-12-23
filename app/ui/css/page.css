@@ -27,7 +27,8 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(1.35em - .34em); }
 .book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
-.book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; }
+.book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
+.book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
@@ -60,7 +61,7 @@ html[data-theme] .book .pn { left: auto; right: calc(100% + 14px); top: 0; width
 html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { opacity: 1; }
 /* A reading printed over words: small, upright, and never part of what you select or copy. */
 .book rt { font-size: .5em; line-height: 1; font-style: normal; font-weight: 400; letter-spacing: 0; text-indent: 0; user-select: none; }
-.book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline-start: .04em; font-variant-numeric: lining-nums; }
+.book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline: -.08em -.18em; font-variant-numeric: lining-nums; } .book .fnref + .fnref { margin-inline-start: .1em; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
 /* Margins */
