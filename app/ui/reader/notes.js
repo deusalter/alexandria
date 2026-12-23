@@ -37,7 +37,7 @@ export function makeNotes(o) {
   // ---- one note in the margin ----
   function item(page, m) {
     const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`);
-    const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', spellcheck: 'true' }, m.note);
+    const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, spellcheck: 'true' }, m.note);
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: () => remove(page, m) }, 'Remove')));
     const it = { el, find, anchor: find(), last: () => [...page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`)].at(-1), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`).forEach((x) => x.classList.toggle('lit', yes));
@@ -55,7 +55,7 @@ export function makeNotes(o) {
     });
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async () => { it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.col.focus({ preventScroll: true }); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.land(m.block); } });
     m._words = words; return it;
   }
   function items(page) {
@@ -272,7 +272,7 @@ export function makeNotes(o) {
     const note = unsavedEdit ? live : (m.note || '');
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
-    m.gone = true; leaving.add(m); discard(page, m); page.col.focus({ preventScroll: true });
+    m.gone = true; leaving.add(m); discard(page, m); if (!page.col.contains(document.activeElement)) page.land(m.block);
     const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
@@ -307,7 +307,8 @@ export function makeNotes(o) {
     if (!sel) return; getSelection().removeAllRanges(); hide();
     const made = [];
     for (const part of sel.parts) { const page = pageOf(part.el); if (same(page, part)) continue; const m = make(page, part); made.push([page, m]); flow().settle(page); }
-    try { for (const [page, m] of made) await create(page, m, ''); } catch (e) { made.forEach(([page, m]) => m.draft && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
+    // One that is taken away while it is on its way waits for that: chain.
+    try { for (const [page, m] of made) { if (m.gone) continue; const sent = create(page, m, ''); m.chain = sent.catch(() => {}); await sent; } } catch (e) { made.forEach(([page, m]) => m.draft && !m.gone && discard(page, m)); o.say(why(e, 'The mark could not be saved.')); }
   }
   function note(sel = current()) {
     if (!sel) return; const part = sel.parts[0], page = pageOf(part.el); getSelection().removeAllRanges(); hide();
@@ -349,7 +350,7 @@ export function makeNotes(o) {
     if (dead || dragging) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { if (!held) hide(); return; }
-    const sel = current(); if (!sel) return hide();
+    const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
     const first = rangeOf(part.el, part.start, part.end).getClientRects()[0], rect = first || sel.range.getBoundingClientRect(); show(rect, [
       old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy()), ...look(sel, current), ...extra(() => current(), page, rect)]);
@@ -390,7 +391,7 @@ export function makeNotes(o) {
   }
   const glow = typeof Highlight === 'function' ? new Highlight() : null; if (glow) CSS.highlights.set('page-line', glow);
   let last = '';
-  on(host, 'pointermove', (e) => { if (!glow || e.buttons) return; const hit = at(e), key = hit ? hit.part.block + hit.part.start : ''; if (key === last) return; last = key; glow.clear(); if (hit) glow.add(rangeOf(hit.part.el, hit.part.start, hit.part.end)); }, { passive: true });
+  on(host, 'pointermove', (e) => { if (!glow || e.buttons || o.byKey?.()) return; const hit = at(e), key = hit ? hit.part.block + hit.part.start : ''; if (key === last) return; last = key; glow.clear(); if (hit) glow.add(rangeOf(hit.part.el, hit.part.start, hit.part.end)); }, { passive: true });
   on(host, 'click', (e) => {
     const s = getSelection(), only = letting; letting = false; if (only || (s && !s.isCollapsed)) return;
     const hit = at(e); if (!hit) return; glow?.clear(); last = '';
@@ -401,7 +402,7 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, follow, mark, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, follow, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
     destroy() { for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 

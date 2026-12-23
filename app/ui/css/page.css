@@ -193,7 +193,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
-.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
+.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible, .book .text-title:focus-visible, .book .blk:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
 .came-from { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; white-space: nowrap; opacity: .8; } .note-acts .came-from { margin-inline-end: var(--s-3); color: var(--ink-soft); opacity: 1; } .selbar .came-from { align-self: center; padding: 0 var(--s-3); font-size: var(--t-2); }
@@ -204,6 +204,8 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 @property --came { syntax: '<number>'; inherits: true; initial-value: 0; } .book .came { --came: 24; animation: page-came 1.4s ease-out forwards; } @keyframes page-came { 0%, 30% { --came: 24; } 100% { --came: 0; } }   /* without motion the light is there, and then it is not */
 ::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
 ::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
+html[data-theme] .reading-host.passage .book ::selection { background: color-mix(in srgb, var(--p-you) 11%, transparent); color: inherit; }
+.passage-line { position: absolute; width: 0; border-left: 2px solid var(--p-you); pointer-events: none; }
 ::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
