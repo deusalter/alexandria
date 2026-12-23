@@ -21,8 +21,10 @@ async function told(p, doing) {
     if (e.name === 'UpdateLayoutTree' && e.ph === 'X') { const n = e.args.elementCount || 0, k = (e.args.beginData?.stackTrace || []).slice(0, 3).map((f) => `${f.functionName || '-'}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') || 'a frame', x = by.get(k) || { ms: 0, times: 0, n: 0 }; x.ms += e.dur / 1000; x.times++; x.n += n; by.set(k, x); styled += n; spent += e.dur / 1000; }
     if (e.name === 'StyleRecalcInvalidationTracking') { const d = e.args.data, k = [d.reason, d.extraData, d.nodeName, d.stackTrace?.[0] ? `${d.stackTrace[0].functionName}:${d.stackTrace[0].lineNumber}` : ''].join(' | '); why.set(k, (why.get(k) || 0) + 1); }
   }
-  const names = new Map(); for (const e of events) if (e.ph === 'X' && ['Layout', 'UpdateLayoutTree', 'FunctionCall', 'EvaluateScript', 'Paint', 'PrePaint', 'Layerize', 'Commit', 'RunTask', 'ParseHTML', 'MinorGC', 'MajorGC', 'HitTest', 'v8.run', 'FireAnimationFrame', 'IntersectionObserverController::computeIntersections'].includes(e.name)) { const x = names.get(e.name) || { ms: 0, n: 0 }; x.ms += (e.dur || 0) / 1000; x.n++; names.set(e.name, x); }
-  console.log('  kinds: ' + [...names].sort((a, b) => b[1].ms - a[1].ms).map(([k, x]) => `${k} ${Math.round(x.ms)} ms/${x.n}`).join(', '));
+  const mainOf = events.filter((e) => e.name === 'UpdateLayoutTree' || e.name === 'FunctionCall').map((e) => e.pid + ':' + e.tid)[0], names = new Map(), asks = new Map();
+  for (const e of events) if (e.ph === 'X' && e.pid + ':' + e.tid === mainOf) { const x = names.get(e.name) || { ms: 0, n: 0 }; x.ms += (e.dur || 0) / 1000; x.n++; names.set(e.name, x); if (e.name === 'Layout') { const k = (e.args.beginData?.stackTrace || []).slice(0, 4).map((f) => `${f.functionName || '-'}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') || 'a frame', y = asks.get(k) || { ms: 0, n: 0 }; y.ms += e.dur / 1000; y.n++; asks.set(k, y); } }
+  console.log('  kinds: ' + [...names].filter(([, x]) => x.ms > 12).sort((a, b) => b[1].ms - a[1].ms).slice(0, 14).map(([k, x]) => `${k} ${Math.round(x.ms)} ms/${x.n}`).join(', '));
+  for (const [k, x] of [...asks].sort((a, b) => b[1].ms - a[1].ms).slice(0, 7)) console.log('  layout ' + Math.round(x.ms) + ' ms/' + x.n + ' ' + k);
   return { ms, styled, spent: Math.round(spent), by: [...by].sort((a, b) => b[1].ms - a[1].ms).slice(0, 10).map(([k, x]) => `${Math.round(x.ms)} ms, ${x.times} times, ${x.n} elements: ${k}`), why: [...why].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${n} × ${k}`) };
 }
 const say = (name, r) => console.log(`${name}: ${r.ms} ms, ${r.styled} elements in ${r.spent} ms\n  ${r.by.join('\n  ')}\n  why: ${r.why.join('\n  why: ')}`);
@@ -36,24 +38,17 @@ async function fresh(old) {
 }
 const settled = async (p) => { await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(600); };
 const scroll = (p, ms = 2000) => p.evaluate((ms) => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + ms; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); }), ms);
-await check('how long it takes, untraced', async () => {
-  for (let i = 0; i < 1; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 4000; }); await p.waitForTimeout(600); const e = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms; near the end', e.n, 'worst', e.worst, 'ms'); await p.context().close(); }
-});
 await check('what the browser does', async () => {
-  const p = await fresh(false);
-  say('opening', await told(p, async () => { await open(p, ID); })); await settled(p);
-  console.log('elements on the page', await p.evaluate(() => document.querySelectorAll('.page-run *').length)); say('scrolling', await told(p, () => scroll(p)));
-  await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 6000; }); await p.waitForTimeout(600); say('scrolling near the end', await told(p, () => scroll(p)));
-  await p.evaluate(() => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - 900; }); await p.waitForTimeout(600); say('over into the next', await told(p, () => scroll(p)));
-});
-await check('turned', async () => {
-  for (const old of [true, false]) { const p = await fresh(old), took = await open(p, ID); await settled(p); const r = await p.evaluate(async () => { const f = AX.state.page.flow, t0 = performance.now(); f.setType({ turned: true }); await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); const set = performance.now() - t0, turns = []; for (let i = 0; i < 8; i++) { const t = performance.now(); await f.turn(1); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); turns.push(Math.round(performance.now() - t)); } return { set: Math.round(set), turns, sheets: f.active.sheets }; }); console.log(old ? 'BEFORE' : 'AFTER ', JSON.stringify(r)); await p.context().close(); }
+  const p = await fresh(false); await open(p, ID); await settled(p);
+  const near = (px) => p.evaluate((px) => { const s = document.querySelector('.page-run'), P = document.querySelector('.book[data-text="t-moby-dick-37"]'); s.scrollTop = P.offsetTop + P.offsetHeight - px; }, px);
+  for (const px of [6000, 40000, 6000]) { await near(px); await p.waitForTimeout(900); let f; const r = await told(p, async () => { f = await scroll(p); }); console.log('from the end', px, JSON.stringify(f), r.styled, 'elements'); }
+  const q = await fresh(false); await q.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await q.waitForTimeout(500); say('opening it turned', await told(q, () => open(q, ID))); say('from turned to scrolled', await told(q, async () => { await q.evaluate(() => { AX.state.page.flow.setType({ turned: false }); }); })); await q.waitForTimeout(1500); say('from scrolled to turned', await told(q, async () => { await q.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); }));
 });
 // Nothing looks different: the same places drawn by the old rules and the new.
 const { createHash } = await import('node:crypto'), hash = (b) => createHash('sha256').update(b).digest('hex').slice(0, 10);
 await check('it looks the same', async () => {
-  const seen = {}; for (const old of [true, false]) {
-    const p = await fresh(old), out = seen[old] = {}; await open(p, 't-moby-dick-42'); await p.waitForSelector('.book[data-text="t-moby-dick-43"] .blk');
+  const seen = {}; for (const old of ['before', 'before again', 'after']) {
+    const p = await fresh(old !== 'after'), out = seen[old] = {}; await open(p, 't-moby-dick-42'); await p.waitForSelector('.book[data-text="t-moby-dick-43"] .blk');
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder.slice())) for (const light of ['day', 'night']) {
       await p.evaluate(async ([x, l]) => { AX.userSetTheme(x); (await import('/ui/js/themes.js')).setLight(l); await document.fonts.ready; }, [theme, light]); await p.waitForTimeout(250);
       const where = theme + ' ' + light, el = await p.evaluate(async () => {
@@ -71,7 +66,7 @@ await check('it looks the same', async () => {
     }
     await p.context().close();
   }
-  const keys = Object.keys(seen[true]), not = keys.filter((k) => seen[true][k] !== seen[false][k]); console.log('compared', keys.length, 'different', not.length); for (const k of not.slice(0, 24)) console.log('  ' + k + '\n     ' + String(seen[true][k]).slice(0, 230) + '\n     ' + String(seen[false][k]).slice(0, 230));
+  for (const [x, y] of [['before', 'before again'], ['before', 'after'], ['before again', 'after']]) { const keys = Object.keys(seen[x]), not = keys.filter((k) => seen[x][k] !== seen[y][k]); console.log(x, '|', y, '| compared', keys.length, 'different', not.length, not.join(', ')); }
   ok(false, 'red on purpose, while measuring');
 });
 await t.finish();
