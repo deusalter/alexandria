@@ -51,6 +51,12 @@ function ahead({ state: st, dispatch }) {
   const lead = signOf(next);
   dispatch(st.update({ changes: { from: r.head, to: next.kind === 'break' ? next.line.to : next.line.from + lead }, userEvent: 'delete.forward', scrollIntoView: true })); return true;
 }
+// Up into a name that nobody has given yet: what hides the mark before it would carry the caret over it, to the words above.
+const up = (more) => (view) => {
+  const st = view.state, r = st.selection.main; if (!more && !r.empty) return false; const to = view.moveVertically(r, false), i = indexAt(st, r.head); let s = section(st, i); if (s && r.head <= s.head) s = section(st, i - 1);
+  if (!s || s.name < s.head || to.head >= s.pos) return false;
+  view.dispatch({ selection: more ? EditorSelection.range(r.anchor, s.name, to.goalColumn) : EditorSelection.cursor(s.name, 1, undefined, to.goalColumn), scrollIntoView: true, userEvent: 'select' }); return true;
+};
 // Everything means this chapter first, and the whole manuscript when pressed again.
 function all({ state: st, dispatch }) {
   const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter'));
@@ -84,6 +90,6 @@ const curly = EditorView.inputHandler.of((view, from, to, text) => {
 
 export const keys = [curly, Prec.high(keymap.of([
   { key: 'Enter', run: enter }, { key: 'Shift-Enter', run: softBreak }, { key: 'Mod-a', run: all }, { key: 'Mod-i', run: emphasise(1), preventDefault: true }, { key: 'Mod-b', run: emphasise(2), preventDefault: true },
-  { key: 'Alt-ArrowUp', run: shift(-1) }, { key: 'Alt-ArrowDown', run: shift(1) },
+  { key: 'ArrowUp', run: up(false), shift: up(true) }, { key: 'Alt-ArrowUp', run: shift(-1) }, { key: 'Alt-ArrowDown', run: shift(1) },
   ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: back })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: ahead })),
 ])), keymap.of([...historyKeymap, ...standardKeymap])];

@@ -23,6 +23,13 @@ await Promise.all([
     const p = await open({ manuscript: m, texts: odd }); equal(Object.fromEntries((await all(p)).map((x) => ['0' + x[0].slice(1), x[2]])), odd, 'texts');
     equal(await p.evaluate(() => ['a\r\nb\r\n', 'a\nb', 'a\r\nb\nc'].map(M.endings)), ['\r\n', '\n', '\n'], 'line endings');
   }),
+  t.runner.check('the arrows stop at every name, also at one that nobody has given yet', async () => {
+    const p = await open({ manuscript: { parts: [{ n: 1, title: '' }], chapters: [{ n: 1, title: 'Salt' }, { n: 2, title: '', part: 1 }, { n: 3, title: '', part: 1 }] }, texts: { '01': 'One line here.', '02': 'Two lines here.', '03': 'Three.' } });
+    const names = async () => (await all(p)).map((x) => x[1]), here = () => p.evaluate(() => { const s = v.state.selection.main, e = M.section(v.state, M.indexAt(v.state, s.head)); return [e.kind[0] + e.n, s.head <= e.head ? 'name' : s.head - e.body, s.empty]; });
+    const way = async (key, n) => { const out = []; for (let i = 0; i < n; i++) { await press(p, key); out.push(await here()); } return out.map((x) => x[0] + ' ' + (x[1] === 'name' ? 'name' : 'words')); };
+    await p.evaluate(() => at('Three.', 3)); equal(await way('ArrowUp', 6), ['c3 name', 'c2 words', 'c2 name', 'p1 name', 'c1 words', 'c1 name'], 'up'); equal(await way('ArrowDown', 6), ['c1 words', 'p1 name', 'c2 name', 'c2 words', 'c3 name', 'c3 words'], 'and down the same way');
+    await p.evaluate(() => at('Three.', 3)); await press(p, 'Shift+ArrowUp'); equal(await here(), ['c3', 'name', false], 'chosen as far as the name'); await press(p, 'ArrowRight', 'ArrowUp'); await p.keyboard.type('Quay'); equal(await names(), ['Salt', '', '', 'Quay'], 'what is written there is the name'); equal(await ch(p, 'c2'), 'Two lines here.', 'and not the words before');
+  }),
   t.runner.check('Enter makes a paragraph, Backspace joins it again; the empty line between is never stood in', async () => {
     const p = await open(); await p.evaluate(() => at('paragraph here.', 9)); await press(p, 'Enter'); await p.keyboard.type('Now'); equal((await ch(p, 'c1')).slice(0, 27), 'First paragraph\n\nNowhere.\n\n', 'split, without the space');
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
