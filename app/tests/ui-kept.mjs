@@ -108,6 +108,15 @@ try {
     await change(c, 'e', 'a'); await change(b, 'f'); await then('cdef', 'and the others go on'); await refuse(a, false); await change(a, 'g'); await then('cdefg', 'nothing is undone by the one that comes late');
     await refuse(a, true); await change(a, 'h', 'c'); await change(b, 'i'); await a.reload(); await a.waitForSelector('.page.library'); await then('cdefgi', 'still refused after a reload'); await refuse(a, false); await a.reload(); await then('defghi', 'and saved after another');
     await refuse(a, true); await change(a, 'j', 'd'); await change(b, 'k'); await refuse(a, false); await a.goto('about:blank'); await then('efghijk', 'saved as it closes');
+    // What you take back counts, also when neither was saved; and what was saved long ago is not done again.
+    const again = async p => { await p.reload(); await p.waitForSelector('.page.library'); }, d = await open(), e = await open();
+    for (const [how, first, second, want] of [['taken out, reloaded, put in', [null, 'e'], ['e'], 'efghijk'], ['put in, reloaded, taken out', ['x'], [null, 'x'], 'efghijk']]) {
+      await refuse(d, true); await change(d, ...first); await again(d); await change(d, ...second); await again(d); await refuse(d, false); await again(d); await change(e, 'z'); await change(e, null, 'z'); await then(want, how);
+    }
+    await d.evaluate(() => { const real = Storage.prototype.removeItem; Storage.prototype.removeItem = function (k) { if (!k.includes('"') && !/bookmarks/.test(k)) real.call(this, k); }; });
+    await change(d, 'y'); await then('efghijky', 'saved, and the browser’s copy left behind'); await change(e, 'z'); await change(e, null, 'y'); await change(e, null, 'z'); await then('efghijk', 'taken out in another window'); await d.close(); const f = await open(); await change(f, 'z'); await change(f, null, 'z'); await then('efghijk', 'and it does not come back');
+    await refuse(b, true); await change(b, 'w'); await (await open()).close(); await then('efghijkw', 'saved by another window while this one is open'); await refuse(b, false); if ((await change(b, null, 'w')).includes('w')) throw new Error('It stands there again'); await then('efghijk', 'and taken out here');
+    await refuse(b, true); await change(b, 'v'); const g = await open(); await then('efghijkv', 'once more'); await change(g, null, 'v'); await then('efghijk', 'taken out there'); await refuse(b, false); await b.goto('about:blank'); await change(g, 'z'); await change(g, null, 'z'); await then('efghijk', 'and the window that closes does not bring it back');
     await windows.close();
   });
 

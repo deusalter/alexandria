@@ -1,12 +1,12 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api, WINDOW } from './archive.js';
-import { laid } from './laid.js';
+import { areDeeds, between, laid } from './laid.js';
 
 const META = window.ALEXANDRIA_STATE_META || {};
 const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
 const PENDING_KEY = 'alexandria:state-pending:' + ARCHIVE;
-const PART_KEY = PENDING_KEY + ' ';  // what one window did to one list: a record of its own, so that no other window writes over it
+const DEEDS_KEY = PENDING_KEY + ' ';  // what one window did to one list: a record of its own, so that no other window writes over it
 const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
 const FRESH = new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
@@ -19,8 +19,8 @@ const inFlight = new Set();         // keys currently being sent, so a closing t
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
-const bases = Object.create(null);  // lists changed here: what the archive had before what it has not been told yet
-const taken = Object.create(null);  // the records that were found when this window opened, and are sent with its own
+const deeds = Object.create(null);  // what was put into a list or taken out of it, and the server has not confirmed (laid.js)
+const found = Object.create(null);  // the records of other windows, or of this one before a reload, that are sent with them
 
 function readPending() {
   try {
@@ -68,17 +68,16 @@ function clearPending(key, seq) {
   }
 }
 
-const partOf = key => PART_KEY + key + ' ' + WINDOW;
-function savePart(key) {
-  try { localStorage.setItem(partOf(key), JSON.stringify({ k: key, b: bases[key], v: memory[key] })); } catch {}
+function keepDeeds(key) {
+  const name = DEEDS_KEY + key + ' ' + WINDOW;
+  try { if (deeds[key]?.length) localStorage.setItem(name, JSON.stringify({ k: key, did: deeds[key] })); else localStorage.removeItem(name); } catch {}
 }
-/** The server has it. A record of another window that has grown since is left for that one. */
-function clearParts(key) {
-  try {
-    if (!(key in bases)) localStorage.removeItem(partOf(key));
-    for (const [name, was] of taken[key] || []) if (localStorage.getItem(name) === was) localStorage.removeItem(name);
-  } catch {}
-  delete taken[key];
+// The server has these. A record of another window that has grown since stays for that window.
+function told(key, did) {
+  deeds[key] = (deeds[key] || []).filter(d => !did.includes(d));
+  keepDeeds(key);
+  try { for (const [name, was] of found[key] || []) if (localStorage.getItem(name) === was) localStorage.removeItem(name); } catch {}
+  delete found[key];
 }
 
 const canKeepalive = payload => {
@@ -88,26 +87,18 @@ const canKeepalive = payload => {
   } catch { return false; }
 };
 
-const message = key => ({ key, value: memory[key], ...(keySeq[key] && { seq: keySeq[key] }), ...(key in bases && { base: bases[key] }) });
-
 async function send(key, opts) {
   if (!unsent.delete(key)) return;
-  const payload = message(key), { value, seq } = payload;
+  const value = memory[key];
+  const seq = keySeq[key];
+  const payload = seq ? { key, value, seq } : { key, value };
   const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
   inFlight.add(key);
   try {
-    const done = await api('PUT', '/api/state', payload, reqOpts);
-    if (payload.base && key in bases) {
-      // What another window did is in it now, and what you did here meanwhile goes on top.
-      const now = Array.isArray(done?.state?.[key]) ? done.state[key] : value;
-      if (keySeq[key] === seq) { memory[key] = now; delete bases[key]; }
-      else { memory[key] = laid(now, value, memory[key]); bases[key] = now; savePart(key); }
-      clearParts(key);
-    }
+    await api('PUT', '/api/state', payload, reqOpts);
     if (seq) clearPending(key, seq);
   } catch (err) {
     if (err && (err.status === 400 || err.status === 413)) {
-      if (payload.base && keySeq[key] === seq) { delete bases[key]; clearParts(key); }
       if (seq) clearPending(key, seq);
     } else if (keySeq[key] === seq) {
       unsent.add(key);
@@ -115,6 +106,22 @@ async function send(key, opts) {
     throw err;
   } finally {
     inFlight.delete(key);
+  }
+}
+
+async function tell(key, opts) {
+  const did = [...(deeds[key] || [])], payload = { key, did };
+  if (!did.length) return;
+  try {
+    const now = await api('PUT', '/api/state', payload, opts || (canKeepalive(payload) ? { keepalive: true } : undefined));
+    if (!deeds[key]) return; // everything was forgotten meanwhile
+    told(key, did);
+    if (now?.seq > seqFloor) seqFloor = now.seq;
+    // What other windows did is in it now, and what you did here meanwhile goes on top.
+    if (Array.isArray(now?.state?.[key])) memory[key] = laid(now.state[key], null, deeds[key]).list;
+  } catch (err) {
+    if (err && (err.status === 400 || err.status === 413)) told(key, did);
+    throw err;
   }
 }
 
@@ -144,21 +151,22 @@ if (!FRESH) {
     }
   }
   if (changed) writePending(pending);
+  for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
   try {
-    for (const name of Object.keys(localStorage).filter(n => n.startsWith(PART_KEY)).sort()) {
+    for (const name of Object.keys(localStorage).filter(n => n.startsWith(DEEDS_KEY))) {
       const raw = localStorage.getItem(name);
-      let part = null;
-      try { part = JSON.parse(raw); } catch {}
-      if (!part || typeof part.k !== 'string' || FORBIDDEN.has(part.k) || !Array.isArray(part.b) || !Array.isArray(part.v)) { localStorage.removeItem(name); continue; }
-      const k = part.k;
-      if (!(k in bases)) { bases[k] = Array.isArray(memory[k]) ? memory[k] : []; replay.push(k); }
-      memory[k] = laid(memory[k], part.b, part.v);
-      (taken[k] ||= []).push([name, raw]);
-      keySeq[k] = nextSeq();
-      unsent.add(k);
+      let kept = null;
+      try { kept = JSON.parse(raw); } catch {}
+      if (typeof kept?.k !== 'string' || FORBIDDEN.has(kept.k) || !areDeeds(kept.did)) { localStorage.removeItem(name); continue; }
+      (deeds[kept.k] ||= []).push(...kept.did);
+      (found[kept.k] ||= []).push([name, raw]);
     }
   } catch {}
-  for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
+  for (const k of Object.keys(deeds)) {
+    memory[k] = laid(memory[k], META.lists?.[k], deeds[k]).list; // what the server has already changes nothing
+    for (const d of deeds[k]) if (d.s > seqFloor) seqFloor = d.s;
+    sending = sending.then(() => tell(k)).catch(() => {});
+  }
 }
 
 // A new value, remembered here and kept in the browser until the server has it.
@@ -167,7 +175,7 @@ function hold(key, value) {
   if (value === undefined) delete memory[key];
   else memory[key] = value;
   keySeq[key] = seq;
-  if (key in bases) savePart(key); else savePending(key, value, seq);
+  savePending(key, value, seq);
   unsent.add(key);
   clearTimeout(timers[key]);
 }
@@ -188,29 +196,34 @@ export const store = {
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
-      archive is told what you added and took away, and lays it on the list as it is there. Resolves when that is done. */
+      archive is told only what you put in and took out, and when. Resolves when it has been told. */
   change(key, change) {
     if (FORBIDDEN.has(key)) return Promise.resolve();
-    const old = Array.isArray(memory[key]) ? memory[key] : [];
-    bases[key] ||= old;
-    hold(key, change(old));
-    return (sending = sending.then(() => send(key)).catch(() => {}));
+    const old = Array.isArray(memory[key]) ? memory[key] : [], now = change(old);
+    (deeds[key] ||= []).push(...between(old, now, nextSeq));
+    memory[key] = now; // at once: for the screen, and for a window that closes now
+    keySeq[key] = seqFloor;
+    keepDeeds(key);
+    return (sending = sending.then(() => tell(key)).catch(() => {}));
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
-    for (const k of Object.keys(bases)) { delete bases[k]; delete taken[k]; }
+    for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
 };
 
 // The window closes: whatever is still waiting or in flight goes now, and outlives the page.
 addEventListener('pagehide', () => {
+  for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
     clearTimeout(timers[key]);
     unsent.add(key);
-    send(key, canKeepalive(message(key)) ? { keepalive: true } : undefined).catch(() => {});
+    const seq = keySeq[key];
+    const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
+    send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
   }
 });

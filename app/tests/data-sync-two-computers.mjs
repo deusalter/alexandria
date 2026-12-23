@@ -306,6 +306,14 @@ async function run() {
       assert.equal(sm.merged.reading['w-1'].textId, 't-1-3');
       assert.equal(sm.merged.reading['w-2'].textId, 't-2-1');
 
+      // A list that remembers when each thing was put in or taken out: what was done on both computers stays, the later counts.
+      const [p, q, r] = ['{"at":"p"}', '{"at":"q"}', '{"at":"r"}'], copy = (at, list, last) => ({ 'bookmarks.w-1': list.map((x) => JSON.parse(x)), _rev: { 'bookmarks.w-1': { seq: at, at, last } } });
+      const here = copy(3000, [p, r], { [p]: 10, [r]: 40 }), there = copy(2000, [q], { [p]: 30, [q]: 20 });
+      for (const both of [mergeStateJson(here, there), mergeStateJson(there, here)]) {
+        assert.deepEqual(both.merged['bookmarks.w-1'], [{ at: 'r' }, { at: 'q' }], 'p was taken out there after it was put in here');
+        assert.deepEqual(both.merged._rev['bookmarks.w-1'].last, { [p]: 30, [q]: 20, [r]: 40 });
+      }
+
       // Legacy state.json without `_rev`: arrangement absent in newer copy must still not be resurrected
       const leg = mergeStateJson(
         { theme: 'mordant' },

@@ -543,6 +543,18 @@ async function run() {
       assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
       assert.equal(rawState._rev?.tempFlag?.deleted, true);
 
+      // A list several windows change: what was put in and taken out counts by its time, however late or often it comes.
+      const did = async (...d) => { const r = await apiJson(srv, 'PUT', '/api/state', { key: 'bookmarks.w-x', did: d }); return r.status === 200 ? r.json.state['bookmarks.w-x'].map((x) => x.at).join('') : r.status; };
+      const s = baseSeq + 20, [a, b, c] = ['a', 'b', 'c'].map((at) => ({ at }));
+      assert.equal(await did({ s, put: a }, { s: s + 1, put: b }), 'ab');
+      assert.equal(await did({ s: s + 3, out: a }), 'b');
+      assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
+      assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
+      assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
+      assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
+      assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');
+
       // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
       const statePath = path.join(tmpArchive, 'state.json');
       const corruptText = '<<<<<<< mine\n{"theme":"tacet","views":[{"name":"kept-before-conflict"}]}\n';

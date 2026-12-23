@@ -1,7 +1,22 @@
-// A list that two windows change: what one of them added and took away, laid on the list as it is now.
-//   base  the list as this window knew it, before what it did    mine  the list as this window left it
-// Laid on twice it is the same, so what may have arrived already can be sent again.
-export function laid(there, base, mine) {
-  const list = (x) => (Array.isArray(x) ? x : []), as = (x) => JSON.stringify(x), now = list(there), was = new Set(list(base).map(as)), left = new Set(list(mine).map(as));
-  const kept = now.filter((x) => left.has(as(x)) || !was.has(as(x))), here = new Set(kept.map(as)); return [...kept, ...list(mine).filter((x) => !was.has(as(x)) && !here.has(as(x)))];
+// A list that several windows change. Each says what it put in and what it took out, and when: { s, put: x } or { s, out: x }.
+// Of two such things about the same x the later counts. So they may come late, in any order and more than once, and the
+// list is the same in the end. last: for every x how late the last one was, also for what is no longer in the list.
+const sorted = (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v), as = (x) => JSON.stringify(x, sorted);
+const MOST = 200, LONG = 60 * 86400e6;   // what is remembered of what was taken out: 60 days, in the units of s
+
+export function laid(list, last, did) {
+  const out = Array.isArray(list) ? [...list] : [], at = new Map(Object.entries(last || {}));
+  for (const d of [...did].sort((a, b) => a.s - b.s)) {
+    const x = 'put' in d ? d.put : d.out, k = as(x), i = out.findIndex((y) => as(y) === k); if (d.s <= (at.get(k) || 0)) continue;
+    at.set(k, d.s); if (!('put' in d)) { if (i >= 0) out.splice(i, 1); } else if (i < 0) out.push(x);
+  }
+  const all = [...at].sort((a, b) => b[1] - a[1]); return { list: out, last: Object.fromEntries(all.filter(([, s], i) => i < MOST && s > all[0][1] - LONG)) };
 }
+/** What was done between two states of a list. time() gives a new time for each. */
+export function between(old, now, time) {
+  const a = new Set(old.map(as)), b = new Set(now.map(as)); return [...old.filter((x) => !b.has(as(x))).map((x) => ({ s: time(), out: x })), ...now.filter((x) => !a.has(as(x))).map((x) => ({ s: time(), put: x }))];
+}
+/** What was done to a list, as far as it is remembered. */
+export const done = (list, last) => { const here = new Set(list.map(as)); return Object.entries(last || {}).map(([k, s]) => (here.has(k) ? { s, put: JSON.parse(k) } : { s, out: JSON.parse(k) })); };
+/** Whether this is a list of things done, as laid takes it. */
+export const areDeeds = (did) => Array.isArray(did) && did.length > 0 && did.every((d) => d && typeof d === 'object' && Number.isSafeInteger(d.s) && d.s > 0 && ('put' in d) !== ('out' in d) && (d.put ?? d.out) != null);

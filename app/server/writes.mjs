@@ -24,7 +24,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
 import { getExclusions, takenEntryIds } from './memory/privacy.mjs';
-import { laid } from '../ui/js/laid.js';
+import { areDeeds, laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -1246,6 +1246,7 @@ function splitStateAndRev(raw) {
         const at = typeof entry.at === 'number' && Number.isFinite(entry.at) && entry.at >= 0 ? Math.trunc(entry.at) : 0;
         const clean = { seq, at };
         if (entry.deleted === true) clean.deleted = true;
+        if (entry.last && typeof entry.last === 'object' && !Array.isArray(entry.last)) clean.last = entry.last;   // of a list several windows change
         rev[k] = clean;
         if (seq > maxSeq) maxSeq = seq;
       }
@@ -1287,9 +1288,10 @@ export async function getStateWithMeta(archiveDir) {
   const statePath = safeResolve(archiveDir, 'state.json');
   const { data } = await readStateJson(statePath);
   const { state, rev, maxSeq } = splitStateAndRev(data);
-  const keys = Object.create(null);
+  const keys = Object.create(null), lists = {};
   for (const [k, entry] of Object.entries(rev)) {
     if (entry.seq > 0) keys[k] = entry.seq;
+    if (entry.last) lists[k] = entry.last;
   }
   return {
     state: Object.fromEntries(Object.entries(state)),
@@ -1297,6 +1299,7 @@ export async function getStateWithMeta(archiveDir) {
       archive: archiveStateId(archiveDir),
       seq: maxSeq,
       keys: Object.fromEntries(Object.entries(keys)),
+      lists,
     },
   };
 }
@@ -1323,11 +1326,8 @@ export async function putState(archiveDir, body) {
     }
     clientSeq = body.seq;
   }
-
-  // With a base it is a list, and only what was added to it or taken away counts: another window has its own part in it.
-  const isList = body.base !== undefined;
-  if (isList && !(Array.isArray(body.base) && Array.isArray(body.value))) {
-    throw httpError(400, 'A state base must be a list, and so must its value.');
+  if (body.did !== undefined && !areDeeds(body.did)) {
+    throw httpError(400, 'What was done to a list must be a list of { s, put } or { s, out }.');
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
@@ -1338,8 +1338,15 @@ export async function putState(archiveDir, body) {
     const prevEntry = rev[body.key] || null;
     const prevSeq = prevEntry ? prevEntry.seq : 0;
     const prevAt = prevEntry ? prevEntry.at : 0;
-    const value = isList ? laid(nextState[body.key], body.base, body.value) : body.value;
-    if (isList && clientSeq !== null) clientSeq = Math.max(clientSeq, prevSeq); // it is never too late for its part
+    let value = body.value, last = prevEntry?.last;
+    if (body.did) {
+      // It is never too late for these: each counts unless something later was done to the same thing.
+      if (body.key in nextState && !Array.isArray(nextState[body.key])) throw httpError(400, 'This is not a list.');
+      const now = laid(nextState[body.key], last, body.did);
+      if (jsonValueEqual(now.last, last)) return { state: Object.fromEntries(Object.entries(nextState)), seq: prevSeq };
+      value = now.list; last = now.last;
+      clientSeq = Math.max(prevSeq + 1, ...body.did.map((d) => d.s));
+    }
 
     if (clientSeq !== null) {
       if (clientSeq < prevSeq) {
@@ -1363,7 +1370,7 @@ export async function putState(archiveDir, body) {
       rev[body.key] = { seq: nextSeq, at: nextAt, deleted: true };
     } else {
       nextState[body.key] = value;
-      rev[body.key] = { seq: nextSeq, at: nextAt };
+      rev[body.key] = { seq: nextSeq, at: nextAt, ...(last && { last }) };
     }
 
     const plainState = Object.fromEntries(Object.entries(nextState));
@@ -1384,6 +1391,6 @@ export async function putState(archiveDir, body) {
       throw writeErr;
     }
 
-    return { state: plainState };
+    return { state: plainState, ...(body.did && { seq: nextSeq }) };
   });
 }
