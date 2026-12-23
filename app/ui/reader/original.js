@@ -6,17 +6,20 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), LETTER = { width: 612, h
 
 // o: { host, file: { scan, count, bring() -> pdf.js loading task, save() }, page, open, scale(), label(n), onPage(n), onOpen(yes), onClose(from) }
 export function makeOriginal(o) {
-  const { host, file } = o, { scan } = file;
+  const { host, file } = o;
+  let scan = !!file.scan;
   let count = Math.max(1, file.count || 1), n = clamp(o.page || 1, 1, count), zoom = 1, open = false, from = null, dead = false;
   let task = null, doc = null, drawing = null, turnNo = 0, size = null, followed = 0;
+  const cropCache = new Map();   // pageNum -> Promise<HTMLCanvasElement> (LRU up to 3 pages)
 
   const sheet = h('div', { class: 'orig-sheet' }), stage = h('div', { class: 'orig-stage', tabindex: '0', role: 'group', 'aria-label': 'Printed page' }, sheet);
   const press = (cls, name, words, fn) => h('button', { type: 'button', class: cls, 'aria-label': name, title: name, onclick: fn }, words);
   const back = press('orig-back', 'Page before', '‹', () => go(n - 1)), on = press('orig-on', 'Page after', '›', () => go(n + 1)), where = h('span', { class: 'orig-n', role: 'status' });
   const less = press('orig-less', 'Smaller', '−', () => size_(-1)), more = press('orig-more', 'Larger', '+', () => size_(1)), whole = press('orig-fit', 'Fit', 'Fit', () => size_(0));
+  const closeBtn = h('button', { type: 'button', class: 'orig-close', hidden: scan, onclick: () => close() }, 'Close');
   const el = h('aside', { class: 'original even', 'aria-label': 'The original', hidden: true }, stage,
     h('div', { class: 'orig-foot' }, h('div', { class: 'acts' }, back, where, on), h('div', { class: 'acts' }, whole, less, more),
-      h('div', { class: 'acts far' }, h('button', { type: 'button', class: 'orig-file', onclick: () => file.save() }, 'Open PDF'), scan ? null : h('button', { type: 'button', class: 'orig-close', onclick: () => close() }, 'Close'))));
+      h('div', { class: 'acts far' }, h('button', { type: 'button', class: 'orig-file', onclick: () => file.save() }, 'Open PDF'), closeBtn)));
   host.append(el);
 
   // ---- how much of the window it takes ----
@@ -76,8 +79,87 @@ export function makeOriginal(o) {
   let rolled = 0, at = 0;
   stage.addEventListener('wheel', (e) => { const d = Math.sign(e.deltaY), t = performance.now(); if (!d || e.ctrlKey || !far(d) || t - at < 420) { rolled = 0; return; } rolled += e.deltaY; if (Math.abs(rolled) >= 160) { rolled = 0; at = t; go(n + d, d); } }, { passive: true });
 
+  function setScan(next) {
+    const want = !!next;
+    if (want === scan) return;
+    scan = want;
+    closeBtn.hidden = scan;
+    shape();
+    if (open) draw(null);
+  }
+
+  function renderPageCanvas(pageNum) {
+    const p = clamp(pageNum || 1, 1, count);
+    if (cropCache.has(p)) {
+      const hit = cropCache.get(p);
+      cropCache.delete(p);
+      cropCache.set(p, hit);
+      return hit;
+    }
+    const job = (async () => {
+      const d = await bring();
+      if (dead || !d) return null;
+      const page = await d.getPage(clamp(p, 1, d.numPages || count));
+      if (dead) return null;
+      const base = page.getViewport({ scale: 1 });
+      const targetW = Math.min(1400, Math.max(800, base.width * 2));
+      const view = page.getViewport({ scale: targetW / Math.max(1, base.width) });
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.floor(view.width));
+      c.height = Math.max(1, Math.floor(view.height));
+      await page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: view }).promise;
+      page.cleanup();
+      return c;
+    })().catch((e) => { cropCache.delete(p); throw e; });
+    cropCache.set(p, job);
+    while (cropCache.size > 3) {
+      const oldest = cropCache.keys().next().value;
+      cropCache.delete(oldest);
+    }
+    return job;
+  }
+
+  async function crop(pageNum, box, fallbackFrac = 0.2) {
+    if (dead) return null;
+    const src = await renderPageCanvas(pageNum);
+    if (dead || !src) return null;
+    const hasBox = Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
+    const nx = hasBox ? clamp(box[0], 0, 0.98) : 0.04;
+    const ny = hasBox ? clamp(box[1], 0, 0.98) : clamp(fallbackFrac, 0.04, 0.86);
+    const nw = hasBox ? clamp(box[2], 0.01, 1 - nx) : 0.92;
+    const nh = hasBox ? clamp(box[3], 0.01, 1 - ny) : 0.08;
+    const padX = hasBox ? Math.max(0.09, nw * 0.7) : 0;
+    const padY = hasBox ? Math.max(0.008, nh * 0.42) : 0.015;
+    const cx = clamp(nx - padX, 0, 0.95);
+    const cy = clamp(ny - padY, 0, 0.95);
+    const cw = clamp(nx + nw + padX - cx, Math.min(0.26, 1 - cx), 1 - cx);
+    const ch = clamp(ny + nh + padY - cy, Math.min(0.04, 1 - cy), 1 - cy);
+    const sx = Math.floor(cx * src.width), sy = Math.floor(cy * src.height);
+    const sw = Math.max(8, Math.floor(cw * src.width)), sh = Math.max(8, Math.floor(ch * src.height));
+    const maxW = 260, maxH = 68;
+    const fitScale = Math.min(maxW / sw, maxH / sh, 1.15);
+    const cssW = Math.max(72, Math.round(sw * fitScale)), cssH = Math.max(22, Math.round(sh * fitScale));
+    const dots = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const out = h('canvas', { class: 'ocr-crop-img', width: Math.max(1, Math.round(cssW * dots)), height: Math.max(1, Math.round(cssH * dots)) });
+    out.style.width = cssW + 'px';
+    out.style.height = cssH + 'px';
+    const ctx2d = out.getContext('2d', { alpha: false });
+    ctx2d.drawImage(src, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    if (hasBox && nw < 0.55) {
+      const rx = ((nx - cx) / cw) * out.width;
+      const rw = (nw / cw) * out.width;
+      const ry = Math.min(out.height - 2 * dots, ((ny + nh - cy) / ch) * out.height + 2 * dots);
+      const accent = getComputedStyle(host).getPropertyValue('--accent').trim() || 'rgba(160, 48, 32, 0.72)';
+      ctx2d.globalAlpha = 0.75;
+      ctx2d.fillStyle = accent;
+      ctx2d.fillRect(rx, ry, rw, Math.max(1.5, 1.5 * dots));
+      ctx2d.globalAlpha = 1;
+    }
+    return { canvas: out, width: cssW, height: cssH };
+  }
+
   let later = 0; const resize = () => { shape(); clearTimeout(later); later = setTimeout(() => draw(null), 120); };
   if (scan || o.open) { open = true; el.hidden = false; } shape(); tell();
-  return { el, go, show, close, follow, key, resize, draw, get open() { return open; }, get page() { return n; }, get count() { return count; }, toggle(by, to) { if (open) close(); else show(to, by); },
-    destroy() { dead = true; clearTimeout(later); drawing?.cancel(); const t = task; task = null; t && Promise.resolve(t).then((x) => x.destroy()).catch(() => {}); el.remove(); } };
+  return { el, go, show, close, follow, key, resize, draw, setScan, crop, get open() { return open; }, get page() { return n; }, get count() { return count; }, toggle(by, to) { if (open) close(); else show(to, by); },
+    destroy() { dead = true; clearTimeout(later); drawing?.cancel(); cropCache.clear(); const t = task; task = null; t && Promise.resolve(t).then((x) => x.destroy()).catch(() => {}); el.remove(); } };
 }
