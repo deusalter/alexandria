@@ -12,6 +12,8 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* What is only shown runs the way of its first letter; in a panel each line keeps its place at the left. */
+.desk-then :is(.cm-line, .ed-opening) { unicode-bidi: plaintext; } .desk-panel :is(.pp-t, .pp-line, .pp-what) { unicode-bidi: plaintext; text-align: left; } .desk-panel input, .pp-find { text-align: left; }
 /* A picture as it will stand in print, and its caption, written in place. */
 .writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
 .writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; } .writing-page .ed-plate img.sized { width: min(calc(var(--w) * 1px), 100%, calc(var(--measure) * 1.1 * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); }
