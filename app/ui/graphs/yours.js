@@ -18,7 +18,8 @@
      dots(pen, shade)       the notes; shade(k) is 1, or less when others stand out
      names(pen, shade)      the folders' names; shade(f) as above
      bring(list, free, books)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
-                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view)
+                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view,
+                            and the page has face(books, free): the same, turned or moved until these are in the rectangle)
      view(), giveBack(v)    where that is, and back to it
      near(k, x, y)          how far a point is from note k, where a note is not round
      written(k)             note k is its own name, large enough to be read: it is not written again
@@ -389,7 +390,7 @@ export function yours(archive) {
         const some = only(list, noteOf),
           books = only(list, bookOf);
         if (!some.length) return ops.bring(books, free);
-        if (!painter.world) ops.whole();
+        if (!painter.world) books.length ? ops.face(books, free) : ops.whole();
         painter.bring(some, free, books);
       },
       at,

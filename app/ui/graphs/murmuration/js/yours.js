@@ -3,9 +3,9 @@
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
 
-/* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view. The water is
+/* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view; there(): where it is going. The water is
    a plane one unit under the eye. corner: how much of the lower left the app keeps for itself, [w, h]. */
-export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
+export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
@@ -80,7 +80,7 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },
     bring(list, free) {
-      const at = list.map((k) => (project({ ...home() }, px[k], pd[k], o), o[0])), a = Math.min(...at), b = Math.max(...at), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
+      const going = there(), at = list.map((k) => (project(going, px[k], pd[k], o), o[0])), a = Math.min(...at), b = Math.max(...at), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
       const n = Math.min(1, wide / Math.max(1, b - a)), inside = (v) => Math.max(free.x + edge, Math.min(v, free.x + free.w - edge - (b - a) * n));
       to = { near: n, off: inside(a * n + W * (1 - n) / 2) - a * n };   // no further than it has to be
     },

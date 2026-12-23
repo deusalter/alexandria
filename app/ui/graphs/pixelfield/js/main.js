@@ -380,7 +380,7 @@ function handleResize() {
   }
   lvl = levelFor(ratio()); lvl = levelFor(ratio());
   for (let k = 0; k < DUSTN; k++) respawn(k);
-  bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
+  dustX = NaN; bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   for (const c of CL) c.lastPlace = null;
 }
 
@@ -454,7 +454,7 @@ function toWorld(sx, sy) { const z = zoom(); return [cam.x + (sx - Wc / 2) / z, 
 // ------------------------------------------------------------------ focus (hover / selection)
 const focus = new Uint8Array(N).fill(128);
 let hover = -1, selected = -1, focusNode = -1, linkEdge = -1, litSet = null, lastFree = null, app = null;
-const hasAlone = () => linkEdge >= 0 || !!(litSet && litSet.size);
+const hasAlone = () => linkEdge >= 0 || !!litSet;   // an empty set too: then none of the books stands out
 const focusActive = () => focusNode >= 0 || hasAlone();
 // A hub stays readable: at most FOCUS_MAX of its relations are drawn (bridges first, then relations to
 // real records, then by weight); the rest are listed in the panel, grouped by kind and destination.
@@ -473,7 +473,7 @@ function syncFocus() {
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
     for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
-  } else if (litSet && litSet.size) {
+  } else if (litSet) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
   R.setFocus(focus); R.setFocusEdges(focusEdgeList); lastDeclutter = 0;
@@ -497,6 +497,16 @@ function respawn(k, t = 0) {
   dust[3 * k] = x; dust[3 * k + 1] = y; dust[3 * k + 2] = drand();
 }
 for (let k = 0; k < DUSTN; k++) respawn(k);
+let dustX = NaN, dustY = 0, dustZ = 0;   // the view it was last scattered for
+// Where nothing drifts the dust lies still, and is there all the same: what has left the window comes in again elsewhere.
+function stillDust() {
+  const z = zoom(), hw = Wc / z * 0.62, hh = Hc / z * 0.62;
+  if (cam.x === dustX && cam.y === dustY && z <= dustZ && z > dustZ * 0.8) return;
+  const all = Number.isNaN(dustX) || z < dustZ * 0.8;
+  for (let k = 0; k < DUSTN; k++) if (all || Math.abs(dust[3 * k] - cam.x) > hw || Math.abs(dust[3 * k + 1] - cam.y) > hh) respawn(k);
+  dustX = cam.x; dustY = cam.y; dustZ = all ? z : Math.max(dustZ, z);
+  R.setDust(dust, DUSTN);
+}
 function stepDust(t, dt) {
   const z = zoom(), sp = 22 / z, f = 1 / 260, e = 1.5, hw = Wc / z * 0.62, hh = Hc / z * 0.62;
   for (let k = 0; k < DUSTN; k++) {
@@ -508,6 +518,7 @@ function stepDust(t, dt) {
     dust[3 * k] = x; dust[3 * k + 1] = y;
     if (Math.abs(x - cam.x) > hw || Math.abs(y - cam.y) > hh || drand() < 0.012) respawn(k, t);
   }
+  dustX = cam.x; dustY = cam.y; dustZ = z;
   R.setDust(dust, DUSTN);
 }
 
@@ -889,7 +900,7 @@ function drawOverlay(v, sem, now) {
       return [Math.round(bx + gap - 0.5), midY];
     };
     const isMarked = (i) => i === selected || (linkEdge >= 0 && (i === src[linkEdge] || i === dst[linkEdge]));
-    const focusKey = `${focusNode}|${linkEdge}|${litSet ? litSet.size : 0}|${selected}`;
+    const focusKey = `${focusNode}|${linkEdge}|${litSet ? litSet.size : -1}|${selected}`;
     const declutterMs = state.camMoving ? 55 : 95;
     if (now - lastDeclutter > declutterMs || state.lastLabelP !== v.P || state.lastFocus !== focusKey) {
       state.lastLabelP = v.P;
@@ -900,7 +911,7 @@ function drawOverlay(v, sem, now) {
       const want = [];
       if (linkEdge >= 0) { want.push(src[linkEdge], dst[linkEdge]); }
       else if (focusNode >= 0) { want.push(focusNode); if (focusRel) for (const [j] of focusRel.drawn) want.push(j); }
-      else if (litSet && litSet.size) {
+      else if (litSet) {
         const ls = [...litSet].sort((a, b) => ((g.nodes[b].ref ? 1 : 0) - (g.nodes[a].ref ? 1 : 0)) || T.nodeWeight[b] - T.nodeWeight[a]);
         for (const j of ls) want.push(j);
       } else {
@@ -909,7 +920,7 @@ function drawOverlay(v, sem, now) {
         const lim = Math.min(N, v.P === 2 ? Math.min(sem.showCount, 900) : sem.showCount);
         for (let k = 0; k < lim; k++) want.push(byW[k]);
       }
-      const cap = linkEdge >= 0 ? 2 : (litSet && litSet.size && focusNode < 0) ? 24 : focOn ? 22 : max;
+      const cap = linkEdge >= 0 ? 2 : (litSet && focusNode < 0) ? 24 : focOn ? 22 : max;
       const seen = new Set();
       for (const i of want) {
         if (seen.has(i) || plan.length >= cap) continue; seen.add(i);
@@ -1878,6 +1889,7 @@ function frame(now, dt, wind) {
 
   // decoration clock (12 fps steps)
   tickAcc += dt * wind; if (tickAcc > 1 / 12) { const n = Math.floor(tickAcc * 12); tickAcc -= n / 12; tick += n; if (state.deco) stepDust(decoTime, n / 12); }
+  if (state.deco && !(wind > 0)) stillDust();
 
   // render
   const sem = semantics(state.loaded ? r : 1, shownP);
@@ -3046,6 +3058,7 @@ function applyInitialView() {
     }
   }
   for (let k = 0; k < DUSTN; k++) respawn(k);
+  dustX = NaN;
   if (Q.get('ambient') === '1') enterAmbient();
   if (Q.get('legend') === '1') toggleLegend(true);
 }
