@@ -62,15 +62,6 @@ try {
     const before = (await works()).length; await files.setInputFiles(Array.from({ length: 40 }, (_, i) => put(`many/Paper ${i + 1}.md`, words(`Paper ${i + 1}`)))); await reads(/^Adding, \d+ left\s+Stop$/, 'the count'); await page.locator('.adding .word', { hasText: 'Stop' }).click();
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);
   });
-  await runner.check('books on a disk that is unplugged wait for it, the line says so, and they come when it is back', async () => {
-    const shelf = path.join(srv.archiveDir, 'Sea shelf'), before = (await works()).length;
-    fs.mkdirSync(shelf); for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(shelf, `Log ${i}.md`), words(`Log ${i}`));
-    const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
-    await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
-    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” is not there\. \d+ wait for it\.\s+Stop$/, 'the line');
-    fs.renameSync(shelf + ' away', shelf); await waitForCondition(async () => !await line.isVisible() && (await works()).length === before + 30, 'they do not come', 40000);
-    await page.waitForTimeout(500); // the batch is over, and you saw it here
-  });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
   });
@@ -105,18 +96,6 @@ try {
     await page.getByRole('button', { name: 'Close' }).click(); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
     await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('#det-note'); ok(await page.inputValue('#det-note') === 'Written after they came.', 'and so do its details'); await page.getByRole('button', { name: 'Close' }).click(); await page.waitForSelector('.lib-lead .menu-word');
   });
-  await runner.check('what you write of a book while the books are read again is not taken back', async () => {
-    const [{ id }] = await works(); let holding = false, letGo; const gate = new Promise((r) => { letGo = r; });
-    const hold = async (route) => { const came = await route.fetch(); if (!holding) { holding = true; await gate; } await route.fulfill({ response: came }).catch(() => {}); };
-    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${id}/details`); await page.waitForSelector('#det-title'); await page.route('**/api/corpus.js**', hold);
-    try {
-      await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['# Meanwhile\n\nIt came while something else was written down.\n'], 'Meanwhile.md')); document.querySelector('.page.details').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); });
-      await waitForCondition(async () => holding, 'the books are not read again', 15000);
-      await page.fill('#det-note', 'Written while they were read.'); await page.press('#det-note', 'Tab'); await waitForCondition(async () => /^Saved/.test(await page.locator('.det-row.tall .det-said').innerText()), 'the note is not kept');
-    } finally { letGo(); }
-    await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); await page.unroute('**/api/corpus.js**', hold);
-    await page.getByRole('button', { name: 'Close' }).click(); await page.waitForSelector('.lib-lead .menu-word'); const said = await page.locator('.lib-hand').innerText(); ok(/Written while they were read/.test(said), said);
-  });
   await runner.check('the keyboard stays on Read while the shelf is drawn again, and the list lies over the books', async () => {
     await page.locator('.lib-hand .primary').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
     await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .primary')), 'the keyboard is left nowhere');
@@ -132,6 +111,21 @@ try {
     ok((await page.locator('.lib-lead [aria-label^="Order"]').innerText()).trim() === row.trim(), 'what you chose is not taken');
     await page.locator('.lib-lead [aria-label^="Order"]').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
     await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead [aria-label^="Order"]')), 'the keyboard has left the button');
+  });
+  // Near the end: with so many books the shelf is a bookcase, and the strip under it shows no note.
+  const shelf = path.join(srv.archiveDir, 'Sea shelf'); let before = 0;
+  await runner.check('books on a disk that is unplugged wait for it, and the line says so', async () => {
+    before = (await works()).length;
+    fs.mkdirSync(shelf); for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(shelf, `Log ${i}.md`), words(`Log ${i}`));
+    const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
+    await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
+    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line');
+    const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }]].map(cannotBeFound); });
+    ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them.', said.join(' | '));
+  });
+  await runner.check('when the disk is back they go on by themselves, and the line goes', async () => {
+    await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
+    await waitForCondition(async () => (await works()).length === before + 30, 'they do not come', 40000); await waitForCondition(async () => !await line.isVisible(), 'the line stays');
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');

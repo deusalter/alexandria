@@ -63,6 +63,9 @@ async function isAway(dir) {
 /** The folder or library an item is read from, when it is read from where it lies. */
 const rootOf = (rec) => (rec.sourcePath && !rec.stagedPath ? rec.sourceRoot || rec.sourceDir : null);
 
+/** What can only be a book, by its name. A text or a page may be a list of highlights: that is known once it is read. */
+const isBook = (rec) => Boolean(rec.calibreMeta) || /\.(?:epub|pdf|docx|md|markdown)$/i.test(rec.filename);
+
 /** A disk that falters is asked twice. */
 async function readBook(file) {
   try {
@@ -528,10 +531,13 @@ export class ImportQueue extends EventEmitter {
     return { items: this.records.map(toPublicItem), away: this._away() };
   }
 
-  /** The folders that are not there now, by name, each with how many items wait for it. */
+  /** The folders that are not there now, by name, each with how many items wait for it, and whether all of those are books. */
   _away() {
     return [...this.awayRoots]
-      .map((root) => ({ name: path.basename(root) || root, count: this.records.filter((r) => r.state === 'waiting' && rootOf(r) === root).length }))
+      .map((root) => {
+        const waiting = this.records.filter((r) => r.state === 'waiting' && rootOf(r) === root);
+        return { name: path.basename(root) || root, count: waiting.length, books: waiting.every(isBook) };
+      })
       .filter((a) => a.count > 0);
   }
 
