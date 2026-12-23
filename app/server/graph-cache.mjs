@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { naturalSort, splitParagraphs } from './index-db.mjs';
+import { cachedAgentWork, cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
@@ -909,7 +909,7 @@ function loadGraphArchiveInputs(idx, discoveries) {
   const manuscripts = [];
   for (const r of msRows) {
     try {
-      const m = JSON.parse(r.data_json);
+      const m = cachedManuscript(r.data_json);
       m.chapters = chByDir.get(r.dir_name) || [];
       manuscripts.push(m);
     } catch {}
@@ -931,13 +931,13 @@ function loadGraphArchiveInputs(idx, discoveries) {
   };
   for (const r of db.prepare('SELECT agent_id, bucket, data_json FROM agent_memory ORDER BY file_name ASC, seq ASC').all()) {
     if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-      try { agentMemory[r.agent_id][r.bucket].push(JSON.parse(r.data_json)); } catch {}
+      try { agentMemory[r.agent_id][r.bucket].push(cachedAgentWork(r.data_json)); } catch {}
     }
   }
 
   const summons = [];
   for (const r of db.prepare('SELECT data_json FROM summons ORDER BY date ASC, id ASC').all()) {
-    try { summons.push(JSON.parse(r.data_json)); } catch {}
+    try { summons.push(cachedQuestion(r.data_json)); } catch {}
   }
 
   return {
@@ -1601,7 +1601,7 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
     const workTextIds = new Set(workTextRows.map((r) => r.id));
 
     const matchesRef = (candidate) => {
-      if (!candidate) return false;
+      if (!candidate || typeof candidate !== 'string') return false;
       if (candidate === targetRef) return true;
       const cText = candidate.includes(':') ? candidate.split(':')[0] : candidate;
       if (cText === targetRef || candidate === targetTextId) return true;

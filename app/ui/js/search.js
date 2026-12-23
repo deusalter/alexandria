@@ -1,7 +1,7 @@
 /* Search: everything you have, by its name and by the words in it, and everything you can do. The hits are at the
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
 import { showLastAnswer } from './ask.js';
-import { A, agentName, api, date, hasWords } from './archive.js';
+import { A, agentName, api, date, hasWords, openBook } from './archive.js';
 import { emit, on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
@@ -246,7 +246,7 @@ function firstChapter(book) {
 /** Fetches what `show` needs of a chapter, or of the chapter a book begins with. Fails when there is none, so that it is not asked for twice. */
 async function bring(x) {
   if (x.chapter) return A.loadText(x.chapter.id, { prefetch: false });
-  await A.loadWorkTexts(x.work.id); const t = firstChapter(x.work);
+  await openBook(x.work.id); const t = firstChapter(A.get(x.work.id) || x.work);
   if (!t || hasWords(t.id)) throw new Error('nothing more'); await A.loadText(t.id, { prefetch: false });
 }
 /** A mark: what you wrote beside it, and the words where they stand, painted as on their page. Until the chapter

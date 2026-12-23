@@ -1,5 +1,5 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
-import { backup } from '../../desk/backup.js';
+import { backup, sizeOf } from '../../desk/backup.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
@@ -223,104 +223,37 @@ function builtWith() {
       });
       list.append(row);
     }
-  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  }).catch(() => list.remove()); // only a built app has the list
   return list;
 }
 
+/** New versions. The row shows what the window knows, so a download goes on when you leave and is here when you come back. */
+function newVersions(desktop) {
+  const said = h('span', { class: 'set-soft', role: 'status' });
+  let now = { phase: 'checking' };
+  const go = word('', async () => {
+    if (now.phase === 'checking' || now.phase === 'downloading') return;
+    if (now.phase === 'available' && !now.canTake) return void window.open(now.releaseUrl, '_blank', 'noopener');
+    show(await { idle: desktop.checkForUpdates, available: desktop.downloadUpdate, ready: desktop.openDownloadedUpdate }[now.phase]());
+  });
+  function show(next) {
+    if (!next) return;
+    const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
+    go.textContent = { idle: 'Check for a new version', checking: 'Checking…', available: canTake ? `Update to ${version}` : `See ${version} on GitHub`, downloading: `Downloading ${version}…`, ready: isPortable ? 'Show in folder' : 'Open installer' }[phase];
+    go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
+    said.setAttribute('aria-live', coming ? 'off' : 'polite');
+    said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');
+  }
+  const stop = desktop.onUpdateState(show); desktop.getUpdateState().then((s) => show(s && s.phase === 'idle' ? { ...s, message: '' } : s)); // "Up to date" was true when you asked
+  return { row: line('Updates', go, said), stop };
+}
+
 function about(host) {
-  const desktop = window.alexandriaDesktop;
+  const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  const rows = [guide, ...(A.meta && A.meta.version ? [line('Version', A.meta.version)] : [])];
-  let stopProgress = null;
-
-  if (desktop && typeof desktop.checkForUpdates === 'function') {
-    const status = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
-    let phase = 'idle'; // idle | checking | available | downloading | verified
-    let available = null;
-
-    const btn = word('Check for a new version', async () => {
-      if (phase === 'checking' || phase === 'downloading') return;
-      if (phase === 'verified' && typeof desktop.openDownloadedUpdate === 'function') {
-        const res = await desktop.openDownloadedUpdate();
-        if (!res || !res.ok) status.textContent = (res && res.error) || 'Could not open the installer.';
-        return;
-      }
-      if (phase === 'available' && available && available.hasInstaller && available.hasChecksum && typeof desktop.downloadUpdate === 'function') {
-        phase = 'downloading';
-        btn.disabled = true;
-        btn.textContent = 'Downloading…';
-        status.textContent = 'Checking release checksum…';
-        const dl = await desktop.downloadUpdate();
-        btn.disabled = false;
-        if (!dl || !dl.ok) {
-          phase = 'available';
-          btn.textContent = `Take ${available.latestVersion}`;
-          status.textContent = (dl && dl.error) || 'Download failed.';
-          return;
-        }
-        phase = 'verified';
-        btn.textContent = dl.isPortable ? 'Show in folder' : 'Open installer';
-        status.textContent = `Verified (SHA-256 ${String(dl.sha256 || '').slice(0, 12)}…)`;
-        if (typeof desktop.openDownloadedUpdate === 'function') {
-          const opened = await desktop.openDownloadedUpdate();
-          if (opened && !opened.ok && opened.error) status.textContent = opened.error;
-        }
-        return;
-      }
-      if (phase === 'available' && available && available.releaseUrl) {
-        window.open(available.releaseUrl, '_blank', 'noopener');
-        return;
-      }
-
-      phase = 'checking';
-      btn.disabled = true;
-      btn.textContent = 'Checking…';
-      status.textContent = '';
-      try {
-        const res = await desktop.checkForUpdates();
-        btn.disabled = false;
-        if (res && res.status === 'available') {
-          available = res;
-          phase = 'available';
-          const canTake = Boolean(res.hasInstaller && res.hasChecksum);
-          btn.textContent = canTake ? `Take ${res.latestVersion}` : `Open ${res.latestVersion} release`;
-          status.textContent = canTake
-            ? `Version ${res.latestVersion} is ready to download and verify.`
-            : `Version ${res.latestVersion} is available on GitHub.`;
-        } else if (res && res.status === 'up-to-date') {
-          phase = 'idle';
-          btn.textContent = 'Check for a new version';
-          status.textContent = res.noReleaseYet ? res.message : 'Up to date.';
-        } else {
-          phase = 'idle';
-          btn.textContent = 'Check for a new version';
-          status.textContent = (res && res.message) || 'Could not check for updates.';
-        }
-      } catch {
-        btn.disabled = false;
-        phase = 'idle';
-        btn.textContent = 'Check for a new version';
-        status.textContent = 'Could not check for updates.';
-      }
-    });
-
-    if (typeof desktop.onUpdateProgress === 'function') {
-      stopProgress = desktop.onUpdateProgress((p) => {
-        if (phase !== 'downloading') return;
-        if (p.phase === 'verifying') {
-          status.textContent = 'Verifying SHA-256 checksum…';
-        } else if (p.phase === 'downloading') {
-          status.textContent = typeof p.percent === 'number' ? `Downloading… ${p.percent}%` : 'Downloading…';
-        }
-      });
-    }
-
-    rows.push(line('Updates', btn, status));
-  }
-
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows), builtWith());
-  return stopProgress;
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
+  return news && news.stop;
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
