@@ -100,6 +100,15 @@ try {
         }
         html.dataset.theme = theme; return out;
       }, `${size.width}x${size.height}`));
+      await type('lamps'); await page.waitForSelector('.fi-go button >> nth=1'); // a book, with a long word in its name
+      wrong.push(...await page.evaluate(async (at) => {
+        const html = document.documentElement, theme = html.dataset.theme, out = [], see = document.querySelector('.fi-see'), title = see.querySelector('.fi-title'), was = title.textContent; title.textContent = 'Counterrevolutionary Soundings';
+        for (const t of [...document.querySelectorAll('link[href*="themes/"]')].map((l) => /themes\/([\w-]+)\/theme\.css/.exec(l.getAttribute('href'))?.[1]).filter(Boolean)) {
+          html.dataset.theme = t; await document.fonts.ready; await new Promise((r) => requestAnimationFrame(r)); const end = see.getBoundingClientRect().left + see.clientLeft + see.clientWidth + .5, said = document.createRange(); said.selectNodeContents(title);
+          for (const [what, r] of [...[...see.querySelectorAll('.fi-go button')].map((e) => [e.textContent, e.getBoundingClientRect()]), ['its name', said.getBoundingClientRect()]]) if (r.right > end) out.push(`${t} ${at}: ${what} ends at ${Math.round(r.right)}, past ${Math.round(end)}`);
+        }
+        html.dataset.theme = theme; title.textContent = was; return out;
+      }, `${size.width}x${size.height}`));
     }
     await page.setViewportSize(was); ok(!wrong.length, wrong.join('; '));
   });

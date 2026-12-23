@@ -231,8 +231,11 @@ let soon = 0; // the list is a moment behind the typing
 /** Brings the list up to what is typed, now: a key pressed straight after typing is about the new list. */
 function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host.hidden) look(); }
 const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
-/** A passage on its one line: what was found is in view, also where the line is short. */
-const inLine = s => { const wide = list.clientWidth, some = marked(s, terms, 150, wide < 480 ? Math.round(wide / 24) : 0); return [some.length && !s.startsWith(some[0][0]) ? '…' : '', ...painted(some)]; };
+/** A passage on its one line: what was found is in view, however short the line is. */
+const inLine = s => {
+  const room = list.clientWidth / 9, whole = marked(s, terms, 150), upTo = whole.slice(0, whole.findIndex(p => p[1]) + 1).map(p => p[0]).join('').length, some = upTo > room ? marked(s, terms, 150, Math.round(room / 2.7)) : whole;
+  return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)];
+};
 
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms;

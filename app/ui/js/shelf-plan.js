@@ -1,7 +1,7 @@
 // Where every book stands on a shelf. Arithmetic only: Mordant's shelf.js and stand.js draw what this decides.
 //
 // Up to six books all face you. While one row holds everything, the chosen book faces you, then the ones being read,
-// then the most used, for as long as there is room. After that the books stand in a case of two to four rows that fits
+// then the most used, for as long as there is room; a cover without a picture only where its words are whole. After that the books stand in a case of two to four rows that fits
 // the window, and past that in a case that scrolls.
 
 const FACE = .66;                                   // a cover's width for its height
@@ -74,21 +74,22 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
   }
 
-  if (books.length <= 6) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1) return p; }
-  const row = (facing) => lay('row', H, air * u, 40 * u, facing);
-  let p = row();
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
-  if (p.width <= W && !low) {
-    const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (b.marks || 0) * 10 + (b.times || 0);
-    const facing = new Set();
+  if (books.length <= 6 && !low) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p; } // a word in pieces: that book shows its spine
+  /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
+  const facing = (at, still) => {
+    const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (b.marks || 0) * 10 + (b.times || 0), some = new Set(); let p = at();
     for (const b of [...books].sort((a, c) => use(c) - use(a) || String(c.came || '').localeCompare(String(a.came || '')))) {
-      const q = row(new Set([...facing, b.id]));
-      if (b.least && q.rows[0].books.find((x) => x.id === b.id).w < b.least) continue; // a word of it would be in pieces: on its spine its title is whole
-      if (q.width > W) break;
-      facing.add(b.id); p = q;
+      const q = at(new Set([...some, b.id]));
+      if (b.least && q.rows.some((r) => r.books.some((x) => x.id === b.id && x.w < b.least))) continue; // a word of it would be in pieces: on its spine its title is whole
+      if (q.width > W || q.rows.length > 1) break;
+      some.add(b.id); p = q;
     }
     return p;
-  }
+  };
+  const row = (some) => lay('row', H, air * u, 40 * u, some);
+  let p = row();
+  if (p.width <= W && !low) return facing(row, still);
   const over = 20 * u; // the plants of the first row need air above them
   // Two to four rows fill the window: in as few as will do, with the books as tall as they can be. What is left over goes to the plants.
   let best = null;
@@ -107,9 +108,10 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     if (best && air >= 100) break;
   }
   if (best) return { ...best.p, over };
-  const whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); // as many rows as go whole into the window
-  const rowH = caseH / whole, base = 30 * u; // in a low window the air above the books gives way before the books do
-  p = lay('case', rowH, Math.max(16 * u, Math.min(26 * u + over / whole, rowH - base - 120 * u)), base);
+  const base = 30 * u, shut = (n, some) => { const h = caseH / n; return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
+  let whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); p = shut(whole); // as many rows as go whole into the window, or as few as hold the books
+  while (low && whole > 1 && p.rows.length < whole) { const q = shut(whole - 1); if (q.rows.length > whole - 1) break; p = q; whole--; }
+  if (low && p.rows.length === 1) p = facing((some) => shut(1, some), true); // choosing one moves nothing in a case
   return { ...p, over: 0, scrolls: p.rows.length > whole, shown: whole };
 }
 

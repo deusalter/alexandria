@@ -18,6 +18,11 @@ await runner.check('one row while it holds everything, and the chosen book faces
 await runner.check('a book without a picture faces you only where its title has room', () => {
   const books = shelf(8).map((b, i) => ({ ...b, least: i === 0 || i === 3 ? 110 : 0 })), at = (H) => plan({ books, groups: [{ name: '', ids: books.map((b) => b.id) }], W: 1000, H, caseH: H + 60, u: 1, chosen: 'w0', measure });
   const low = all(at(300)), high = all(at(420)); ok(!low.some((b) => b.face && ['w0', 'w3'].includes(b.id)), 'its cover is too narrow'); ok(low.some((b) => b.face), 'no other takes its place'); ok(high.find((b) => b.id === 'w0').face, 'there is room, and it shows its spine');
+  const few = (n, o) => { const some = shelf(n).map((b) => ({ ...b, least: 170 })); return plan({ books: some, groups: [{ name: '', ids: some.map((b) => b.id) }], W: 740, H: 330, caseH: 420, u: 1, chosen: 'w0', air: 60, measure, ...o }); };
+  for (const n of [1, 4, 6]) { ok(!all(few(n)).some((b) => b.face), `${n} books: a title in pieces`); ok(all(few(n, { W: 1300, H: 520, caseH: 600 })).some((b) => b.face), `${n} books: there is room, and none faces you`); }
+});
+await runner.check('in a low window a few books stand as tall as many, and face you while they fit', () => {
+  for (const n of [1, 3, 4, 6]) for (const [H, caseH] of [[164, 290], [200, 350]]) for (const air of [60, 130]) { const p = lay(n, { W: 540, H, caseH, air }), low = Math.min(...all(p).map((b) => b.h)); ok(p.mode === 'case' && !p.scrolls && p.rows.length === 1 && low > 140, `${n} books at ${H}: ${p.mode}, ${p.rows.length} rows, ${low.toFixed()} high`); ok(all(p).filter((b) => b.face).length >= Math.min(n, 2), n + ' books show their spines'); }
 });
 await runner.check('in a low window ten books stand as tall as they can, not in a row of small ones', () => {
   const tallest = (p) => Math.max(...all(p).map((b) => b.h)), p = lay(10, { W: 540, H: 200, caseH: 290, air: 60 }); ok(p.mode === 'case' && !p.scrolls, `${p.mode}, ${p.rows.length} rows`); ok(tallest(p) > 180, `only ${tallest(p).toFixed()} high`);
