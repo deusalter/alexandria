@@ -20,7 +20,7 @@ let timer = null, revision = null, reached = false; // reached: the server is th
 /** Whether something is in your hands that drawing again would take away. The places draw themselves again when
     the archive is read, so while this holds it is not read either: what came is kept until you are done. */
 function busy() {
-  if (askOpen() || searching()) return true;
+  if (!state.route || askOpen() || searching()) return true; // no route: the window is only opening
   const { surface } = state.route;
   if (surface === 'studio') return inHand('.desk-beside'); // the manuscript has its words from the server, not from what is read here (studio/draft.js)
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder

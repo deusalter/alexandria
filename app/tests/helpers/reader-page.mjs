@@ -31,6 +31,7 @@ await t.together(half([
       await p.evaluate((x) => AX.go('#reader/' + x), asked); await waiting; await again(); letGo();
       const what = `${asked}, ${part} held, read again ${before} times before`;
       await p.waitForSelector('.book[data-text="t-phaedrus-1"] .blk', { timeout: 8000 }).catch(async () => { throw new Error(what + ': ' + (await p.innerText('.page.reader').catch(() => 'nothing')).slice(0, 90)); });
+      await p.waitForFunction(() => ALEXANDRIA.isWorkTextsLoaded('w-phaedrus') && ALEXANDRIA.isTextLoaded('t-phaedrus-1'), null, { timeout: 8000 }).catch(() => {});   // it may be drawn a moment before its book is here again
       equal(await p.evaluate(() => { const ids = ALEXANDRIA.texts.filter((x) => x.workId === 'w-phaedrus').map((x) => x.id); return [ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), ALEXANDRIA.isTextLoaded('t-phaedrus-1'), ids.length - new Set(ids).size]; }), [true, true, 0], what);
       await p.close();
     }
@@ -49,6 +50,12 @@ await t.together(half([
   () => check('in every theme lines are filled one after another, and the first line has no hyphen inside it', async () => {
     const p = await t.page(M + '42'); for (const theme of ['mordant', 'tacet', 'legenda', 'lucubration', 'selvedge']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); equal(await p.evaluate(() => [...document.querySelectorAll('.book p.blk')].filter((e) => getComputedStyle(e).textWrapStyle !== 'auto').length), 0, theme); }
     const first = () => p.evaluate(() => { const s = document.querySelector('.book[data-text="t-moby-dick-42"] .blk.first').textContent; return [s.slice(0, 80).includes('\u00ad'), s.includes('\u00ad')]; }); equal(await first(), [false, true], 'as it opens');
+  }),
+  () => check('→ and ← turn a page while the text scrolls, as Page Down and Page Up do', async () => {
+    const p = await t.page(M + '37'), top = () => p.evaluate(() => Math.round(document.querySelector('.page-run').scrollTop)); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
+    await press(p, 'ArrowRight'); await settle(p); equal(await top(), one, 'on'); await press(p, 'ArrowLeft'); await settle(p); equal(await top(), none, 'and back'); await press(p, 'Shift+ArrowRight'); await settle(p); equal(await top(), none, 'with Shift it is for choosing words');
+    for (const [wide, goes] of [[100, one], [900, none]]) { await p.evaluate((w) => { document.querySelector('.try-table')?.remove(); const f = Object.assign(document.createElement('figure'), { className: 'blk table try-table', tabIndex: 0 }); f.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 300px'; f.innerHTML = `<div style="width: ${w}px">1</div>`; AX.state.page.col.append(f); f.focus({ preventScroll: true }); }, wide); await press(p, 'ArrowRight'); await settle(p); equal(await top(), goes, 'in a table ' + wide + ' wide'); if (goes) { await press(p, 'ArrowLeft'); await settle(p); } }
+    await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
@@ -260,10 +267,10 @@ await t.together(half([
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
     }, how);
-    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
+    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`);
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
-    ok(Math.abs(top - 180) < 60, 'after a narrower window, as far down as it was: ' + top);
+    ok(Math.abs(top - 180) < 60, 'after a narrower window, as far down as it was: ' + top); equal(await p.evaluate(() => location.hash), '#reader/t-moby-dick-70?at=t-moby-dick-70:3', 'and the address: ' + how); await p.context().close();
    }
   }),
   () => check('a jump to a chapter already on the page, or within it, is not moved by what the wheel left either', async () => {

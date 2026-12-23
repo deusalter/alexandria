@@ -5,7 +5,7 @@
    logged. window.alexandria is the same thing from outside. */
 import { A, agentName } from './archive.js';
 import { on } from './bus.js';
-import { command } from './commands.js';
+import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
@@ -21,6 +21,7 @@ import { store } from './store.js';
 import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
+const whose = id => agentName(AGENT_ALIAS[id] || id || 'An agent'); // one with no hand here goes by the name it gave
 
 // The limits (docs/THEMES.md). An agent may move within these, never past them.
 const BOUNDS = {
@@ -389,7 +390,7 @@ function active() { return hand.log.filter(e => e.status === 'applied' && !isOve
 function effectiveActive() { return active().filter(x => x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert'); }
 
 function sentence(d) {
-  const p = d.params || {}, t = d.target || {}, a = agentName(AGENT_ALIAS[d.agent] || d.agent);
+  const p = d.params || {}, t = d.target || {}, a = whose(d.agent);
   if (TEXT_EDIT_VERBS.has(d.verb)) return `${a} asked to edit your own words`;
   switch (d.verb) {
     case 'theme.switch': return `${a} switched the theme to ${themes[p.theme] ? themes[p.theme].name : p.theme}${p.light ? ', ' + (themes[p.theme]?.conditionNames?.[p.light] || p.light) : ''}`;
@@ -721,6 +722,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   hand.log.forEach(e => {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
+    if (opts.of && !opts.of(e.d.params || {})) return;
     if (normSurf) {
       const t = e.d.target || {};
       const tSurf = t.surface ? normListSurface(t.surface) : null;
@@ -771,8 +773,10 @@ function brief({ verb, target: t, params: p }) {
   return (what && what()) || 'the list rearranged';
 }
 hand.brief = brief;
+let stampWas = null; // the button that had the keyboard when "As it was" took its place
 function drawStamp() {
-  const s = document.getElementById('stamp'), at = s.contains(document.activeElement) && document.activeElement.className;
+  const s = document.getElementById('stamp'), on = document.activeElement, at = s.contains(on) ? on.className : on === document.body && stampWas;
+  stampWas = null;
   // A page made for the day takes the place of the one before it: only the last is signed.
   const act = effectiveActive().filter(isHere).filter((e, i, all) => !LAID[e.d.verb]?.over || !all.slice(i + 1).some(x => x.d.verb === e.d.verb)), last = act.at(-1);
   // What you pressed here is drawn again, or gone with the last change: then you are on the page.
@@ -782,9 +786,9 @@ function drawStamp() {
   document.body.dataset.arranged = agents[0];
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
-  if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
+  if (hand.holding) { s.append(h('span', null, 'As it was')); stampWas = at; return; }
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
-  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), ...keyed('H', 'What the agents changed') }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what', title: sentence(last.d) }, pull && pull.label ? pull.label : brief(last.d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
@@ -811,7 +815,7 @@ function draw() {
       holdBtn('As it was', 'word hand-was', idle)),
     // The latest first: it is the one you would step back.
     h('ol', { class: 'hlog', reversed: true }, hand.log.map(e => {
-      const a = AGENT_ALIAS[e.d.agent] || 'claude', name = agentName(a), said = sentence(e.d);
+      const a = AGENT_ALIAS[e.d.agent], name = whose(e.d.agent), said = sentence(e.d);
       const no = [...(e.shellRefused || []).map(w => 'Refused: ' + w), ...(e.graphRefused || []).map(w => 'Refused by ' + (GRAPHS[e.graph] || {}).name + ': ' + w)];
       // Part refused, part applied: say both, so "Refused" is not read as "nothing happened".
       if (no.length && e.applied > 0) no.unshift(e.applied + ' applied, ' + no.length + ' refused');

@@ -39,7 +39,7 @@ export function makeBringIn(o) {
   }
 
   // ---- nothing yet ----
-  const title = h('input', { class: 'bring-title', type: 'text', 'aria-label': 'Title', placeholder: 'Title', autocomplete: 'off', oninput: () => { d.title = title.value; } }), by = h('input', { class: 'bring-by', type: 'text', 'aria-label': 'Author', placeholder: 'Your name', autocomplete: 'off', spellcheck: 'false', oninput: () => { d.byline = by.value; } });
+  const title = h('input', { class: 'bring-title', type: 'text', placeholder: 'Title', autocomplete: 'off', oninput: () => { d.title = title.value; } }), by = h('input', { class: 'bring-by', type: 'text', 'aria-label': 'Author', placeholder: 'Your name', autocomplete: 'off', spellcheck: 'false', oninput: () => { d.byline = by.value; } });
   const list = h('div', { class: 'bring-list', role: 'list', 'aria-label': 'Chapters' }), text = h('div', { class: 'bring-text', tabindex: '0', role: 'group', 'aria-label': 'The draft' }), mark = h('button', { type: 'button', class: 'bring-cut', tabindex: '-1', hidden: true, onclick: () => line && make(line) }, h('span', null, 'Cut here')), go = h('button', { type: 'button', class: 'primary', onclick: () => bring() }), undo = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => step() }, 'Undo');
   const kinds = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Kind' }, [['novel', 'Novel'], ['essay', 'Essay']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-id': id, onclick: () => { d.kind = id; kind(); } }, name)));
   const kind = () => kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === d.kind; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
