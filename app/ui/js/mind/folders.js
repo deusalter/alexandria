@@ -428,7 +428,8 @@ export async function throwAway(path, then) {
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
   const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).trimEnd();
-  return !whole || /[.!?…]$/.test(whole) ? whole : whole + '…';
+  if (!whole || /[.!?…]["'”’»)\]]*$/.test(whole)) return whole; // the words it had ended there
+  return whole.replace(/[\s,;:–—-]+$/, '') + '…';
 };
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>

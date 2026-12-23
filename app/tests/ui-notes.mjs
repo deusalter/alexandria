@@ -32,6 +32,8 @@ try {
   put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
+  put('Cut/said.md', 'The tide '.repeat(12) + 'is out. He said “Come down.” Then nobody spoke.\n');
+  put('Cut/comma.md', 'The tide '.repeat(14) + 'is so low, uncovering the bar.\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -61,7 +63,7 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
@@ -70,6 +72,8 @@ try {
     must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
+    must((await says('said')) === 'The tide '.repeat(12) + 'is out. He said “Come down.”', await says('said'));
+    must((await says('comma')) === 'The tide '.repeat(14) + 'is so low…', await says('comma'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
