@@ -10,7 +10,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
 const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
@@ -26,6 +26,7 @@ export function named(f) {
   if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
+  if (f.domain === 'words') return ['Words you looked up', ''];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }

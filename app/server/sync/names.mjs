@@ -498,6 +498,7 @@ export function classifyArchiveFile(relPath) {
     const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', isAppendOnlyJsonl: true, openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours') {
     const file = parts[2] || '';
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);

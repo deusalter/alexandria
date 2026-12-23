@@ -1,0 +1,86 @@
+/* The words you looked up in your books, set as a leaf of a dictionary: the newest first, each with the sentence it stood in.
+   A press on a word gives its meaning again; the book under it leads to its place. The leaf turns, and never scrolls. */
+import { fold, meaning } from '../../reader/word.js';
+import { A, api } from '../archive.js';
+import { h } from '../dom.js';
+import { toast } from '../pieces.js';
+import { runs } from '../script.js';
+
+const month = d => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+let left = null; // the word you went to its book from: Back brings its leaf
+
+/** The sentence as it stands in the book, with the word in it set apart. */
+function said(w) {
+  const lines = String(w.quote || '').split('\n'), met = w.met && new RegExp(`(?<![\\p{L}\\p{N}])(${escaped(w.met).replace(/\s+/g, '\\s+')})(?![\\p{L}\\p{N}])`, 'gu');
+  return lines.flatMap((l, i) => [i ? h('span', { class: 'wd-line' }, ' / ') : null, ...(met ? l.split(met).map((part, k) => (k % 2 ? h('b', null, part) : part)) : [l])]);
+}
+
+export async function words(P, ctx) {
+  const guide = [h('span'), h('span')], turn = [['Newer', -1], ['Older', 1]].map(([name, by]) => h('button', { type: 'button', class: 'mbt', onclick: () => to(at + by) }, name));
+  const run = h('div', { class: 'wd-run' }), page = h('div', { class: 'wd-page' }, h('header', { class: 'wd-guide', 'aria-hidden': 'true' }, guide), run, h('div', { class: 'wd-foot' }, turn));
+  let all, at = 0, gone = false;
+  P.page.classList.add('is-words');
+  try { all = (await api('GET', '/api/words')).words; } catch (e) { P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Your words could not be read'), h('p', null, e.message))); return; }
+  if (!P.page.isConnected) return;
+
+  const wide = () => run.clientWidth + parseFloat(getComputedStyle(run).columnGap || 0);
+  const leafOf = el => Math.max(0, Math.floor((el.getBoundingClientRect().left - run.getBoundingClientRect().left + run.scrollLeft + 1) / wide()));
+  const last = () => Math.max(0, Math.round((run.scrollWidth + wide() - run.clientWidth) / wide()) - 1);
+  /** Brings a leaf, and says above it which words it goes from and to. */
+  function to(n) {
+    const end = last(); at = Math.min(end, Math.max(0, n)); run.scrollLeft = at * wide();
+    const here = [...run.querySelectorAll('.wd-word')].filter(b => leafOf(b) === at);
+    guide.forEach((el, i) => { el.textContent = here.at(i ? -1 : 0)?.textContent || ''; });
+    turn.forEach((b, i) => { const no = i ? at === end : !at; if (no && b === document.activeElement) turn[1 - i].focus(); b.disabled = no; b.hidden = !end; });
+  }
+  const again = () => { if (!gone && page.isConnected) to(at); };
+
+  async function open(w, el, b) {
+    const was = el.querySelector('.wd-means'); if (was) { was.remove(); el.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); return again(); }
+    if (b.ariaBusy) return; b.ariaBusy = 'true';
+    try {
+      const { entries } = await api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: w.met || w.word, places: '0', ...(A.get(w.workId) ? { workId: w.workId, textId: w.textId, blockId: w.target } : {}) }));
+      if (!el.isConnected) return;
+      const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, ipa ? h('p', { class: 'lw-ipa' }, `/${ipa}/`) : null, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
+      el.querySelector('h3').after(means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
+      for (const one of means.querySelectorAll('.lw-entry')) fold(one);
+      to(leafOf(b));
+    } catch (e) { toast(e.message, 6000); } finally { b.ariaBusy = null; }
+  }
+
+  async function out(w, el) {
+    try {
+      const { trash } = await api('DELETE', '/api/words/' + encodeURIComponent(w.id)), i = all.indexOf(w), held = el.contains(document.activeElement);
+      all.splice(i, 1); draw(); if (held) (run.querySelectorAll('.wd-word')[Math.min(i, all.length - 1)] || P.col.querySelector('.nc-day.on'))?.focus({ preventScroll: true });
+      toast('Taken out.', 8000, { label: 'Undo', run: () => api('POST', `/api/words/${encodeURIComponent(w.id)}/restore`, { trash }).then(() => { A.meta.words = true; if (gone) return; all.splice(i, 0, w); draw(); to(leafOf(run.querySelector(`[data-id="${CSS.escape(w.id)}"] .wd-word`))); }).catch(e => toast(e.message, 6000)) });
+    } catch (e) { toast(e.message, 6000); }
+  }
+
+  function entry(w) {
+    const book = A.get(w.workId), chapter = book && A.get(w.textId), name = book ? book.short || book.title : w.title, part = chapter && chapter.title !== name && (chapter.label || chapter.title);
+    const from = [book?.author ? h('span', { class: 'wd-by' }, book.author) : null, book?.author ? ', ' : null, h('cite', null, name), part ? ', ' + part : null];
+    const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, w.word)),
+      h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w)),
+      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => { left = w.id; } }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
+    return el;
+  }
+
+  function draw() {
+    if (!all.length) A.meta.words = false;
+    if (!all.length) { page.remove(); if (!P.leaf.querySelector('.mind-empty')) P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'No words yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'))); return; }
+    P.leaf.querySelector('.mind-empty')?.remove(); let was = '';
+    run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(new Date(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
+    if (!page.isConnected) P.leaf.append(page);
+    to(at);
+  }
+
+  P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
+  // The keyboard goes from word to word, and the leaf it comes to is turned to.
+  run.addEventListener('focusin', e => { const n = leafOf(e.target); if (n !== at || run.scrollLeft % wide()) to(n); });
+  let sum = 0, late = 0; run.addEventListener('wheel', e => { if (e.ctrlKey) return; e.preventDefault(); if (e.timeStamp - late < 420) return; sum = Math.sign(sum) === Math.sign(e.deltaY || e.deltaX) ? sum + (e.deltaY || e.deltaX) : e.deltaY || e.deltaX; if (Math.abs(sum) >= 60) { to(at + Math.sign(sum)); sum = 0; late = e.timeStamp; } }, { passive: false });
+  ctx.onKey(['ArrowRight', 'PageDown'], () => to(at + 1)); ctx.onKey(['ArrowLeft', 'PageUp'], () => to(at - 1));
+  const size = new ResizeObserver(again); size.observe(run); document.fonts?.ready.then(again);
+  P.stop.push(() => { gone = true; size.disconnect(); });
+  const back = left && run.querySelector(`[data-id="${CSS.escape(left)}"] .wd-from a`); left = null; if (back) { to(leafOf(back)); back.focus({ preventScroll: true }); }
+}

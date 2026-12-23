@@ -455,6 +455,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     const enc = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', title: noteRel.replace(/\.md$/i, ''), openRoute: `#human-memory/n/${enc}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', title: 'Words you looked up', openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours' && parts.length >= 3) {
     const fmId = extractMemoryId(sampleText);
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(base);
