@@ -545,7 +545,7 @@ function escapeMarkdownInlineLiteral(text) {
   let s = String(text || '');
   s = s.replace(/\*/g, '\\*');
   // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
-  s = s.replace(/(^|[\s([{"'\u201C\u2018])_(?=\S)/g, '$1\\_');
+  s = s.replace(/(?<![\p{L}\p{N}_\\])_(?=\S)/gu, '\\_');
   s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
   return s;
 }
