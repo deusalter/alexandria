@@ -17,6 +17,7 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { recoverInterruptedReplaces } from '../import/common.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -2263,6 +2264,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       const preservedName = `pre-restore-${stamp}-${rand}`;
       const stagingDir = safeResolve(trashRoot, stagingName);
       const preservedAt = safeResolve(trashRoot, preservedName);
+      // The restore clears .alexandria/, so what a cut-short replace left there is put back first.
+      await recoverInterruptedReplaces(base);
       const interruptedDir = safeResolve(trashRoot, `interrupted-restore-${stamp}-${rand}`);
       const stagedShaMap = new Map();
 
