@@ -606,6 +606,8 @@ async function run() {
       assert.deepEqual(paras('<p><span class="dropcap">A</span>\nfter that.</p>'), [['After that.', 'A']]);
       assert.deepEqual(paras('<p><span class="dropcap">I</span>\n<span class="smcap">t was</span> so.</p>'), [['It was so.', 'I']]);
       assert.deepEqual(paras('<p><span class="dropcap">“I</span> ’m here.”</p>'), [['“I’m here.”', '“I']]);
+      for (const [alt, rest, whole] of [['É', 'tait-il…', 'Était-il…'], ['“I', 't was.', '“It was.']]) assert.deepEqual(paras(`<div class="initial"><img src="i.png" alt="${alt}"/></div><p>${rest}</p>`), [[whole, alt]]);
+      assert.deepEqual(paras('<p><span class="dropcap">\n  A\n</span> wonderful.</p>'), [['A wonderful.', 'A']]);
       // As before: the space inside the letter's own span, or after a picture or a letter that is no word, is none.
       assert.deepEqual(paras('<p><span class="dropcap">A </span>fter that.</p>'), [['After that.', 'A']]);
       assert.deepEqual(paras('<p><span class="dropcap">T</span> he end.</p>'), [['The end.', 'T']]);

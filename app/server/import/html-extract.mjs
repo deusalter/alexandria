@@ -559,7 +559,8 @@ function joinLoneInitial(block, next, cssHints) {
     const c = first.children[0];
     if (c.type === 'text') { c.data = c.data.replace(/^\s+/, ''); if (c.data) break; first.children.shift(); first = { children: [first] }; }
   }
-  if (!image && !isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
+  if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -677,8 +678,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
-            if (!seg.dropcap) spaceOutsideDropcap = true;
-            if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
+            if (!seg.dropcap) {
+              spaceOutsideDropcap = true;
+              if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
+            }
             pendingSpaceFlags = pendingSpaceFlags
               ? {
                 em: pendingSpaceFlags.em && seg.em,
@@ -2240,7 +2243,8 @@ export function extractHtmlDocument(html, {
       if (FORBIDDEN_TAGS.has(t)) continue;
       // What follows it at once: words standing between would be the ones it begins.
       const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
-      if (after && isElement(after) && !isPgBoilerplateNode(after) && !footnoteNodeSet.has(after) && !isTocNavNode(after) && joinLoneInitial(ch, after, mergedCss)) {
+      const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
+      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss)) {
         flushInline();
         for (const id of collectAnchorIds(ch)) pendingIds.add(id);
         continue;
