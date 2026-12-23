@@ -105,6 +105,9 @@ try {
     for (const [word, n] of [['brigantine', 3], ['天体観測', 3]]) {
       await type(word); await page.waitForSelector('.fi-places'); const all = await page.evaluate(() => { const box = document.querySelector('.fi-see').getBoundingClientRect(); return [...document.querySelectorAll('.fi-see .fi-text, .fi-place')].map((p) => [...p.querySelectorAll('mark')].map((m) => m.getBoundingClientRect()).filter((r) => r.top > box.top && r.bottom < box.bottom).length); });
       ok(all.length === n && all.every(Boolean), `${word}: ${all}`);
+      // A narrow window takes nothing from them: they end where the dots are, after a whole word.
+      const size = page.viewportSize(); await page.setViewportSize({ width: 620, height: 800 }); const cut = await page.locator('.fi-place > span').evaluateAll((all) => all.filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => `${s.clientHeight} of ${s.scrollHeight}`)); await page.setViewportSize(size);
+      ok(!cut.length, `${word}: a place loses its end, ${cut}`);
     }
     ok(await page.evaluate(() => { const box = document.querySelector('.fi-see'), r = document.querySelector('.fi-place').getBoundingClientRect(), b = box.getBoundingClientRect(); return r.left >= b.left && r.right <= b.left + box.clientLeft + box.clientWidth + .5; }), 'a place runs over the edge');
     const spoken = await page.evaluate(async () => { const { asSpoken } = await import('/ui/js/search.js'); return ['In 1920. The *tide* rose - and __fell__.', '1. First, 2 * 3 * 4 and snake_case_name.', '## A **bold** [word](https://a.b)', '![A quay](pictures/quay.png)', '> Said\n- once'].map(asSpoken); });
