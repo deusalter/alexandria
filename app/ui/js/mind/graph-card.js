@@ -153,7 +153,8 @@ export function graphCard(stage, tell, opts = {}) {
     const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
     const word = t => (!inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
-    const row = t => {
+    const more = n.tied > ties.length ? `and ${n.tied - ties.length} more` : null;
+    const row = (t, i) => {
       const w = word(t),
         first = w !== last;
       last = w;
@@ -166,6 +167,7 @@ export function graphCard(stage, tell, opts = {}) {
           {
             type: 'button',
             'aria-label': `${w}: ${toShort}`,
+            'aria-description': i === ties.length - 1 ? more : null, // the line below it cannot take the focus
             'data-tie-id': t.id,
             'data-to-id': t.to.id,
             'data-inside': inside(t) ? '1' : '',
@@ -180,7 +182,7 @@ export function graphCard(stage, tell, opts = {}) {
       'ul',
       { class: 'gc-ties' },
       ties.map(row),
-      n.tied > ties.length ? h('li', { class: 'gc-kind' }, `and ${n.tied - ties.length} more`) : null,
+      more && h('li', { class: 'gc-kind' }, more),
     );
   }
 
@@ -312,6 +314,13 @@ export function graphCard(stage, tell, opts = {}) {
         over.setAttribute('role', 'group');
         over.setAttribute('aria-label', [found.title, `${agentName(found.agent)}: ${found.thesis}`].filter(Boolean).join('. '));
         over.querySelector('.th-title')?.setAttribute('aria-level', '2');
+        // Its two passages, each with its book and chapter, cannot take the focus either: they are heard with the way to them,
+        // first the one you came from and last the one that → leads to.
+        const place = i => (found.nodes[i].ref === foot.id ? 1 : found.nodes[i].ref === top.id ? -1 : 0);
+        const passages = [...over.querySelectorAll('.leaf')]
+          .map((l, i) => ({ at: place(i), said: [`“${l.words.textContent.trim()}”`, ...['.lf-book', '.lf-chapter'].map(c => l.querySelector(c).textContent)].filter(Boolean).join(', ') }))
+          .sort((a, b) => a.at - b.at);
+        open.setAttribute('aria-description', passages.map(p => p.said).join('. '));
         card.hidden = true;
         stage.append(over);
         over.settle();
@@ -342,7 +351,7 @@ export function graphFind(foot, tell) {
   });
   // Into the drawing: the list goes, what it lit stays lit. Back in the field, the list is there again.
   box.addEventListener('blur', () => setTimeout(() => (list.hidden ||= document.activeElement.tagName === 'IFRAME')));
-  box.addEventListener('focus', () => (list.hidden = !q || !rows.length));
+  box.addEventListener('focus', () => (list.hidden = !q || !list.children.length));
   const choose = n => {
     list.hidden = true;
     q = box.value = '';
@@ -379,8 +388,10 @@ export function graphFind(foot, tell) {
     focus: () => box.focus(),
     found(m) {
       if (m.text !== q || !q) return;
+      const had = rows.length || list.hidden;
       rows = m.nodes;
       const shown = rows.slice(0, 9);
+      if (had && !shown.length) announce('Nothing by that name');
       list.replaceChildren(
         ...(shown.length
           ? shown.map(n =>

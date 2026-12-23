@@ -7,11 +7,11 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
-import { direct, directionOf } from '../script.js';
+import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
@@ -59,7 +59,7 @@ async function send(k) {
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed');
   } catch (e) {
-    if (e.status === 409 || e.status === 404) again = await beside(k).catch(() => 4000);
+    if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
     if (again) {
       if (!k.late) toast('Not saved yet. Trying again.');
@@ -70,7 +70,7 @@ async function send(k) {
   if (unsaved(k)) k.timer = setTimeout(send, again || 300, k);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
-async function beside(k) {
+async function beside(k, gone) {
   const old = k.id,
     m = A.get(old) || {},
     date = m.date || iso(),
@@ -79,8 +79,12 @@ async function beside(k) {
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);
+  const today = gone && fresh?.id === old;
+  if (today) fresh.id = entry.id;
+  const here = today && document.querySelector('.today .db-write'); // you write on in the same box, and it has a file again
   await refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
-  kept.delete(old);
+  if (entry.id !== old) kept.delete(old); // a file made anew for the same day can have the same id
+  if (here) return 0;
   toast('That day changed somewhere else. What you wrote is beside it.', 9000);
   redraw();
   return 0;
@@ -141,21 +145,25 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
-/* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries' or 'notes'.
+const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
+/* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
+   'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it. */
 export function daybook(P, { entry = null, book = null, only = null, order = null } = {}) {
   const today = iso();
   const days = [];
-  if (!book && only !== 'notes')
+  const beside = book || only === 'notes' || only === 'marks';
+  if (!beside)
     for (const m of A.memories) if (m.turns || (m.text || []).length || kept.has(m.id)) days.push({ date: m.date || today, id: m.id, m });
   if (only !== 'entries')
     for (const a of A.annotations)
-      if (a.date && (book ? a.workId === book && (a.note || a.quote) : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
-  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id < y.id ? 1 : -1));
+      if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
+  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
+  if (only === 'marks') asRead(days);
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
 
-  const scroll = h('div', { class: 'db scroller' }),
+  const scroll = h('div', { class: 'db scroller' + (only === 'marks' ? ' marks' : '') }),
     at = [];
   let head = '',
     last = '';
@@ -183,24 +191,30 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // elsewhere meanwhile, a quick note for one, goes under it.
   const address = location.hash,
     held = cursor === address,
-    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : held || fresh.text.trim()) ? fresh : null;
-  const writing = !book && only !== 'notes',
+    mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : fresh.making || held || fresh.text.trim()) ? fresh : null;
+  const writing = !beside,
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
-  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
   // Your words on their way: what the server may already have of them is not set beside them.
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
+  let from = '';
   for (const x of days) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
-    else add(x, inBook(x.a, book), (x.a.note || x.a.quote || '').length);
+    else {
+      // Among marks a book and its chapter are named once, over all that you marked there that day.
+      const here = x.date + ' ' + x.a.workId + ' ' + x.a.textId;
+      add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), (x.a.note || x.a.quote || '').length);
+      from = here;
+    }
   }
   if (!writing && !days.length)
     scroll.append(
       h(
         'div',
         { class: 'mind-empty' },
-        h('h1', null, 'No notes yet'),
+        h('h1', null, only === 'marks' ? 'No marks yet' : 'No notes yet'),
         h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
       ),
     );
@@ -214,11 +228,11 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
-  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, 'Notes'));
+  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at.filter(x => x.size)); // a day with nothing on it yet has no line
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -393,8 +407,24 @@ function theirs(m) {
         ),
   );
 }
-/** What you wrote beside a book, with the words it was written beside. */
-function inBook(a, alone) {
+/** The marks of one day by book, the book you marked last first, and in each as you read it. A book you have not opened
+    since the app began has only its marked chapters here: they stand in their order among all texts. */
+function asRead(days) {
+  const first = new Map(),
+    chapter = new Map(A.texts.map((t, i) => [t.id, i])),
+    of = x => x.date + ' ' + x.a.workId,
+    // A note at the foot has no number of its own among the paragraphs: it comes after them.
+    at = ({ a }) => [chapter.get(a.textId) ?? -1, a.target === a.textId ? 0 : +(/:(\d+)$/.exec(a.target || a.block || '')?.[1] ?? Infinity), a.start || 0];
+  for (const id of new Set(days.map(x => x.a.workId))) if (A.get(id) && A.isWorkTextsLoaded(id)) (A.get(id).anchorTexts || []).forEach((t, i) => chapter.set(t, i));
+  days.forEach((x, i) => first.has(of(x)) || first.set(of(x), i));
+  days.sort((x, y) => {
+    const [p, q] = [at(x), at(y)];
+    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || (p[1] === q[1] ? 0 : p[1] - q[1]) || p[2] - q[2] || counted.compare(x.id, y.id);
+  });
+}
+/** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
+    'over' them, or 'said' already. A note without words of the book leads there by its name in any case. */
+function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
     href = hrefFor(a.id) || '#reader/' + (a.textId || a.workId),
@@ -404,12 +434,13 @@ function inBook(a, alone) {
     .join(' · ');
   const row = h(
     'div',
-    { class: 'db-note', dir: directionOf(a.note || quote || '') },
+    { class: 'db-note', ...runs(a.note || quote || '') },
+    source === 'over' ? h('a', { class: 'db-from', href: '#reader/' + (a.textId || a.workId) }, where || 'Open') : null,
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
   row.append(
-    h('div', { class: 'live-hn-actions db-do' }, h('a', { class: 'db-from', href }, where || 'Open'), noteActions(a, row, redraw)),
+    h('div', { class: 'live-hn-actions db-do' }, source === 'under' || (source === 'said' && !quote) ? h('a', { class: 'db-from', href }, where || 'Open') : null, noteActions(a, row, redraw)),
   );
   return row;
 }
@@ -435,7 +466,7 @@ function dayMenu(row, id, weekday) {
     { label: 'Use as a template', act: copy },
   ];
   const said = row.querySelector('.db-date > span'),
-    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : '▾');
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
   if (said) said.replaceChildren(button);
   else row.firstChild.append(button);
 }
@@ -490,35 +521,20 @@ function writeToday(P, has) {
     if (!box.value) (f.cleared = true), (f.given = null);
     if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
-    if (kept.has(f.id)) return write(f.id, f.text);
-    if (f.id)
-      return opened(f.id).then(
-        k => {
-          if (k.was.trim() && !unsaved(k)) k.was = ''; // the page was empty: what came into its file since then is not yours to replace
-          write(f.id, f.text);
-        },
-        () => ((f.id = null), begin()),
-      );
+    if (f.id) {
+      // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
+      if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
+      return write(f.id, f.text);
+    }
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
   return h('div', { class: 'db-new' }, box, names);
 }
-/** Puts the cursor where today is written. */
-export function toToday(P) {
-  const box = P.leaf.querySelector('.today .db-write, .today .md-edit');
-  P.leaf.querySelector('.db').scrollTop = 0;
-  if (box) return box.focus();
-  const page = P.leaf.querySelector('.today .sheet');
-  if (!page) return;
-  const end = page.querySelector('button.sheet-end');
-  if (end) end.click();
-  else page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-}
-
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
-  const edge = h('div', { class: 'fe' }),
+  const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
+    edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
       edge.replaceChildren();
@@ -532,10 +548,10 @@ function foreEdge(P, scroll, at) {
             type: 'button',
             class: cls,
             onclick: e => {
-              scroll.scrollTop = row.offsetTop - 60;
+              to(row);
               if (e.detail) return; // by keyboard you go there too, and to the day itself where there is nothing to press
-              const to = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
-              to.focus({ preventScroll: true });
+              const first = row.querySelector('a[href], button, textarea, [tabindex="0"]') || Object.assign(row, { tabIndex: -1, role: 'group', ariaLabel: longDate(row.dataset.date) });
+              first.focus({ preventScroll: true });
             },
           }, say),
         most = Math.max(...at.map(x => x.size), 1);
@@ -591,7 +607,7 @@ function foreEdge(P, scroll, at) {
     tip.textContent = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
     tip.hidden = false;
     tip.style.top = n.r.top - P.side.getBoundingClientRect().top + 'px';
-    if (e.buttons) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (e.buttons) to(n.l.some[0].row);
   });
   edge.addEventListener('pointerleave', () => {
     tip.hidden = true;
@@ -599,7 +615,7 @@ function foreEdge(P, scroll, at) {
   edge.addEventListener('pointerdown', e => {
     if (e.target.closest('.fe-year')) return;
     const n = nearest(e.clientY);
-    if (n) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (n) to(n.l.some[0].row);
   });
   scroll.addEventListener('scroll', where, { passive: true });
   if (at.length < 2) return;

@@ -916,6 +916,444 @@ async function main() {
         }),
         /scripts/i
       );
+
+      // 16. Known gaps from #40:
+      // (a) Headerless 2-row table with one long multi-paragraph cell and a 3+ link cell stays a table keeping all names
+      const twoRowTblHtml = `<html><head><title>Two Row Data</title></head><body><article>
+        ${repeatP(10)}
+        <table>
+          <tr><td><a href="/a">AdaLovelace</a>, <a href="/b">CharlesBabbage</a>, <a href="/c">GraceHopper</a></td><td><p>${p30}</p><p>${p30}</p><p>${p30}</p><p>${p30}</p></td></tr>
+          <tr><td><a href="/d">AlanTuring</a></td><td>Short summary entry.</td></tr>
+        </table>
+      </article></body></html>`;
+      const rTwoRow = await importWebPage(dir, 'https://example.org/two-row-data', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowTblHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-data',
+      });
+      const chTwoRow = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRow.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chTwoRow.blocks.some((b) => b.type === 'table'), 'Headerless 2-row data table without nested table must remain a table');
+      const sTwoRow = JSON.stringify(chTwoRow.blocks);
+      assert.ok(sTwoRow.includes('AdaLovelace') && sTwoRow.includes('GraceHopper') && sTwoRow.includes('AlanTuring'), 'All linked names in 2-row table must survive');
+
+      // (a2) Two-row page-layout frame table (no nested table) still unwraps into separate essay paragraphs
+      //      even when followed by a copyright footer, intro paragraphs, <nav>, or hidden text outside the table.
+      const essayBr = Array.from({ length: 10 }, (_, i) => `EssayPara${i} ${p30}`).join('<br><br>');
+      const twoRowFrameHtml = `<html><head><title>Old Two Row Layout</title></head><body>
+        <nav>${Array.from({ length: 14 }, (_, i) => `<a href="/n${i}">NavLink${i}</a>`).join(' ')}</nav>
+        <p>${p30}</p><p>${p30}</p>
+        <table>
+          <tr><td><a href="/">Home</a></td><td><img src="/b.gif" alt="banner"></td></tr>
+          <tr><td><a href="/1">One</a><br><a href="/2">Two</a><br><a href="/3">Three</a></td><td>${essayBr}</td></tr>
+        </table>
+        <p><small>Copyright 1998-2004 the author. All rights reserved. No part of this essay may be reproduced without written permission. Please send comments by electronic mail.</small></p>
+        <div style="display:none">${p30} ${p30}</div>
+      </body></html>`;
+      const rTwoRowFrame = await importWebPage(dir, 'https://example.org/two-row-layout', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowFrameHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-layout',
+      });
+      const chTwoRowFrame = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowFrame.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chTwoRowFrame.blocks.some((b) => b.type === 'table'), 'Two-row page-layout table must unwrap even with footer/nav/intro/hidden text outside');
+      const paraCountFrame = chTwoRowFrame.blocks.filter((b) => b.type === 'para').length;
+      assert.ok(paraCountFrame >= 10, `Expected >= 10 essay paragraphs from two-row layout frame, got ${paraCountFrame}`);
+
+      // (a3) Headerless 2-row data table with long prose & linked names keeps all linked names (never dropped)
+      const twoRowMostArtHtml = `<html><head><title>Data Table Article</title></head><body><article>
+        <h1>Directory</h1><p>Short introduction to the entries below.</p>
+        <table>
+          <tr><td>Name AdaLovelace</td><td>${essayBr}</td></tr>
+          <tr><td><a href="/a">AdaLovelace</a>, <a href="/b">GraceHopper</a>, <a href="/c">AlanTuring</a></td><td>Short summary.</td></tr>
+        </table>
+      </article></body></html>`;
+      const rTwoRowMost = await importWebPage(dir, 'https://example.org/two-row-most-article', {
+        _prefetchedHtmlBuffer: Buffer.from(twoRowMostArtHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/two-row-most-article',
+      });
+      const chTwoRowMost = JSON.parse(await fs.readFile(path.join(dir, 'books', rTwoRowMost.work.id, 'text', '001.json'), 'utf8'));
+      const sTwoRowMost = JSON.stringify(chTwoRowMost.blocks);
+      assert.ok(sTwoRowMost.includes('GraceHopper') && sTwoRowMost.includes('AlanTuring'), 'Linked names must survive in 2-row article data table');
+
+      // (a4) Two-row layout tables inside <article>/<main>, after 7 intro <p>s, or split across two tables all unwrap
+      const artColspanTbl = `<html><head><title>Article Table</title></head><body><article><h1>Title</h1><table>
+        <tr><td colspan="2">${essayBr}</td></tr>
+        <tr><td><a href="/p">Previous</a></td><td><a href="/n">Next</a></td></tr>
+      </table></article></body></html>`;
+      const rArtColspan = await importWebPage(dir, 'https://example.org/art-colspan', {
+        _prefetchedHtmlBuffer: Buffer.from(artColspanTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/art-colspan',
+      });
+      const chArtColspan = JSON.parse(await fs.readFile(path.join(dir, 'books', rArtColspan.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chArtColspan.blocks.some((b) => b.type === 'table'), 'Colspan 2-row layout table inside <article> must unwrap');
+
+      const mainHeadTbl = `<html><head><title>Main Table</title></head><body><main><table>
+        <tr><td><h1>On Things</h1></td><td>March 2003</td></tr>
+        <tr><td><a href="/">Home</a></td><td>${essayBr}</td></tr>
+      </table></main></body></html>`;
+      const rMainHead = await importWebPage(dir, 'https://example.org/main-head-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(mainHeadTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/main-head-tbl',
+      });
+      const chMainHead = JSON.parse(await fs.readFile(path.join(dir, 'books', rMainHead.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chMainHead.blocks.some((b) => b.type === 'table'), '2-row layout table with <h1> inside <main> must unwrap');
+
+      const longIntroTbl = `<html><head><title>Long Intro Table</title></head><body>
+        ${repeatP(7)}
+        <table><tr><td>Head</td><td>Sub</td></tr><tr><td>Aside</td><td>${essayBr}</td></tr></table>
+      </body></html>`;
+      const rLongIntro = await importWebPage(dir, 'https://example.org/long-intro-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(longIntroTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/long-intro-tbl',
+      });
+      const chLongIntro = JSON.parse(await fs.readFile(path.join(dir, 'books', rLongIntro.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chLongIntro.blocks.some((b) => b.type === 'table'), '2-row essay layout table after 7 intro paragraphs must unwrap');
+
+      // (a5) Two-row layout tables where the essay <p>s have 3+ links OR a footer row under the essay has 3 inline links still unwrap
+      const essayPWithLinks = Array.from({ length: 10 }, (_, i) =>
+        i < 3 ? `<p>EssayP${i} ${p30} See <a href="/ref${i}">reference ${i}</a>.</p>` : `<p>EssayP${i} ${p30}</p>`
+      ).join('');
+      const linkedEssayTbl = `<html><head><title>Linked Essay Layout</title></head><body><table>
+        <tr><td>Head</td><td>Sub</td></tr>
+        <tr><td>Aside</td><td>${essayPWithLinks}</td></tr>
+      </table></body></html>`;
+      const rLinkedEssay = await importWebPage(dir, 'https://example.org/linked-essay-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(linkedEssayTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/linked-essay-tbl',
+      });
+      const chLinkedEssay = JSON.parse(await fs.readFile(path.join(dir, 'books', rLinkedEssay.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chLinkedEssay.blocks.some((b) => b.type === 'table'), '2-row layout table whose <p> essay contains 3+ links must unwrap');
+
+      const footerLinksTbl = `<html><head><title>Footer Links Layout</title></head><body><table>
+        <tr><td>Side</td><td>${essayBr}</td></tr>
+        <tr><td>Note</td><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td></tr>
+      </table></body></html>`;
+      const rFooterLinks = await importWebPage(dir, 'https://example.org/footer-links-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(footerLinksTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/footer-links-tbl',
+      });
+      const chFooterLinks = JSON.parse(await fs.readFile(path.join(dir, 'books', rFooterLinks.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chFooterLinks.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline footer links below essay must unwrap');
+
+      // (a6) Two-row layout tables with 3 inline links in a DIFFERENT column from the essay (side or footer) also unwrap
+      const diffColLinks1 = `<html><head><title>Diff Col Footer Links</title></head><body><table>
+        <tr><td>Side</td><td>${essayBr}</td></tr>
+        <tr><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td><td>Copyright 2003</td></tr>
+      </table></body></html>`;
+      const rDiff1 = await importWebPage(dir, 'https://example.org/diff-col-links-1', {
+        _prefetchedHtmlBuffer: Buffer.from(diffColLinks1, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/diff-col-links-1',
+      });
+      const chDiff1 = JSON.parse(await fs.readFile(path.join(dir, 'books', rDiff1.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chDiff1.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline links in bottom-left cell must unwrap');
+
+      const diffColLinks2 = `<html><head><title>Diff Col Side Links</title></head><body><table>
+        <tr><td><a href="/r">Ringsurf</a> <a href="/w">Webring</a> <a href="/e">Email me</a></td><td>${essayBr}</td></tr>
+        <tr><td></td><td>Copyright 2003</td></tr>
+      </table></body></html>`;
+      const rDiff2 = await importWebPage(dir, 'https://example.org/diff-col-links-2', {
+        _prefetchedHtmlBuffer: Buffer.from(diffColLinks2, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/diff-col-links-2',
+      });
+      const chDiff2 = JSON.parse(await fs.readFile(path.join(dir, 'books', rDiff2.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chDiff2.blocks.some((b) => b.type === 'table'), '2-row layout table with 3 inline links in side column must unwrap');
+
+      // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
+      const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
+        ${Array.from({ length: 10 }, (_, i) => `<tr><td>RowLead${i} ${p30}<ul><li>Item${i}</li></ul>RowTail${i}</td></tr>`).join('')}
+      </table></body></html>`;
+      const rMix = await importWebPage(dir, 'https://example.org/mixed-cells', {
+        _prefetchedHtmlBuffer: Buffer.from(mixColHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/mixed-cells',
+      });
+      const chMix = JSON.parse(await fs.readFile(path.join(dir, 'books', rMix.work.id, 'text', '001.json'), 'utf8'));
+      const mixJoined = chMix.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(!/RowTail0RowLead1/.test(mixJoined), 'Adjacent rows in mixed one-column table must not glue without separation');
+
+      // (c) Sidebar-named layout wrapper around a plain prose div (.row.right-sidebar > .col-md-8, even with 2 long <p>s) saves cleanly,
+      //     while an actual sidebar (#sidebar.widget-wrap) inside the content column is still stripped.
+      const plainSidebarWrap = `<!doctype html><html><head><title>Plain Col</title></head><body>
+        <div class="row right-sidebar">
+          <div class="col-md-8"><p>${p30} ${p30} ${p30} ${p30} ${p30}</p><p>${p30} ${p30} ${p30} ${p30} ${p30} PLAIN_COL_SURVIVED</p></div>
+          <div class="sidebar"><p>SIDEBAR_WIDGET_DROPPED</p></div>
+        </div>
+      </body></html>`;
+      const rPlainCol = await importWebPage(dir, 'https://example.org/plain-col', {
+        _prefetchedHtmlBuffer: Buffer.from(plainSidebarWrap, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/plain-col',
+      });
+      const chPlainCol = JSON.parse(await fs.readFile(path.join(dir, 'books', rPlainCol.work.id, 'text', '001.json'), 'utf8'));
+      const txtPlainCol = chPlainCol.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtPlainCol.includes('PLAIN_COL_SURVIVED'), 'Plain .col-md-8 inside .row.right-sidebar (2 long paras) must be saved');
+      assert.ok(!txtPlainCol.includes('SIDEBAR_WIDGET_DROPPED'), 'Inner .sidebar must still be stripped');
+
+      const innerWidgetWrap = `<!doctype html><html><head><title>Inner Sidebar</title></head><body>
+        <div class="content-area">
+          ${repeatP(10)}
+          <div id="sidebar" class="widget-wrap"><div>
+            <p>SIDEBAR_JUNK_MUST_DROP ${p30} ${p30} ${p30}</p><p>${p30} ${p30}</p><p>${p30} ${p30}</p>
+          </div></div>
+          <div class="sidebar wrap"><div>
+            <p>SIDEBAR_WRAP_JUNK_DROP ${p30} ${p30} ${p30}</p><p>${p30} ${p30}</p><p>${p30} ${p30}</p>
+          </div></div>
+        </div>
+      </body></html>`;
+      const rInnerSidebar = await importWebPage(dir, 'https://example.org/inner-sidebar', {
+        _prefetchedHtmlBuffer: Buffer.from(innerWidgetWrap, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/inner-sidebar',
+      });
+      const chInnerSidebar = JSON.parse(await fs.readFile(path.join(dir, 'books', rInnerSidebar.work.id, 'text', '001.json'), 'utf8'));
+      const txtInnerSidebar = chInnerSidebar.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(!txtInnerSidebar.includes('SIDEBAR_JUNK_MUST_DROP'), '#sidebar.widget-wrap inside content-area must be stripped');
+      assert.ok(!txtInnerSidebar.includes('SIDEBAR_WRAP_JUNK_DROP'), '.sidebar.wrap inside content-area must be stripped');
+
+      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately (even after a meta mentioning <title>),
+      //     and a meta description / HTML comment / data-charset mentioning shift_jis never garbles UTF-8.
+      const latin1Html = `<!doctype html><html><head><meta name="d" content="About <title> tags"><meta charset="windows-1252"><title>Caf\xE9 Essay</title></head><body><article>${repeatP(10)}<p>The caf\xE9 in Zur\xFCch served cr\xE8me br\xFBl\xE9e.</p></article></body></html>`;
+      const rLatin = await importWebPage(dir, 'https://example.org/latin1', {
+        _prefetchedHtmlBuffer: Buffer.from(latin1Html, 'latin1'),
+        _prefetchedFinalUrl: 'https://example.org/latin1',
+      });
+      const chLatin = JSON.parse(await fs.readFile(path.join(dir, 'books', rLatin.work.id, 'text', '001.json'), 'utf8'));
+      const txtLatin = chLatin.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtLatin.includes('café') && txtLatin.includes('crème brûlée'), `Expected windows-1252 accented text, got: ${txtLatin.slice(-120)}`);
+
+      const fakeCharsetUtf8 = `<!doctype html><html><head>
+        <!-- <meta charset="shift_jis"> -->
+        <title>Why <meta charset="shift_jis"> fails</title>
+        <script>const ex = '<meta charset="shift_jis">';</script>
+        <meta name="description" content="Why charset=shift_jis breaks your site">
+        <meta data-charset="shift_jis">
+        <link rel="help" title='<meta charset="shift_jis">' href="/help">
+      </head><body><article>${repeatP(10)}<p>The café served naïve readers well.</p></article></body></html>`;
+      const rUtf8Safe = await importWebPage(dir, 'https://example.org/utf8-meta-mention', {
+        _prefetchedHtmlBuffer: Buffer.from(fakeCharsetUtf8, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/utf8-meta-mention',
+      });
+      const chUtf8Safe = JSON.parse(await fs.readFile(path.join(dir, 'books', rUtf8Safe.work.id, 'text', '001.json'), 'utf8'));
+      const txtUtf8Safe = chUtf8Safe.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtUtf8Safe.includes('café') && txtUtf8Safe.includes('naïve'), `Mentioning charset=shift_jis in meta description/comment/data-charset must not garble UTF-8: ${txtUtf8Safe.slice(-120)}`);
+
+      // (e) DNS lookup obeys timeoutMs cleanly
+      await assert.rejects(
+        () => safeFetchUrl('https://slow-dns.example/page', {
+          timeoutMs: 120,
+          _testNetwork: {
+            allowHosts: ['slow-dns.example'],
+            dnsLookup: () => new Promise(() => {}),
+          },
+        }),
+        /too long/i
+      );
+
+      // 17. ASP.NET <form id="aspnetForm"> and full-page <form> wrappers save cleanly while real forms stay pruned
+      const aspnetHtml = `<!doctype html><html><head><title>ASP.NET Essay</title></head><body>
+        <form method="post" action="./essay.aspx" id="aspnetForm">
+          <input type="hidden" name="__VIEWSTATE" value="abc123" />
+          <header><a href="/">Home</a> <a href="/archive">Archive</a> <input type="text" name="q" /><button>Search</button></header>
+          <div class="content-column">
+            <h1>Notes on Rivers</h1>
+            ${repeatP(10)}
+            <p>ASPNET_ARTICLE_SURVIVED</p>
+          </div>
+          <div class="sidebar"><p>ASPNET_SIDEBAR_DROPPED ${p30}</p></div>
+          <footer><p>ASPNET_FOOTER_DROPPED Copyright 2014.</p></footer>
+        </form>
+      </body></html>`;
+      const rAsp = await importWebPage(dir, 'https://example.org/aspnet-essay.aspx', {
+        _prefetchedHtmlBuffer: Buffer.from(aspnetHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/aspnet-essay.aspx',
+      });
+      const chAsp = JSON.parse(await fs.readFile(path.join(dir, 'books', rAsp.work.id, 'text', '001.json'), 'utf8'));
+      const txtAsp = chAsp.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtAsp.includes('ASPNET_ARTICLE_SURVIVED'), 'Article inside <form id="aspnetForm"> must be saved');
+      assert.ok(!txtAsp.includes('ASPNET_SIDEBAR_DROPPED'), 'Sidebar inside aspnetForm must still be stripped');
+      assert.ok(!txtAsp.includes('ASPNET_FOOTER_DROPPED'), 'Footer inside aspnetForm must still be stripped');
+
+      const aspnetDirectHtml = `<!doctype html><html><head><title>Direct Form Essay</title></head><body>
+        <form id="aspnetForm" method="post">
+          <input type="hidden" name="__VIEWSTATE" value="xyz" />
+          ${repeatP(10)}<p>ASPNET_DIRECT_SURVIVED</p>
+        </form>
+      </body></html>`;
+      const rAspDirect = await importWebPage(dir, 'https://example.org/aspnet-direct.aspx', {
+        _prefetchedHtmlBuffer: Buffer.from(aspnetDirectHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/aspnet-direct.aspx',
+      });
+      const chAspDirect = JSON.parse(await fs.readFile(path.join(dir, 'books', rAspDirect.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chAspDirect.blocks.map((b) => b.text || '').join('\n').includes('ASPNET_DIRECT_SURVIVED'), 'Direct paragraphs inside aspnetForm must save');
+
+      const genericPageFormHtml = `<!doctype html><html><head><title>Generic Form Wrapper</title></head><body>
+        <form method="post" action="/read"><main><article>${repeatP(10)}<p>GENERIC_FORM_SURVIVED</p></article></main></form>
+      </body></html>`;
+      const rGenForm = await importWebPage(dir, 'https://example.org/generic-form', {
+        _prefetchedHtmlBuffer: Buffer.from(genericPageFormHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/generic-form',
+      });
+      const chGenForm = JSON.parse(await fs.readFile(path.join(dir, 'books', rGenForm.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chGenForm.blocks.map((b) => b.text || '').join('\n').includes('GENERIC_FORM_SURVIVED'), 'Generic full-page <form> wrapping <main><article> must save');
+
+      // Non-page forms (comment form, newsletter form, survey form, login form) must still be pruned/refused
+      const embeddedFormsHtml = `<!doctype html><html><head><title>Embedded Forms</title></head><body><article>
+        ${repeatP(10)}<p>STORY_CLEAN_OK</p>
+        <form id="commentform">${repeatP(9)}<p>COMMENT_FORM_JUNK</p><textarea name="comment"></textarea><button>Post</button></form>
+        <form class="newsletter-form">${repeatP(9)}<p>NEWSLETTER_FORM_JUNK</p><input type="email" /><button>Join</button></form>
+      </article></body></html>`;
+      const rEmbForm = await importWebPage(dir, 'https://example.org/embedded-forms', {
+        _prefetchedHtmlBuffer: Buffer.from(embeddedFormsHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/embedded-forms',
+      });
+      const chEmbForm = JSON.parse(await fs.readFile(path.join(dir, 'books', rEmbForm.work.id, 'text', '001.json'), 'utf8'));
+      const txtEmbForm = chEmbForm.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtEmbForm.includes('STORY_CLEAN_OK'), 'Main story must survive alongside embedded forms');
+      assert.ok(!txtEmbForm.includes('COMMENT_FORM_JUNK') && !txtEmbForm.includes('NEWSLETTER_FORM_JUNK'), 'Embedded comment/newsletter forms must stay pruned');
+
+      const surveyFormHtml = `<!doctype html><html><head><title>Survey</title></head><body>
+        <form action="/submit">${repeatP(9)}
+          <input type="text" name="a" /><input type="text" name="b" /><input type="text" name="c" /><input type="text" name="d" />
+          <select name="e"><option>One</option></select><textarea name="f"></textarea>
+        </form>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/survey-form', {
+          _prefetchedHtmlBuffer: Buffer.from(surveyFormHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/survey-form',
+        }),
+        /readable text/i
+      );
+
+      const aspnetLoginHtml = `<!doctype html><html><head><title>Sign In</title></head><body>
+        <form id="aspnetForm"><input type="hidden" name="__VIEWSTATE" value="1" /><p>Please sign in to your account.</p><input type="text" /><input type="password" /></form>
+      </body></html>`;
+      await assert.rejects(
+        () => importWebPage(dir, 'https://example.org/aspnet-login', {
+          _prefetchedHtmlBuffer: Buffer.from(aspnetLoginHtml, 'utf8'),
+          _prefetchedFinalUrl: 'https://example.org/aspnet-login',
+        }),
+        /signing in/i
+      );
+
+      // 18. 80+ word clutter inside <article> / .post-content / <main> (non-WordPress comment threads in .post-content,
+      //     80+ word sidebar widgets & author-bio boxes inside <main> or <article>) must be stripped cleanly
+      const clutterCases = [
+        [
+          'comments-post-content-in-article',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p><div id="comments"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></article>`,
+        ],
+        [
+          'comments-post-content-in-post-content',
+          `<div class="post-content">${repeatP(10)}<p>STORY_KEEP</p><div class="comments-section"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></div>`,
+        ],
+        [
+          'comments-post-content-sibling-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div id="comments"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'comments-post-content-no-article-tag',
+          `<main><div class="post-content">${repeatP(10)}<p>STORY_KEEP</p></div><div class="comment-thread"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'widget-80w-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></main>`,
+        ],
+        [
+          'sidebar-widget-post-content-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="sidebar-widget"><div class="post-content">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></main>`,
+        ],
+        [
+          'author-bio-in-main',
+          `<main><article>${repeatP(10)}<p>STORY_KEEP</p></article><div class="author-bio">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></main>`,
+        ],
+        [
+          'sidebar-widget-in-article',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p><div class="sidebar-widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></article>`,
+        ],
+        [
+          'compound-suffix-chrome-wrappers',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p>
+            <div class="related-posts-wrapper"><p>CLUTTER_MUST_DROP related</p></div>
+            <div class="comments-area-wrapper"><p>CLUTTER_MUST_DROP comments</p></div>
+            <div class="cookie-consent-banner"><p>CLUTTER_MUST_DROP consent</p></div>
+            <div class="ad-slot-1"><p>CLUTTER_MUST_DROP ad</p></div>
+            <div class="cookie-banner-visible"><p>CLUTTER_MUST_DROP banner</p></div>
+          </article>`,
+        ],
+        [
+          'layout-inside-main-content',
+          `<div class="main-content"><div class="row right-sidebar"><div class="col-md-8">${repeatP(10)}<p>STORY_KEEP</p></div><div class="sidebar">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></div>`,
+        ],
+      ];
+      for (const [slug, bodyHtml] of clutterCases) {
+        const html = `<!doctype html><html><head><title>Clutter ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const r = await importWebPage(dir, `https://example.org/clutter-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/clutter-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        assert.ok(txt.includes('STORY_KEEP'), `Clutter case ${slug} dropped main story`);
+        assert.ok(!txt.includes('CLUTTER_MUST_DROP'), `Clutter case ${slug} kept 80+ word clutter`);
+      }
+
+      // 19. Page-builder widget containers (Blogger, Elementor, SiteOrigin) and state-modifier classes
+      //     (e.g. comments-section-enabled) must NEVER drop or truncate the article
+      const builderCases = [
+        [
+          'blogger-widget-blog',
+          `<div class="widget Blog"><div class="post hentry"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-standalone',
+          `<div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'elementor-in-article',
+          `<article><div class="entry-content">${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="elementor-widget-wrap elementor-element-populated"><div class="elementor-widget-container">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></div></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'siteorigin-in-article',
+          `<article><div class="entry-content"><p>Short lead paragraph.</p><div class="so-panel widget widget_sow-editor">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div></article>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'article-with-plain-widget-body',
+          `<article>${repeatP(6)}<p>BUILDER_LEAD_KEEP</p><div class="widget">${repeatP(5)}<p>BUILDER_BODY_KEEP</p></div></article>`,
+          ['BUILDER_LEAD_KEEP', 'BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'comments-section-enabled-wrapper',
+          `<div class="post-wrapper comments-section-enabled"><div class="post-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+        [
+          'blogger-vs-long-column-sidebar',
+          `<div class="widget Blog"><div class="post-body entry-content">${repeatP(10)}<p>BUILDER_BODY_KEEP</p></div></div><div class="column">${repeatP(9)}<p>SIDEBAR_COLUMN_TEXT</p></div>`,
+          ['BUILDER_BODY_KEEP'],
+          [],
+        ],
+      ];
+      for (const [slug, bodyHtml, mustKeep, mustNotOnly] of builderCases) {
+        const html = `<!doctype html><html><head><title>Builder ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const r = await importWebPage(dir, `https://example.org/builder-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/builder-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        for (const needle of mustKeep) {
+          assert.ok(txt.includes(needle), `Builder case ${slug} dropped expected text ${needle}`);
+        }
+        for (const forbidden of mustNotOnly) {
+          assert.ok(!txt.includes(forbidden), `Builder case ${slug} picked sidebar instead of main post`);
+        }
+      }
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));

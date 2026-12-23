@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
+import { parseFrontMatter, parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
 import {
   getNotesTree,
   listNotes,
@@ -37,7 +37,7 @@ import {
   getNotesPrivacy,
   readPrivacyDoc,
 } from '../server/notes/privacy.mjs';
-import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteJson, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 
 let failed = 0;
 
@@ -193,6 +193,23 @@ async function run() {
     });
 
     // 3. Path validation & security
+    await check('front matter: a list over several lines, and one inside a property, are whole', () => {
+      const { data } = parseFrontMatter('---\r\ntags: [tide, # the first\r\n  "low, water",\r\n  rope]\r\ncrew:\r\n  names:\r\n    - Ada\r\n    - Bo\r\n  port: Sund\r\nwords: |\r\n  a: [b\r\nbroken: [c\r\nafter: d\r\n---\r\n');
+      assert.deepEqual(data, { tags: ['tide', 'low, water', 'rope'], crew: { names: ['Ada', 'Bo'], port: 'Sund' }, words: 'a: [b', broken: '[c', after: 'd' });
+      const people = parseFrontMatter('---\ncrew:\n  hands:\n    - name: Cy\n      role: mate\n    - name: Di\n      role: cook\n  port: Sund\nstate: [WIP\nmy boat: Heron]\n---\n').data;
+      assert.deepEqual(people.crew, { hands: ['name: Cy', 'name: Di'], port: 'Sund' });
+      assert.equal(people.state, '[WIP');
+      const own = parseFrontMatter("---\ntags: [the '80s]\nera: [the '90s,\n  drum 'n bass]\nsaid: [WIP\nBo's note: see\nship:\n  sails: [jib\n  crew's port: Sund\n---\n").data;
+      assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', ship: { sails: '[jib' } });
+      const quoted = parseFrontMatter("---\naliases: ['Tom''s boat, the red one', Tern]\nboats: [{ name: 'Ebb, or [Flood]' },\n  Heron]\n---\n").data;
+      assert.deepEqual(quoted, { aliases: ["Tom's boat, the red one", 'Tern'], boats: ["{ name: 'Ebb, or [Flood]' }", 'Heron'] });
+      assert.equal(parseFrontMatter('---\ntags: [\n' + '  tide,\n'.repeat(900) + '  rope]\n---\n').data.tags.length, 901);
+      const since = performance.now();
+      parseFrontMatter('---\n' + 'a b: [\n'.repeat(4000) + '---\n');
+      parseFrontMatter('---\n' + '  a: [x,\n'.repeat(4000) + '---\n');
+      assert.ok(performance.now() - since < 3000, 'a list without an end takes ' + Math.round(performance.now() - since) + ' ms');
+    });
+
     await check('rejects path traversal, drive letters, hidden dotfiles, and reserved Windows names', async () => {
       for (const bad of ['../escape.md', 'a/../../b.md', 'C:/windows/win.ini', '.obsidian/config.json', 'folder/.hidden.md', 'CON.md', 'a/nul.txt', 'bad|name.md']) {
         await assert.rejects(
@@ -1424,6 +1441,35 @@ async function run() {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
+    });
+    await check('a quoted front matter value on two lines is escaped by a rename like one on a single line', async () => {
+      const md = "---\na: 'begins\n  and [[Old]] ends'\nb: \"begins\n  [[Old]]\"\nc: plain words\n  'tis [[Old]]\nd: [[Old]]\n---\nBody.\n";
+      const out = rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: `O'Malley "x"` } : null)).content;
+      assert.ok(out.includes(`and [[O''Malley "x"]] ends'`), out);
+      assert.ok(out.includes(`[[O'Malley \\"x\\"]]"`), out);
+      assert.ok(out.includes(`d: [[O'Malley "x"]]`), out);
+    });
+
+    await check('a stray apostrophe in one property reaches nothing below it', async () => {
+      const to = (md) => rewriteLinksInMarkdown(md, (link) => (link.target === 'Old' ? { target: "O'Neil" } : null)).content;
+      for (const above of ["title: 'Tis the season", "title: The season\n  - 'tis here", "a:\n  b: 'twas\n  c: it's"]) {
+        const sent = to(`---\n${above}\nrelated: "[[Old]]"\nplain: [[Old]]\nlast: the dogs'\n---\nBody.\n`);
+        assert.ok(sent.includes(`related: "[[O'Neil]]"\nplain: [[O'Neil]]`), sent);
+      }
+      const found = parseMarkdown("---\ntitle: 'Tis\nrelated: '[[It''s]]'\n---\n").links.map((l) => l.target);
+      assert.deepEqual(found, ["It's"]);
+    });
+
+    await check('a file another program makes while a new note is written out is not replaced', async () => {
+      const other = path.join(tmpArchive, 'memory', 'notes', 'Raced.md');
+      setAtomicFsHooks({ sync: async (fh) => { await fsp.writeFile(other, 'theirs'); await fh.sync(); } });
+      try {
+        await assert.rejects(createNote(tmpArchive, { path: 'Raced.md', content: 'mine' }), (err) => err.statusCode === 409);
+      } finally {
+        resetAtomicFsHooks();
+      }
+      assert.equal(await fsp.readFile(other, 'utf8'), 'theirs');
+      assert.deepEqual((await fsp.readdir(path.dirname(other))).filter((name) => name.endsWith('.tmp')), []);
     });
   } finally {
     closeNoteIndex(tmpArchive);

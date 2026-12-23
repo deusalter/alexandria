@@ -3,7 +3,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { importBuffer } from '../server/import/index.mjs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { packStaticVectorTable } from '../server/vectors.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-check-list-'));
@@ -11,6 +13,10 @@ const DAY = new Date(Date.now() - 25 * 60 * 60 * 1000);
 const put = async (rel, body) => { const file = path.join(dir, rel); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, body); await fs.utimes(file, DAY, DAY); return file; };
 const lost = await put('memory/notes/.Harbour.md.99999999.deadbeef0001.tmp', 'Only this is left.');
 for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, `{"id":"s-${i}"}`);
+// The word vectors stand in the archive, whole, so that the list is the same on a computer that has none.
+const vectors = path.join(dir, '.alexandria/models/potion-base-8M.alxvec');
+const whole = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'sea'], vectorsF32: new Float32Array(24).fill(1), rows: 6, dim: 4 });
+await fs.mkdir(path.dirname(vectors), { recursive: true }); await fs.writeFile(vectors, whole);
 const back = path.join(dir, 'memory/notes/Harbour.md');
 const there = (file) => fs.access(file).then(() => true, () => false);
 
@@ -35,8 +41,8 @@ try {
     ok(await rows() === 2, 'one line for the lost page, one for the five');
     await page.getByRole('button', { name: 'Show' }).press('Enter');
     ok(await rows() === 7, 'opened');
-    ok((await page.locator('.set-wrong').textContent()).includes('They cannot be read.'), 'said of one, for five');
-    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 2, 'said again under its own line');
+    ok((await page.locator('.set-wrong h2').allTextContents()).join() === 'Only an unfinished save is left,Cannot be read', 'one heading over each kind');
+    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 0, 'said again under its heading');
     ok((await page.locator('.set-wrong').textContent()).includes('“Question 3 about the sea”'), 'called by its number');
     ok(await page.evaluate(() => document.activeElement?.textContent) === 'Fold away', 'the keyboard stays on it');
   });
@@ -53,7 +59,7 @@ try {
   });
   await runner.check('all of them come back at once, and one Undo takes them all back', async () => {
     const whole = async () => (await Promise.all([1, 2, 3, 4, 5].map((i) => fs.readFile(path.join(dir, `summons/s-${i}.json`), 'utf8')))).every((t) => t === `{"id":"s-${t.match(/s-(\d)/)[1]}"}`);
-    ok(await page.getByRole('button', { name: 'Bring back yesterday’s' }).count() === 5, 'no single way');
+    ok(await page.getByRole('button', { name: /^Bring back, yesterday \d\d:\d\d$/ }).count() === 5, 'no single way');
     await page.getByRole('button', { name: 'Bring all back' }).click();
     await waitForCondition(whole, 'not brought back');
     await page.waitForFunction(() => !document.querySelector('.set-wrong').textContent.includes('Question'));
@@ -90,6 +96,79 @@ try {
     await check();
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok((await page.locator('.set-wrong .set-name').allTextContents()).includes('Your notes, 4 Mar 2026'), 'the day is not written so');
+  });
+  await runner.check('what is gone comes back with one word, or is left with another, and Undo takes either back', async () => {
+    const list = page.locator('.set-wrong');
+    for (const name of ['Pier', 'Quay']) await put(`memory/notes/${name}.md`, `${name} by the sea.`);
+    await put('memory/yours/2026-03-04.json', '{}'); await put('books/w-gone/meta.json', '{}');
+    ok((await fetch(`${srv.baseUrl}/api/history/snapshot`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true, day: yesterday }) })).ok, 'no snapshot');
+    for (const name of ['Pier', 'Quay']) await fs.rm(path.join(dir, `memory/notes/${name}.md`));
+    await check();
+    await open('settings/archive'); await list.getByText('memory/notes/Pier.md').waitFor();
+    ok(await rows() === 2, 'not one line each');
+    ok((await list.locator('h2').allTextContents()).join() === 'Gone' && await list.getByText('It is gone.').count() === 0, 'not said once');
+    await page.locator('.set-line', { hasText: 'Pier' }).getByRole('button', { name: 'Leave it' }).press('Enter');
+    await list.getByText('memory/notes/Pier.md').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    ok(await list.getByText('It is gone.').count() === 1, 'one alone says it itself');
+    await page.keyboard.press('Enter');
+    await list.getByText('memory/notes/Pier.md').waitFor();
+    ok(!(await there(path.join(dir, 'memory/notes/Pier.md'))), 'leaving it brought it back');
+    await page.locator('.set-line', { hasText: 'Quay' }).getByRole('button', { name: /^Bring back, yesterday \d\d:\d\d$/ }).click();
+    await waitForCondition(() => there(path.join(dir, 'memory/notes/Quay.md')), 'not brought back');
+    ok(await fs.readFile(path.join(dir, 'memory/notes/Quay.md'), 'utf8') === 'Quay by the sea.', 'other words');
+  });
+  await runner.check('a chapter of a book comes back from the book’s own file, in place, and is there to be read', async () => {
+    const list = page.locator('.set-wrong');
+    const { work } = await importBuffer(dir, Buffer.from('# Tides\n\n## Ebb\n\nThe water left.\n\n## Flood\n\nThe water came back.\n'), 'tides.md');
+    const chapter = path.join(dir, 'books', work.id, 'text/002.json'), was = await fs.readFile(chapter, 'utf8');
+    await check(); await fs.rm(chapter); await check();
+    await open('settings/archive'); await list.getByText(`books/${work.id}/text/002.json`).waitFor();
+    const line = list.locator('.set-line', { hasText: 'Tides' });
+    ok(/The chapter “.+” is gone\./.test(await line.textContent()), 'not said which');
+    await line.getByRole('button', { name: 'Leave it' }).press('Enter');
+    await page.waitForFunction(() => /^Left as it is\. The chapter “.+” stays gone in the Reader\./.test(document.querySelector('#toast')?.textContent));
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    await page.keyboard.press('Enter');
+    await line.getByRole('button', { name: 'Bring it back' }).press('Enter');
+    await waitForCondition(() => there(chapter), 'not brought back');
+    ok(await fs.readFile(chapter, 'utf8') === was, 'not as it was');
+    await line.waitFor({ state: 'detached' });
+    await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(JSON.parse(was).id)}`, { headers: { 'X-Alexandria-Token': srv.token } })).text()).includes('The water came back.'), 'the reader does not have it');
+  });
+  await runner.check('a long title takes two lines, and is whole in its tooltip', async () => {
+    const title = 'The Strange and Surprising History of the Tides, Their Causes, Their Seasons and Their Many Admirers on Every Shore of the Known World';
+    const { work } = await importBuffer(dir, Buffer.from(`# ${title}\n\n## Ebb\n\nThe water left.\n\n## Flood\n\nThe water came back.\n`), 'long.md');
+    await check(); await fs.rm(path.join(dir, 'books', work.id, 'text/002.json')); await check();
+    await open('settings/archive');
+    const name = page.locator('.set-wrong .set-name', { hasText: 'Surprising' }); await name.waitFor();
+    ok(await name.getAttribute('title') === title, 'not whole in its tooltip');
+    const lines = await name.locator('.set-two').evaluate((el) => { const tall = el.clientHeight; el.textContent = 'x'; return Math.round(tall / el.clientHeight); });
+    ok(lines === 2, `${lines} lines`);
+  });
+  await runner.check('a file missing from the app is one line, fetched only when you press it', async () => {
+    await fs.writeFile(vectors, 'half a file');
+    let asked = 0, answer; const held = new Promise((r) => { answer = r; });
+    await page.route('**/api/app/vectors', async (route) => {
+      asked += 1;
+      if (asked === 1) return route.fulfill({ status: 502, json: { error: 'The file could not be fetched.' } });
+      await held; await fs.writeFile(vectors, whole);
+      const list = await (await fetch(`${srv.baseUrl}/api/archive/check`, { headers: { 'X-Alexandria-Token': srv.token } })).json();
+      return route.fulfill({ json: { ...list, done: 'Search by meaning is on.' } });
+    });
+    await open('settings/archive');
+    const first = page.locator('.set-wrong .set-line').first();
+    await first.filter({ hasText: 'Search by meaning' }).waitFor();
+    ok(asked === 0, 'fetched unasked');
+    await first.getByRole('button', { name: 'Get it' }).press('Enter');
+    await page.waitForSelector('#toast:not([hidden]) >> text=It could not be fetched');
+    ok(await page.evaluate(() => document.activeElement?.textContent) === 'Get it', 'the keyboard is lost');
+    await page.keyboard.press('Enter');
+    await first.getByRole('button', { name: 'Getting it…' }).waitFor();
+    ok(await first.getByRole('button').isDisabled(), 'can be pressed twice');
+    answer();
+    await page.waitForSelector('#toast:not([hidden]) >> text=Search by meaning is on.');
+    ok(!(await page.locator('.set-wrong').textContent()).includes('Search by meaning'), 'still listed');
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
