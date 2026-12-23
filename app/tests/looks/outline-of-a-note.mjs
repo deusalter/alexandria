@@ -40,7 +40,7 @@ Two pears and the currants.
 Move the compost to the shade.
 `;
 export async function prepare(dir) {
-  const at = path.join(dir, 'human-memory', 'Garden');
+  const at = path.join(dir, 'memory', 'notes', 'Garden');
   fs.mkdirSync(at, { recursive: true });
   fs.writeFileSync(path.join(at, 'Beds.md'), TEXT);
   fs.writeFileSync(path.join(at, 'Comfrey.md'), 'Cut it three times a year.\n');
