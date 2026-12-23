@@ -68,18 +68,33 @@ export const canOpen = id => !!id && (!!A.get(id) || isChapter(id));
 /** Whether a chapter's words are here. */
 export const hasWords = id => A.isTextLoaded(id) || !!(A.get(id) || {})._blocksLoaded;
 
+const coming = new Set(); // books whose list of chapters is on its way: reading the archive again brings it too
+/** Asks A for something. When the archive was read again meanwhile, the answer went to the old one: it is asked for again. */
+async function bring(how, ...of) {
+  for (;;) {
+    const ask = A[how], got = await ask(...of);
+    if (A[how] === ask) return got;
+  }
+}
+/** Brings the list of a book's chapters. */
+export async function openBook(id) {
+  coming.add(id);
+  try { return await bring('loadWorkTexts', id); } finally { coming.delete(id); }
+}
 /** Brings a chapter's words, and the list of its book's chapters. */
 export async function openChapter(id, from = A) {
   let text;
-  try { text = await from.loadText(id, { prefetch: false }); }
+  try { text = await (from === A ? bring('loadText', id, { prefetch: false }) : from.loadText(id, { prefetch: false })); }
   catch (e) { if (e.message === 'Chapter not found.') missing.add(id); throw e; }
-  if (from.loadWorkTexts && text.workId) await from.loadWorkTexts(text.workId).catch(e => console.error(e));
+  if (from.loadWorkTexts && text.workId) await (from === A ? openBook(text.workId) : from.loadWorkTexts(text.workId)).catch(e => console.error(e));
   return text;
 }
 /** Keeps a chapter's words while it is on screen, and brings its neighbours' so that turning to them is immediate.
     Returns a function that lets them go. */
 export function keepChapter(id) {
   inUse.add(id); A.pinText(id);
+  // Read again between its coming and its being drawn, the archive has it no more: bring it once again.
+  if (!A.isTextLoaded(id) || !A.isWorkTextsLoaded(A.get(id).workId)) openChapter(id).then(() => emit('archive:named', { id }), () => {});
   A.prefetchNeighbours(id);
   return () => { inUse.delete(id); A.unpinText(id); };
 }
@@ -94,7 +109,7 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes or conversations changed here
+let writes = 0;                  // notes, days or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -131,7 +146,7 @@ async function readAgain(changes, unless) {
     missing.clear();
     // What is on screen keeps its words, also when you turn to another chapter meanwhile.
     const brought = new Set();
-    for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
+    for (let id; (id = [...inUse, ...coming].find(x => !brought.has(x)));) { brought.add(id); await (inUse.has(id) ? openChapter(id, fresh) : fresh.loadWorkTexts(id)).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
   fresh.works.forEach(nameless);
@@ -159,6 +174,13 @@ export function putSummons(id, summons) {
     A.summons.push({ id, ...summons });
     A.reindex();
   }
+}
+
+/** Puts a day's words here once they are saved. A reading that began before that is done again, or it would bring the older ones back. */
+export function putWords(id, paragraphs) {
+  writes++;
+  const have = A.get(id);
+  if (have) have.text = paragraphs;
 }
 
 /** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */
