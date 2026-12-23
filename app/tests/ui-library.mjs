@@ -84,7 +84,7 @@ try {
     await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
     for (const height of [720, 1000, 800]) {
       await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
-      ok(await whole() && s > h, `at ${height} it stands ${(s / h).toFixed(2)} rows down`);
+      await waitForCondition(async () => await whole() && s > h, 'whole rows').catch(() => { throw new Error(`at ${height} it stands ${(s / h).toFixed(2)} rows down`); }); // on a slow machine the last notch still glides
     }
     await moving.close();
   });
