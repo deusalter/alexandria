@@ -2,7 +2,7 @@
 
 What begins again by itself, and what ends it. Whoever adds a timer, a watcher or a stream adds it here. Four checks hold it:
 `ui-still` (every place left alone), `ui-graph-rest-a` and `-b` (the graphs), `server-still` (two whole days of the server)
-and `ui-comes-back` (round all places again and again: nothing is left behind).
+and `ui-comes-back-a` and `-b` (round all places again and again: nothing is left behind).
 
 ## The window
 

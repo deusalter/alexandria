@@ -4,29 +4,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ALL_THEMES, launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
-import { makeArchive, openWatched } from './helpers/still.mjs';
+import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
+import { makeArchive, openWatched, still } from './helpers/still.mjs';
 
 const runner = createRunner();
 let srv = null, browser = null, dir = null;
 
-const SOON = 5000; // what comes within five seconds is waited for
-const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
-const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
-
-/** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
-async function still(app, name, hash) {
-  await app.go(hash);
-  let left = (await app.quiet(name)).armed;
-  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
-  assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
-  const soon = left.filter((t) => t.ms <= SOON);
-  if (soon.length) {
-    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
-    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
-    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
-  }
-}
 
 try {
   dir = await makeArchive();
@@ -44,20 +27,6 @@ try {
     const app = await openWatched(browser, srv);
     for (const [name, hash] of places) await runner.check(`${name} is still`, () => still(app, name, hash));
     await runner.check(`${places[0][0]} … ${places.at(-1)[0]}: no errors`, async () => assert.deepEqual(app.errors, []));
-    await app.context.close();
-  }));
-
-  // Each theme has drawings and scripts of its own.
-  await Promise.all([0, 1].map(async (half) => {
-    const app = await openWatched(browser, srv);
-    for (const id of ALL_THEMES.slice(1).filter((_, i) => i % 2 === half)) {
-      await runner.check(`${id} is still`, async () => {
-        await app.page.evaluate(async (t) => { const { setTheme } = await import('/ui/js/themes.js'); setTheme(t); }, id);
-        for (const [name, hash] of [['Library', '#library'], ['Reader', `#reader/${ids.work}`], ['Studio', `#studio/${ids.ms}`]]) await still(app, `${id}, ${name}`, hash);
-        assert.equal(await app.page.evaluate(() => document.documentElement.dataset.theme), id);
-        assert.deepEqual(app.errors.splice(0), []);
-      });
-    }
     await app.context.close();
   }));
 

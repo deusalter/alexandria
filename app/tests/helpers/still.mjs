@@ -1,6 +1,7 @@
 // What goes on in a window of the app while nobody touches it. Used by ui-still.mjs.
 // A page is quiet when for a moment (REST) no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
 // Counts, not times: a busy machine takes longer to become quiet, and is judged by the same rule.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,4 +113,22 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
+}
+
+const SOON = 5000; // what comes within five seconds is waited for
+const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
+
+/** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
+export async function still(app, name, hash) {
+  await app.go(hash);
+  let left = (await app.quiet(name)).armed;
+  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
+  assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
+  const soon = left.filter((t) => t.ms <= SOON);
+  if (soon.length) {
+    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
+    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
+    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
+  }
 }
