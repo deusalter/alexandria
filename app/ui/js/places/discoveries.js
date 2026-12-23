@@ -825,13 +825,14 @@ function question(page) {
       h(
         'div',
         { class: 'thought' },
-        h('p', { class: 'th-working', id: 'may-look' }, asks(s)),
+        h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, asks(s)),
         h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, b('Yes', () => answer(true), 'main big'), b('No', () => answer(false), 'big')),
       ),
       blank('r'),
     ),
     foot(null),
   );
+  page.querySelector('#may-look').focus({ preventScroll: true }); // the next Tab is Yes; Enter alone answers nothing
   onKey(['Escape'], () => {
     asking = null;
     redraw();

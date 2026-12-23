@@ -23,6 +23,7 @@
 .see-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 0; }
 :is(.see-writing, .see-finding) { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); } :is(.see-writing, .see-finding) p { margin: 0; padding: calc(14 * var(--u)) 0; max-width: 62ch; line-height: calc(24 * var(--u)); } :is(.see-writing, .see-finding) .choice { flex-shrink: 0; margin-right: calc(var(--s-3) * -1); margin-top: calc((52 * var(--u) - var(--control-h)) / 2); }
 :is(.see-writing, .see-finding) .choice.open button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); } :is(.see-writing, .see-finding) .choice.open button:hover { text-decoration-color: currentColor; }
+.see-finding { flex-wrap: wrap; } .see-finding p { flex: 1 1 36ch; } /* in a narrow window the three words go below the sentence */
 .see-day { display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
 
