@@ -40,6 +40,8 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: 1.35em; }
 .book .dateline, .book .signature { text-align: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
+/* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
+.book :is(.sc, .speaker, .dateline, .signature):is(:lang(de), :lang(la)), .book p.first:is(:lang(de), :lang(la))::first-line { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }

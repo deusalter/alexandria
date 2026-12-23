@@ -34,7 +34,12 @@ export function makeHyphenator(patterns, lang = 'en') {
   const seen = new Map();
   const breaks = (word) => {
     let b = seen.get(word);
-    if (!b) { b = breaksIn(word.toLowerCase().replaceAll('’', "'"), patterns); seen.set(word, b); }
+    if (!b) {
+      const one = word.normalize('NFC'); b = breaksIn(one.toLowerCase().replaceAll('’', "'"), patterns);
+      // Written with its accents apart: the same places, and never between a letter and its accent.
+      if (one !== word) { const at = new Set(b); b = [...word].reduce((n, c) => [...n, n.at(-1) + c.length], [0]).filter((i) => !/^\p{M}/u.test(word.slice(i)) && at.has(word.slice(0, i).normalize('NFC').length)); }
+      seen.set(word, b);
+    }
     return b;
   };
   // A capitalised word is most often a name: it is left whole unless it is long, and then broken well inside it.

@@ -28,8 +28,22 @@ await check('a book that says its language by name is broken by the rules of tha
 
 await check('words in small capitals are left whole', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
-  return [el.querySelector('.sc').textContent, el.textContent.replaceAll(SHY, '-')];
-}, ['President considered', 'An ex-tra-or-di-nary President considered the hy-phen-ation there.']);
+  const letter = setBlock({ kind: 'letter', text: 'Administration Buildings, Wednesday afternoon\nGentlemen,\nAn extraordinary consideration there.\nPresident Extraordinary Representative', dateline: 'Administration Buildings, Wednesday afternoon', salutation: 'Gentlemen,', signature: 'President Extraordinary Representative' }, { soften: (await hyphenatorFor('en')).soften });
+  return [el.querySelector('.sc').textContent, el.textContent.replaceAll(SHY, '-'), ...[...letter.querySelectorAll('.line')].map((l) => l.textContent.replaceAll(SHY, '-'))];
+}, ['President considered', 'An ex-tra-or-di-nary President considered the hy-phen-ation there.', 'Administration Buildings, Wednesday afternoon', 'Gentlemen,', 'An ex-tra-or-di-nary con-sid-er-a-tion there.', 'President Extraordinary Representative']);
+
+await check('in small capitals every letter is one, in German and Latin too', async () => {
+  const box = document.createElement('div'), lower = []; document.body.append(box); box.className = 'book'; box.style.cssText = 'position: absolute; width: 900px; font-size: 40px; --f-sc: "EB Garamond"'; await document.fonts.load('40px "EB Garamond"', 'fuv');
+  const wide = (lang, letter, first) => { box.lang = lang; box.innerHTML = `<p class="blk${first ? ' first' : ''}"><span class="${first ? '' : 'sc'}">${letter}</span></p>`; return box.querySelector('span').getBoundingClientRect().width; };
+  for (const first of [false, true]) for (const [lang, letters] of [['de', 'f'], ['la', 'uv']]) for (const x of letters) { const a = wide(lang, x, first), b = wide('en', x, first); if (!a || Math.abs(a - b) > .1) lower.push([lang, x, first, a, b].join(' ')); }
+  box.remove(); return lower;
+}, []);
+
+await check('a word whose accents are written apart is broken at the same places, never before an accent', async () => {
+  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), out = [];
+  for (const [lang, w] of [['nl', 'coördinatie'], ['pl', 'przedsiębiorstwo'], ['fr', 'évidemment']]) { const hy = await hyphenatorFor(lang), s = hy.soften(w.normalize('NFD') + ' en zo'), same = hy.soften(w + ' en zo'); if (s.normalize('NFC') !== same || !same.includes(SHY) || s.replaceAll(SHY, '') !== w.normalize('NFD') + ' en zo') out.push([lang, s, same]); }
+  return out;
+}, []);
 
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
