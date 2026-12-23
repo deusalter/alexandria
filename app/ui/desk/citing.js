@@ -35,11 +35,16 @@ export function makeCiting(room) {
     eq(o) { return o.print === this.print; }
     toDOM() {
       const { c, no, and } = this, s = h('span', { 'data-at': c.from, class: 'ed-cite' + (c.note ? ' as-note' : '') + (c.missing ? ' missing' : '') + and, role: 'button', 'aria-label': 'Citation: ' + c.plain });
-      if (c.note) s.append(h('span', { class: 'cite-no' }, String(no))); else s.innerHTML = c.html; return s;
+      if (c.note) s.append(h('span', { class: 'cite-no' }, String(no))); else { s.innerHTML = c.html; lastOf(s); } return s;
     }
     ignoreEvent() { return false; }
   }
   const open = (state, c) => state.selection.ranges.some((r) => r.from < c.to && r.to > c.from) && state.selection.main.empty;
+  // The last word of a citation is a piece of its own, held to the number or the stop after it.
+  function lastOf(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let node, last = null; while ((node = walk.nextNode())) if (node.data.trim()) last = node; if (!last) return el;
+    const word = last.splitText(last.data.search(/\S+\s*$/)), piece = h('span', { class: 'cite-last' }); word.replaceWith(piece); piece.append(word); return el;
+  }
   // The space before a number is not shown.
   const gapOf = (state, c) => (c.note && !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0);
   // A citation in the line stands where it was written. A note's number stands after the point or comma that follows, with
@@ -53,7 +58,7 @@ export function makeCiting(room) {
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
   }
-  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return h('span', { class: 'cite-name' }, this.n); } }
+  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return lastOf(h('span', { class: 'cite-name' }, this.n)); } }
   const inText = StateField.define({
     create: drawn, update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(set)) ? drawn(tr.state) : value),
     provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.atomicRanges.of((v) => v.state.field(f).whole)],

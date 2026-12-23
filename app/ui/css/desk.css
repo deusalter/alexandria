@@ -33,7 +33,7 @@
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .45; }
 .writing-page .ed-keep { white-space: nowrap; }
-.writing-page .ed-keep :is(.cite-name, .ed-cite:not(.as-note)) { white-space: normal; } .writing-page .ed-keep :is(.cite-name, .ed-cite:not(.as-note))::after { content: '\2060'; } /* words of a citation may part, but not from what stands after them */
+.writing-page .ed-keep :is(.cite-name, .ed-cite:not(.as-note)) { white-space: normal; } .writing-page .cite-last { white-space: nowrap; } /* the words of a citation may part, the last of them not from what stands after it */
 .writing-page .ed-ref { font-family: var(--f-label); font-size: .68em; vertical-align: .5em; line-height: 0; color: var(--accent); padding-inline: .1em; cursor: pointer; font-variant-numeric: lining-nums; }
 .writing-page .ed-mark { display: inline-block; width: .5em; height: .5em; margin-inline: .22em 0; vertical-align: .12em; background: var(--p-you); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); cursor: pointer; }
 
