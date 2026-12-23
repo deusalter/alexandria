@@ -1379,14 +1379,14 @@ export async function writeImportedWork(archiveDir, {
   if (typeof onBeforeWrite === 'function') {
     await onBeforeWrite(workMeta);
   }
-  const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
-  if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   workMeta.addedAt = new Date().toISOString(); // `acquired` is only a day: this keeps the order in which the books of one day came
   checkAbort();
 
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
+  if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
 
   // Stage all files in a temporary directory inside .alexandria/import-staging so cancellation
