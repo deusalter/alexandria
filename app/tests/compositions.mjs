@@ -312,6 +312,11 @@ try {
         assert.equal(guard(name, args), 'deny', `${name} ${JSON.stringify(args)}`);
       const { permissions } = JSON.parse(await fs.readFile(session.settingsPath, 'utf8'));
       assert.ok(permissions.deny.includes('command(*)') && permissions.deny.includes('write_file(*)'));
+      // where the guard cannot run, Antigravity would open anything: it is not asked at all
+      const without = over =>
+        prepareIsolatedMcpInvocation('antigravity', dir, { workDir: work, useMcp: false, nodeBin: path.join(work, 'gone'), ...over });
+      await assert.rejects(without({ mayRead: picture.path }), /Antigravity was not asked/);
+      await (await without({})).cleanup(); // without a picture every file is refused by the settings themselves
     } finally {
       await session.cleanup();
       await fs.rm(work, { recursive: true, force: true });
