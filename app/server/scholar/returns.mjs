@@ -967,7 +967,8 @@ export async function getReturningMarks(archiveDir, options = {}) {
     };
   }
 
-  // Beside a chapter only what one of its paragraphs answers, or what you linked to one yourself.
+  // Beside a chapter only what one of its paragraphs answers, or what you linked to one yourself. What stands
+  // in a margin stays there until you let it go: a mark shown this morning, or kept, rests for the morning page alone.
   const isResting = (st) => {
     const until = st?.restUntil ? parseIsoMs(st.restUntil) : NaN;
     return Number.isFinite(until) && nowMs < until;
@@ -976,16 +977,16 @@ export async function getReturningMarks(archiveDir, options = {}) {
     ? await answersIn(
         archiveDir,
         { ...readingCtxLoaded.chapter, author: readingCtxLoaded.meta?.author || '' },
-        activeMarks.filter((m) => m.textId !== readingCtx.textId && !isResting(logState.byMark.get(m.key))),
+        activeMarks.filter((m) => m.textId !== readingCtx.textId),
         { model: options.model }
       ).catch(() => new Map())
     : null;
 
-  // Filter marks eligible right now (never resting, never let-go, never accumulating overdue debt)
+  // Filter marks eligible right now (never let-go, in the morning never resting, never accumulating overdue debt)
   const eligible = [];
   for (const mark of activeMarks) {
     const st = logState.byMark.get(mark.key) || null;
-    if (isResting(st)) continue;
+    if (surface === 'today' && isResting(st)) continue;
     // Never echo a mark from the exact chapter currently open in front of you
     if (readingCtx && mark.textId && mark.textId === readingCtx.textId) {
       if (surface === 'chapter') continue;
@@ -1147,10 +1148,10 @@ export async function getReturningMarks(archiveDir, options = {}) {
     return naturalSort(a.mark.id, b.mark.id) || naturalSort(a.mark.workId, b.mark.workId);
   });
 
-  // Rule: the same book or passage does not lead twice in a row while another one qualifies.
+  // Rule: in the morning the same book or passage does not lead twice in a row while another one qualifies.
   const prevLead = logState.lastLead[surface] || logState.lastLead.any;
   const pickLead = () => {
-    if (!prevLead || eligible[0].tier === 0) return eligible[0];
+    if (!prevLead || surface === 'chapter') return eligible[0];
     const diffBook = eligible.find(
       (c) => c.mark.workId !== prevLead.workId
     );
