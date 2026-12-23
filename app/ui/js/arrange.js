@@ -199,6 +199,9 @@ export function arrangeState(place) {
 
 // ---------- the card ----------
 export const arrangeOpen = () => !!active;
+const cardOf = S => S.at.dock || S.at.item.el, holds = S => !!S.at && cardOf(S).contains(document.activeElement);
+/** The button you were on has gone from the card: the keyboard is on the one that closes it. */
+const stay = S => cardOf(S).querySelector('.ans-close').focus({ preventScroll: true });
 
 /** Closes the card and stops what it was waiting for. */
 export function closeArrange() {
@@ -206,7 +209,7 @@ export function closeArrange() {
   const S = active; active = null;
   S.ctrl.abort();
   if (!S.at) return;
-  const here = (S.at.dock || S.at.item.el).contains(document.activeElement);
+  const here = holds(S);
   takeCardAway(S.at); settleCard(S.at);
   if (here) giveBack(S.from);
 }
@@ -323,13 +326,15 @@ export function startArrange({ agent, request, place, blockId = null }) {
 
   const fail = message => {
     if (S !== active) return;
+    const held = holds(S);
     card.status('did not arrange');
     card.body.replaceChildren(h('p', { class: 'live-summon-err' }, String(message)));
     card.foot.replaceChildren(cardButton('Try again', () => startArrange({ agent, request, place, blockId })), cardButton('Close (Esc)', closeArrange, 'arr-close'));
+    if (held && !holds(S)) stay(S);
     settleCard(S.at);
   };
   const finish = async done => {
-    const did = await carryOut(S, done);
+    const held = holds(S), did = await carryOut(S, done);
     if (!did || S !== active) return;
     const result = arrangeCard(S, did.applied ? 'arranged' : 'nothing applied');
     if (did.say) result.body.append(h('p', { class: 'arr-say', html: md(did.say) }));
@@ -337,6 +342,7 @@ export function startArrange({ agent, request, place, blockId = null }) {
     if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); hand.stepBackBatch(did.batch, travel); }, 'arr-stepback'));
     result.foot.append(cardButton('Close (Esc)', closeArrange, 'arr-close'));
     stand(S, result); // the page it stood on may have been drawn again
+    if (held && [document.body, document.getElementById('main')].includes(document.activeElement)) stay(S);
   };
   askServer('/api/arrange', { agent, request, ...now }, {
     ctrl: S.ctrl, otherwise: 'progress', onFail: fail,

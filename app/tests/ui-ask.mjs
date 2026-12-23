@@ -428,6 +428,62 @@ try {
     await page.locator('.margin.left .gloss button').first().focus();
     await opened(() => page.keyboard.press('Enter'));
     await closed(esc, 'gloss', 'from an answer in the margin');
+    // Another question asked from there: back to the answer you were on, not to the new one.
+    const mine = await page.locator('.margin.left .gloss').count();
+    await page.evaluate(() => { window.was = document.activeElement; });
+    next = { text: 'A second thing.' };
+    await opened(() => page.keyboard.press('@'));
+    await ask('And what else?');
+    await rests();
+    await closed(esc, 'gloss', 'after another question');
+    must((await page.locator('.margin.left .gloss').count()) === mine + 1, 'the second answer is not in the margin');
+    must(await page.evaluate(() => document.activeElement === window.was), 'the keyboard is on the new answer');
+  });
+
+  await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
+    await page.locator('.margin.left .gloss button').first().click();
+    await slip.waitFor();
+    await page.click('.dl-foot >> text=Open out');
+    await page.locator('.dl-out').waitFor();
+    await page.evaluate(() => document.getElementById('main').focus());
+    await page.keyboard.press('Escape');
+    await page.locator('.dl-out').waitFor({ state: 'detached' });
+    must((await slip.count()) === 1, 'it closed altogether');
+    must(await page.evaluate(() => !!document.activeElement.closest('.dlg')), 'the keyboard is not in it');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('while an agent arranges you go on writing, and one Esc closes its card', async () => {
+    let answer = null;
+    await page.route('**/api/arrange', r => { answer = () => r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify({ say: 'Nothing here to change.', do: [], refused: [] })}\n\n` }); });
+    const made = await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'The Sounding Ledger', kind: 'essay' }) }).then(r => r.json());
+    await at('studio/' + (made.manuscript || made).id);
+    const text = page.locator('.cm-content').first(), card = page.locator('.live-arrange-card'), writing = () => page.evaluate(() => !!document.activeElement.closest('.cm-content'));
+    await text.click();
+    const request = async () => { answer = null; await page.click('#ask'); await page.waitForSelector('.dl-who button'); await ask('make the text bigger'); await card.waitFor(); };
+    await request();
+    must(await writing(), 'the caret is not in the text while the agent works');
+    await page.keyboard.type('Low water.');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc while it works: the card is there, or the caret is not');
+    await request();
+    while (!answer) await page.waitForTimeout(20);
+    await answer();
+    await card.filter({ hasText: 'Nothing here to change.' }).waitFor();
+    must(await writing(), 'its answer took the caret away');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc after its answer: the card is there, or the caret is not');
+    // The button you are on goes with the answer: you are on the one that closes the card.
+    await request();
+    await card.locator('.ans-cancel').focus();
+    while (!answer) await page.waitForTimeout(20);
+    await answer();
+    await card.filter({ hasText: 'Nothing here to change.' }).waitFor();
+    must(await page.evaluate(() => document.activeElement.matches('.live-arrange-card .ans-close')), 'the keyboard is not on the card any more');
+    await page.keyboard.press('Escape');
+    must((await card.count()) === 0 && (await writing()), 'Esc on the card does not lead back to the text');
+    await page.unroute('**/api/arrange');
   });
 
   await runner.check('where there is no margin it is about the thing in hand, also with a single agent', async () => {

@@ -179,9 +179,10 @@ export function closeAsk() {
   const here = o.view.el.contains(document.activeElement);
   leave(o);
   if (!here) return;
-  const gloss = o.from?.closest('.gloss') && o.at.item?.el; // opened from its few words in the margin: they stand there anew
-  giveBack((gloss && gloss.querySelector('.gloss-toggle')) || o.from);
+  giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
 }
+/** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
+export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
 let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
 export function askOnRedraw() {
@@ -226,7 +227,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     too: agent => ask(o, { agent, blind: true }),
     lay: t => lay(o, t),
     out: () => openOut(o),
-    close: () => (o.out ? o.back() : closeAsk()),
+    close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
     typed: () => draw(o, ''),
   });
@@ -404,6 +405,7 @@ function openThread(s, el) {
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  o.own = el.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   o.view.focus(draft);
   if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
