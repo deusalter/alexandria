@@ -3,7 +3,7 @@
 const KEY = 'alexandria.unsaved-notes', QUIET = 8000, ARRIVES = 2500, held = (id) => KEY + ' ' + id;
 const sending = new Set();   // saves on their way, also those of a book you have just left
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
-const ours = new Set();      // the revisions of notes that this window itself has put into the archive
+const ours = new Map();      // the last revision of each note that this window itself has put into the archive
 const flying = new Set();    // what has been sent and not been answered: the archive may have it already
 const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
 let locked = false, last = Promise.resolve();
@@ -48,9 +48,9 @@ export function makeKeep(ctx) {
   }
   // Of a chapter that is opened again: the new notes of this window that the archive does not have yet.
   const drafts = (textId) => (local ? Object.values(read()) : []).filter((w) => w.from === me && (!textId || w.textId === textId) && !w.conflict && String(w.id).startsWith('draft-') && w.note?.trim());
-  function fly(asked) { const answer = asked.then((r) => { const a = r?.annotation; if (a?.id && a.rev) ours.add(a.id + ' ' + a.rev); return r; }); flying.add(answer); answer.finally(() => flying.delete(answer)).catch(() => {}); return answer; }
+  function fly(asked) { const answer = asked.then((r) => { const a = r?.annotation; if (a?.id && a.rev) ours.set(a.id, a.rev); return r; }); flying.add(answer); answer.finally(() => flying.delete(answer)).catch(() => {}); return answer; }
   // What the archive has came from here, so nothing has changed elsewhere. An answer may still be on its way back.
-  async function own(a) { const is = () => ours.has(a.id + ' ' + a.rev); if (!a?.rev) return false; if (!is() && flying.size) await Promise.race([Promise.allSettled([...flying]), wait(20000)]); return is(); }
+  async function own(a) { const is = () => ours.get(a.id) === a.rev; if (!a?.rev) return false; if (!is() && flying.size) await Promise.race([Promise.allSettled([...flying]), wait(20000)]); return is(); }
   function during(job) { sending.add(job); job.finally(() => sending.delete(job)).catch(() => {}); return job; }
 
   // Puts into the archive what was left behind here, or in a window that is no longer open. Gives the notes back, and
