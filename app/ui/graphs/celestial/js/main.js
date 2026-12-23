@@ -1,6 +1,7 @@
 // main.js — Uranographia: a celestial atlas of one mind.
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
 import { gl, programs } from './early.js';
+import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
@@ -28,7 +29,7 @@ const st = {
   dome: Q.get('view') === 'dome',
   hud: Q.get('hud') === '1', legend: Q.get('legend') === '1',
   ambient: Q.get('ambient') === '1',
-  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
+  epoch: TODAY_EPOCH, epochShown: FIRST_YEAR - 1, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
   hover: -1, sel: -1, link: -1, lit: null, focusCluster: -1, focusOn: 0, focusClusterOn: 0, hostOff: [0, 0],
   lastInput: -1e9, time: 0, decoTime: 0,
 };
@@ -1426,7 +1427,7 @@ function nextAct() {
     caption('Tabula I', `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`);
     amb.met = 0;
   } else if (act === 'years') {
-    amb.year = 2010.6;
+    amb.year = FIRST_YEAR - 0.4;
     caption('The precession of the years', 'The sky turns through the archive’s years.');
   } else if (act === 'legs') {
     amb.legs = 0; nextLeg();
@@ -1472,9 +1473,9 @@ function updateAmbient(dt) {
     if (amb.actT > 9.0) nextAct();
   } else if (act === 'years') {
     // rewind (2.4 s), then walk forward: 1.8 s a year
-    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - 2010.6) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = 2010.6 + 0.4 * amb.actT / 2.4; }
+    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - FIRST_YEAR + 0.4) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = FIRST_YEAR - 0.4 + 0.4 * amb.actT / 2.4; }
     else {
-      let y = Math.min(TODAY_EPOCH, 2011 + (amb.actT - 2.4) / 1.8);
+      let y = Math.min(TODAY_EPOCH, FIRST_YEAR + (amb.actT - 2.4) / 1.8);
       if (reduceMotion && y < TODAY_EPOCH) y = Math.floor(y) + 0.95;
       st.epoch = y; st.sunYear = y; st.sunA = 1;
       const yi = Math.floor(y);
@@ -3998,7 +3999,7 @@ function frame(now, dt, wind) {
   st.decoShown += (st.deco - st.decoShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.25));
   if (Math.abs(st.deco - st.decoShown) < 0.01) st.decoShown = st.deco;
   // epoch: the plate engraves itself year by year on load
-  const growEpoch = 2010.2 + (TODAY_EPOCH - 2010.2) * smoother(Math.min(1, st.growT / 2.4));
+  const growEpoch = FIRST_YEAR - 0.8 + (TODAY_EPOCH - FIRST_YEAR + 0.8) * smoother(Math.min(1, st.growT / 2.4));
   const epochT = Math.min(st.epoch, growEpoch);
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;

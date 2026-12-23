@@ -96,7 +96,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or 2-element [fromYear, toYear] array."
+                "description": "Archive year or 2-element [fromYear, toYear] array."
               }
             }
           },
@@ -229,7 +229,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -350,7 +350,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -463,7 +463,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -485,7 +485,7 @@
           "type": "enum",
           "required": false,
           "values": ["quiet", "grisaille", "year", "provenance"],
-          "description": "Refire palette (default 'quiet'): quiet (~1/3 saturation, motif families kept), grisaille (silver-slate wash with subtle hue memory), year (2011 cobalt to 2026 ruby), or provenance (by maker)."
+          "description": "Refire palette (default 'quiet'): quiet (~1/3 saturation, motif families kept), grisaille (silver-slate wash with subtle hue memory), year (cobalt for the oldest to ruby for this year), or provenance (by maker)."
         },
         "except": {
           "type": "object",
@@ -582,7 +582,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -722,7 +722,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -906,7 +906,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -1013,7 +1013,7 @@
               "year": {
                 "type": "number",
                 "required": true,
-                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+                "description": "Archive year or [fromYear, toYear] array."
               }
             }
           },
@@ -1062,15 +1062,13 @@
         "year": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "Archive year to pin the glazing year scale to (clamped internally at 2026.999)."
+          "description": "Archive year to pin the glazing year scale to (this year at most)."
         },
         "sweep": {
           "type": "array",
           "required": false,
           "items": { "type": "number" },
-          "description": "Two-element [fromYear, toYear] array (within 2011–2026) to animate the year scale across; takes precedence over year."
+          "description": "Two-element [fromYear, toYear] array (none after this year) to animate the year scale across; takes precedence over year."
         },
         "over": {
           "type": "number",

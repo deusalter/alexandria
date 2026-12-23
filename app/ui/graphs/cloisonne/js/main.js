@@ -2,6 +2,7 @@
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
@@ -93,7 +94,7 @@ async function finish(world, tb) {
   for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
   YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
   if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
+  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(Math.floor(YEAR_END));
   R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -129,7 +130,7 @@ async function finish(world, tb) {
   }
   // glazing: the panes light in the year each thing entered the archive (data); on deep links or embed the glass is already in
   const glaze = !reduced && !PARAM.embed && !PARAM.hosted && PARAM.intro && PARAM.year === null && !PARAM.zoom && !PARAM.focus && !PARAM.ambient;
-  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
+  if (glaze) { state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
   if (PARAM.zoom === 'mid') setView(...midView(PARAM.focus));
   if (PARAM.zoom === 'near') setView(...nearView(PARAM.focus));
   if (PARAM.zoom === 'far') setView(...farView());
@@ -1435,7 +1436,7 @@ function relight() {
     return;
   }
   state.yearPinnedByAgent = false;
-  state.year = 2011.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
+  state.year = FIRST_YEAR + 0.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
@@ -1483,7 +1484,7 @@ function buildLegend() {
 (function scrubber() {
   const el = $('#scrub'), track = el.querySelector('.track');
   let drag = false;
-  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = 2011 + t * (YEAR_END - 2011); state.year = state.yearTarget = y; state.yearRate = 0; };
+  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = FIRST_YEAR + t * (YEAR_END - FIRST_YEAR); state.year = state.yearTarget = y; state.yearRate = 0; };
   track.addEventListener('pointerdown', (e) => { drag = true; track.setPointerCapture(e.pointerId); setFrom(e.clientX); e.stopPropagation(); });
   track.addEventListener('pointermove', (e) => { if (drag) setFrom(e.clientX); });
   track.addEventListener('pointerup', () => { drag = false; });
@@ -1492,7 +1493,7 @@ function buildLegend() {
 let _scrubEls = null, _scrubPct = '', _scrubTxt = null;
 function updateScrub() {
   if (!_scrubEls) _scrubEls = { knob: $('#scrub .knob'), fill: $('#scrub .fill'), now: $('#scrub .now') };
-  const t = (Math.min(state.year, YEAR_END) - 2011) / (YEAR_END - 2011);
+  const t = (Math.min(state.year, YEAR_END) - FIRST_YEAR) / (YEAR_END - FIRST_YEAR);
   const pct = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
   if (pct !== _scrubPct) {
     _scrubPct = pct;
@@ -1500,7 +1501,7 @@ function updateScrub() {
     if (_scrubEls.fill) _scrubEls.fill.style.width = pct;
   }
   const y = Math.floor(state.year);
-  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < FIRST_YEAR ? '' : String(y));
   if (txt !== _scrubTxt) {
     _scrubTxt = txt;
     if (_scrubEls.now) _scrubEls.now.textContent = txt;
@@ -1603,11 +1604,11 @@ function updateAmbient(dt) {
   if (!state.ambient || !amb.act) return;
   const a = amb.act; a.t += dt;
   if (a.kind === 'relight') {
-    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = 2010.6; state.yearRate = 9; }
-    if (a.t >= a.start && !a.started) { a.started = true; state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
+    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = FIRST_YEAR - 0.4; state.yearRate = 9; }
+    if (a.t >= a.start && !a.started) { a.started = true; state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
     if (a.started) {
       const y = Math.floor(state.year);
-      if (y !== a.lastY && y >= 2011 && y <= 2026) {
+      if (y !== a.lastY && y >= FIRST_YEAR && y <= LAST_YEAR) {
         a.lastY = y;
         const mem = A.memories.filter((m) => +m.date.slice(0, 4) === y);
         const pick = mem.length ? mem[Math.floor(arnd() * mem.length)] : null;
@@ -1988,7 +1989,7 @@ function relScore(T) {
 const topBlooms = (score, k) => Array.from({ length: W.C }, (_, c) => c).filter((c) => score[c] > 0).sort((x, y) => score[y] - score[x]).slice(0, k);
 
 // ---- palettes for refiring (linear rgb)
-const YEAR_RAMP = [[2011, [0.02, 0.05, 0.34]], [2015, [0.01, 0.2, 0.26]], [2019, [0.14, 0.32, 0.04]], [2022, [0.6, 0.34, 0.02]], [2026, [0.62, 0.08, 0.03]]];
+const YEAR_RAMP = [[0, [0.02, 0.05, 0.34]], [4, [0.01, 0.2, 0.26]], [8, [0.14, 0.32, 0.04]], [11, [0.6, 0.34, 0.02]], [15, [0.62, 0.08, 0.03]]].map(([after, c]) => [FIRST_YEAR + after, c]);
 const PROV_GLASS = [[0.5, 0.4, 0.2], [0.55, 0.04, 0.07], [0.5, 0.18, 0.06], [0.12, 0.2, 0.42], [0.04, 0.34, 0.26]];
 function rampAt(y) { let k = 0; while (k < YEAR_RAMP.length - 2 && YEAR_RAMP[k + 1][0] <= y) k++; const [ya, a] = YEAR_RAMP[k], [yb, b] = YEAR_RAMP[k + 1]; const t = clampNum((y - ya) / (yb - ya), 0, 1); return a.map((v, i) => v + (b[i] - v) * t); }
 const PALETTES = {

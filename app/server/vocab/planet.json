@@ -244,16 +244,12 @@
         "from": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "Start year of the replay (defaults to 2011)."
+          "description": "Start year of the replay (defaults to the first of the sixteen years the land tells apart: this one and the fifteen before)."
         },
         "to": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "End year shown or animated to (defaults to 2026; clamped at 2026.999)."
+          "description": "End year shown or animated to (defaults to this year)."
         },
         "over": {
           "type": "number",
@@ -263,7 +259,7 @@
         }
       },
       "requiresAnyParam": false,
-      "notes": "Archive spans 2011 through 2026. Under reduced motion or instant replay, cuts directly to 'to'."
+      "notes": "The land tells sixteen years apart, this one and the fifteen before; what is older lies with the first. Under reduced motion or instant replay, cuts directly to 'to'."
     },
     "light": {
       "description": "Set the sun's azimuth, altitude, warmth, and seasonal polar tilt over the scene.",

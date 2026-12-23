@@ -2,6 +2,7 @@
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
+import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
@@ -65,7 +66,7 @@ for (let i = 0; i < N; i++) {
   // recency (blink) only where a true date exists: real items dated within 90 days of today
   let rc = 0; const ref = g.nodes[i].ref;
   if (ref) { const d = A.dateOf && A.dateOf(ref); if (d) { const days = (TODAY - Date.parse(d)) / 864e5; rc = days < 0 ? 0 : days <= 7 ? 3 : days <= 30 ? 2 : days <= 90 ? 1 : 0; } }
-  attr[4 * i + 3] = clamp(T.nodeYear[i] - 2011, 0, 15) | (ref ? 16 : 0) | (rc << 5);
+  attr[4 * i + 3] = clamp(T.nodeYear[i] - FIRST_YEAR, 0, 15) | (ref ? 16 : 0) | (rc << 5);
 }
 const eattr = new Uint8Array(E * 4), imp = new Float32Array(E), bridges = [], rest = [];
 for (let e = 0; e < E; e++) {

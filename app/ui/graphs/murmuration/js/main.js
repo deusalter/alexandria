@@ -9,6 +9,7 @@ import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
+import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
@@ -73,14 +74,14 @@ const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : 
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
-//   new         the share of its made records from 2025–26                                  -> how often it turns
+//   new         the share made this year and the last                                       -> how often it turns
 const tLay0 = performance.now();
 const cst = Array.from({ length: C }, () => ({ size: 0, real: 0, ysum: 0, yn: 0, allYsum: 0, allYn: 0, agent: 0, human: 0, recent: 0, intra: 0, inter: 0 }));
 for (let i = 0; i < N; i++) {
   const s = cst[T.nodeCluster[i]], p = provOf(i), yr = nodeYearOf(i);
   s.size++; if (isReal(i)) s.real++;
   s.allYsum += yr; s.allYn++;
-  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= 2025) s.recent++; if (p === 'human') s.human++; else s.agent++; }
+  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= LAST_YEAR - 1) s.recent++; if (p === 'human') s.human++; else s.agent++; }
 }
 const W2 = new Float32Array(C * C);
 for (let e = 0; e < E; e++) {

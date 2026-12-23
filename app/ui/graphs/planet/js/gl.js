@@ -3,6 +3,7 @@
 // years, lit by Imhof's sun with a real terminator → the air and the dark beyond it → tracks → survey marks.
 import { beginPrograms, withConstants } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
+import { LAST_YEAR } from '../../years.js';
 import { wardrobe, dress } from '../../composed.js';
 
 const VS_FULL = `#version 300 es
@@ -426,7 +427,7 @@ void main(){
   nightTint = mix(nightTint, vec3(0.022, 0.024, 0.052), noc);
   vec3 night = col * mix(0.17, 0.24, noc) + nightTint;
   float rec = texture(uF, vec3(tc, float(f))).g;
-  // each light is a point, as many as the writing of 2025–26 there: a stipple, not a wash
+  // each light is a point, as many as the writing of this year and the last there: a stipple, not a wash
   float dens = 1.0 - exp(-rec * (0.35 + 0.08 * noc + 0.14 * ecl));
   vec2 cell = floor(gl_FragCoord.xy / (1.6 * uDpr));
   float lightDist = smoothstep(mix(0.65, 0.25, max(noc, ecl)), mix(1.35, 0.72, max(noc, ecl)), uDist);
@@ -927,7 +928,7 @@ export async function createRenderer() {
     const w = R.world;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD);
     gl.useProgram(P.splat.p); gl.bindVertexArray(R.splatQ.vao);
-    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, 2025);
+    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, LAST_YEAR - 1);
     [R.L, R.F, R.C].forEach((K, k) => {
       gl.uniform1f(P.splat.u.uSigma, w.sig[k]);
       for (let f = 0; f < 6; f++) {

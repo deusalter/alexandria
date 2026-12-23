@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// UI test: the graphs in later years. What you write in 2028 is on the Planet, is marked and named, and the scales of years
+// end with the year it is, not with the one in which this was made.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-graph-years-'));
+const put = (rel, body) => {
+  const file = path.join(dir, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
+};
+put('books/w-soundings/meta.json', { id: 'w-soundings', title: 'The Northern Soundings', author: 'A. Pilot', year: 1850 });
+for (const n of [1, 2, 3])
+  put(`books/w-soundings/text/00${n}.json`, {
+    id: `t-w-soundings-${n}`,
+    title: `Chapter ${n}`,
+    blocks: [{ id: `t-w-soundings-${n}:1`, kind: 'p', text: `The first words of chapter ${n}.` }],
+    footnotes: [],
+  });
+put('memory/yours/2025-04-02-walk.md', '---\ntitle: A walk at low water\n---\n\nThe bar was dry.\n');
+put('memory/yours/2028-03-02-ice.md', '---\ntitle: Ice in the harbour\n---\n\nIt bore a man.\n');
+
+let srv = null,
+  browser = null;
+try {
+  srv = await startRealServer({ archiveDir: dir });
+  browser = await launchBrowser();
+  const open = async name => {
+    const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage(),
+      errors = [];
+    page.setDefaultTimeout(60000);
+    page.on('pageerror', e => errors.push(e.message));
+    await page.clock.setFixedTime('2028-06-15T12:00:00');
+    await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+    await page.waitForFunction(() => window.isReady);
+    must(!errors.length, errors.join(' | '));
+    return page;
+  };
+
+  await runner.check('Planet: what you wrote this year is land, and is among what is marked', async () => {
+    const page = await open('planet');
+    const { year, last, things, counted, at } = await page.evaluate(() => {
+      const { W, S } = window.__planet,
+        at = W.g.nodes.findIndex(n => n.label === 'Ice in the harbour');
+      return { year: Math.floor(S.year), last: W.year[at], things: W.N, counted: W.yearTotals.at(-1), at };
+    });
+    must(at >= 0, 'the note is not in the graph');
+    must(year === 2028 && last === 2028, `the land stands as in ${year}, and the note is of ${last}`);
+    must(counted === things, `${counted} of ${things} things are counted`);
+    // Near enough, everything there is gets its mark.
+    await page.evaluate(
+      id => window.postMessage({ type: 'graph.control', op: 'go', id }, '*'),
+      await page.evaluate(i => (n => n.ref || n.id)(window.__planet.W.g.nodes[i]), at),
+    );
+    await page.waitForFunction(i => window.__planet.S.visRecs?.includes(i), at);
+  });
+  await runner.check('Cloisonné: the scale of years ends with this one', async () => {
+    const page = await open('cloisonne');
+    const [from, to] = await page.evaluate(() => ['.from', '.to'].map(s => document.querySelector('#scrub ' + s).textContent));
+    must(from === '2013' && to === '2028', `${from} to ${to}`);
+  });
+  for (const name of ['celestial', 'murmuration', 'pixelfield']) await runner.check(`${name} is drawn`, () => open(name));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

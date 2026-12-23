@@ -1,4 +1,5 @@
 // layout.js — copied from relief: the corpus as massifs, summits and records in each massif's own plane (planet.js lays those planes on the sphere).
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 // Pure CPU, deterministic. World units: 1 unit ≈ one chain on the survey; y grows downward (like the screen).
 
 export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
@@ -21,7 +22,7 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   const rand = mulberry32(seed * 7919 + 17);
   const src = new Uint32Array(E), dst = new Uint32Array(E);
   for (let e = 0; e < E; e++) { src[e] = t.edges[2 * e]; dst[e] = t.edges[2 * e + 1]; }
-  const cl = t.nodeCluster, deg = t.nodeDegree, type = t.nodeType, prov = t.nodeProvenance, year = t.nodeYear;
+  const cl = t.nodeCluster, deg = t.nodeDegree, type = t.nodeType, prov = t.nodeProvenance, year = t.nodeYear.map((y) => Math.min(y, LAST_YEAR));
   const ek = t.edgeKind, ep = t.edgeProvenance, conf = t.edgeConfidence;
   const off = t.adjOffsets, adj = t.adjNeighbors, adjE = t.adjEdges;
   const real = new Uint8Array(N); for (let i = 0; i < N; i++) real[i] = g.nodes[i].ref ? 1 : 0;
@@ -505,7 +506,7 @@ function simplify(p, tol) {
 // slope is the history of its massif: low slopes are the oldest years, the crowns the newest, and a young
 // massif is young all the way down. Between massifs the year heights are blended by each massif's share of
 // the ground (a league-scale smoothing of its records), so a saddle passes smoothly from one history to the next.
-export const Y0 = 2011, NY = 16;
+export const Y0 = FIRST_YEAR, NY = 16;
 export function buildStrata(world) {
   const t0 = performance.now();
   const { N, C, x, y, nw, year, cl, sheet, u, heads, headsOf, grid } = world;

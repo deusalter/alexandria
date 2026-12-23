@@ -2,6 +2,7 @@
 // named) through the region (ranges, coasts, routes) to the ground (a leaning landscape where records' own sentences lie
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { buildWorld, KIND, KIND_NAMES, TYPE_NAMES } from './layout.js';
 import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
@@ -38,7 +39,7 @@ const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
 const hexRGB = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-const Y0 = 2011, Y1 = 2026;
+const Y0 = FIRST_YEAR, Y1 = LAST_YEAR;
 const fmt = (n) => Math.round(n).toLocaleString('en-GB').replace(/,/g, ' ');
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
