@@ -51,6 +51,20 @@ try {
     assert.deepEqual(items.filter((i) => right(i) > edge + 1).map((i) => i.str.slice(0, 40)), [], 'past the edge'); assert.equal(all.split(long).length - 1, 4, 'each whole'); assert.ok(all.includes(word));
     const ends = items.map((i) => i.str.trim()).filter((s) => /shelf|box/.test(s)); assert.ok(ends.length > 8 && !ends.some((s) => /[a-z\d][.\-_]$/.test(s) && !/line=3\.$/.test(s)), 'a line ends at a joint: ' + ends.join(' | '));
   });
+  await check('a web address that goes on over the page is the same address, and a line of it never ends in a sign', async () => {
+    const { manuscript } = await createManuscript(dir, { title: 'Addresses', kind: 'novel' }), all = 24;
+    const long = 'https://archive.org/details/history-of-the-printed-book-in-europe-and-the-americas-1450-to-1950/page/n245/mode/2up?view=theater&q=typography-and-layout';
+    // One more line above it in each chapter, so that the page ends at every line of it.
+    for (let i = 1; i <= all; i++) await saveManuscriptChapter(dir, manuscript.id, i, { title: `Part ${i}`, text: `${'One line.\n\n'.repeat(i + 8)}It is kept with the others of its kind and can be read there, at ${long}, he said, and he went on for some more words of the same kind until it was long enough.` });
+    const pdf = await getDocument({ data: new Uint8Array((await exportManuscriptPdf(dir, manuscript.id)).buffer), verbosity: 0 }).promise, lines = []; let over = 0;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const rows = []; for (const i of (await (await pdf.getPage(n)).getTextContent()).items) { const y = Math.round(i.transform[5]), row = rows.at(-1); if (row && Math.abs(row.y - y) < 3) row.s += i.str; else if (i.str) rows.push({ y, s: i.str }); }
+      const said = rows.map((r) => r.s.trim()).filter((s) => s && !/^\d*\s*(?:addresses|part\s*\d+)?\s*\d*$/i.test(s)); if (/[-a-z\d]$/.test(said.at(-1) || '') && !/ /.test(said.at(-1))) over++; lines.push(...said);
+    }
+    const spoilt = lines.filter((s) => /[-/=&?_.] [a-z\d]/.test(s)); assert.deepEqual(spoilt, [], 'a space in it');
+    assert.equal(lines.join('').replace(/\s/g, '').split(long).length - 1, all, 'each whole'); assert.ok(over > 1, `over the page: ${over}`);
+    assert.deepEqual(lines.filter((s) => /(?:https:\/\/|[a-z\d][-/?._])$/.test(s) && !/(?:line|enough)\.$/.test(s)), [], 'the end of a line');
+  });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
 console.log('failed: ' + failed);
 process.exit(failed ? 1 : 0);

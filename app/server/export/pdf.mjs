@@ -194,9 +194,11 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
   };
 }
 
-// A long web address goes on in the next line where it has a joint: after `://`, `=` and `&`, before every other sign. So no line seems to end in a full stop or a hyphen.
-const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=:\/\/)(?=.)|(?<=[=&])(?=.)|(?<![:/])(?=\/[^/])|(?=[.,?#%~_-][\p{L}\p{N}])/u;
-const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOINT).map(escapeXml).join('<wbr>') : escapeXml(x))).join('');
+// A long web address goes on in the next line where it has a joint: after `=` and `&`, before every other sign, never right behind `https://`. So no line seems to end in a full stop or a hyphen.
+// A line would end behind a slash, a question mark or a hyphen by itself: each is held to the letter after it.
+const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=[=&])(?=.)|(?<![:/])(?=\/[^/])|(?<!^(?:https?:\/\/)?www)(?=[.,?#%~_-][\p{L}\p{N}])/iu, HELD = /^(?:https?:\/\/|[/?-])./iu;
+const piece = (x) => { const [held = ''] = HELD.exec(x) || []; return (held && `<span class="held">${escapeXml(held)}</span>`) + escapeXml(x.slice(held.length)); };
+const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOINT).map(piece).join('<wbr>') : escapeXml(x))).join('');
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
   let out = '';
@@ -271,7 +273,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
 function applySmallCapsLeadIn(html) {
   const match = /^([^<]+)/.exec(html);
   if (!match) return html;
-  const lead = html.startsWith('<wbr>', match[1].length) ? match[1].replace(/\S+$/, '') : match[1]; // no part of a web address
+  const lead = match[1];
   const words = lead.match(/\S+\s*/g);
   if (!words || words.length < 2) return html;
   const take = words[0].trim().length <= 3 && words.length >= 4 ? 4 : Math.min(3, words.length);
@@ -566,14 +568,20 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
     if (best <= 0 || best >= totalChars) return { action: 'moveAll' };
 
-    // Snap split point cleanly to a word boundary or soft hyphen (\u00AD)
+    // Snap split point cleanly to a word boundary or soft hyphen (\u00AD), and in a web address to one of its joints
     const fullText = textNodes.map((n) => n.nodeValue).join('');
+    const joints = new Set();
+    let before = 0, passed = 0;
+    for (const w of pEl.querySelectorAll('wbr')) {
+      while (passed < textNodes.length && textNodes[passed].compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING) before += textNodes[passed++].nodeValue.length;
+      joints.add(before);
+    }
+    const parts = (i) => /[\\s\\u00AD-]/.test(fullText[i]) && !joints.has(i); // a hyphen at a joint belongs to what follows it
+    const canEnd = (i) => joints.has(i) || parts(i - 1);
     let splitAt = best;
-    if (splitAt < fullText.length && !/[\\s\\u00AD-]/.test(fullText[splitAt]) && !/[\\s\\u00AD-]/.test(fullText[splitAt - 1])) {
-      let back = splitAt - 1;
-      while (back > 0 && !/[\\s\\u00AD-]/.test(fullText[back])) back--;
-      if (back > 0) splitAt = back + 1;
-      else return { action: 'moveAll' };
+    if (splitAt < fullText.length && !parts(splitAt)) {
+      while (splitAt > 1 && !canEnd(splitAt)) splitAt--;
+      if (!canEnd(splitAt)) return { action: 'moveAll' };
     }
 
     const snapshotHtml = pEl.innerHTML;
@@ -607,21 +615,25 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
 
     // Never leave the last line a word short: if the leading word of restEl fits on fittingLines without wrapping, pull it back.
+    let apart = /\\s/.test(fullText[splitAt - 1] + (fullText[splitAt] || '')); // what was one word stays one
     if (!endedOnSoftHyphen && restEl.firstChild && restEl.firstChild.nodeType === Node.TEXT_NODE) {
       let pullGuard = 0;
       while (pullGuard++ < 12 && restEl.firstChild && restEl.firstChild.nodeType === Node.TEXT_NODE) {
         const m = /^([^\\s]+)(\\s*)/.exec(restEl.firstChild.nodeValue || '');
         if (!m) break;
+        const next = restEl.firstChild.nextSibling;
+        if (!m[2] && m[0].length === restEl.firstChild.nodeValue.length && next && next.nodeName !== 'WBR') break; // the word goes on in what follows
         const word = m[1];
         const savedLeft = pEl.innerHTML;
         const savedRight = restEl.firstChild.nodeValue;
         const lt = collectTextNodes(pEl);
         if (!lt.length) break;
-        lt[lt.length - 1].nodeValue += ' ' + word;
+        lt[lt.length - 1].nodeValue += (apart ? ' ' : '') + word;
         pEl.classList.remove('split-para');
         const newLines = getLineRects(pEl);
         const newLast = newLines[newLines.length - 1];
         if (newLines.length <= fittingLines && newLast && newLast.bottom <= maxBottom + 0.5) {
+          apart = m[2] !== '';
           restEl.firstChild.nodeValue = savedRight.slice(m[0].length);
           if (!restEl.firstChild.nodeValue) restEl.removeChild(restEl.firstChild);
         } else {
@@ -2071,6 +2083,8 @@ code {
   font-family: "Commit Mono", "Courier New", monospace;
   font-size: 0.88em;
 }
+
+.held { white-space: nowrap; }
 
 sup.fn-ref {
   font-size: 0.68em;
