@@ -1,6 +1,7 @@
 /* The join: two open leaves and the thought between them. Discoveries, the reason behind a link in the graph,
    and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
+import { called } from '../byline.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
@@ -67,7 +68,7 @@ function pageOf(n) {
     end = start + n.quote.length;
   }
   const found = own && start >= 0 && end > start;
-  const name = (work && (work.short || work.title)) || n.title || '';
+  const name = (work && called(work)) || n.title || '';
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
