@@ -1936,7 +1936,20 @@ export function createCslProcessor({
     lastSingleCite = null;
   }
 
-  function formatCitationCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
+  /** unread: nobody comes past this citation, so the ones after it are written as if it were not there. */
+  function formatCitationCluster(clusterItems, { unread = false, ...options } = {}) {
+    if (!unread) return formatCluster(clusterItems, options);
+    const seen = [...seenIds], notes = [...firstNoteNumberMap], last = lastSingleCite;
+    const out = formatCluster(clusterItems, options);
+    seenIds.clear();
+    for (const id of seen) seenIds.add(id);
+    firstNoteNumberMap.clear();
+    for (const [id, n] of notes) firstNoteNumberMap.set(id, n);
+    lastSingleCite = last;
+    return out;
+  }
+
+  function formatCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
     const layoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
     const sectionAttrs = style.citation?.attrs || {};
     const renderedItems = [];

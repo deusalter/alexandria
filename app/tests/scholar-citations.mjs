@@ -8,6 +8,7 @@ import {
   renderManuscriptCitations,
   renderManuscriptCitationsForArchive,
 } from '../server/scholar/citations.mjs';
+import { prepareManuscriptCitations } from '../server/export/scholar-citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
 import { shortTitleAlone } from '../server/scholar/util.mjs';
 import {
@@ -1110,6 +1111,25 @@ await check('MLA and Chicago author-date put a comma after the first of two edit
     const { bibliography } = await renderManuscriptCitations('See [@two].', { sources, styleId });
     assert.ok(bibliography[0].text.startsWith('Doe, Jane, and Kim Roe'), `${styleId}: ${bibliography[0].text}`);
   }
+});
+
+await check('a footnote nobody refers to does not take the full citation from a note that is printed', async () => {
+  const sources = [
+    { id: 'moby', 'citation-key': 'm', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] }, publisher: 'Harper', 'publisher-place': 'New York' },
+    { id: 'walden', 'citation-key': 'w', type: 'book', title: 'Walden', author: [{ family: 'Thoreau', given: 'Henry David' }], issued: { 'date-parts': [[1854]] }, publisher: 'Ticknor', 'publisher-place': 'Boston' },
+  ];
+  const notes = async (text, more = {}) => (await renderManuscriptCitations(text, { styleId: 'chicago-note-bibliography', sources, ...more })).citations.map((c) => c.text);
+  const FULL = /^Herman Melville, Moby-Dick \(New York: Harper, 1851\), 5\.?$/;
+  // Written above the text, below it, and between two notes.
+  const [, above] = await notes('[^old]: Cut: [@m, 5].\n\nThe whale [@m, 5].'); assert.match(above, FULL);
+  const [below] = await notes('The whale [@m, 5].\n\n[^old]: Cut: [@m, 5].'); assert.match(below, FULL);
+  const [, , after] = await notes('The whale [@m, 5].\n\n[^old]: Cut: [@w].\n\nAgain [@m, 5].'); assert.equal(after, 'Ibid.', 'and it does not come between two notes');
+  const read = await notes('First.[^old]\n\n[^old]: Kept: [@m, 5].\n\nThe whale [@m, 5].'); assert.equal(read[1], 'Ibid.', 'one that is referred to counts as before');
+  // From chapter to chapter, in the export.
+  await withTempDir(async (dir) => {
+    const { chapterPlans } = await prepareManuscriptCitations(dir, { chapters: [{ rawText: 'One.\n\n[^old]: Cut: [@m, 5].' }, { rawText: 'The whale [@m, 5].' }] }, { citationStyle: 'chicago-note-bibliography', sources });
+    assert.match([...chapterPlans.values()][1].citations[0].text, FULL);
+  });
 });
 
 await check('a footnote written about in a comment, in code or in a quotation is no footnote, and does not move Ibid.', async () => {
