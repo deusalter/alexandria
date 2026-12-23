@@ -111,7 +111,7 @@ try {
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
       const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('looking', { left: words[0], right: null }) + say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
       return route.fulfill({
@@ -137,6 +137,20 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    // A name too long for one line still ends where the page's words end, on every line it takes.
+    const short = await page.evaluate(() => {
+      const r = document.querySelector('.leaf.r'),
+        name = r.querySelector('.lf-book'),
+        was = name.textContent;
+      name.textContent = 'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races';
+      const all = document.createRange();
+      all.selectNodeContents(name);
+      const lines = [...all.getClientRects()],
+        edge = r.querySelector('.lf-view').getBoundingClientRect().right;
+      name.textContent = was;
+      return { lines: lines.length, gaps: lines.map(l => Math.round(edge - l.right)) };
+    });
+    must(short.lines > 1 && short.gaps.every(g => Math.abs(g) <= 3), `a long name stands off the edge: ${JSON.stringify(short)}`);
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
     await page.waitForFunction(() => {
       const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -262,6 +276,8 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
     must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    must((await page.textContent('.looking .leaf.l .lf-words')).trim() === words[0].quote, 'the page it began with does not lie open');
+    must((await page.textContent('.looking .leaf.r')) === '', 'there is something on the other page');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
     await pause();
