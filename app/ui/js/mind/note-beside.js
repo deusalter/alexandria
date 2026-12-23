@@ -9,22 +9,40 @@ export async function found(q) {
   const { notes = [] } = await ask('/api/notes/list', q ? { q, limit: 60 } : { sort: 'updated', limit: 60 });
   return notes.filter(n => isNote(n.path)).map(n => ({ name: n.title || stem(n.path), by: (n.folder || '').split('/').pop(), note: n.path }));
 }
-export const nameOf = path => stem(path);
 
 /** o: { path or null for a new one, called: the name a new one begins with, at: a heading, top: how far it was turned,
-    named(path): it has a file, or another name; to(path, at): a link to a note was followed; none(): it is not here any more;
+    named(path): it has a file, or another name; says(line, name): what the line above it says, and what it is called;
+    to(path, at): a link to a note was followed; none(): it is not here any more;
     seek(words): a tag was pressed } */
 export function open(place, o) {
   const leaf = h('article', { class: 'nt-leaf' }),
     side = h('aside', { class: 'nt-side', hidden: true }), // what stands beside a note has no room here
     page = h('div', { class: 'mind note-beside' }, leaf, side),
-    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : '', path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: o.named, none: o.none, to: (...a) => page.isConnected && o.to(...a) } },
+    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : '', path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: path => (say(), o.named(path)), none: o.none, to: (...a) => page.isConnected && o.to(...a) } },
     scroll = () => leaf.querySelector('.ns');
+  // Its name is not said twice: while the title is in sight, the line above it says where the note is.
+  let seen = true;
+  const say = () => {
+    const name = P.path ? stem(P.path) : P.called || 'New note';
+    o.says(seen ? P.folder.split('/').pop() || 'Notes' : name, name);
+  };
+  const sight = new IntersectionObserver(all => ((seen = all.at(-1).isIntersecting), say()));
+  // The empty space under the last words, where a press writes on, fills what is left of the height and no more.
+  const room = new ResizeObserver(() => {
+    const s = scroll(),
+      end = s?.querySelector('.sheet-end');
+    if (!end) return;
+    const above = end.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop + parseFloat(getComputedStyle(s).paddingBottom);
+    s.style.setProperty('--rest', Math.max(0, Math.floor(s.clientHeight - above)) + 'px');
+  });
+  say();
   place.replaceChildren(page);
   const ready = note(P, o.at).then(() => {
     const s = scroll();
     if (!s) return;
     s.tabIndex = 0;
+    sight.observe(s.querySelector('.ns-title'));
+    for (const x of [s, s.querySelector('.sheet')]) room.observe(x);
     if (o.top && !o.at) s.scrollTop = o.top;
   });
   leaf.addEventListener(
@@ -55,6 +73,8 @@ export function open(place, o) {
     reads: x => x === scroll(),
     focus: () => ready.then(() => page.isConnected && (P.path ? scroll()?.focus({ preventScroll: true }) : P.called ? P.words?.start() : leaf.querySelector('.ns-title')?.focus())),
     destroy() {
+      sight.disconnect();
+      room.disconnect();
       for (const stop of P.stop) stop(); // the last words are saved
       page.remove();
     },
