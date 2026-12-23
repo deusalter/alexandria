@@ -494,11 +494,12 @@ function computeYamlBlockScalarLines(fmLines) {
 /**
  * Determine whether `col` on a YAML front-matter line lies inside a single-quoted
  * or double-quoted scalar, returning `'`, `"`, or `null` (unquoted plain scalar).
+ * `open` is the quote of a scalar that began on a line above and has not closed.
  */
-function detectEnclosingYamlQuote(line, col) {
-  const kv = matchYamlKeyValuePrefix(line);
+function detectEnclosingYamlQuote(line, col, open = null) {
+  const kv = open ? null : matchYamlKeyValuePrefix(line);
   let start = kv && kv.prefixLen <= col ? kv.prefixLen : 0;
-  if (start === 0) {
+  if (start === 0 && !open) {
     // Skip leading YAML sequence prefixes (`- `, `- - `) when col lies inside a
     // quoted mapping key inside a sequence item (e.g. `- '[[Old]]': v`).
     while (start < col) {
@@ -507,9 +508,9 @@ function detectEnclosingYamlQuote(line, col) {
       start += seq[0].length;
     }
   }
-  let quote = null;
+  let quote = open;
   let flowDepth = 0;
-  let atScalarStart = true;
+  let atScalarStart = !open;
 
   for (let k = start; k < col && k < line.length; k++) {
     const ch = line[k];
@@ -560,6 +561,54 @@ function detectEnclosingYamlQuote(line, col) {
     }
   }
   return quote;
+}
+
+/** Where the quote open as `line` begins is closed, or -1. */
+function closingQuoteAt(line, quote) {
+  for (let k = 0; k < line.length; k++) {
+    if (quote === '"' && line[k] === '\\') k++;
+    else if (line[k] === quote) {
+      if (quote === "'" && line[k + 1] === "'") k++;
+      else return k;
+    }
+  }
+  return -1;
+}
+
+/** A line that reads as the next property or list item, with its indentation. */
+const YAML_ENTRY_RE = /^([ \t]*)(?:-(?:[ \t]|$)|[^\s#'"[\]{}-][^:]*:(?:[ \t]|$)|(?:"[^"]*"|'[^']*')[ \t]*:(?:[ \t]|$))/;
+
+/**
+ * For each front matter line, the quote still open as it begins: a quoted value may run over several lines. It is
+ * carried only when it really closes before the next property, so a stray one (`title: 'Tis the season`) reaches
+ * nothing below it.
+ */
+function computeYamlCarriedQuotes(fmLines, blockFlags) {
+  const carried = new Array(fmLines.length).fill(null);
+  let valueNext = false;
+  for (let i = 0; i < fmLines.length; i++) {
+    if (blockFlags[i]) continue;
+    const line = fmLines[i];
+    const startsValue = valueNext || /^[ \t]*-[ \t]/.test(line) || Boolean(matchYamlKeyValuePrefix(line));
+    if (line.trim() && !/^[ \t]*#/.test(line)) valueNext = /:[ \t]*$/.test(line);
+    if (!startsValue) continue;
+    const quote = detectEnclosingYamlQuote(line, line.length);
+    if (!quote) continue;
+    const indent = /^[ \t]*/.exec(line)[0].length;
+    for (let j = i + 1; j < fmLines.length; j++) {
+      const entry = YAML_ENTRY_RE.exec(fmLines[j]);
+      if (entry && entry[1].length <= indent) break;
+      const at = closingQuoteAt(fmLines[j], quote);
+      if (at < 0) continue;
+      if (/^[ \t]*($|#|[,\]}])/.test(fmLines[j].slice(at + 1))) {
+        carried.fill(quote, i + 1, j + 1);
+        i = j;
+        valueNext = false;
+      }
+      break;
+    }
+  }
+  return carried;
 }
 
 function isThematicBreak(trimmed) {
@@ -1249,13 +1298,15 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
         if (nl === -1 || nl >= fmEnd) break;
         pos = nl + 1;
       }
+      const blockFlags = computeYamlBlockScalarLines(fmBodyLines);
       fmQuoteCache = {
         fmBodyLines,
         lineStartToIdx,
-        blockFlags: computeYamlBlockScalarLines(fmBodyLines),
+        blockFlags,
+        carried: computeYamlCarriedQuotes(fmBodyLines, blockFlags),
       };
     }
-    const { fmBodyLines, lineStartToIdx, blockFlags } = fmQuoteCache;
+    const { fmBodyLines, lineStartToIdx, blockFlags, carried } = fmQuoteCache;
     const lineStart = text.lastIndexOf('\n', offset) + 1;
     const targetFmLineIdx = lineStartToIdx.get(lineStart);
     const yamlLine =
@@ -1263,7 +1314,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
         ? fmBodyLines[targetFmLineIdx]
         : text.slice(lineStart, text.indexOf('\n', offset) === -1 ? text.length : text.indexOf('\n', offset)).replace(/\r$/, '');
     if (targetFmLineIdx !== undefined && blockFlags[targetFmLineIdx] === 1) return null;
-    return detectEnclosingYamlQuote(yamlLine, offset - lineStart);
+    return detectEnclosingYamlQuote(yamlLine, offset - lineStart, carried[targetFmLineIdx] ?? null);
   };
 
   const wikiRe = /(!)?\[\[([^\r\n\[\]]+?)\]\]/g;
