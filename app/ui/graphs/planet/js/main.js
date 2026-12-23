@@ -174,7 +174,7 @@ async function boot() {
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
-    wear, ...came.door,
+    wear, ...mine.through(came.door),
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
