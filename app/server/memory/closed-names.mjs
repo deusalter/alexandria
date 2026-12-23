@@ -7,8 +7,8 @@ import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { getExclusions, matchExclusion } from './privacy.mjs';
 
-/** Names are compared without regard to case, accents, spacing or the way the accents are written. */
-const fold = (s) => String(s).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
+const fold = (s) => String(s).normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const bare = (s) => s.replace(/\.(md|markdown)$/, '');
 
 const WIKI = /(!?)\[\[((?:[^[\]]|\\n){1,600})\]\]/g;
@@ -16,7 +16,8 @@ const INLINE = /(!?\[(?:[^[\]]|\[[^[\]]*\]){0,600}\])\(\s*(<[^<>\n]*>|(?:[^()\s]
 /** An address whose link words were cut off before it. */
 const ADDRESS = /\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g;
 const DEFINITION = /^([ \t]{0,3}\[)([^\]\n]+)(\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?/gm;
-/** A link written as HTML. */
+/** A link written as HTML: the whole of it, or what a cut left. */
+const TAG = /<([a-z]+)\b[^<>]*?\s((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)[^<>]*>(?:([^<>]{1,600})(?=<\/a>))?/gi;
 const HTML = /\b((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)/gi;
 
 // What is left of a link when a text is cut short inside it. Snippets and excerpts are cut in many places, before
@@ -31,7 +32,7 @@ const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(
 /** `[Na` cut inside the words of a link. */
 const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]?\(?<?[./]*)${STOP}`, 'g');
 /** The words of a link whose address was hidden, with their `[` or cut off before it. */
-const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\((?:<?(?:obsidian|file):\/\/)?…)`, 'gi');
+const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\((?:<?(?:obsidian|file):\/*)?…)`, 'gi');
 /** `](path/Na` and `th/Name.md)`. */
 const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
 const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
@@ -68,10 +69,10 @@ export function hiddenLink(raw) {
 }
 
 /** An address that opens a page in Obsidian, or its file, says the page's name: obsidian://open?vault=Mine&file=Diary%2FMarch */
-const PAGE_ADDRESS = /(?:obsidian|file):\/\/(?:(?!(?:obsidian|file):\/\/)[^\s<>"])+/gi;
-const SCHEME = /^\s*(?:obsidian|file):\/\//i;
+const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/)[^\s<>"])+/gi;
+const SCHEME = /^\s*(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))\/*/i;
 /** The end of such an address, where a text begins in the middle of one. */
-const CUT_PAGE_START = /^((?:…|\.\.\.)?)([^\s<>"()[\]…]*(?:%[0-9a-f]{2}|[?&][\w-]+=)[^\s<>"]*)/i;
+const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)([^\s<>"()[\]…]*(?:%[0-9a-f]{2}|[?&][\w-]+=)[^\s<>"]*)/i;
 
 /**
  * The parts of an address that may each name a page, as [from, to]: its path, and whatever it asks for (file, path,
@@ -79,7 +80,7 @@ const CUT_PAGE_START = /^((?:…|\.\.\.)?)([^\s<>"()[\]…]*(?:%[0-9a-f]{2}|[?&]
  */
 function partsOf(address) {
   const start = SCHEME.exec(address)[0].length;
-  const keys = [...address.slice(start).matchAll(/[?&#](?:amp;|#38;|#x26;)*([^=?&#/\s]{1,60})=/gi)];
+  const keys = [...address.slice(start).matchAll(/[?&#;](?:amp;|#38;|#x26;)*([^=?&#;/\s]{1,60})=/gi)];
   const path = address.slice(start, keys[0] ? start + keys[0].index : undefined);
   // obsidian://open?…, obsidian://vault/Mine/…
   const lead = /^file/i.test(address.trim()) ? '' : /^vault\/[^/]*\/|^[\w-]*\?/i.exec(path)?.[0] ?? (keys[0] && /^[\w-]*\/?$/.exec(path)?.[0]) ?? '';
@@ -93,7 +94,10 @@ function partsOf(address) {
 /** A part of an address as it may be meant: encoded once or more, with a + for a space, with a \ before a sign. */
 function readings(part) {
   const all = new Set();
-  const plain = part.replace(/&(?:amp|#38|#x26);/gi, '&');
+  const plain = part.replace(/&amp;/gi, '&').replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (raw, hex, dec) => {
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : raw;
+  });
   for (let t of [plain, plain.replace(/\+/g, ' '), plain.replace(/\\(?=[^\p{L}\p{N}\\])/gu, '')]) {
     for (let n = 0; n < 4 && !all.has(t); n += 1) {
       all.add(t);
@@ -231,6 +235,7 @@ function hideIn(text, names, { within = false } = {}) {
   /** Whether your words for a link say the name it was closed for. */
   const tells = (words, { name }) => closed(words) || (name && fold(words).includes(bare(name.split('/').pop())));
   const labels = [];
+  const quoted = (url) => `${/^\\?["']/.exec(url)?.[0] || ''}…${/\\?["']$/.exec(url)?.[0] || ''}`;
   /** Whether what is left of a target could be a closed name: its beginning, or its end. */
   const begins = (part) => {
     const t = targetName(part.replace(/%[0-9a-f]?$/i, ''));
@@ -281,7 +286,11 @@ function hideIn(text, names, { within = false } = {}) {
     })
     .replace(/(?<!\[)\[([^[\]]{1,600})\](?!\])/g, (raw, label) => (labels.some((l) => fold(l) === fold(label)) ? '[…]' : raw))
     .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
-    .replace(HTML, (raw, key, url) => (address(url) ? `${key}${/^\\?["']/.exec(url)?.[0] || ''}…${/\\?["']$/.exec(url)?.[0] || ''}` : raw))
+    .replace(TAG, (raw, tag, key, url, words = '') => {
+      const found = address(url);
+      return found ? `<${tag} ${key}${quoted(url)}>${words && tells(words, found) ? '…' : words}` : raw;
+    })
+    .replace(HTML, (raw, key, url) => (address(url) ? `${key}${quoted(url)}` : raw))
     .replace(PAGE_ADDRESS, (raw, at, all) => hideAddress(raw, names, /^(?:\n|"|<|$)/.test(all.slice(at + raw.length))))
     .replace(CUT_PAGE_START, (raw, dots, rest) => {
       if (within) return raw; // a part of an address, not a text that begins in one
@@ -398,7 +407,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /\[|\]|\.md\b|(?:obsidian|file):\/\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
 /** Whether a text may name a page at all. */
 export const mayName = (text) => MAY_NAME.test(text);

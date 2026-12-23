@@ -243,10 +243,19 @@ await check('the words around a hidden address do not say its name either', asyn
     ['I read [Marigold ledger] and [it][marigold ledger].\n\n[Marigold ledger]: ../quiet/Marigold%20ledger.md', 'I read […] and [it][…].\n\n[…]: …'],
     ["[then](../quiet/Marigold%20ledger.md 'Marigold ledger') and [then](../quiet/Marigold%20ledger.md (Marigold ledger))", '[then](…) and [then](…)'],
     ['<a href="../quiet/Marigold%20ledger.md">then</a> <img src=\'quiet/Mom.md\'>', '<a href="…">then</a> <img src=\'…\'>'],
+    ['<a title="Mom" href="obsidian://open?file=Mom">about Mom</a> and <img alt="Mom" src=Mom.md>', '<a href="…">…</a> and <img src=…>'],
+    ['https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs', 'https://example.org/quiet/Marigold%20ledger?name=Mom is a page of theirs'],
+    ['file:/C:/Mine/vault/quiet/Mom.md, obsidian://open?vault=Mine;file=quiet&#x2F;Mom! and obsidian://open?file=M\u200bom', 'file:/…, obsidian://…! and obsidian://…'],
     ['[then](../quiet/tide\\_table.md) and obsidian://open?vault=Mine&file=tide\\_table', '[then](…) and obsidian://…'],
     ['A footnote.[^1]\n\n[^1]: Mom says so.', 'A footnote.[^1]\n\n[^1]: Mom says so.'],
     ['<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour', '<a href="https://example.org/Mom">then</a> with src = Lighthouse, 100%20 and a&b=Harbour'],
   ]) assert.equal(await hideClosedNames(dir, text), sent);
+});
+
+await check('a page with dots in its name can be closed, and a path that steps up is no page', async () => {
+  await setExclusion(dir, 'note:vault/open/And then....md', true);
+  assert.equal(await hideClosedNames(dir, '[[And then...]] and obsidian://open?file=And%20then....'), '[[…]] and obsidian://…');
+  for (const ref of ['note:../x.md', 'note:vault/../x.md', 'w-a/..', '..']) await assert.rejects(setExclusion(dir, ref, true), /Invalid ref/);
 });
 
 await check('a prompt is sent without the closed names', async () => {
