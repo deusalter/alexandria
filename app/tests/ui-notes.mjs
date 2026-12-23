@@ -153,7 +153,7 @@ try {
   await runner.check('a new name is followed by every link, and nothing else in those notes changes', async () => {
     await row('.nc-note', 'South wall').click();
     await open('Garden/South wall.md');
-    await page.click('.ns-title');
+    await page.click('textarea.ns-title'); // a note that is slow has its name there first, only to read
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Sunny wall');
     await page.keyboard.press('Enter');
