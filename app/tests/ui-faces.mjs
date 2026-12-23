@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The faces of scripts our own fonts do not have: which language a paragraph is in by its letters, no word set in two
 // faces in any theme, no slant made by machine, and no small capitals or larger first line where a script has none.
+import fs from 'node:fs';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 import { languageOf } from '../ui/js/script.js';
 
@@ -33,6 +34,11 @@ await Promise.all([
     const drawn = []; for (const style of ['normal', 'italic']) { await p.evaluate((s) => { for (const x of ['normal', 'italic']) document.getElementById(x).style.display = x === s ? 'block' : 'none'; }, style); drawn.push((await p.locator('#' + style).screenshot()).toString('base64')); } 
     const part = await p.evaluate(async (two) => { const [a, b] = await Promise.all(two.map(async (x) => { const i = await createImageBitmap(new Blob([Uint8Array.from(atob(x), (c) => c.charCodeAt(0))])), c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height).data; })); let ink = 0, off = 0; for (let i = 0; i < a.length; i += 4) { if (a[i] < 128) ink++; if (Math.abs(a[i] - b[i]) > 128) off++; } return off / ink; }, drawn);
     ok(part < .05, `italics are drawn as upright letters: ${part.toFixed(3)} of the ink is elsewhere`);
+  }),
+  () => check('no sign is asked for that no face of the app has: arrows of menus are drawn', () => {
+    const at = new URL('../ui/', import.meta.url), found = [];
+    for (const f of fs.readdirSync(at, { recursive: true })) { const file = String(f).replace(/\\/g, '/'); if (!/\.(js|css)$/.test(file) || /(^|\/)vendor\/|^graphs\//.test(file)) continue; if (/[▴▸▾◂▲▶▼◀]/.test(fs.readFileSync(new URL(file, at), 'utf8'))) found.push(file); }
+    equal(found.join(', '), '', 'files that write one');
   }),
   () => check('in the Studio a script without capitals has no larger first line, no small capitals and no spread letters, and the same characters take the shapes of their language', async () => {
     const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'One', text: [WORDS.ja + '。', WORDS.zh + '。', 'المترجم *رجل* يقف.', 'The translator stands.', '山水'].join('\n\n') }] });
