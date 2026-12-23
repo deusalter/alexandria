@@ -74,7 +74,7 @@ function load(gid) {
   // unless an agent's arrangement is on it.
   const stale = G.frames[gid] && G.frames[gid].url !== GRAPHS[gid].url() && !hand.graphHeld(gid);
   if (stale) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
-  if (G.gid === gid && G.frame) return;
+  if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
     // A graph nobody has arranged is simply let go; one that carries an arrangement is kept, hidden.
@@ -84,8 +84,7 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
-  veil.querySelector('.gv-name').textContent = due(gid) ? '' : g.name;
-  shows(due(gid));
+  veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
@@ -158,34 +157,38 @@ window.addEventListener('message', ev => {
   }
 });
 // ---------- the picture it wears ----------
-/** Puts what you wear on a graph, or takes it off, before you see it. */
-const due = gid => (dressed()?.graph === gid ? dressed().id : null);
-/** What there is to wait for, or null when it wears what it should. */
+/** The one that is on, if it is of this graph. */
+const due = gid => (dressed()?.graph === gid ? dressed() : null);
+/** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid) {
-  const rec = G.frames[gid], id = due(gid);
+  const rec = G.frames[gid], c = due(gid), id = c && pictureOf(c);
   if ((rec.wears || null) !== id) {
     rec.wears = id;
-    const going = rec.dressing = putOn(rec, id).then(() => { if (rec.dressing === going) rec.dressing = null; });
+    const going = rec.dressing = putOn(rec, c).then(() => { if (rec.dressing === going) rec.dressing = null; });
   }
   return rec.dressing || null;
 }
-async function putOn(rec, id) {
+async function putOn(rec, c) {
   try {
-    const made = id && (await all()).find(c => c.id === id);
+    const made = c && (await all()).find(x => x.id === c.id);
     await rec.frame.contentWindow.graph.wear(made || null);
-    if (id && !made) takesOff(); // its file has gone
+    if (c && !made) takesOff(); // its file has gone
   } catch (e) {
     toast(e.message, 6000);
     takesOff();
   }
 }
-/** Until the graph stands there, its picture does. */
+/** Until the graph stands there, its picture does, or its name if it wears none. */
 let shown = null; // the one the veil has
-function shows(id, src) {
-  const old = veil.querySelector('.gv-pic');
+function veiled(gid) {
+  veil.querySelector('.gv-name').textContent = due(gid) ? '' : GRAPHS[gid].name;
+  shows(due(gid));
+}
+function shows(c, src) {
+  const old = veil.querySelector('.gv-pic'), id = c && pictureOf(c);
   if (id && id === shown) return old;
   shown = id;
-  const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(pictureOf({ id }), { class: 'gv-pic' }) : null;
+  const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(id, { class: 'gv-pic' }) : null;
   old?.remove();
   if (pic) veil.append(pic);
   return pic;
@@ -209,7 +212,7 @@ function puts(c, img) {
 function fly(c, img) {
   if (!img?.naturalWidth) return;
   ensureHost();
-  const pic = shows(c.id, img.src);
+  const pic = shows(c, img.src);
   const from = img.getBoundingClientRect();
   requestAnimationFrame(() => {
     const to = host.getBoundingClientRect(), at = r => ({ left: r.left - to.left + 'px', top: r.top - to.top + 'px', width: r.width + 'px', height: r.height + 'px' });

@@ -271,7 +271,8 @@ export async function prepareIsolatedMcpInvocation(
           '    if (one && (name === "read_file" || name === "view_file")) {',
           '      // whatever else it is given may name a file too, by a name we have not heard of',
           '      const harmless = (k, v) => v === null || typeof v === "boolean" || typeof v === "number" || /^(toolSummary|toolAction|explanation|description|reason)$/i.test(k);',
-          '      const paths = Object.entries(args).filter(([k, v]) => !harmless(k, v)).map(([, v]) => v);',
+          '      const looks = (k, v) => /^ImageOptions$/i.test(k) && !/[\\\\/]/.test(JSON.stringify(v));', // how finely it looks at the picture
+          '      const paths = Object.entries(args).filter(([k, v]) => !harmless(k, v) && !looks(k, v)).map(([, v]) => v);',
           '      if (paths.length && paths.every((p) => typeof p === "string" && same(path.resolve(path.dirname(one), p), one))) {',
           '        process.stdout.write(JSON.stringify({ decision: "allow" }));',
           '        return;',

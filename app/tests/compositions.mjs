@@ -297,7 +297,10 @@ try {
         ).decision;
       assert.equal(guard('read_file', { Path: picture.path }), 'allow');
       assert.equal(guard('view_file', { AbsolutePath: 'graph.jpg', StartLine: 1, IsSkillFile: false, toolSummary: 'Looks' }), 'allow');
+      assert.equal(guard('read_file', { Path: picture.path, ImageOptions: { Detail: 'high', Page: 1 } }), 'allow');
       for (const [name, args] of [
+        ['read_file', { Path: picture.path, ImageOptions: { Detail: path.join(dir, 'state.json') } }],
+        ['read_file', { ImageOptions: { Detail: 'high' } }],
         ['read_file', { Path: path.join(dir, 'state.json') }],
         ['read_file', { Path: path.join(work, '..', 'graph.jpg') }],
         ['view_file', { Path: picture.path, AbsolutePath: path.join(dir, 'state.json') }],
