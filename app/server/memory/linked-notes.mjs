@@ -18,6 +18,7 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
+import { askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, namesClosed, withoutNames } from './closed-names.mjs';
 
@@ -228,7 +229,14 @@ async function scrubCanvasContent(
 
   // A canvas names a file from the root of its vault, which may lie deeper here, or by its name alone.
   const names = await namesFor(archiveDir, sharedLookup);
-  const closed = (file) => Boolean(names && namesClosed(names, file));
+  const closed = (file) => {
+    if (!names) return false;
+    // A page that is there, counted from here or from any folder above, decides it. Only then the name alone does.
+    const from = String(sourcePath || '').split('/').slice(0, -1);
+    const there = from.concat('').map((_, i) => names.page([...from.slice(0, from.length - i), file].join('/')));
+    if (there.includes('closed')) return true;
+    return !there.includes('open') && namesClosed(names, file);
+  };
 
   const droppedIds = new Set();
   const safeNodes = [];
@@ -564,6 +572,9 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   };
 }
 
+/** How many pages one search reads. */
+const NOTES_READ = 80;
+
 function buildOrFtsExpr(rawQuery) {
   const tokens = bare(rawQuery)
     .normalize('NFKC')
@@ -584,7 +595,7 @@ export async function searchAllowedLinkedNotes(
   rawQuery,
   exclusions,
   archiveMap,
-  { scoreText, makeSnippet, limit = 25 } = {}
+  { words = null, scoreText, makeSnippet, limit = 25 } = {}
 ) {
   if (!(await hasNotesRoot(archiveDir))) {
     return { hits: [], excluded: [] };
@@ -597,46 +608,59 @@ export async function searchAllowedLinkedNotes(
     readPrivacyDoc(archiveDir),
   ]);
 
-  const candidatePaths = new Set();
   const excludedRecords = [];
   const excludedSeen = new Set();
+  const lookupCtx = { lookup: null };
+  const notes = new Map(); // a page is read once: what of it leaves, or null
 
-  const considerPath = (relPath) => {
-    if (!relPath) return;
+  /** Whether you closed it. What is private takes no place from the others. */
+  const isPrivate = (relPath) => {
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
-    if (exHit) {
-      if (!excludedSeen.has(relPath)) {
-        excludedSeen.add(relPath);
-        excludedRecords.push({
-          ref: `note:${relPath}`,
-          matchedExclusion: exHit.ref,
-          reason: exHit.reason || `Marked never to be sent (${exHit.label || exHit.ref}).`,
-        });
-      }
-      return;
+    if (exHit && !excludedSeen.has(relPath)) {
+      excludedSeen.add(relPath);
+      excludedRecords.push({
+        ref: `note:${relPath}`,
+        matchedExclusion: exHit.ref,
+        reason: exHit.reason || `Marked never to be sent (${exHit.label || exHit.ref}).`,
+      });
     }
-    candidatePaths.add(relPath);
+    return Boolean(exHit);
   };
+  const readOnce = async (relPath) => {
+    if (!notes.has(relPath)) notes.set(relPath, await readAllowedLinkedNote(archiveDir, relPath, exclusions, archiveMap, { lookupCtx }));
+    return notes.get(relPath);
+  };
+  const searched = (n) => `${n.folder} ${n.title} ${(n.tags || []).join(' ')} ${n.content}`;
 
-  // 1. Fast FTS5 OR-token lookup across title, tags, and body
-  const ftsExpr = buildOrFtsExpr(query);
-  if (ftsExpr) {
-    try {
-      const ftsRows = db.prepare(`
-        SELECT notes_fts.path AS path, f.kind AS kind
-        FROM notes_fts
-        JOIN files f ON f.path = notes_fts.path
-        WHERE notes_fts MATCH ?
-        ORDER BY rank
-        LIMIT 250
-      `).all(ftsExpr);
-      for (const r of ftsRows) {
-        if (TEXT_NOTE_KINDS.has(r.kind)) considerPath(r.path);
+  // 1. The index, by title, tags and words
+  const inIndex = db.prepare('SELECT title, tags, body FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)');
+  const ranked = db.prepare(`
+    SELECT notes_fts.path AS path, f.kind AS kind
+    FROM notes_fts
+    JOIN files f ON f.path = notes_fts.path
+    WHERE notes_fts MATCH ?
+    ORDER BY rank, notes_fts.path
+    LIMIT ? OFFSET ?
+  `);
+  const asked = words || askedFor(query).words;
+  const candidatePaths = new Set(await rowsAsSeen(asked, {
+    most: NOTES_READ,
+    * rowsFor(some) {
+      const ftsExpr = buildOrFtsExpr(some.map((w) => w.word).join(' '));
+      for (let at = 0, n = 250; ftsExpr; at += n, n *= 4) {
+        let rows;
+        try { rows = ranked.all(ftsExpr, n, at); } catch { return; } // not a question the index understands
+        for (const r of rows) if (TEXT_NOTE_KINDS.has(r.kind)) yield r.path;
+        if (rows.length < n) return;
       }
-    } catch {
-      // Ignore malformed FTS syntax; fall through to path/title scan
-    }
-  }
+    },
+    async read(relPath) {
+      if (isPrivate(relPath)) return null;
+      const { note } = await readOnce(relPath);
+      const file = note && inIndex.get(relPath);
+      return file ? { key: relPath, raw: `${file.title} ${file.tags} ${file.body}`, sent: searched(note) } : null;
+    },
+  }));
 
   // 2. Also match folder/path/title tokens via files table (e.g., querying folder name "garden" + "code word")
   const queryTokens = plain(query)
@@ -648,24 +672,22 @@ export async function searchAllowedLinkedNotes(
       SELECT path, folder, title, kind, tags_json
       FROM files
       WHERE kind IN ('markdown', 'text', 'table', 'canvas')
-      LIMIT 5000
+      ORDER BY path
     `).all();
     for (const r of fileRows) {
+      if (candidatePaths.size >= NOTES_READ) break;
       const metaHay = plain(`${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`);
-      if (queryTokens.some((tok) => metaHay.includes(tok))) {
-        considerPath(r.path);
-      }
+      if (queryTokens.some((tok) => metaHay.includes(tok)) && !isPrivate(r.path)) candidatePaths.add(r.path);
     }
   }
 
-  // Read and score ONLY allowed candidate notes (bounded to 80 files for speed).
+  // Score what may leave of them.
   const hits = [];
   const normQuery = plain(query);
   const scoreTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
 
-  const lookupCtx = { lookup: null };
-  for (const relPath of [...candidatePaths].slice(0, 80)) {
-    const res = await readAllowedLinkedNote(archiveDir, relPath, exclusions, archiveMap, { lookupCtx });
+  for (const relPath of candidatePaths) {
+    const res = await readOnce(relPath);
     if (res.excluded) {
       if (!excludedSeen.has(relPath)) {
         excludedSeen.add(relPath);
@@ -679,7 +701,7 @@ export async function searchAllowedLinkedNotes(
     }
     if (!res.note) continue;
     const n = res.note;
-    const haystack = `${n.folder} ${n.title} ${(n.tags || []).join(' ')} ${n.content}`;
+    const haystack = searched(n);
     const score = typeof scoreText === 'function'
       ? scoreText(haystack, normQuery, scoreTokens)
       : (plain(haystack).includes(normQuery) ? 10 : 0);

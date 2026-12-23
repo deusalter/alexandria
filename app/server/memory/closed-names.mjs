@@ -63,17 +63,62 @@ export function hiddenLink(raw) {
   return `${inline[1]}[${spells(inline[2], inline[3].replace(/^<|>$/g, '')) ? '…' : inline[2]}](…)`;
 }
 
-/** An address that opens a note in Obsidian says the note's name: `obsidian://open?vault=Mine&file=Diary%2FMarch`. */
-const APP_ADDRESS = /obsidian:\/\/[^\s<>"')\]]+/gi;
-const appTarget = (address) => /^\s*obsidian:\/\/[^?#]*\?(?:[^#]*&)?(?:file|path|filepath|filename)=([^&#]+)/i.exec(address)?.[1].replace(/\+/g, ' ');
+/** An address that opens a page in Obsidian, or its file, says the page's name: `obsidian://open?vault=Mine&file=Diary%2FMarch`. */
+const PAGE_ADDRESS = /(?:obsidian|file):\/\/[^\s<>"]+/gi;
+
+/** What such an address points at, as it may have been written: with a + for a space, or encoded twice. */
+function addressed(address) {
+  const [, app, rest] = /^\s*(obsidian|file):\/\/(.*)$/is.exec(address) || [];
+  if (!app) return [];
+  const [, before, asked = ''] = /^([^?#]*)(?:\?([\s\S]*))?$/.exec(rest) || [null, rest];
+  let to = '';
+  if (app.toLowerCase() === 'file') to = before;
+  else {
+    to = asked.split('&').map((part) => /^(?:amp;)?(?:file|path|filepath|filename)=([\s\S]+)$/i.exec(part)?.[1]).find(Boolean)
+      || /^vault\/[^/]+\/([\s\S]+)$/i.exec(before)?.[1] || /^\/([\s\S]+)$/.exec(before)?.[1] || '';
+  }
+  return to ? [...new Set([to, to.replace(/\+/g, ' ')].flatMap((t) => [decoded(t), decoded(decoded(t))]))] : [];
+}
+
+/** Whether the page an address points at is 'closed' or 'open', by as much of its path as is known here; null for neither. */
+function addressState(names, address) {
+  for (const to of addressed(address)) {
+    if (names.is(fold(to))) return 'closed';
+    const parts = targetName(to).split('/');
+    for (let i = 0; i < parts.length; i += 1) {
+      const tail = parts.slice(i).join('/');
+      if (tail && (names.has(tail) || names.has(bare(tail)))) return 'closed';
+      if (tail && (names.open(tail) || names.open(bare(tail)))) return 'open';
+    }
+  }
+  return null;
+}
+
+/**
+ * A page's address in a text, without the name if the page is closed. Where the address ends is not marked: a full stop,
+ * a bracket or a star after it may belong to it or to the sentence. So the longest beginning that names a page decides.
+ */
+function hideAddress(raw, names) {
+  const ends = [raw.length];
+  for (let i = raw.length - 1; i > 0; i -= 1) if (!/[a-z0-9%/=&?]/i.test(raw[i])) ends.push(i);
+  const scheme = /^[a-z]+:\/\//i.exec(raw)[0];
+  for (const end of ends.slice(0, 200)) {
+    const is = addressState(names, raw.slice(0, end));
+    if (is === 'open') return raw;
+    if (is === 'closed') return `${scheme}…${raw.slice(end)}`;
+  }
+  // Cut short, it may be the beginning of a name.
+  const cut = /^([\s\S]*?)(?:%[0-9a-f]?)?(?:…|\.\.\.)/i.exec(raw)?.[1];
+  const starts = cut && addressed(cut).some((to) => { const t = targetName(to); return Boolean(t) && names.some((name) => name.startsWith(t) || t.split('/').some((_, i, all) => i > 0 && name.startsWith(all.slice(i).join('/')))); });
+  return starts ? `${scheme}…` : raw;
+}
 
 /** Whether `target`, as a link or a canvas gives it, names something closed. `names` is what `closedNames` answered. */
 export function namesClosed(names, target) {
   const t = targetName(target);
   // A title first, as it stands or without its heading: it may hold a # or begin like an address ("Data: a diary").
   if (names.is(fold(target)) || names.is(t)) return true;
-  const inApp = appTarget(target);
-  if (inApp) return namesClosed(names, decoded(inApp)); // some of its plugins encode a name twice
+  if (/^\s*(?:obsidian|file):\/\//i.test(target)) return addressState(names, target) === 'closed';
   // A web address is no name of yours, whatever its path says.
   if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
   return Boolean(t) && (names.has(t) || names.has(bare(t)));
@@ -124,7 +169,7 @@ function hideIn(text, names) {
     })
     .replace(DEFINITION, (raw, label, url) => (address(url) ? `${label}…` : raw))
     .replace(ADDRESS, (raw, url) => (address(url) ? '](…)' : raw))
-    .replace(APP_ADDRESS, (raw) => (closed(raw) ? 'obsidian://…' : raw))
+    .replace(PAGE_ADDRESS, (raw) => hideAddress(raw, names))
     .replace(CUT_END, (raw, inner) => {
       const [target, words] = inner.split(/\\?\|/);
       return (words === undefined ? begins(target) : closed(target)) ? '[[…' : raw;
@@ -149,6 +194,7 @@ export async function closedNames(archiveDir) {
 
   const names = new Set();
   const open = new Set();
+  const pages = new Map(); // the whole path of every page → 'closed' or 'open'
   const folders = [];
   const add = (name) => { if (typeof name === 'string' && fold(name)) names.add(fold(name)); };
   /** The whole path and every tail of it: a link may give as little as the file's name. */
@@ -203,6 +249,7 @@ export async function closedNames(archiveDir) {
       const shut = !evaluateAgentAccess(exclusions, row.path).allowed
         || matchExclusion(exclusions, `note:${row.path}`, { kind: 'linked-note' });
       addPath(row.path, shut ? names : open);
+      pages.set(fold(row.path), shut ? 'closed' : 'open');
       if (shut && row.aliases_json && row.aliases_json !== '[]') {
         try { JSON.parse(row.aliases_json).forEach((a) => add(String(a))); } catch { /* no aliases then */ }
       }
@@ -212,6 +259,10 @@ export async function closedNames(archiveDir) {
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
     is: (name) => names.has(name),
+    /** For a path as it stands or as the last part of an open page's path. */
+    open: (name) => open.has(name),
+    /** 'closed' or 'open' for the whole path of a page that is there. */
+    page: (rel) => pages.get(fold(rel)) || null,
     has: (name) => names.has(name)
       || (!open.has(name) && folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`))),
     /** For what is left of a cut link, where only part of a name is there to compare. */
@@ -219,7 +270,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /\[|\]|\.md\b|obsidian:/i;
+const MAY_NAME = /\[|\]|\.md\b|(?:obsidian|file):\/\//i;
 
 /** `text` with the names in `names` (what `closedNames` answered) hidden: for what is searched, before it is searched. */
 export const withoutNames = (names, text) => (names && typeof text === 'string' && MAY_NAME.test(text) ? hideIn(text, names) : text);

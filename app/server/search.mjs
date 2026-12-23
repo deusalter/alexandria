@@ -1320,6 +1320,7 @@ export function askedFor(q) {
   const even = words.map(() => 1);
   return {
     query: words.map((w) => w.word).join(' '),
+    words: words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) })),
     score(text) {
       const norm = normalizeSimple(text);
       const found = patterns.filter((p) => p.test(norm)).length;
@@ -1333,6 +1334,55 @@ export function askedFor(q) {
   };
 }
 const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], null, chars).snippet.map(([seg]) => seg).join('');
+
+/**
+ * The best `most` rows for these words, as if what is hidden from the agent were not in the index. The index ranks what
+ * stands in the file. A word that stands only where it is hidden would lift its entry over the others, and so tell that
+ * it is there: such a word is looked for by itself and counts only where it can be seen.
+ *   words            [{ word, stands(norm) }], as `askedFor` gives them
+ *   rowsFor(words)   rows, best first, for any of the words
+ *   read(row)        { key, raw, sent } — the text as it is and as it leaves — or null for what may not be read, which
+ *                    takes no place
+ */
+export async function rowsAsSeen(words, { most, rowsFor, read }) {
+  const found = new Map();
+  let open = words;
+  const alone = [];
+  again: while (open.length > 0) {
+    found.clear();
+    for (const row of rowsFor(open)) {
+      const text = await read(row);
+      if (!text) continue;
+      const raw = normalizeSimple(text.raw);
+      const sent = text.sent === text.raw ? raw : normalizeSimple(text.sent);
+      const hidden = open.filter((w) => w.stands(raw) && !w.stands(sent));
+      if (hidden.length > 0) {
+        alone.push(...hidden);
+        open = open.filter((w) => !hidden.includes(w));
+        continue again;
+      }
+      found.set(text.key, row);
+      if (found.size >= most) break;
+    }
+    break;
+  }
+  if (open.length === 0) found.clear();
+  for (const w of alone) {
+    let n = 0;
+    let looked = 0;
+    for (const row of rowsFor([w])) {
+      const text = await read(row);
+      if (!text) continue;
+      if (w.stands(normalizeSimple(text.sent))) {
+        found.set(text.key, row);
+        n += 1;
+      }
+      looked += 1;
+      if (n >= most || looked >= most * 5) break;
+    }
+  }
+  return [...found.values()];
+}
 
 /**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
@@ -1359,33 +1409,54 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       ? { kc: meta.kindCode[docId] || 0, wi: meta.workIdx[docId] }
       : (meta.sparseMap.get(docId) || { kc: 0, wi: 0 }));
 
-    const ranked = idx.db
-      .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
-      .all(words.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
-      .map((r) => r.id);
-    if (cjk) {
-      // No spaces stand between these words, so the index does not know them one by one.
-      const seen = new Set(ranked);
-      for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
-    }
+    const rankedFor = (some) => {
+      const ranked = idx.db
+        .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
+        .all(some.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
+        .map((r) => r.id);
+      if (some.some(({ stem }) => CJK_RE.test(stem))) {
+        // No spaces stand between these words, so the index does not know them one by one.
+        const seen = new Set(ranked);
+        for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
+      }
+      return ranked;
+    };
 
     const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
-    const chapters = [];
-    const entries = [];
     const mostChapters = cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ;
-    for (const id of ranked) {
+    /** What may be searched here: a file of the notes folder is searched with its links (memory/linked-notes.mjs). */
+    const wanted = (id, book) => {
       const { kc, wi } = of(id);
-      if (kc === 0 || (scope !== -1 && wi !== scope) || (allowedKindCodes && !allowedKindCodes.has(kc))) continue;
-      if (CODE_TO_DB_KIND[kc] === 'note-doc') continue; // a file of the notes folder is searched with its links (memory/linked-notes.mjs)
-      const list = CODE_TO_DB_KIND[kc] === 'book' ? chapters : entries;
-      if (list.length >= (list === chapters ? mostChapters : limit * 4)) {
-        if (chapters.length >= mostChapters && entries.length >= limit * 4) break;
-        continue;
-      }
+      const kind = CODE_TO_DB_KIND[kc];
+      return kc !== 0 && (scope === -1 || wi === scope) && (!allowedKindCodes || allowedKindCodes.has(kc))
+        && kind !== 'note-doc' && (kind === 'book') === book;
+    };
+    const chapters = [];
+    const ranked = rankedFor(words);
+    for (const id of ranked) {
+      if (chapters.length >= mostChapters) break;
+      if (!wanted(id, true)) continue;
       const r = row.get(id);
-      if (r && (r.kind !== 'book' || r.text_id) && mayRead(r)) list.push(r.kind === 'book' ? r : { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(r.content || '') });
+      if (r?.text_id && mayRead(r)) chapters.push(r);
     }
+    const rows = new Map(); // an entry is read once, as it leaves
+    const entries = (await rowsAsSeen(words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) })), {
+      most: limit * 4,
+      rowsFor: (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, false)),
+      read(id) {
+        if (!rows.has(id)) {
+          const r = row.get(id);
+          if (!r || !mayRead(r)) rows.set(id, null);
+          else {
+            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(r.content || '') };
+            const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
+            rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
+          }
+        }
+        return rows.get(id);
+      },
+    })).map((id) => rows.get(id).entry);
 
     const bodies = await readChaptersParallel(idx, chapters.map((r) => r.text_id));
     const pieces = [];

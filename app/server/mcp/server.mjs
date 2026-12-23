@@ -440,6 +440,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if ((kindFilter === 'all' || kindFilter === 'note' || kindFilter === 'linked-note' || kindFilter === 'memory') && !workFilter) {
       const asked = askedFor(query);
       const linkedRes = await searchAllowedLinkedNotes(resolvedArchiveDir, asked.query || query, exclusions, archiveMap, {
+        words: asked.words,
         scoreText: asked.score,
         makeSnippet: (text) => asked.excerpt(text),
         limit,
@@ -943,7 +944,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (resolvedEx) {
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
     }
-    const quoted = typeof args?.quote === 'string' && args.quote.trim() ? realQuote(targetText, args.quote.trim()) : '';
+    const quote = typeof args?.quote === 'string' ? args.quote.trim() : '';
+    // First as the agent was sent it: a guess at a name that was hidden from it is no quotation, right or wrong.
+    const asSent = quote && withoutNames(await closedNames(resolvedArchiveDir), targetText);
+    const quoted = !quote ? '' : realQuote(asSent, quote) === null ? null : realQuote(targetText, quote);
     if (quoted === null) {
       return toolResult(`Quote is not an exact substring of "${target}".`, { isError: true });
     }
