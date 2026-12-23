@@ -111,7 +111,88 @@ function unwrapProseLines(lines) {
   return collapseProseWhitespace(lines.map((l) => l.trim()).join(' '));
 }
 
-function looksLikeVerseChunk(rawLines) {
+const DANGLING_PROSE_END_RE =
+  /\b(?:the|a|an|my|his|her|its|our|their|your|whose|toward|towards|against|between|among|during|despite|regarding|including|although|because|unless|whether)\s*$/i;
+
+function classifyNarrowWrappedProse(trimmed, { docNarrowCol = 0 } = {}) {
+  const lengths = trimmed.map((l) => l.length);
+  const maxLen = Math.max(...lengths);
+  const pairs = trimmed.length - 1;
+  if (pairs < 1 || maxLen < 24 || maxLen > 62) return { isNarrowProse: false, confident: false, maxLen };
+
+  // Lowercase poems/songs (opening lowercase, or starting a new sentence lowercase after `.!?`)
+  // must NEVER be unwrapped into prose; keeping doubtful stanzas as verse is always safer.
+  const firstLead = trimmed[0].replace(/^["'“‘(\[—–-]+/, '');
+  if (!/^\p{Lu}/u.test(firstLead)) return { isNarrowProse: false, confident: false, maxLen };
+
+  let narrowWrapCount = 0;
+  let lowerContCount = 0;
+  let upperContCount = 0;
+  let nonFinalPunctEndCount = 0;
+  let danglingEndCount = 0;
+  for (let i = 0; i < pairs; i++) {
+    const cur = trimmed[i];
+    const next = trimmed[i + 1];
+    const firstNextWord = (next.match(/^\S+/) || [''])[0];
+    if (cur.length + 1 + firstNextWord.length > maxLen) {
+      narrowWrapCount++;
+    }
+    if (/[,;:—–.!?]["”’)\]]*$/.test(cur)) {
+      nonFinalPunctEndCount++;
+    }
+    if (DANGLING_PROSE_END_RE.test(cur)) {
+      danglingEndCount++;
+    }
+    const prevEndedSentence = /[.!?]["”’)\]]*$/.test(cur);
+    const nextLead = next.replace(/^["'“‘(\[—–-]+/, '');
+    if (prevEndedSentence && /^\p{Ll}/u.test(nextLead)) {
+      // Lowercase start after a period/question/exclamation is a strong lowercase-poetry cue
+      return { isNarrowProse: false, confident: false, maxLen };
+    }
+    if (/^\p{Ll}/u.test(nextLead)) {
+      lowerContCount++;
+    } else if (!prevEndedSentence && /^\p{Lu}/u.test(nextLead)) {
+      upperContCount++;
+    }
+  }
+
+  const nonFinalAvg = lengths.slice(0, -1).reduce((s, n) => s + n, 0) / pairs;
+  const tightRightMargin = narrowWrapCount / pairs >= 0.8 && nonFinalAvg >= maxLen * 0.76;
+  if (!tightRightMargin) return { isNarrowProse: false, confident: false, maxLen };
+
+  const endsLikeProse = /[.!?:;,"”’)\]]$/.test(trimmed[trimmed.length - 1]);
+  const hasMidLineSentence = trimmed.some((l) => /[.!?]["”’)]*\s+\p{Lu}/u.test(l));
+  const proseCasing = lowerContCount > upperContCount && lowerContCount / pairs >= 0.5;
+
+  // Confident standalone narrow-wrapped prose requires positive prose cues beyond uniform width:
+  // mid-line sentence breaks, dangling determiners/prepositions at line ends, or a 5+ line
+  // tightly wrapped sentence-ended paragraph with lowercase continuations and sparse line-end punctuation.
+  const confident =
+    endsLikeProse &&
+    (
+      (proseCasing && (hasMidLineSentence || danglingEndCount >= 1)) ||
+      (trimmed.length >= 5 && proseCasing && nonFinalPunctEndCount / pairs < 0.5) ||
+      (pairs >= 2 && narrowWrapCount === pairs && lowerContCount >= 1 && hasMidLineSentence && nonFinalPunctEndCount / pairs < 0.5)
+    );
+
+  if (confident) return { isNarrowProse: true, confident: true, maxLen };
+
+  // Inside a document already confirmed to be hard-wrapped at narrow column `docNarrowCol`,
+  // shorter prose paragraphs wrapping at the same column (with uppercase start & prose ending) also unwrap.
+  if (
+    docNarrowCol > 0 &&
+    endsLikeProse &&
+    Math.abs(maxLen - docNarrowCol) <= 6 &&
+    narrowWrapCount / pairs >= 0.8 &&
+    (proseCasing || (lowerContCount >= 1 && nonFinalPunctEndCount / pairs < 0.5))
+  ) {
+    return { isNarrowProse: true, confident: false, maxLen };
+  }
+
+  return { isNarrowProse: false, confident: false, maxLen };
+}
+
+function looksLikeVerseChunk(rawLines, { docNarrowCol = 0 } = {}) {
   const trimmed = rawLines.map((l) => l.trim()).filter(Boolean);
   if (trimmed.length < 2) return false;
 
@@ -132,6 +213,10 @@ function looksLikeVerseChunk(rawLines) {
 
   const pairs = trimmed.length - 1;
   if (wrappedCount / pairs >= 0.35) return false;
+
+  if (classifyNarrowWrappedProse(trimmed, { docNarrowCol }).isNarrowProse) {
+    return false;
+  }
 
   if (trimmed.length >= 3) {
     return shortBreakCount / pairs >= 0.7;
@@ -160,17 +245,28 @@ function parsePlainTextItems(bodyText) {
   }
   if (cur.length) chunks.push(cur);
 
-  // Pre-scan to see if document uses Part/Book hierarchy above Chapter/Letter
+  // Pre-scan to see if document uses Part/Book hierarchy above Chapter/Letter,
+  // and detect a consistent narrow hard-wrap column if the document contains confident narrow prose.
   let hasMajorDivisions = false;
   let hasSubDivisions = false;
+  const confidentNarrowCols = [];
   for (const ch of chunks) {
     const firstInfo = isExplicitChapterHeadingLine(ch[0]);
     if (firstInfo) {
       if (firstInfo.unit === 'Part' || firstInfo.unit === 'Book') hasMajorDivisions = true;
       else hasSubDivisions = true;
     }
+    if (ch.length >= 3) {
+      const probe = classifyNarrowWrappedProse(ch.map((l) => l.trim()).filter(Boolean));
+      if (probe.confident) confidentNarrowCols.push(probe.maxLen);
+    }
   }
   const useTwoLevelHierarchy = hasMajorDivisions && hasSubDivisions;
+  let docNarrowCol = 0;
+  if (confidentNarrowCols.length >= 1) {
+    confidentNarrowCols.sort((a, b) => a - b);
+    docNarrowCol = confidentNarrowCols[Math.floor(confidentNarrowCols.length / 2)];
+  }
 
   const items = [];
   for (let ci = 0; ci < chunks.length; ci++) {
@@ -231,7 +327,7 @@ function parsePlainTextItems(bodyText) {
     // 5. Indented block (all lines indented by >= 4 spaces or tab)
     const allIndented = rawLines.every((l) => /^(?: {4,}|\t)/.test(l));
     if (allIndented && rawLines.length >= 2) {
-      if (looksLikeVerseChunk(rawLines)) {
+      if (looksLikeVerseChunk(rawLines, { docNarrowCol })) {
         const minIndent = Math.min(...rawLines.map((l) => (l.match(/^( *)/)[0].length)));
         const lineObjs = rawLines.map((l) => {
           const lead = l.replace(/^\t/, '    ').match(/^( *)/)[0].length;
@@ -255,7 +351,7 @@ function parsePlainTextItems(bodyText) {
     }
 
     // 6. Unindented verse stanza vs hard-wrapped prose paragraph
-    if (rawLines.length >= 2 && looksLikeVerseChunk(rawLines)) {
+    if (rawLines.length >= 2 && looksLikeVerseChunk(rawLines, { docNarrowCol })) {
       const lineObjs = rawLines.map((l) => {
         const lead = l.replace(/^\t/, '    ').match(/^( *)/)[0].length;
         return {
