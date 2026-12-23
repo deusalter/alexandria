@@ -244,10 +244,10 @@ await t.together([
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
     }, how);
-    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`); if (how) { await p.context().close(); continue; }
+    ok(Math.abs(is - was) < 1, `after a late scroll${how && ', when ' + how}: ${is} instead of ${was}`);
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
-    ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
+    ok(Math.abs(top) < 100, 'after a narrower window: ' + top); equal(await p.evaluate(() => location.hash), '#reader/t-moby-dick-70?at=t-moby-dick-70:3', 'and the address: ' + how); await p.context().close();
    }
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
