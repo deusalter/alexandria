@@ -91,7 +91,7 @@ const GENERAL_ARRANGE_RE = new RegExp(
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 // On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
+const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|(?:put|move|set|bring|take)\b.*\b(?:first|last|top|bottom|foot|head|left|right|under|below|above|over|next\s+to|up|down|off|away|aside|lead|before|after|beside|back))\b/i;
 const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
 /** True when a request is about how things are shown, not a question for an answer in words. */
