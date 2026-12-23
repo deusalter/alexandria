@@ -296,8 +296,11 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
-    const afterRefused = await page.locator('.margin.left .dl-said').innerText();
-    must(!/Should not stay/.test(afterRefused), `refused follow-up stayed in reopened thread: ${afterRefused}`);
+    // It opens with what you saw last and is put right as soon as the archive has answered.
+    const said = page.locator('.margin.left .dl-said');
+    await said.filter({ hasNotText: 'Should not stay' }).waitFor().catch(async () => {
+      must(false, `refused follow-up stayed in reopened thread: ${await said.innerText()}`);
+    });
 
     // 2. Closing with × while a follow-up is answering, going to Library, and returning restores the live turn and Stop.
     let finishLive;

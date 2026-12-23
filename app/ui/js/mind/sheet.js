@@ -85,6 +85,9 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (d === open?.box) while (el.children[i] !== d) el.append(el.children[i]);
       else if (el.children[i] !== d) el.insertBefore(d, el.children[i] || null);
     });
+    if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
+      import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
+    }
   }
   const end = h('button', {
     type: 'button',
@@ -273,7 +276,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (!d) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
     let drawn = '';
-    if (pos && d.contains(pos.offsetNode)) {
+    if (pos && d.contains(pos.offsetNode) && !d.classList.contains('md-mermaid') && !d.classList.contains('md-math')) {
       const r = document.createRange();
       r.setStart(d, 0);
       r.setEnd(pos.offsetNode, pos.offset);

@@ -16,6 +16,7 @@ import {
 } from './markdown-ast.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { hyphenateText } from './hyphenate.mjs';
+import { sizeIn } from '../manuscripts/pictures.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..', '..');
@@ -156,7 +157,7 @@ function toRoman(num) {
   return out;
 }
 
-function createChapterContext({ citationStyle, smartTypography, hyphenate, chapterCitations = null }) {
+function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
   let imageAltCount = 0;
@@ -172,6 +173,7 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, chapt
     citationStyle,
     smartTypography,
     hyphenate,
+    space,
     footnotes,
     usedFootnoteLabels,
     markImageAlt: () => { imageAltCount += 1; },
@@ -277,6 +279,10 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         const inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false);
         out.push(`<h${level} class="flow-block flow-heading">${inner}</h${level}>`);
         afterBreak = true;
+      } else if (block.type === 'figure') {
+        const caption = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false));
+        const { w, h } = sizeIn(block.picture, ctx.space.wide, ctx.space.high * (block.alt.length > 400 ? 0.5 : 1));
+        out.push(`<figure class="flow-block flow-figure"><img src="data:${block.picture.mime};base64,${block.picture.data.toString('base64')}" alt="${escapeXml(block.alt)}" style="width:${w.toFixed(3)}in;height:${h.toFixed(3)}in">${caption ? `<figcaption>${caption}</figcaption>` : ''}</figure>`);
       } else if (block.type === 'sceneBreak') {
         out.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
         afterBreak = true;
@@ -1757,6 +1763,24 @@ p.scene-break {
   letter-spacing: 0.2em;
 }
 
+figure.flow-figure {
+  margin: ${(fontSizePt * 1.3).toFixed(1)}pt 0;
+  text-align: center;
+  text-indent: 0;
+}
+figure.flow-figure img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+figure.flow-figure figcaption {
+  margin: ${(fontSizePt * 0.7).toFixed(1)}pt 1.4em 0;
+  font-size: ${(fontSizePt * 0.86).toFixed(2)}pt;
+  line-height: 1.32;
+  hyphens: manual;
+}
+
 blockquote.flow-block {
   margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.6em;
   padding: 0 0 0 0.9em;
@@ -2360,7 +2384,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     const chPlan = citePlan.chapterPlans.get(ch);
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
       chPlan ? chPlan.splicedMarkdown : ch.rawText,
-      { smartTypography }
+      { smartTypography, pictures: ms.pictures }
     );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, ch.title, smartTypography);
     const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
@@ -2372,6 +2396,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
       citationStyle,
       smartTypography,
       hyphenate,
+      space: { wide: trim.widthIn - trim.margin.inner - trim.margin.outer, high: (trim.heightIn - trim.margin.top - trim.margin.bottom) * 0.72 },
       chapterCitations: chPlan ? chPlan.citationMap : null,
     });
     const h1Html = headingInlines

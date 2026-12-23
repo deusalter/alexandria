@@ -363,6 +363,29 @@ try {
       assert.match(preservedTrashText, /iron bollards/);
     });
 
+    await check('forgetting takes the copies in the trash; while a day cannot be read, only those a readable day knows', async () => {
+      const rel = 'memory/notes/Trashy/Copy.md';
+      const abs = path.join(archiveDir, ...rel.split('/'));
+      const trash = path.join(archiveDir, '.trash');
+      const copies = async () => (await fs.readdir(trash)).filter((f) => f.endsWith('__Trashy__Copy.md')).sort();
+      const put = (stamp, text) => atomicWriteFile(path.join(trash, `${stamp}-0a0b0c0d-memory__notes__Trashy__Copy.md`), text, 'utf8');
+      await ensureDir(path.dirname(abs));
+      await atomicWriteFile(abs, 'Known words.\n', 'utf8');
+      await apiJson(srv, 'POST', '/api/history/snapshot', { name: 'With the copy' });
+      await put('20260101T080000000Z', 'Known words.\n');
+      await put('20260102T080000000Z', 'Words of nobody knows which page.\n');
+      const bad = path.join(archiveDir, 'history', 'days', '2026-01-03-damaged.json');
+      await fs.writeFile(bad, '{ "id": ');
+      const first = await apiJson(srv, 'POST', '/api/history/forget', { path: rel });
+      assert.equal(first.json.removedCopies, 1);
+      assert.deepEqual((await copies()).map((f) => f.slice(0, 8)), ['20260102']);
+      await fs.unlink(bad);
+      const second = await apiJson(srv, 'POST', '/api/history/forget', { path: rel });
+      assert.equal(second.json.removedCopies, 1);
+      assert.deepEqual(await copies(), []);
+      assert.equal(await fs.readFile(abs, 'utf8'), 'Known words.\n');
+    });
+
     await check('forgetting a page removes it from every snapshot manifest and purges its objects', async () => {
       const secretRel = 'memory/notes/Secret/Private.md';
       const secretAbs = path.join(archiveDir, ...secretRel.split('/'));
