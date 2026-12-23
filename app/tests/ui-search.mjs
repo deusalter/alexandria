@@ -44,7 +44,7 @@ try {
   });
   await runner.check('what was found in a folded callout of a note is not hidden in it, and a formula is set', async () => {
     await post('/api/notes/file', { path: 'Coast/Logbook.md', content: '> [!note]- Storm\n> The barograph fell all night.\n\n> [!note]- Calm\n> Nothing to tell.\n\nThe height is $h = 2^3$ there.\n' });
-    await type('barograph'); await page.waitForSelector('.fi-note mark'); ok(await page.locator('.fi-note .md-call-body mark').isVisible(), 'the word is folded away'); ok(!await page.getByText('Nothing to tell.').isVisible(), 'the other stays folded'); await page.waitForSelector('.fi-note .md-math math');
+    await type('barograph'); await page.waitForSelector('.fi-note mark'); ok(await page.locator('.fi-note .md-call-body mark').isVisible(), 'the word is folded away'); ok(!await page.locator('.fi-note').getByText('Nothing to tell.').isVisible(), 'the other stays folded'); await page.waitForSelector('.fi-note .md-math math');
     await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
@@ -148,7 +148,7 @@ try {
     // Something is imported, or written elsewhere, while Enter waits for the passages.
     const first = await lean.evaluate(() => location.hash); await lean.route('**/api/search?*', async (r) => { await new Promise((go) => setTimeout(go, 500)); await r.continue().catch(() => {}); });
     await lean.keyboard.press('Control+k'); await lean.waitForSelector('#finder input'); const sent = lean.waitForRequest('**/api/search?*');
-    await lean.locator('#finder input').evaluate((i) => { i.value = 'cut into stone'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await lean.locator('#finder input').evaluate((i) => { i.value = 'salt cannot blur'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await sent; await lean.evaluate(async () => { (await import('/ui/js/bus.js')).emit('archive:changed'); });
     await waitForCondition(() => lean.evaluate((was) => location.hash !== was && /^#reader\/.*\?at=/.test(location.hash), first), 'Enter was lost when the archive changed'); await lean.close();
   });
