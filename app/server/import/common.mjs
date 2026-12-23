@@ -1275,6 +1275,38 @@ async function pathExists(p) {
   }
 }
 
+/**
+ * Empties the folder a replaced book left behind of what the new one holds byte for byte, or what is in trash/
+ * already. What is left, your own files among it, is moved to `keepAt`; nothing of it is deleted.
+ */
+async function keepWhatDiffers(oldDir, newDir, saved, keepAt) {
+  const sweep = async (rel) => {
+    let left = 0;
+    for (const entry of await fs.readdir(path.join(oldDir, rel), { withFileTypes: true })) {
+      const at = path.join(rel, entry.name);
+      if (entry.isDirectory()) {
+        if (await sweep(at)) left++;
+        else await fs.rmdir(path.join(oldDir, at));
+        continue;
+      }
+      let gone = saved.has(at);
+      if (!gone && entry.isFile()) {
+        const now = await fs.readFile(path.join(newDir, at)).catch(() => null);
+        gone = Boolean(now && now.equals(await fs.readFile(path.join(oldDir, at))));
+      }
+      if (gone) await fs.rm(path.join(oldDir, at));
+      else left++;
+    }
+    return left;
+  };
+  if (await sweep('')) {
+    await ensureDir(path.dirname(keepAt));
+    await renameDirWithRetry(oldDir, keepAt);
+  } else {
+    await fs.rmdir(oldDir);
+  }
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1408,7 +1440,8 @@ export async function writeImportedWork(archiveDir, {
     if (!existedBefore) {
       await renameDirWithRetry(stageDir, bookDir);
     } else {
-      // Never delete a person's earlier source file or replaced cover: move differing files to trash/.
+      // Never delete a person's files: what the new book does not hold as it was goes to trash/.
+      const saved = new Set();
       const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
       try {
         const entries = await fs.readdir(bookDir);
@@ -1429,6 +1462,7 @@ export async function writeImportedWork(archiveDir, {
             const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
             await ensureDir(trashReplacedDir);
             await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
+            saved.add(entry);
           }
         }
       } catch {
@@ -1442,6 +1476,7 @@ export async function writeImportedWork(archiveDir, {
             const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
             await ensureDir(trashCoversDir);
             await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
+            saved.add(existingCoverFile);
           }
         } catch {
           // ignore
@@ -1456,7 +1491,8 @@ export async function writeImportedWork(archiveDir, {
         await renameDirWithRetry(backupDir, bookDir).catch(() => {});
         throw swapErr;
       }
-      await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+      // The new book is in place by now. If the old files cannot be moved, they stay where they are.
+      await keepWhatDiffers(backupDir, bookDir, saved, safeResolve(archiveDir, 'trash', 'replaced', stamp)).catch(() => {});
     }
 
     // Auto-place any waiting highlights that belong to this book.
