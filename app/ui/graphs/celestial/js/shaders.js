@@ -30,6 +30,7 @@ export const STAR_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
 uniform float uTime, uDeco, uEpoch, uZoomF, uGain, uTheme, uGlyph, uDpr, uFocusOn, uStarThin;
+uniform float uBack;   // above 0: somebody looks back (../../came.js), and this many of uEpoch make a day
 uniform vec3 uProv[5]; uniform float uCG[48];
 out vec2 vUv; out vec3 vCol; out float vR, vQ, vType, vSpike, vLight, vSeed, vReal;
 #ifdef MADE
@@ -54,6 +55,9 @@ void main(){
 #endif
   float lit = smoothstep(0.55, 0.8, focus);
   r *= mix(1.0, 1.45, lit);
+  // a star that comes is a nova for part of a day, and what came last shines a little longer
+  float nova = 0.0, old = uEpoch - P.w;
+  if (uBack > 0.0){ nova = smoothstep(0.0, 0.5, old) * (1.0 - smoothstep(0.6, uBack, old)); r *= 1.0 + 1.5 * nova + 0.18 * (1.0 - smoothstep(uBack, 1.7 * uBack, old)); }
   float energy = min(1.0, r * r / (0.85 * uDpr * uDpr));
   r = max(r, 0.85 * uDpr);
   float vis = visTheta(pr.z) * clamp(uEpoch - P.w + 0.05, 0.0, 1.0);
@@ -69,7 +73,7 @@ void main(){
   float inten = uTheme > 0.5 ? 1.0 : (0.55 + 0.75 * pow((6.0 - mag) / 5.0, 2.0));
   float faintThin = mix(1.0, uStarThin, smoothstep(3.2, 5.2, mag));
   float provI = mod(At.y + 0.25, 8.0); int clI = int((At.y + 0.25) / 8.0);
-  vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit) * uGain;
+  vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit + (uTheme > 0.5 ? 0.0 : 1.1 * nova)) * uGain;
 #ifdef MADE
   vSpike = uDeco * madeRays; vLight = 0.0;
   vQ = Q = r * max(vSpike > 0.02 ? 7.5 : 1.6, madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
