@@ -40,7 +40,7 @@ export function makeNotes(o) {
   }
   function items(page) {
     for (const m of page.chapter.marks || []) {
-      const held = safe.find(m.id, m.rev);
+      const held = safe.find(m.id, m.rev, { ...text(m), textId: page.id });
       if (!m.note && !held) continue;
       flow().add(page, 'right', item(page, m));
       if (!held) continue;

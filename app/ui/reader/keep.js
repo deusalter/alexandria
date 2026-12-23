@@ -10,16 +10,23 @@ function lock() { if (locked) return; locked = true; navigator.locks?.request(he
 // Tells whether the window that kept some words is gone. Without locks: when it has been still for a while.
 async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Math.abs(Date.now() - w.at) >= QUIET; /* the clock may have been set back */ } }
 
+// A note that is gone leaves its id to the next one made, so an id alone does not say which note some words belong to.
+const sameWords = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+
 export function makeKeep(ctx) {
   const { local } = ctx;
   const read = () => { try { return JSON.parse(local.getItem(KEY)) || {}; } catch { return {}; } };
   const write = (all) => { try { if (Object.keys(all).length) local.setItem(KEY, JSON.stringify(all)); else local.removeItem(KEY); } catch { /* no room: the page still has the words */ } ctx.unsaved?.(); };
   lock(); const mine = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // What this window kept for a note that had this id before goes under a name of its own.
+  function aside(all, id, spot) { const k = mine(id), w = all[k]; if (!w || sameWords(w, spot)) return false; delete all[k]; all[k + ' ' + w.at] = w; known.add(k + ' ' + w.at); return true; }
+
   function put(id, words, replaceKey) {
     if (!local) return mine(id);
     const all = read(), k = mine(id);
     if (replaceKey && replaceKey !== k) delete all[replaceKey];
+    aside(all, id, words);
     known.add(k);
     all[k] = { ...words, id, from: me, at: Date.now() };
     write(all);
@@ -34,12 +41,13 @@ export function makeKeep(ctx) {
     if (changed) write(all);
   }
   // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict.
-  function find(id, currentRev) {
+  function find(id, currentRev, spot) {
     if (!local) return null;
     const all = read(), own = mine(id);
+    if (aside(all, id, spot)) write(all);
     if (own in all) return { key: own, entry: all[own] };
     for (const [key, w] of Object.entries(all)) {
-      if (!w || w.id !== id) continue;
+      if (!w || w.id !== id || !sameWords(w, spot)) continue;
       if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
     }
     return null;
@@ -57,7 +65,7 @@ export function makeKeep(ctx) {
     for (let [key, w] of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
-      const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id && sameWords(w, a)) || list.find((a) => sameWords(w, a) && w.note.startsWith(a.note || ''));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
       try {
