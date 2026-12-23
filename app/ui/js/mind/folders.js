@@ -389,14 +389,33 @@ export const fileName = s =>
     .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+/* A rename or a move on its way: a page opened meanwhile waits for it before it saves, then goes by the new name. */
+let shifting = null;
+export const shifted = () => shifting; // resolves to { from, to }, or to null when nothing moved
+export const newName = (path, { from, to }) => (path === from ? to : path.startsWith(from + '/') ? to + path.slice(from.length) : null);
 async function move(from, to, isFolder) {
   const here = openPage;
   await openPage?.save?.(); // the last words go with it
-  const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
-  forget();
-  linksFollowed(done);
-  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
-  return done;
+  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true });
+  shifting = posted.then(() => ({ from, to }), () => null);
+  try {
+    const done = await posted;
+    forget();
+    linksFollowed(done);
+    if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
+    else await follows(openPage, { from, to }); // you went on to a page inside what has moved
+    return done;
+  } finally {
+    shifting = null;
+  }
+}
+async function follows(P, moved) {
+  if (!P) return;
+  const path = P.path && newName(P.path, moved),
+    folder = newName(P.folder, moved);
+  if (!path && folder === null) return;
+  if (P.shift) await P.shift(); // a note: it is not drawn again under your hands
+  else go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
   const n = (done.updatedFiles || []).length;
@@ -421,10 +440,10 @@ export async function throwAway(path, then) {
     forget();
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
-      const here = openPage;
+      const here = openPage; // none when you have left your notes: you are not brought back
       await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (here && openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
     });
   } catch (e) {
     failed(e);

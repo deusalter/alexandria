@@ -306,6 +306,59 @@ try {
     await page.unroute('**/api/notes/**');
   });
 
+  await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
+    fs.mkdirSync(path.join(root, 'Loft'));
+    put('Loft/One.md', 'One.\n');
+    put('Loft/Two.md', 'Two.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Loft/One.md');
+    await page.waitForSelector('.sheet .md-block');
+    // the move is held before it reaches the server, and its answer after
+    let asked, send, moved, answer;
+    const there = new Promise(r => (asked = r)),
+      sent = new Promise(r => (send = r)),
+      done = new Promise(r => (moved = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/move', async r => {
+      asked();
+      await sent;
+      const res = await r.fetch();
+      moved();
+      await answered;
+      await r.fulfill({ response: res });
+    }, { times: 1 });
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Attic');
+    await page.keyboard.press('Enter');
+    await there;
+    await row('.nc-list .nc-note', 'Two').click();
+    await open('Loft/Two.md');
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    send();
+    await done;
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Three.');
+    await page.waitForTimeout(1200); // longer than a save waits: nothing may go to the old name
+    answer();
+    await waitForCondition(() => has('Attic/Two.md') && read('Attic/Two.md').includes('Two. Three.'), 'the words are not in the renamed folder');
+    await open('Attic/Two.md');
+    must(!has('Loft'), 'the old folder came back');
+    must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
+    // Undo of the trash, pressed from elsewhere
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => !document.querySelector('.nc-here'));
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
+    await page.waitForTimeout(500);
+    must((await page.evaluate(() => location.hash)) === '#library', 'you were taken back to your notes');
+  });
+
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
     const keep = () => page.evaluate(async () => {
       dispatchEvent(new CustomEvent('alexandria:keep'));
