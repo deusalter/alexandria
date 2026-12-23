@@ -10,6 +10,7 @@
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
      { type: 'graph.control', op: 'room', left, top, right, bottom }   how much of each side the app is covering
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
+     { type: 'graph.control', op: 'legend', on }     the page opens or closes it; here the keyboard goes to it
    To the app:
      { type: 'graph.ready' }                         from here on it answers
      { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
@@ -35,6 +36,8 @@ import { pictureOf } from './picture.js';
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
+/** The key that takes the ornament away, as the legends name it. */
+export const ORNAMENT = HOSTED ? 'Shift D' : 'D';
 const clean = kind => String(kind || '').replaceAll('_', ' ');
 
 /* Inside the app the page's own keys are silent. The app's come first (it listens while the key goes down
@@ -42,18 +45,27 @@ const clean = kind => String(kind || '').replaceAll('_', ' ');
 let answer = null,
   does = null,
   wake = () => {};
+/** The legend, while it stands open. A page hides it when it is closed, or lets the pointer through. */
+const legend = () => {
+  const l = document.getElementById('legend');
+  return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
+};
 const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
+  for (const key of document.querySelectorAll('[data-hosted]')) key.textContent = key.dataset.hosted;
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
     e.stopImmediatePropagation();
+    if (e.target.closest?.('#legend')) return; // you read it, and the keys that scroll it do so
     if (answer && !e.ctrlKey && !e.metaKey && !e.altKey && answer(e)) e.preventDefault();
   });
   addEventListener('keyup', e => e.isTrusted && e.stopImmediatePropagation());
   // This file is read before the page's own, so it hears each message first; the page answers for the other operations.
   addEventListener('message', e => {
     const m = e.data;
-    if (e.source !== window.parent || m?.type !== 'graph.control' || !OURS.includes(m.op)) return;
+    if (e.source !== window.parent || m?.type !== 'graph.control') return;
+    if (m.op === 'legend') setTimeout(toLegend);
+    if (!OURS.includes(m.op)) return;
     e.stopImmediatePropagation();
     let ok = false;
     try {
@@ -64,6 +76,14 @@ if (HOSTED) {
     wake();
     say({ type: 'graph.controlled', op: m.op, ok });
   });
+}
+
+function toLegend() {
+  const l = legend(),
+    on = document.activeElement;
+  if (!l) return void (on?.closest('#legend') && on.blur());
+  l.tabIndex = -1;
+  l.focus({ preventScroll: true });
 }
 
 const say = message => window.parent.postMessage(message, location.origin);
@@ -193,6 +213,8 @@ export function hosted(g) {
     clear: m => void clear({ back: !!m.back, quiet: true }),
     room(m) {
       Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      // The page's own leaves, such as the legend, end above what the app shows at the foot.
+      document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
       freed();
     },
     whole: () => g.whole(),
@@ -218,6 +240,7 @@ export function hosted(g) {
     view: g.view,
     at: g.at,
     resting: g.sched.isResting,
+    legend: () => !!legend(),
     picture: how => pictureOf(g.sched, how),
     lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
   });

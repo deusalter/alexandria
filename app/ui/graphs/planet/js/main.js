@@ -10,7 +10,7 @@ import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
-import { HOSTED } from '../../hosted.js';
+import { HOSTED, ORNAMENT } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -1317,10 +1317,10 @@ function buildLegend() {
   const kinds = KIND_NAMES.map((k, i) => `<div class="row">${lineSample(i, i === KIND.inferred ? 2 : 1)}<span>${k}</span></div>`).join('');
   const eg = a.exag !== 1 && a.exagBy ? agentOf(a.exagBy) : null;
   const strataCopy = `<p><b>The rock is elevation.</b> Hypsometric relief bands rise from oxblood along the shoreline through amber and ochre to pale bone on the highest crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>coast</span><span>slopes</span><span>highland</span><span>crown</span></div>`;
-  el.innerHTML = `
+  el.innerHTML = `<button type="button" class="shut" aria-label="Close">×</button>
   <h3>How to read the planet</h3>
   <p class="stats">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} massifs</p>
-  <p class="honesty">Land is records and its height their count; the bands are elevation; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>D</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
+  <p class="honesty">Land is records and its height their count; the bands are elevation; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>${ORNAMENT}</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
   <p><b>Land is records.</b> Every record raises the ground where it lies, by its relations (1 + ½·relations<sup>0.62</sup>), smoothed over a league, a furlong and a chain. Where nothing has been written the ground falls below the sea. A massif is a work or collection; its place on the globe is set by its relations, so related subjects are neighbours.</p>
   ${strataCopy}
   <p class="${eg ? 'changed' : ''}" ${eg ? `style="--ac:${eg.col}"` : ''}><b>Height</b> is √(records ÷ the 98.5th-percentile height). ${eg ? `<span class="ch" style="color:${eg.col}">The land is now stood up ×${a.exag} by ${eg.name}: the order of heights is unchanged, their proportions are not.</span>` : 'Shown true (×1): the land stands taller as you come down (a globe from orbit, a landscape at the ground), the same for every massif.'}</p>
@@ -1332,13 +1332,13 @@ function buildLegend() {
   <p class="small">An agent’s <i>reading</i> (a relation it proposes) is drawn open, or as a chain of rings sparser as its confidence falls.</p>
   <h4>An agent’s arrangement</h4>
   <div class="row">${inkSample()}<span>An <b>expedition</b> inked by an agent: a hairline threaded with open lozenges, in its colour, only along real roads.</span></div>
-  <p class="small">Names of seas and ranges, notes and sheets set by an agent are lettered in its colour with its siglum (<span style="color:#a87805">Cl</span> Claude, <span style="color:#264fad">Cx</span> Codex, <span style="color:#753399">Ag</span> Antigravity). Agents may shift light, atmosphere (alpenglow, nocturne, polar frost, eclipse) or cartographic plate (vellum, portolan, copperplate) without altering heights, positions or year strata. <b>U</b> shows the untouched record; <b>E</b> lists every directive and <b>Backspace</b> steps back.</p>
+  <p class="small">Names of seas and ranges, notes and sheets set by an agent are lettered in its colour with its siglum (<span style="color:#a87805">Cl</span> Claude, <span style="color:#264fad">Cx</span> Codex, <span style="color:#753399">Ag</span> Antigravity). Agents may shift light, atmosphere (alpenglow, nocturne, polar frost, eclipse) or cartographic plate (vellum, portolan, copperplate) without altering heights, positions or year strata. <b>U</b> shows the untouched record<span class="alone">; <b>E</b> lists every directive and <b>Backspace</b> steps back</span>.</p>
   <h4>Survey marks</h4>
   <div class="marks">${TYPE_NAMES.map((t, k) => `<span>${markSample(k, true)}${t}</span>`).join('')}</div>
-  <h4>Decoration (D)</h4>
+  <h4>Decoration (${ORNAMENT})</h4>
   <p class="small">The air at the limb and over the distance, the stars, the grain, and on the night side the warm lights of recent writing. Nothing decorative is drawn as a line between two marks; no height or layer moves when decoration goes.</p>
-  <h4>Keys</h4>
-  <dl class="keygrid">
+  <h4 class="alone">Keys</h4>
+  <dl class="keygrid alone">
     <dt>Drag</dt><dd>turn the world</dd>
     <dt>Wheel / + -</dt><dd>descend or climb</dd>
     <dt>Click</dt><dd>descend into a continent, open a record, or fly to a pass</dd>
@@ -1374,6 +1374,7 @@ function scheduleErrataCollapse() {
     if (!errataHover && !S.showJSON && $('#errata').classList.contains('on')) toggleLeaf('errata', false);
   }, 6500);
 }
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLeaf('legend', false); });
 $('#errata').addEventListener('pointerenter', () => { errataHover = true; clearTimeout(errataIdleTimer); });
 $('#errata').addEventListener('pointerleave', () => { errataHover = false; scheduleErrataCollapse(); });
 $('#errata').addEventListener('pointerdown', scheduleErrataCollapse);

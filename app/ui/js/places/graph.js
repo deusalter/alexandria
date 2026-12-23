@@ -106,8 +106,12 @@ function wire(f) {
 let card = null,
   find = null; // while the place is open
 const tell = message => G.post({ type: 'graph.control', ...message });
-/** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
+const legendOpen = () => {
+  try { return !!G.win()?.graph?.legend?.(); } catch { return false; } // the graph's page is not there yet
+};
+/** Closes the legend, or empties Find, or closes the card and gives back the view you had. True if there was anything to close. */
 export const closeGraphSelection = () => {
+  if (find && legendOpen()) return tell({ op: 'legend', on: false }), true;
   if (find && find.close()) return true;
   if (!card || !card.close()) return false;
   state.about = null;
@@ -198,6 +202,8 @@ function forwardKeys(win) {
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
+    if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); tell({ op: 'legend' }); return; }
+    if (e.target.closest?.('#legend')) return; // its own keys scroll it
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -285,6 +291,7 @@ export function mount(main) {
   });
   find = graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());
+  onKey(['l', 'L'], () => tell({ op: 'legend' }));
   G.show(gid);
   if (G.ready) {
     room();

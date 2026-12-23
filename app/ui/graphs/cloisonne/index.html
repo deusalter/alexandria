@@ -264,8 +264,12 @@ body.embed #hud { right: 12px; top: 44px; }
 /* ---- hosted mode (?embed=1&hosted=1): shell owns all chrome, log, stamp and commissioning */
 body.hosted #frame, body.hosted #loading, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #proposal, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
 body.hosted #detail { right: 12px; top: 12px; bottom: 12px; }
-body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 12px - max(12px, var(--foot, 0px))); }
 body.hosted #search { bottom: 20px; }
+body.hosted .alone, body:not(.hosted) #legend .shut { display: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -4px -6px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { color: var(--gold); }
+#legend:focus { outline: none; }
 @media (max-width: 1050px) {
   #detail { width: 320px; }
   #legend { width: 380px; }

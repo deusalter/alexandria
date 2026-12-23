@@ -262,6 +262,11 @@ body.embed #arr-mark { left: 20px; top: 16px; }
 body.embed #score { right: 18px; bottom: 20px; }
 body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
 /* hosted mode (?embed=1&hosted=1): inside the app shell; no graph chrome of our own — only the picture, labels and in-picture marks */
+body.hosted #legend { max-height: calc(100vh - 26px - max(26px, var(--foot, 0px))); }
+body.hosted .alone, body:not(.hosted) #legend .shut { display: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { color: var(--h-claude); }
+#legend:focus { outline: none; }
 body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast, body.hosted #detail, body.hosted #page, body.hosted #search { display: none !important; }
 @media (max-width: 1050px) {
   #score { width: min(360px, calc(100vw - 32px)); right: 16px; bottom: 44px; }
@@ -288,9 +293,10 @@ body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #s
 <div id="detail"></div>
 <div id="page"></div>
 <div id="legend">
+  <button type="button" class="shut" aria-label="Close">×</button>
   <h3>How to read the sky</h3>
   <p class="stats">Your archive at dusk · <span id="count"></span></p>
-  <p class="rule">A bird in flight is only a likeness; a bird that has landed stands where the archive puts it, and only landed birds are joined by lines. <b>D</b> removes all that flies.</p>
+  <p class="rule">A bird in flight is only a likeness; a bird that has landed stands where the archive puts it, and only landed birds are joined by lines. <b data-hosted="Shift D">D</b> removes all that flies.</p>
   <p class="enc">Flocks lie by year, earlier to the west; agent-heavy flocks fly higher. A tight flock is densely bound within; a stretched one leans toward the flock it shares most with. Hover a flock for its count and to bring it down.</p>
   <div class="sec">In flight</div>
   <div class="row"><canvas data-m="flock"></canvas><span><b>a dark flock is one work or theme in the archive</b>: its records flying together with faint followers; dark folds are where the flock banks edge-on</span></div>
@@ -321,8 +327,8 @@ body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #s
   <div class="row"><canvas data-m="inf"></canvas>inferred by an agent, confident</div>
   <div class="row"><canvas data-m="inf2"></canvas>inferred, unsure: the dots thin out</div>
   <div class="row"><canvas data-m="bridge"></canvas>a bridge: a long-range discovery</div>
-  <div class="sec">Keys</div>
-  <p class="klist">
+  <div class="sec alone">Keys</div>
+  <p class="klist alone">
     drag / scroll · arrows / WASD pan · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> fit<br>
     hover a flock to land it · click a landed bird · <kbd>↵</kbd> open page<br>
     <kbd>space</kbd> hold landed · <kbd>/</kbd> find · <kbd>esc</kbd> close or reset<br>

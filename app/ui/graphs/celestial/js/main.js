@@ -4,7 +4,7 @@ import { gl, programs } from './early.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
-import { HOSTED } from '../../hosted.js';
+import { HOSTED, ORNAMENT } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -1056,8 +1056,9 @@ function goCluster(c, opts = {}) {
 }
 
 // ------------------------------------------------------------------------------------------ legend & honesty
-const HONESTY = 'Every line drawn from star to star is a real relation of the archive, engraved in the hand of its kind; nothing else is ever drawn between two stars. The engraved figures and their washes, twinkle, diffraction spikes, the dust in the band, the glints and the turning of the sky are decoration, drawn in another ink and removed by D.';
+const HONESTY = 'Every line drawn from star to star is a real relation of the archive, engraved in the hand of its kind; nothing else is ever drawn between two stars. The engraved figures and their washes, twinkle, diffraction spikes, the dust in the band, the glints and the turning of the sky are decoration, drawn in another ink and removed by ' + ORNAMENT + '.';
 $('honesty').textContent = HONESTY;
+$('lg-ornament').textContent = `(removed by ${ORNAMENT})`;
 {
   const lg = $('legend');
   const desc = lg.querySelector('.lg-desc');

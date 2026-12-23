@@ -336,6 +336,11 @@ body.hosted #vscale,
 body.hosted #loading,
 body.hosted #cartouche { display: none !important; }
 body.hosted #labels { clip-path: none; }
+body.hosted .alone, body:not(.hosted) #legend .shut { display: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { color: var(--road); }
+#legend:focus { outline: none; }
+body.hosted #legend { bottom: max(var(--mb), var(--foot, 0px)); }
 @media (prefers-reduced-motion: reduce) { #proposal, #errata, #legend, #commission, #book, .lb { transition-duration: .01s !important; } }
 </style>
 </head>

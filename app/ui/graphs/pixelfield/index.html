@@ -223,8 +223,9 @@ body.embed #colophon { left: 12px; bottom: 12px; }
 /* hosted mode (?embed=1&hosted=1): shell owns all chrome; keep only the picture and in-picture marks */
 body.hosted #mast, body.hosted .crop, body.hosted .reg, body.hosted #tools,
 body.hosted #stamp, body.hosted #press, body.hosted #proposal, body.hosted #flash,
-body.hosted #colophon, body.hosted #panel, body.hosted #page, body.hosted #search, body.hosted #glass, body.hosted #loading { display: none !important; }
-body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+body.hosted #colophon, body.hosted #panel, body.hosted #page, body.hosted #search, body.hosted #glass, body.hosted #loading, body.hosted .alone { display: none !important; }
+#legend:focus { outline: none; }
+body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 12px - max(12px, var(--foot, 0px))); }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -279,9 +280,9 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 </div>
 
 <aside id="legend" hidden>
-  <h3><span>LEGEND &amp; KEYS</span><span class="x" data-close="legend">×</span></h3>
+  <h3><span>LEGEND<span class="alone"> &amp; KEYS</span></span><span class="x" data-close="legend">×</span></h3>
   <div id="legArr" hidden></div>
-  <p class="rule">Every dot of tone counts real particles or real relations, and every line is a real relation. Only the drifting dust, its flicker, and resolution dissolves are decoration — press <b>D</b> to remove them.</p>
+  <p class="rule">Every dot of tone counts real particles or real relations, and every line is a real relation. Only the drifting dust, its flicker, and resolution dissolves are decoration — press <b data-hosted="Shift D">D</b> to remove them.</p>
   <p class="guide"><b>Halftone islands</b> are motifs of related records (denser tone = more records). <b>Blue squares on the sea</b> are currents of relations between motifs. <b>Red squares &amp; stepped lines</b> are bridge discoveries joining motifs. <b>Scroll</b> re-prints finer (1:4 → 1:2 → 1:1) down to passages.</p>
   <div class="row"><canvas data-m="tone" width="66" height="21"></canvas><span>FINE DITHER — PARTICLE DENSITY</span></div>
   <div class="row"><canvas data-m="current" width="66" height="21"></canvas><span>CURRENT — RELATIONS BETWEEN MOTIFS; SQUARE SIZE IS COUNT (BUNDLES BEND RIGHT OF NET DIRECTION)</span></div>
@@ -315,8 +316,8 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
   <div class="row"><span style="grid-column:1/3">BLINK = RECENCY (WEEK 2 HZ · MONTH 1 HZ · QUARTER 0.5 HZ · OLDER STILL)</span></div>
   <div class="sec">DECORATION</div>
   <div class="row"><canvas data-m="dust" width="66" height="21"></canvas><span>DRIFTING DUST — ORNAMENT ONLY</span></div>
-  <div class="sec">KEYS</div>
-  <div class="keygrid">
+  <div class="sec alone">KEYS</div>
+  <div class="keygrid alone">
     <kbd>SCROLL</kbd><span>Zoom — re-prints one grain finer</span>
     <kbd>DRAG / WASD</kbd><span>Pan</span>
     <kbd>0 / HOME</kbd><span>Reset view</span>
@@ -334,7 +335,7 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
     <kbd>L / ?</kbd><span>Legend &amp; keys</span>
     <kbd>ESC</kbd><span>Back out</span>
   </div>
-  <div class="actions">
+  <div class="actions alone">
     <button type="button" data-leg="ink">INK: PROOF</button>
     <button type="button" data-leg="deco">DECORATION: ON</button>
     <button type="button" data-leg="ambient">AMBIENT</button>
