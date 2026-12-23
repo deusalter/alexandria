@@ -45,7 +45,7 @@ await put('manuscripts/ms-one/manuscript.json', {
 await put('manuscripts/ms-one/01-a.md', 'Words of mine.\n');
 await put('memory/agents/claude/understanding.jsonl', lines(null, 7, { id: 'cl-u-01', kind: 'understanding', title: 'Understood', text: 'x', created: '2025-04-20', revisions: odd() }));
 await put('memory/agents/claude/hypotheses.jsonl', lines(null, 7, { id: 'cl-h-01', kind: 'hypothesis', claim: 'A claim.', created: '2025-04-20', evidence: odd({ ref: A, weight: 1 }), history: odd({ date: '2025-04-20', confidence: 0.5 }) }));
-await put('memory/agents/claude/research.jsonl', lines(null, 7, { id: 'cl-r-01', kind: 'research', question: 'A question?', date: '2025-04-20', sources: odd({ ref: B }), findings: odd('Found.') }));
+await put('memory/agents/claude/research.jsonl', lines(null, 7, { id: 'cl-r-01', kind: 'research', question: 'A question?', date: '2025-04-20', sources: odd({ ref: B }), findings: odd('Found.'), replies: odd({ text: 'I see.', date: '2025-04-21' }), revisions: odd() }));
 await put('summons/s-1.json', {
   id: 's-1', date: '2025-04-11', agent: 'claude', anchor: { ref: A, quote: 'harbour' }, prompt: 'Why is it still?', response: odd('Because.'), followups: odd({ text: 'And then?' }),
   residue: { gloss: 'Stillness', crossrefs: odd({ from: A, to: 'w-sea', label: 'Still' }), memory: odd('cl-u-01') },
@@ -97,6 +97,16 @@ try {
       for (const word of holds) assert.ok(text.includes(word), `${word} is missing`);
     });
   }
+
+  await check('what an agent keeps opens by itself: only entries are in its lists, and the file stays as it was', async () => {
+    for (const id of ['cl-u-01', 'cl-h-01', 'cl-r-01']) {
+      const entry = JSON.parse((await get(`/api/agent-memory/${id}`)).text).item;
+      assert.equal(entry.id, id);
+      for (const list of ['evidence', 'history', 'revisions', 'replies', 'sources']) assert.ok((entry[list] || []).every((x) => x && typeof x === 'object'), `${id}: ${list}`);
+      if (id === 'cl-r-01') assert.deepEqual([entry.sources.at(-1), entry.replies.at(-1).text, entry.findings], [{ ref: B }, 'I see.', ['a word', 'Found.']]);
+    }
+    assert.ok((await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', 'research.jsonl'), 'utf8')).includes(`"sources":[null,"a word",7,{},{"ref":"${B}"}]`));
+  });
 
   await check('the page opens, and knows what points at what', async () => {
     const box = { window: {}, console, fetch };

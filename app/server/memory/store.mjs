@@ -373,6 +373,9 @@ function hydrateReply(rawEntry) {
   return null;
 }
 
+// A list in a file that was written by hand or by an agent may hold a `null` or a bare word among its entries.
+const entriesOf = (list) => list.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+
 function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
   const kind = normalizeMemoryKind(rawEntry.kind) || BUCKET_TO_KIND[bucket] || 'understanding';
   const sure = typeof rawEntry.sure === 'number' && Number.isFinite(rawEntry.sure)
@@ -395,7 +398,7 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
   const history = hydrateHistory(rawEntry, sure);
   const reply = hydrateReply(rawEntry);
   const replies = Array.isArray(rawEntry.replies)
-    ? rawEntry.replies.slice()
+    ? entriesOf(rawEntry.replies)
     : (reply ? [{ text: reply.text, date: reply.date }] : []);
 
   return {
@@ -409,7 +412,9 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
     confidence: sure,
     evidence,
     history,
-    revisions: Array.isArray(rawEntry.revisions) ? rawEntry.revisions : history,
+    revisions: Array.isArray(rawEntry.revisions) ? entriesOf(rawEntry.revisions) : history,
+    ...(Array.isArray(rawEntry.sources) && { sources: entriesOf(rawEntry.sources) }),
+    ...(Array.isArray(rawEntry.findings) && { findings: rawEntry.findings.filter((x) => typeof x === 'string') }),
     status: normalizedStatus,
     rawStatus,
     reply,
