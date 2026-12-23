@@ -45,12 +45,12 @@ export function around(text, start, end) {
 /** As much of a quotation as fits(text) allows: whole sentences or as far as a comma where that keeps most of it, and never a part of a word. */
 export function cutTo(text, fits) {
   if (fits(text)) return text; let ends = [...text.matchAll(/\s+/g)].map((m) => m.index); if (ends.length < text.length / 30) ends = [...CUT.segment(text)].filter((s) => s.isWordLike && s.index).map((s) => s.index);   // scripts that put no space between words
-  const said = (n) => { const t = text.slice(0, n).trimEnd(); return /[.!?。！？]["”’)]*$/.test(t) ? t : t.replace(/[\s,;:–—-]+$/, '') + ' …'; }; let lo = 0, hi = ends.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(said(ends[mid]))) lo = mid; else hi = mid - 1; }
+  const said = (n) => { return text.slice(0, n).replace(/[\s,;:–—-]+$/, '') + ' …'; }; let lo = 0, hi = ends.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(said(ends[mid]))) lo = mid; else hi = mid - 1; }
   const most = ends[lo] ?? 0, at = (re) => ends.slice(0, lo + 1).findLast((n) => n >= most * .6 && re.test(text.slice(0, n))); return said(at(/[.!?。！？]["”’)]*$/) ?? at(/[,;:、，；]$/) ?? most);
 }
 /** How a book may be named where there is little room, the best first. The last may take a second line; none is ever cut. */
 export function names(author, title) {
-  const plain = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, ''), first = /^[\p{L}\p{N}]+/u.exec(plain(title || ''))?.[0], its = author && first?.length > 2 && plain(author).match(/[\p{L}\p{N}]+/gu)?.includes(first), short = (title || '').split(/[:;(]|, (?=and |or )/)[0].trim();
+  const plain = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, ''), first = /^[\p{L}\p{N}]+/u.exec(plain(title || ''))?.[0], its = author && first?.length > 2 && plain(author.replace(/(?<!\p{L})\p{Ll}+/gu, '')).match(/[\p{L}\p{N}]+/gu)?.includes(first), short = (title || '').split(/[:;(]|, (?=and |or )/)[0].trim();
   return [...new Set([its ? '' : [author, title].filter(Boolean).join(', '), title, short].filter(Boolean))];
 }
 
@@ -111,7 +111,8 @@ export function makeNear(room) {
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1; drop(); stand = { p: q, went: mine.went };
-    it = question ? { asks } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; draw(); settle(true); wait(room.view().state);
+    it = question ? { asks } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
+    wait(room.view().state);
   }
 
   // ---- how it stands ----
@@ -163,7 +164,7 @@ export function makeNear(room) {
   const back = () => { room.view().focus(); drop(); };
   // You put it away. Beside the paragraph you are in, nothing else comes; if it stood beside the last one, what is looked for here still may.
   function still() { quiet = !stand?.went; }
-  function later() { still(); if (quiet) halt(); drop(); }
+  function later() { sitting.asked = true; still(); if (quiet) halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; still(); back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
