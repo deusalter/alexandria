@@ -114,6 +114,7 @@ const unchanged = (stat, stamp) => Boolean(stat && stamp && stat.size === stamp[
 // there or not.
 async function stillStands(dir, item) {
   if (item.code === 'book') return partsStand(dir, item);
+  if (item.code === 'past') return true; // read anew with every reading
   const stat = await statOrNull(path.join(dir, item.file));
   if (item.code === 'gone') return !stat;
   return item.stamp ? unchanged(stat, item.stamp) : Boolean(stat);

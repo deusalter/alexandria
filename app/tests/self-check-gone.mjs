@@ -76,7 +76,7 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.deepEqual(items.map((i) => i.file).sort(), lost.filter((rel) => !rel.endsWith('empty.md')).sort());
   assert.ok(items.every((i) => i.code === 'gone' && i.problem === 'It is gone.' && i.fix.kind === 'restore' && i.leave && !i.href));
   const called = Object.fromEntries(items.map((i) => [i.file, i.name]));
-  assert.equal(called['books/w-sea/meta.json'], 'The Sea');
+  assert.equal(called['books/w-sea/meta.json'], 'The details of The Sea');
   assert.equal(called['summons/s-1.json'], '“What is water?”');
   assert.equal(called['notes/w-sea.jsonl'], 'Marks in The Sea');
   assert.equal(called['manuscripts/ms-door/manuscript.json'], 'The chapters of The Door');

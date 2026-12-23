@@ -1,0 +1,138 @@
+// The history that brings pages back is looked after itself: a damaged copy is put right from the page or a backup, a
+// day that cannot be read comes back from a backup, and what nothing holds any more is said once.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { closeArchiveIndex } from '../server/archive.mjs';
+import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { scanArchive } from '../server/check/scan.mjs';
+import { runScheduledBackupIfDue, updateBackupSettings } from '../server/export/backup.mjs';
+import { resetAtomicFsHooks, setAtomicFsHooks, todayIso } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ')}`);
+  }
+}
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-self-check-history-'));
+const DAY = 24 * 60 * 60 * 1000;
+const OLD = '# Harbour\n\nThe boats were still in.\n';
+const NOW = '# Harbour\n\nThe boats were already out.\n';
+const DOOR = 'The door stood open.\n';
+const put = async (dir, rel, body) => { const f = path.join(dir, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, body); };
+const run = async (dir, options) => { await runCheck(dir, { retryMs: 0, synced: false, ...options }); return (await getCheck(dir)).items; };
+const close = async (dir) => { closeNoteIndex(dir); await closeArchiveIndex(dir); };
+const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+const copyOf = (dir, text, ext = '.md') => path.join(dir, 'history/objects', sha(text).slice(0, 2), sha(text) + ext);
+const keepDay = (dir, ago) => captureArchiveSnapshot(dir, { auto: true, now: Date.now() - ago * DAY, day: todayIso(new Date(Date.now() - ago * DAY)), machineTag: 'here' });
+const dayFile = (dir, ago) => path.join(dir, 'history/days', `${todayIso(new Date(Date.now() - ago * DAY))}-here.json`);
+const spoil = (file) => fs.writeFile(file, 'x'.repeat(20));
+
+/** Two days in the history: a page that changed between them, and one that did not. A backup is as old as the first. */
+async function archive(name, { backup = false } = {}) {
+  const dir = path.join(root, name);
+  await put(dir, 'memory/notes/harbour.md', OLD);
+  await put(dir, 'memory/notes/door.md', DOOR);
+  await keepDay(dir, 3);
+  if (backup) {
+    await updateBackupSettings(dir, { enabled: true, folder: path.join(root, `${name}-backups`) });
+    const at = new Date(Date.now() - 2 * DAY);
+    const made = await runScheduledBackupIfDue(dir, { now: at });
+    await fs.utimes(made.backup.path, at, at);
+  }
+  await put(dir, 'memory/notes/harbour.md', NOW);
+  await keepDay(dir, 1);
+  assert.deepEqual(await run(dir, { full: true }), []);
+  return dir;
+}
+
+await check('a damaged or missing copy of a page as it stands is put right from the page', async () => {
+  const dir = await archive('page');
+  await fs.writeFile(copyOf(dir, NOW), 'x'.repeat(NOW.length)); // of the same length: no one would notice
+  await fs.rm(copyOf(dir, DOOR));
+  assert.deepEqual(await run(dir), [], 'a quick reading does not open them');
+  assert.deepEqual(await run(dir, { full: true }), []);
+  assert.equal(await fs.readFile(copyOf(dir, NOW), 'utf8'), NOW);
+  assert.equal(await fs.readFile(copyOf(dir, DOOR), 'utf8'), DOOR);
+  assert.ok((await fs.readdir(path.join(dir, '.trash'))).some((n) => n.includes(sha(NOW).slice(0, 12))), 'what stood there is in the trash');
+  await fs.rm(path.join(dir, 'memory/notes/harbour.md'));
+  const [item] = await run(dir);
+  await resolveCheck(dir, { id: item.id });
+  assert.equal(await fs.readFile(path.join(dir, 'memory/notes/harbour.md'), 'utf8'), NOW, 'and it brings the page back');
+  await close(dir);
+});
+
+await check('an earlier version that is damaged comes from a backup', async () => {
+  const dir = await archive('packed', { backup: true });
+  await spoil(copyOf(dir, OLD));
+  assert.deepEqual(await run(dir, { full: true }), []);
+  assert.equal(await fs.readFile(copyOf(dir, OLD), 'utf8'), OLD);
+  await close(dir);
+});
+
+await check('what nothing holds is said once, by the pages and days it is of, and can be put away', async () => {
+  const dir = await archive('lost');
+  await spoil(copyOf(dir, OLD));
+  const [item, ...rest] = await run(dir, { full: true });
+  assert.equal(rest.length, 0);
+  assert.deepEqual([item.code, item.name, item.problem, item.leave, item.fix.kind], ['past', 'Earlier versions', 'One of them cannot be read.', 'Leave it', 'open']);
+  assert.match(item.lost, /^harbour, \d+ [A-Z][a-z]+(?: \d{4})?\.$/);
+  assert.equal((await run(dir)).length, 1, 'still said');
+  assert.equal(await fs.readFile(copyOf(dir, OLD), 'utf8'), 'x'.repeat(20), 'and left as it is');
+  await resolveCheck(dir, { id: item.id, leave: true });
+  assert.deepEqual(await run(dir), []);
+  assert.deepEqual(await run(dir, { full: true }), []);
+  await put(dir, 'memory/notes/harbour.md', OLD); // the very words are there again
+  await run(dir);
+  assert.equal(await fs.readFile(copyOf(dir, OLD), 'utf8'), OLD);
+  await close(dir);
+});
+
+await check('a day that cannot be read is named, and comes from a backup', async () => {
+  const dir = await archive('day', { backup: true });
+  const whole = await fs.readFile(dayFile(dir, 3), 'utf8');
+  await fs.writeFile(dayFile(dir, 3), whole.slice(0, 200));
+  const [item, ...rest] = await run(dir);
+  assert.deepEqual([item.code, item.name, item.day, item.problem, item.fix.kind, rest.length], ['unreadable', 'Earlier versions', todayIso(new Date(Date.now() - 3 * DAY)), 'It cannot be read.', 'restore', 0]);
+  await resolveCheck(dir, { id: item.id });
+  assert.equal(await fs.readFile(dayFile(dir, 3), 'utf8'), whole);
+  await fs.writeFile(dayFile(dir, 1), '[]'); // no backup knows this one
+  const [other] = await run(dir);
+  assert.deepEqual([other.problem, other.fix.kind, other.leave], ['It cannot be read. No whole copy was found.', 'open', 'Leave it']);
+  await close(dir);
+});
+
+await check('a full disk leaves the copies as they are, and another computer’s day may arrive before its copies', async () => {
+  const dir = await archive('quiet');
+  await spoil(copyOf(dir, NOW));
+  setAtomicFsHooks({ writeAll: async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } });
+  try {
+    const { items } = await scanArchive(dir, { retryMs: 0, synced: false, full: true });
+    assert.deepEqual(items.map((i) => i.code), ['past']);
+    assert.equal(await fs.readFile(copyOf(dir, NOW), 'utf8'), 'x'.repeat(20));
+  } finally {
+    resetAtomicFsHooks();
+  }
+  assert.deepEqual(await run(dir), [], 'and once there is room it is put right');
+  const other = JSON.parse(await fs.readFile(dayFile(dir, 3), 'utf8'));
+  other.files[0] = { ...other.files[0], path: 'memory/notes/far.md', sha256: 'a'.repeat(64), obj: `aa/${'a'.repeat(64)}.md` };
+  await fs.writeFile(path.join(dir, 'history/days', `${other.day}-there.json`), JSON.stringify({ ...other, id: `${other.day}-there`, machineTag: 'there' }));
+  assert.deepEqual((await run(dir, { full: true, synced: true })).filter((i) => i.code === 'past'), []);
+  assert.equal((await run(dir, { full: true, synced: true })).filter((i) => i.code === 'past').length, 1, 'but not for ever');
+  await close(dir);
+});
+
+await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);
