@@ -155,7 +155,7 @@ Answer with the JSON object alone.`;
 }
 
 /** After it was drawn: the picture goes back to the agent that made it. */
-export function again(name, graph, made, { round, rounds, refused = null, notes = [], ...how }) {
+export function again(name, graph, made, { round, rounds, refused = null, ...how }) {
   return `${ask(name, graph, { ...how, picture: refused ? undefined : MADE }).replace(/\n\nAnswer with the JSON object alone\.$/, '')}
 
 WHAT YOU HAVE MADE
@@ -164,9 +164,7 @@ ${JSON.stringify(made)}
 ${
   refused
     ? `The app could not draw it: ${refused}\nThe picture attached is the graph ${how.have ? 'as they have it' : 'without it'}. Mend that and send the whole object again.`
-    : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?${
-        notes.length ? `\nMeasured by the app: ${notes.join(' ')}` : ''
-      }\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
+    : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
 }
 Answer with the JSON object alone.`;
 }
