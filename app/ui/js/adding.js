@@ -59,9 +59,12 @@ const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 const tell = () => { if (line) line(); };
 const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
+/** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
+function named(name, most) { const all = [...name]; return `“${all.length > most ? all.slice(0, most - 13).join('').trimEnd() + '…' + all.slice(-12).join('').trimStart() : name}”`; }
 export const cannotBeFound = list => {
   const n = list.reduce((sum, x) => sum + x.count, 0);
-  return `${list.map(x => `“${x.name}”`).join(' and ')} cannot be found. ${count(n, list.every(x => x.books) ? 'book' : 'file')} ${n > 1 ? 'wait' : 'waits'} for ${list.length > 1 ? 'them' : 'it'}.`;
+  const where = list.length > 2 ? count(list.length, 'folder') : list.map(x => named(x.name, list.length > 1 ? 24 : 40)).join(' and ');
+  return `${where} cannot be found. ${count(n, list.every(x => x.books) ? 'book' : 'file')} ${n > 1 ? 'wait' : 'waits'} for ${list.length > 1 ? 'them' : 'it'}.`;
 };
 /** Said when nothing goes on until a disk is there again. */
 const awaited = () => (allAway() && allAway() >= waiting() ? cannotBeFound(away) : '');
@@ -373,7 +376,8 @@ export function addingLine() {
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
-    word.textContent = left && awaited() ? awaited() : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
+    const gone = left ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
+    word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;
     if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
