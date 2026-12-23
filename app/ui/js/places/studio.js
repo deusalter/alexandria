@@ -43,6 +43,7 @@ function syncLive(force = false) {
 }
 on('search:open', () => syncLive());
 on('studio:only', () => now?.studio.only?.());
+on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.

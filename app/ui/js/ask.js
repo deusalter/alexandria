@@ -2,7 +2,7 @@
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { hand } from './hand.js';
@@ -147,7 +147,7 @@ function keepInView(o) {
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
@@ -215,6 +215,7 @@ const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
 function begin(about, { id = null, turns = [], crux = null } = {}) {
+  if (about.P) emit('ask:beside', { P: about.P }); // what lies over the margin goes: a question is never asked out of sight
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
     send: words => send(o, words),
