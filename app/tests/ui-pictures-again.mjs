@@ -182,7 +182,14 @@ try {
         `in ${theme} the sheets move for someone who asked for no motion: ${moves}`,
       );
     }
+    // In a small window the picture stays a picture, and the words scroll under it.
     await page.setViewportSize({ width: 900, height: 560 });
+    await page.waitForFunction(() => innerWidth === 900 && document.querySelector('.sh[data-tight]'));
+    const small = await page.evaluate(() => {
+      const [foot, sheets, pic] = ['.sh[data-here] .sh-foot', '.sheets', '.sh[data-here] .sh-pic'].map(s => document.querySelector(s));
+      return [foot.getBoundingClientRect().bottom - sheets.getBoundingClientRect().bottom, pic.getBoundingClientRect().width];
+    });
+    must(small[0] <= 0 && small[1] > 300, `the words end ${small[0]} px below, under a picture ${small[1]} px wide`);
   });
 
   await runner.check('one with the title of one you threw away has its own picture, and your graph wears that', async () => {
@@ -195,11 +202,11 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(t => ![...document.querySelectorAll('.sh-title')].some(e => e.textContent === t), LONG.title);
-    await paints({ ...LONG, pane: { colour: 'coal' } });
+    await paints({ ...LONG, colours: { coal: '#200604', moss: '#2c8a5c' }, pane: { colour: 'moss' } });
     await middle(LONG.title);
     must((await src()) !== first, 'it has the address of the old one');
-    const dark = await wears();
-    must(dark < lit / 2, `your graph wears the old one still: ${lit}, then ${dark}`);
+    const green = await wears();
+    must(green < 0, `your graph wears the old one still: ${lit}, then ${green}`);
     await back();
   });
 
