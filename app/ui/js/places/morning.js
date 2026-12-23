@@ -84,12 +84,12 @@ const formOf = t => (t.kind === 'shelf' ? 'reading' : t.kind);
 const does = (t, action, text) => api('POST', `/api/scholar/returns/${encodeURIComponent(t.id)}/action`, { action, workId: t.work.id, ...(text ? { text } : {}) });
 const again = () => { back = true; redraw(); }; // drawn again after something you did: the keyboard stays on the page
 let back = false;
-/** What stands beside a mark: your note, what you answered, and what you can do with it. */
-function beside(t, big) {
-  const m = t.kept, el = h('div', { class: 'mn-margin' }), acts = h('div', { class: 'mn-acts' }), own = m.answer && A.get(m.answer);
+/** What stands beside a mark: your note, what you answered, and what you can do with it. grown: it needs more or less room than before. */
+function beside(t, big, grown) {
+  const m = t.kept, el = h('div', { class: 'mn-margin' }), acts = h('div', { class: 'mn-acts' }), key = t.work.id + '/' + t.id, own = m.answer && A.get(m.answer);
   const hand = (words, href) => { const x = h(href ? 'a' : 'p', { class: 'mn-note mk-you', href, dir: 'auto' }); x._most = n => { x.innerHTML = md(head(words, n)); }; x._most(big ? 60 : 30); return x; };
   // Words you have not sent yet are kept, also when you leave: { words, open }.
-  const begun = () => store.get('morning.answers', {})[t.id], keep = x => { const all = { ...store.get('morning.answers', {}) }; if (x && x.words) all[t.id] = x; else delete all[t.id]; store.set('morning.answers', all); };
+  const begun = () => store.get('morning.answers', {})[key], keep = x => { const all = { ...store.get('morning.answers', {}) }; if (x && x.words) all[key] = x; else delete all[key]; store.set('morning.answers', all); };
   const act = (label, run) => h('button', { type: 'button', class: 'word', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await run(); } catch (x) { toast(x.message); } b.disabled = false; } }, label);
   const settled = () => el.parentNode.querySelector('.mn-it').focus();
   const letGo = async () => {
@@ -98,13 +98,14 @@ function beside(t, big) {
   };
   const offer = () => acts.replaceChildren(act('Answer', () => write()), act('Keep', async () => { await does(t, 'keep'); keepMark(t, { done: 'keep' }); acts.replaceChildren(h('span', { role: 'status' }, 'Kept')); settled(); }), act('Let it go', letGo));
   function write(quiet) {
-    const line = h('textarea', { class: 'mn-line mk-you', rows: 1, 'aria-label': 'Your answer', spellcheck: 'true' }), grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; };
+    const line = h('textarea', { class: 'mn-line mk-you', rows: 1, 'aria-label': 'Your answer', spellcheck: 'true' }); let tall = 0;
+    const grow = () => { line.style.height = 'auto'; const now = line.scrollHeight + 2; line.style.height = now + 'px'; if (now !== tall) { tall = now; line.style.setProperty('--tall', now + 'px'); grown(); } };
     const send = act('Answer', async () => {
       const words = line.value.trim(); if (!words) return line.focus();
       line.disabled = true; let got; try { got = await does(t, 'answer', words); } finally { line.disabled = false; }
-      const id = got.answer.entry.id; keep(null); keepMark(t, { done: 'answer', answer: id }); line.remove(); acts.replaceChildren(); acts.before(hand(words, '#human-memory/' + id)); settled(); await refresh();
+      const id = got.answer.entry.id; keep(null); keepMark(t, { done: 'answer', answer: id }); line.remove(); acts.replaceChildren(); acts.before(hand(words, '#human-memory/' + id)); grown(); settled(); await refresh();
     });
-    const close = () => { keep({ words: line.value }); line.remove(); offer(); acts.firstChild.focus(); };
+    const close = () => { keep({ words: line.value }); line.remove(); offer(); grown(); acts.firstChild.focus(); };
     line.value = begun()?.words || ''; line.addEventListener('input', () => { keep({ words: line.value, open: true }); grow(); });
     line.addEventListener('keydown', e => { if (e.isComposing) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
     acts.replaceChildren(send, act('Cancel', close)); acts.before(line); if (!quiet) { grow(); line.focus(); } else requestAnimationFrame(grow);
@@ -177,11 +178,11 @@ export function mount(main, route, ctx) {
   lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    let drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
+    let placed = () => {}, drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
     const bare = t => { const was = drawn; drawn ||= formOf(t) === 'reading'; return was; };
     const things = made.things.map((t, i) => {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t)));
-      return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i)) : it;
+      return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
@@ -193,6 +194,9 @@ export function mount(main, route, ctx) {
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
     // a passage that leads or was found ends sooner, a mark under the rule and its note too, and of a long sentence of yours the end is shown.
     const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
+    // Beside a mark that leads, your note and your answer end sooner where they are longer than the page, and what you are writing scrolls.
+    const margin = lead.querySelector(':scope > .mn-margin');
+    const ended = () => { if (!margin) return; margin.style.paddingTop = ''; for (const n of [60, 42, 30, 20, 12]) { margin.querySelectorAll('.mn-note').forEach(x => x._most(n)); if (margin.scrollHeight <= margin.clientHeight + 1) break; } };
     const marks = made.things.map((t, i) => [t, things[i]]).filter(([t], i) => i && t.kind === 'marked');
     const say = (el, t, big, most) => (el.matches('.mn-it') ? el : el.querySelector('.mn-it')).replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
@@ -206,7 +210,7 @@ export function mount(main, route, ctx) {
       if (find) say(find, had, false, ends);
       if (passages) say(lead, book, true, most);
       for (const [el, t] of open) el.querySelector('.mn-text').replaceWith(DRAW[t.kind](t, false, true, few).at(-1));
-      fit(lead);
+      ended(); fit(lead);
       return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
@@ -216,7 +220,8 @@ export function mount(main, route, ctx) {
       if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
       sheet.classList.toggle('is-grown', lead.scrollHeight > lead.clientHeight + 1);
     };
-    keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
+    placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); };
+    keepSettled(sheet, placed);
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 
