@@ -275,7 +275,7 @@ try {
     assert.ok(parsed.warnings.some((w) => /comment/i.test(w)), `Missing comments warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /image/i.test(w)), `Missing image warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /text box/i.test(w)), `Missing text box warning: ${parsed.warnings}`);
-    assert.ok(parsed.warnings.some((w) => /table/i.test(w)), `Missing table warning: ${parsed.warnings}`);
+    assert.ok(parsed.chapters.some((c) => c.text.includes('| Col A | Col B |')), 'Missing table');
   });
 
   await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
