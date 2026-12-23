@@ -1868,6 +1868,10 @@ canvas.addEventListener('pointerup', (e) => {
   }
   down = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.dragging = false; cam.vx = cam.vy = 0; cam.keys.clear(); down = null; };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (app && !mine.opened(e.clientX, e.clientY)) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
 let lastClick = 0;
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
@@ -1882,6 +1886,14 @@ canvas.addEventListener('wheel', (e) => {
   zoomAt(Math.exp(step), e.clientX, e.clientY, true);
 }, { passive: false });
 
+// What lay under the pointer when a flock last came down for it.
+let landed = null;
+/** Its birds come down somewhere else than they flew, so it stays while the pointer rests: or it would lift, come under the pointer and land again, for ever. */
+function staysDown(other) {
+  if (!landed || ui.hoverC < 0 || Math.abs(cam.logZ - landed.logZ) > 0.02) return false;
+  const [x, y] = toScreen(landed.x, landed.y);
+  return Math.hypot(pointer.x - x, pointer.y - y) <= (other ? 3 : 40);
+}
 function updateHover(dt) {
   if (ui.ambient || !pointer.in || cam.dragging || ui.page >= 0) {
     if (!pointer.in && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.2) ui.hoverC = -1; }
@@ -1891,10 +1903,14 @@ function updateHover(dt) {
   const n = pickNode(pointer.x, pointer.y);
   if (n !== ui.hoverN) { ui.hoverN = n; if (ui.sel < 0 && !hasAlone()) syncFocus(); }
   canvas.style.cursor = (n >= 0 || (app && pickLink(pointer.x, pointer.y) >= 0)) ? 'pointer' : '';
-  const c = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const under = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const c = under !== ui.hoverC && staysDown(under >= 0) ? ui.hoverC : under;
   if (c !== ui.hoverCcand) { ui.hoverCcand = c; ui.hoverCt = 0; }
   ui.hoverCt += dt;
-  if (c >= 0 && ui.hoverCt > 0.22) { ui.hoverC = c; ui.hoverCleave = 0; }
+  if (c >= 0 && ui.hoverCt > 0.22) {
+    ui.hoverC = c; ui.hoverCleave = 0;
+    if (c === under) { const [x, y] = toWorld(pointer.x, pointer.y); landed = { x, y, logZ: cam.logZ }; }
+  }
   if (c !== ui.hoverC && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.0) ui.hoverC = -1; }
 }
 
