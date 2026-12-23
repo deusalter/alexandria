@@ -565,7 +565,7 @@ function squareBoxFromPath(pathEl) {
   return rect;
 }
 
-function polishDiagramSvg(svg, palette, hostWidth) {
+function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
   const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
   const vbW = vb.length === 4 ? Number(vb[2]) : 0;
   svg.removeAttribute('width');
@@ -598,26 +598,23 @@ function polishDiagramSvg(svg, palette, hostWidth) {
     r.setAttribute('ry', '0');
   }
 
-  // Gantt: format ISO dates as `%-d %b` (adding year when spanning multiple years), keep tick labels >= 70px apart, active bar outlined in accent on leaf.
+  // Gantt: dates as `5 Jan`, with the year when there are several (`Jan 2027` where each is the first of a month), keep tick labels >= 70px apart, active bar outlined in accent on leaf.
   if (svg.classList.contains('mermaid-gantt')) {
     const ticks = [...svg.querySelectorAll('g.tick')];
-    const years = new Set();
-    for (const tick of ticks) {
-      const m = /^(\d{4})-\d{2}-\d{2}$/.exec((tick.querySelector('text')?.textContent || '').trim());
-      if (m) years.add(m[1]);
-    }
-    const multiYear = years.size > 1;
-    const minGap = multiYear ? 86 : 70;
+    const dates = ticks.map(tick => /^(\d{4})-\d{2}-(\d{2})$/.exec((tick.querySelector('text')?.textContent || '').trim())).filter(Boolean);
+    const multiYear = new Set(dates.map(m => m[1])).size > 1;
+    const months = dates.every(m => m[2] === '01');
+    const minGap = multiYear ? (months ? 86 : 104) : 70;
     let lastTickX = -Infinity;
     for (const tick of ticks) {
       const txt = tick.querySelector('text');
       if (!txt) continue;
-      const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
+      const iso = !ownDates && /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
       if (iso) {
         const mIdx = Number(iso[2]) - 1;
         const day = Number(iso[3]);
         if (mIdx >= 0 && mIdx < 12) {
-          txt.textContent = multiYear ? `${SHORT_MONTHS[mIdx]} ${iso[1]}` : `${day} ${SHORT_MONTHS[mIdx]}`;
+          txt.textContent = (multiYear && months ? '' : day + ' ') + SHORT_MONTHS[mIdx] + (multiYear ? ' ' + iso[1] : '');
         }
       }
       const x = Number(txt.getAttribute('x') || tick.querySelector('line')?.getAttribute('x1') || NaN);
@@ -625,6 +622,13 @@ function polishDiagramSvg(svg, palette, hostWidth) {
         if (x - lastTickX < minGap) txt.remove();
         else lastTickX = x;
       }
+    }
+    // Today's line goes over the bars, not into the title and the dates.
+    const now = svg.querySelector('line.today');
+    const rows = [...svg.querySelectorAll('rect.section')].map(r => [Number(r.getAttribute('y')), Number(r.getAttribute('height'))]);
+    if (now && rows.length) {
+      now.setAttribute('y1', String(Math.min(...rows.map(([y]) => y)) - 4));
+      now.setAttribute('y2', String(Math.max(...rows.map(([y, tall]) => y + tall)) + 4));
     }
     for (const r of svg.querySelectorAll('rect[class*="active"]')) {
       r.setAttribute('fill', palette.leaf);
@@ -762,7 +766,7 @@ function renderMermaidElement(el) {
         class: { htmlLabels: false },
         state: { htmlLabels: false },
         er: { htmlLabels: false },
-        gantt: { useWidth: hostWidth, axisFormat: '%-d %b' },
+        gantt: { useWidth: hostWidth, axisFormat: '%Y-%m-%d' }, // polishDiagramSvg writes them shorter
         theme: 'base',
         themeVariables,
       });
@@ -781,7 +785,7 @@ function renderMermaidElement(el) {
         fallbackMermaid(el, src, 'sanitize');
         return;
       }
-      polishDiagramSvg(cleanSvg, palette, hostWidth);
+      polishDiagramSvg(cleanSvg, palette, hostWidth, /^\s*axisFormat\s/m.test(src));
       el.replaceChildren(h('div', { class: 'md-mermaid-svg', role: 'img', 'aria-label': 'Diagram' }, cleanSvg));
       el.classList.add('md-mermaid');
       el.classList.remove('md-mermaid-fallback');

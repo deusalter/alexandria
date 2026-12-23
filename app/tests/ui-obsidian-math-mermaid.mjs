@@ -248,6 +248,18 @@ try {
     must(fs.readFileSync(hostileMathFile, 'utf8') === before, 'hostile formulas modified file on disk');
   });
 
+  await runner.check('a chart over several years says which year, and one that names its own dates keeps them', async () => {
+    const chart = (...lines) => ['```mermaid', 'gantt', '  dateFormat YYYY-MM-DD', ...lines.map(l => '  ' + l), '```', ''].join('\n');
+    fs.writeFileSync(path.join(root, 'Years.md'), [chart('Survey :a1, 2026-03-10, 700d'), chart('Count :a1, 2026-12-10, 40d'), chart('axisFormat %Y-%m-%d', 'Count :a1, 2026-12-10, 40d')].join('\n'));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Years.md`);
+    await page.waitForFunction(() => document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg').length === 3);
+    const [long, winter, own] = await page.locator('.mermaid-gantt').evaluateAll(all => all.map(svg => [...svg.querySelectorAll('g.tick text')].map(t => t.textContent)));
+    const say = JSON.stringify([long, winter, own]);
+    must(long.length > 2 && long.every(t => /^[A-Z][a-z]{2} 202[678]$/.test(t)) && long.some(t => t.endsWith('2027')), 'years: ' + say);
+    must(winter.length > 1 && winter.every(t => /^\d{1,2} (Dec 2026|Jan 2027)$/.test(t)) && winter.at(-1).endsWith('2027'), 'days in two years: ' + say);
+    must(own.length && own.every(t => /^202[67]-\d\d-\d\d$/.test(t)), 'its own: ' + say);
+  });
+
   await runner.check('full Mermaid suite renders sanitized SVGs, redraws on theme/light change, and click opens raw editor', async () => {
     const before = fs.readFileSync(mermaidFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Diagrams.md`);
