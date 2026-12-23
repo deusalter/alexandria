@@ -9,7 +9,7 @@ import { makeVoiceLine } from './line.js';
 export function makeReading(o) {
   const { voice, text, page, near, far } = o, marks = typeof Highlight === 'function' ? { 'aloud': new Highlight(), 'aloud-word': new Highlight() } : null; if (marks) for (const [k, v] of Object.entries(marks)) CSS.highlights.set(k, v);
   const act = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : { title: name }), onclick: (e) => fn(e.currentTarget) }, name), to = (fn) => () => { free(); fn(); };
-  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => voice.toggle()), others = [[...near.children, listen], [...far.children]]; listen.hidden = true; near.append(listen);
+  const listen = act('Listen', o.key, () => press()), pause = act('Pause', o.key, () => press()), others = [[...near.children, listen], [...far.children]]; listen.hidden = true; near.append(listen);
   const mine = [[pause, act('Back', '', to(voice.back)), act('Forward', '', to(voice.on))], [act('Voice', '', (b) => { if (line.open) return line.close(); o.onLine(); line.show(b); b.setAttribute('aria-expanded', 'true'); }), act('Stop', '', () => voice.stop())]];
   const line = makeVoiceLine({ host: o.root, voice, onClose: (from) => { mine[1][0].setAttribute('aria-expanded', 'false'); o.refocus(from); } });
   let dead = false, held = false, moved = false, bringing = false; const free = () => { moved = false; page.free?.(); }; voice.ready().then((yes) => { if (!dead) listen.hidden = !yes; });
