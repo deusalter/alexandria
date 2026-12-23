@@ -753,18 +753,20 @@ function changeAgent(archiveDir, agent, launcherDir, fn) {
 const saidByCli = (res) => String(res?.stderr || res?.stdout || res?.message || '').trim();
 
 /**
- * The person changed the limits: they hold at once for whoever is connected, and for an agent that is just
- * being connected as soon as it is. Then the CLIs are told where their entries belong now.
+ * The person changed the limits: they hold at once for whoever is written down, and for an agent that is just
+ * being connected or taken off as soon as that has ended, well or badly. Then the CLIs are told where their entries belong now.
  */
 export async function changeExternalLimits(archiveDir, patch) {
   const limits = Object.fromEntries(['scope', 'projects'].filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
   const changed = Object.keys(limits).length > 0;
   if (patch.enabled !== undefined) onForConnecting.delete(archiveKey(archiveDir));
-  const busy = VALID_AGENTS.filter((id) => agentQueues.has(`${archiveKey(archiveDir)}::${id}`));
+  const atWork = () => VALID_AGENTS.filter((id) => agentQueues.has(`${archiveKey(archiveDir)}::${id}`));
+  const before = atWork();
   await setExternalMcpConfig(archiveDir, patch, { validateProjects: limits.projects !== undefined, limitsFor: changed ? VALID_AGENTS : [] });
-  if (changed) await Promise.all(busy.map((id) => changeAgent(archiveDir, id, null, async () => {
+  // What was at work meanwhile writes down the limits it began with: these come after it, whatever came of it.
+  if (changed) await Promise.all([...new Set([...before, ...atWork()])].map((id) => changeAgent(archiveDir, id, null, async () => {
     const reg = (await getExternalMcpConfig(archiveDir)).agents[id];
-    if (reg?.connected) await setExternalMcpConfig(archiveDir, limits, { limitsFor: [id] });
+    if (reg) await setExternalMcpConfig(archiveDir, limits, { limitsFor: [id] });
   })));
   return reconnectExternalAgents(archiveDir);
 }
@@ -850,7 +852,7 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   // What it had before goes first, wherever that was.
   if (current.agents[agent]?.places.length) {
     const before = await disconnectNow(archiveDir, agent);
-    if (before.config.agents[agent]) throw httpError(502, before.warnings[0].text);
+    if (before.config.agents[agent]) throw httpError(502, before.warnings.map((w) => w.text).join(' '));
     ({ warnings } = before);
   }
   for (const place of places) {
@@ -972,8 +974,10 @@ export async function reconnectExternalAgents(archiveDir) {
     } catch (err) {
       const text = err?.message || String(err);
       warnings.push({ agent: id, text });
-      const now = (await getExternalMcpConfig(archiveDir)).agents[id];
-      await setExternalMcpConfig(archiveDir, { agents: { [id]: { ...(now || { ...reg, places: [] }), connected: false, problem: text } } });
+      await changeAgent(archiveDir, id, null, async () => {
+        const now = (await getExternalMcpConfig(archiveDir)).agents[id];
+        await setExternalMcpConfig(archiveDir, { agents: { [id]: { ...(now || { ...reg, places: [] }), connected: false, problem: text } } });
+      });
     }
   }));
   return { warnings };
