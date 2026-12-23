@@ -638,8 +638,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
     const addTarget = (filePath, chNum) => {
       const resolved = path.resolve(filePath);
-      if (seenPaths.has(resolved)) return;
-      seenPaths.add(resolved);
+      if (seenPaths.has(`${resolved}\n${chNum}`)) return;
+      seenPaths.add(`${resolved}\n${chNum}`);
       targets.push({ filePath: resolved, chNum });
     };
 
@@ -648,8 +648,13 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const numberOf = new Map(); // file name -> number
+    const hadName = new Map(); // a name that a chapter's file had before -> the numbers of those that had it
+    const nameKey = (name) => name.normalize('NFC').toLowerCase();
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
+      for (const name of Array.isArray(ch.formerFiles) ? ch.formerFiles : []) {
+        if (typeof name === 'string') hadName.set(nameKey(name), [...(hadName.get(nameKey(name)) || []), String(ch.n).padStart(2, '0')]);
+      }
       const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
       if (!found) continue;
       numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
@@ -660,14 +665,23 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       addTarget(u.fullPath, u.nn);
     }
 
+    // A copy belongs to the chapter it was made from, also when that one's file has another name by now, or was a copy itself.
+    const numbersOfCopy = (name) => {
+      const from = copyOfChapter(name, mdFiles)?.originalName;
+      if (!from || from === name) return [];
+      return numberOf.has(from) ? [numberOf.get(from)] : hadName.get(nameKey(from)) || numbersOfCopy(from);
+    };
+
     // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old chapters/.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
         if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
-        const its = dir === msDir ? numberOf.get(copyOfChapter(ent.name, mdFiles)?.matchedSibling) : null;
+        if (dir === msDir && numberOf.has(ent.name)) continue;
+        const its = dir === msDir ? numbersOfCopy(ent.name) : [];
         const numMatch = /^(\d+)/.exec(ent.name);
-        addTarget(path.join(dir, ent.name), its || (numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '')));
+        if (!its.length) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
+        for (const chNum of its) addTarget(path.join(dir, ent.name), chNum);
       }
     }
 

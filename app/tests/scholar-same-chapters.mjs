@@ -48,7 +48,7 @@ try {
   await check("another computer's version of a chapter, a README and what a rename left change no note and no source", async () => {
     assert.match(JSON.stringify(alone), /Phaedrus/);
     const cited = await draft('ms-beside', {
-      '01-one (conflicted copy 2025-03-01).md': 'One, older [@ovid]. And more [@ovid].\n',
+      '2025-03-05-third (Desk\'s conflicted copy 2025-03-01).md': 'One, older [@ovid]. And more [@ovid].\n',
       '01-an-older-name.md': 'One, as it was [@ovid].\n',
       'README.md': 'About this folder [@ovid].\n',
     });
@@ -62,7 +62,7 @@ try {
 
   await check("a quotation in another computer's version of a chapter is not said to be changed in yours", async () => {
     const { markdown } = await post('/api/scholar/quotations/copy', { workId: 'w-tide', textId: 't-tide-1', blockId: 't-tide-1:1', start: 0, end: 19, save: false });
-    await draft('ms-quoted', { '01-one.md': `One.\n\n${markdown}\n`, '01-one (conflicted copy 2025-03-01).md': `One.\n\n${markdown.replace('turned', 'gone')}\n`, '2025-03-05-third.md': `Three.\n\n${markdown}\n` });
+    await draft('ms-quoted', { '01-one.md': `One.\n\n${markdown}\n`, '2025-03-05-third (Desk\'s conflicted copy 2025-03-01).md': `One.\n\n${markdown.replace('turned', 'gone')}\n`, '2025-03-05-third.md': `Three.\n\n${markdown}\n` });
     const { results } = await post('/api/scholar/quotations/verify', { manuscriptId: 'ms-quoted', includeRecords: false });
     assert.deepEqual(results.map((r) => [r.location.chapterId, r.status]), [['ms-quoted/01', 'exact'], ['ms-quoted/03', 'exact']]);
   });
