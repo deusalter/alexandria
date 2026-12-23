@@ -95,7 +95,7 @@ export function beginPrograms(gl, sources) {
     /** Another program in the place of `name`, laid out like it, once it can be drawn with (composed.js). */
     async another(name, vs, fs) {
       const e = begin(name, vs, fs, P[name].p);
-      while (!done(e)) await new Promise(r => setTimeout(r, 8));
+      if (parallel) while (!done(e)) await new Promise(r => setTimeout(r, 8));
       return finish(e);
     },
     /** Resolves with every program, without stopping the page while they are made. */
