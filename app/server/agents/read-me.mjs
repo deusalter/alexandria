@@ -1,6 +1,8 @@
-import { realQuote } from './quotes.mjs';
+import { locateQuote, realQuote } from './quotes.mjs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
+import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import {
   addMemoryEntry,
   listAgentMemory,
@@ -62,37 +64,56 @@ function parseClaimsJson(raw) {
   return { claims, noneReason };
 }
 
-function computeEvidenceYours(ev, { annotationById, memoryById } = {}) {
-  if (!ev || typeof ev !== 'object') return false;
-  const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
-  if (!ref) return false;
-  if (ref.startsWith('ms-') || ref.startsWith('note:') || ref.startsWith('note-folder:')) {
-    return true;
-  }
+const YOU = /^(?:you|human|owner)$/i;
+const SPOKEN_BY_AN_AGENT = new RegExp(`^\\s*[*_]*(?:${Object.values(AGENT_DISPLAY_NAME).join('|')}|Claude|Gemini|ChatGPT)[*_]*\\s*:`, 'i');
+/** What stands in a page of yours in your own voice: neither what you copied there as a quotation nor an agent's line. */
+const inYourVoice = (text) => String(text || '').split(/\r?\n/).filter((line) => !/^\s*>/.test(line) && !SPOKEN_BY_AN_AGENT.test(line)).join('\n');
+/** Whose words they are does not hang on capitals or on where a line breaks. */
+const saysIt = (text, quote) => {
+  const [all, wanted] = [String(text || '').toLowerCase(), quote.toLowerCase()];
+  return all.includes(wanted) || locateQuote(all, wanted) !== null;
+};
+
+/** What you wrote yourself in the place `ref` names, or null when nothing there is yours. */
+async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manuscriptById }) {
+  if (ref.startsWith('a-')) return annotationById.get(ref)?.note || null; // a highlight alone holds a book's words
   if (ref.startsWith('h-')) {
-    const mem = memoryById?.get(ref);
-    if (!mem) return false;
-    const voice = typeof mem.voice === 'string' ? mem.voice.trim().toLowerCase() : '';
-    return !voice || voice === 'human' || voice === 'you';
+    const entry = memoryById.get(ref);
+    if (entry?.turns) return entry.turns.filter((t) => YOU.test(t?.who || '')).map((t) => t.text).join('\n');
+    return entry && YOU.test(entry.voice || 'you') ? inYourVoice((entry.text || []).join('\n')) : null;
   }
-  if (ref.startsWith('a-')) {
-    const ann = annotationById?.get(ref);
-    if (!ann) return false;
-    const noteText = typeof ann.note === 'string' ? ann.note.trim() : '';
-    if (!noteText) return false; // Plain highlight or mark: only book words exist here.
-    const evQuote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
-    if (!evQuote) return true;
-    if (realQuote(noteText, evQuote) !== null) return true;
-    const bookQuote = typeof ann.quote === 'string' ? ann.quote.trim() : '';
-    if (bookQuote && bookQuote.includes(evQuote)) return false;
-    return false;
+  if (ref.startsWith('ms-')) {
+    const chapters = manuscriptById.get(ref.split(/[/:#]/)[0])?.chapters || [];
+    const its = chapters.filter((c) => ref === c.id || ref.startsWith(`${c.id}:`) || ref.startsWith(`${c.id}#`));
+    return inYourVoice((its.length ? its : ref.includes('/') ? [] : chapters).map((c) => c.rawText || (c.text || []).join('\n')).join('\n')) || null;
   }
-  return false;
+  if (ref.startsWith('note:')) {
+    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
+    return inYourVoice(await fs.readFile(file, 'utf8')) || null;
+  }
+  if (ref.startsWith('s-')) {
+    const [id, turn] = ref.split(/[:#]/);
+    const talk = await readJsonIfExists(safeResolve(archiveDir, 'summons', `${id}.json`), null);
+    const mine = (talk?.turns || []).filter((t) => t?.by === 'you' && (!turn || t.id === turn)).map((t) => t.text);
+    return (talk && !talk.turns?.length ? talk.prompt : mine.join('\n')) || null;
+  }
+  return null;
+}
+
+async function computeEvidenceYours(archiveDir, ev, known) {
+  const ref = typeof ev?.ref === 'string' ? ev.ref.trim() : '';
+  if (ref.startsWith('note-folder:')) return true;
+  if (!known.said.has(ref)) known.said.set(ref, yourWordsAt(archiveDir, ref, known).catch(() => null));
+  const yours = await known.said.get(ref);
+  if (!yours?.trim()) return false;
+  const quote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
+  return !quote || saysIt(yours, quote);
 }
 
 /**
  * Enrich evidence items with a human-readable `title` (book/chapter title or date)
- * and `yours: true|false` (whether the quoted words are the person's own rather than a book's)
+ * and `yours: true|false` (whether the quoted words are the person's own: they stand in what the person wrote there,
+ * and are neither a book's nor an agent's nor nowhere to be found)
  * so Agents' memory cards always know what to print under a quote.
  */
 export async function enrichMemoryEvidenceTitles(archiveDir, items) {
@@ -103,7 +124,7 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       it.evidence.some((ev) => {
         if (!ev || !ev.ref) return false;
         if (!ev.title) return true;
-        if (typeof ev.yours !== 'boolean' && (ev.ref.startsWith('a-') || ev.ref.startsWith('h-'))) return true;
+        if (typeof ev.yours !== 'boolean' && /^(?:a|h|ms)-/.test(ev.ref)) return true;
         return false;
       })
   );
@@ -111,6 +132,8 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
   const titleByRef = new Map();
   const annotationById = new Map();
   const memoryById = new Map();
+  const manuscriptById = new Map();
+  const known = { annotationById, memoryById, manuscriptById, said: new Map() };
   if (needsArchiveLookup) {
     const archive = await loadArchive(archiveDir);
     const workById = new Map(archive.works.map((w) => [w.id, w]));
@@ -132,6 +155,7 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       }
     }
     for (const ms of archive.manuscripts) {
+      manuscriptById.set(ms.id, ms);
       titleByRef.set(ms.id, ms.title || ms.id);
       for (const ch of ms.chapters || []) {
         titleByRef.set(ch.id, `${ms.title || ms.id} · ${ch.title || ch.id}`);
@@ -148,11 +172,11 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
     }
   }
 
-  return items.map((item) => {
+  return Promise.all(items.map(async (item) => {
     if (!Array.isArray(item.evidence) || item.evidence.length === 0) return item;
     return {
       ...item,
-      evidence: item.evidence.map((ev) => {
+      evidence: await Promise.all(item.evidence.map(async (ev) => {
         if (!ev) return ev;
         const fallbackNoteTitle = ev.ref && ev.ref.startsWith('note:')
           ? ev.ref.slice('note:'.length).replace(/\.(?:md|markdown)$/i, '').replace(/\//g, ' · ')
@@ -162,15 +186,15 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
           : null;
         const yours = typeof ev.yours === 'boolean'
           ? ev.yours
-          : computeEvidenceYours(ev, { annotationById, memoryById });
+          : await computeEvidenceYours(archiveDir, ev, known);
         return {
           ...ev,
           ...(found ? { title: found } : {}),
           yours,
         };
-      }),
+      })),
     };
-  });
+  }));
 }
 
 /**
