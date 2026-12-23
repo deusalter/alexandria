@@ -74,7 +74,7 @@ function row(id) {
     said.textContent = on ? (on.to === 'off' ? 'Switching off…' : 'Connecting…') : fresh && now.connected ? 'From the next window you open' : ''; // one that is open already does not see it
     const why = on ? '' : wrong || now.problem || '', can = !on, held = under.contains(document.activeElement);
     under.replaceChildren(...[
-      ...(at === 'projects' ? list.map(p => h('div', { class: 'see-row', title: p }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, last(p)), h('span', { class: 'see-under' }, inside(p))), can ? word('Remove', () => drop(p), { 'aria-label': `Remove ${last(p)}` }) : null)) : []),
+      ...(at === 'projects' ? list.map(p => h('div', { class: 'see-row', title: p }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, last(p)), h('span', { class: 'see-under own-in' }, h('bdi', { dir: 'ltr' }, inside(p)))), can ? word('Remove', () => drop(p), { 'aria-label': `Remove ${last(p)}` }) : null)) : []),
       asking ? field() : at === 'projects' && can ? h('div', { class: 'see-row' }, word('Add a folder', ask)) : null,
       why ? h('div', { class: 'see-row own-why' }, h('p', { role: 'alert' }, why), now.leftBehind ? word('Try again', off) : null) : null,
       ...(on ? [] : notes.filter(t => t !== why).map(t => h('div', { class: 'see-row own-why' }, h('p', null, t)))),
