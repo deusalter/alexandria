@@ -163,6 +163,8 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .book .note.folded .note-acts { display: none; }
 .book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
 .book .flash, .book mark.hl.flash { outline: none; animation: page-flash 1.4s ease-out; } @keyframes page-flash { 0%, 30% { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
+@property --came { syntax: '<number>'; inherits: true; initial-value: 0; } .book .came { animation: page-came 1.4s ease-out; } @keyframes page-came { 0%, 30% { --came: 24; } }
+::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
 ::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
 ::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }

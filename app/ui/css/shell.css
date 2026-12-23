@@ -390,7 +390,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
   .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
-  ::highlight(page-find), ::highlight(page-line) { background-color: Mark; color: MarkText; }
+  ::highlight(page-find), ::highlight(page-line), ::highlight(page-came) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
   .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }

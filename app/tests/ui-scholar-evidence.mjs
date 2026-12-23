@@ -271,6 +271,22 @@ try {
     await p.fill(field, ''); await p.keyboard.press('Enter'); await p.waitForFunction((s) => !document.querySelector(s), field); await p.hover(one); await p.click(one + ' .ask-off:text-is("Remove")'); await p.click('.ask-say button:text-is("Undo")'); await p.waitForSelector(one); equal([await p.locator(field).count(), await p.isVisible(one + ' .ask-off:text-is("Note")')], [0, true], 'no empty field stands open');
   });
 
+  await check('a passage over two paragraphs keeps where it ends, and coming back lights those words and no others', async () => {
+    await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-2?at=${encodeURIComponent(BLOCK)}`, { timeout: 45000 });
+    await p.waitForSelector(`[data-block="${BLOCK}"]`);
+    const said = await p.evaluate(async (id) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js'), all = [...document.querySelectorAll('.column [data-block]')].filter((x) => x._text), a = all.find((x) => x.dataset.block === id), b = all[all.indexOf(a) + 1];
+      const from = a._text.lastIndexOf(' ', a._text.length - 30) + 1, to = b._text.indexOf(' ', 25), r = document.createRange(), x = rangeOf(a, from, a._text.length), y = rangeOf(b, 0, to);
+      a.scrollIntoView({ block: 'center' }); r.setStart(x.startContainer, x.startOffset); r.setEnd(y.endContainer, y.endOffset); getSelection().removeAllRanges(); getSelection().addRange(r);
+      return { words: [a._text.slice(from), b._text.slice(0, to)], from, to, last: b.dataset.block };
+    }, BLOCK);
+    await p.waitForSelector('.reading-host .selbar:not([hidden])'); await p.click('.selbar button:has-text("Evidence")'); await p.fill('.ev-new', 'What goes on past the paragraph?'); await p.press('.ev-new', 'Enter'); await p.waitForSelector('.ev-pick', { state: 'detached' });
+    const file = notesOnDisk().find((f) => f.includes(said.last)); ok(file, 'the paragraph it ends in is in the file'); ok(new RegExp(`start: ${said.from}\\b`).test(file) && new RegExp(`end: ${said.to}\\b`).test(file), file);
+    const lit = () => p.waitForFunction(() => { const all = [...(CSS.highlights.get('page-came') || [])].map((r) => r.toString().replaceAll('\u00ad', '')); return all.length && all; }).then((x) => x.jsonValue()), back = async () => { await p.waitForFunction(() => location.hash.startsWith('#questions')); await p.waitForSelector('.ask-supports .ask-foot a'); await p.click('.ask-supports .ask-foot a'); };
+    await p.click('.read-status button:has-text("Questions")'); await back(); equal(await lit(), said.words, 'the words you laid'); equal(await p.locator('.flash').count(), 0, 'and not the whole paragraph'); await p.waitForFunction(() => !CSS.highlights.get('page-came').size && !document.querySelector('.came'));
+    await p.goBack(); await p.waitForSelector('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-side :text("Writing weakens memory.")'); await back(); equal(await lit(), [WORDS], 'one that stands within a paragraph too');
+  });
+
   await check('with no draft in the archive, laid evidence opens in Questions from the confirmation and Ctrl+K, and links back to the Reader', async () => {
     const noDraftRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ev-nodraft-'));
     fs.cpSync(SEED, path.join(noDraftRoot, 'books', 'w-phaedrus'), { recursive: true });
