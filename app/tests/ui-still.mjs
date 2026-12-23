@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
 import { makeArchive, openWatched } from './helpers/still.mjs';
 
 const runner = createRunner();
@@ -43,6 +43,20 @@ try {
     const app = await openWatched(browser, srv);
     for (const [name, hash] of places) await runner.check(`${name} is still`, () => still(app, name, hash));
     await runner.check(`${places[0][0]} … ${places.at(-1)[0]}: no errors`, async () => assert.deepEqual(app.errors, []));
+    await app.context.close();
+  }));
+
+  // Each theme has drawings and scripts of its own.
+  await Promise.all([0, 1].map(async (half) => {
+    const app = await openWatched(browser, srv);
+    for (const id of ALL_THEMES.slice(1).filter((_, i) => i % 2 === half)) {
+      await runner.check(`${id} is still`, async () => {
+        await app.page.evaluate(async (t) => { const { setTheme } = await import('/ui/js/themes.js'); setTheme(t); }, id);
+        for (const [name, hash] of [['Library', '#library'], ['Reader', `#reader/${ids.work}`], ['Studio', `#studio/${ids.ms}`]]) await still(app, `${id}, ${name}`, hash);
+        assert.equal(await app.page.evaluate(() => document.documentElement.dataset.theme), id);
+        assert.deepEqual(app.errors.splice(0), []);
+      });
+    }
     await app.context.close();
   }));
 
