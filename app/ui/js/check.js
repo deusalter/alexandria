@@ -1,7 +1,7 @@
 /* When the archive's check finds something new, it is said once, and never while you are writing. The list itself is
    in Settings, Archive (places/check-list.js). */
 import { api } from './archive.js';
-import { on, whenYouDo } from './bus.js';
+import { afterYou, on } from './bus.js';
 import { toast } from './pieces.js';
 import { go } from './router.js';
 import { state } from './state.js';
@@ -18,7 +18,7 @@ const tells = i => i.code !== 'empty' || /^(memory|summons)\//.test(i.file);
 
 /** Once you are no longer writing, and not while you go from one field to the next. */
 function afterwards() {
-  whenYouDo(() => setTimeout(() => { if (writing()) afterwards(); else { waits = false; announce(); } }, PAUSE));
+  afterYou(PAUSE, () => { if (writing()) afterwards(); else { waits = false; announce(); } });
 }
 
 export async function announce() {

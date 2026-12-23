@@ -22,17 +22,16 @@ export function emit(name, detail = {}) {
 }
 
 const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
-/** Calls fn once, when you next do something or go somewhere. For what must wait until you are done with something:
-    looking again every second whether you are would keep the computer busy while you do nothing. */
-export function whenYouDo(fn) {
-  let did = false; // going somewhere moves the focus too, and is told of after that
+/** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
+    you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */
+export function afterYou(ms, fn) {
+  let timer = null;
+  const did = () => { clearTimeout(timer); timer = setTimeout(done, ms); };
+  const off = on('route', did);
   const done = () => {
-    if (did) return;
-    did = true;
     off();
-    for (const what of DOING) removeEventListener(what, done, true);
+    for (const what of DOING) removeEventListener(what, did, true);
     fn();
   };
-  const off = on('route', done);
-  for (const what of DOING) addEventListener(what, done, true);
+  for (const what of DOING) addEventListener(what, did, true);
 }
