@@ -32,6 +32,7 @@ import {
   MAX_UNDO_BYTES,
   parseChapterN,
   readChapterBytes,
+  readChapterName,
   readChapterRevFresh,
   trashUnaccountedFileAtTarget,
   withManuscriptLock,
@@ -370,7 +371,8 @@ function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, 
 
 /**
  * Lists a removed chapter again, once its file is there: `was` is its entry of the day that had it, `order` the chapters of
- * that day, and `names` are those its file had. It is not listed when another has its number or its file by now.
+ * that day, and `names` are those its file had. When it never stood under this one, its name says the title, as with a file you
+ * add by hand. It is not listed when another has its number or its file by now.
  */
 export function bringChapterBack(archiveDir, msId, { was, order, names, file }) {
   return withManuscriptLock(archiveDir, msId, async () => {
@@ -384,7 +386,8 @@ export function bringChapterBack(archiveDir, msId, { was, order, names, file }) 
     if (!read.exists) return false;
     const part = (Array.isArray(meta.parts) ? meta.parts : []).some((p) => p && (p.n ?? p.part) === was.part) ? was.part : null;
     const words = wordCount(read.text);
-    const back = { ...was, n, file, ...formerFiles({ formerFiles: names }, file), part, words, rev: read.rev, lastEdited: todayIso(), ...(words ? { status: 'drafted' } : {}) };
+    const title = isSameFileName(was.file, file) || chapterFileName(n, was.title) === file ? was.title : readChapterName(file).title;
+    const back = { ...was, n, title, file, ...formerFiles({ formerFiles: names }, file), part, words, rev: read.rev, lastEdited: todayIso(), ...(words ? { status: 'drafted' } : {}) };
     chapters.splice(findRestoreInsertIndex(chapters, meta.parts, order, n, part), 0, back);
     const nextN = await computeNextN(archiveDir, msId, meta, [n]);
     await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });

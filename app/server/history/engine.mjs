@@ -2245,12 +2245,18 @@ export async function restorePageVersion(archiveDir, opts = {}) {
 async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
   const { files, names } = await daysOf(archiveDir, chapter);
   const its = manifests.filter((m) => files.has(fileOfDay(m)));
+  const file = path.posix.basename(relPath);
+  let from = null;
   for (const m of [...its.filter((x) => versionId === `snap:${x.id}`), ...its]) {
     const order = chaptersOf(await manuscriptOnDay(archiveDir, m, chapter.msId));
-    const was = order.find((c) => Number(c.n) === chapter.chNum);
-    if (was) return bringChapterBack(archiveDir, chapter.msId, { was, order, names: [...names], file: path.posix.basename(relPath) });
+    const was = order.find((c) => Number(c.n) === chapter.chNum && among(names, c.file));
+    if (!was) continue;
+    // Its title is one that it had under this name: the Studio names a file after its title, and would soon name it anew.
+    const same = lower(was.file) === lower(file);
+    if (same || !from) from = { was, order };
+    if (same) break;
   }
-  return false;
+  return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
 }
 
 async function restorePageVersionUnlocked(

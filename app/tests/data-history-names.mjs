@@ -319,6 +319,61 @@ try {
     assert.equal(await fs.readFile(path.join(a.at, '02-toll.md'), 'utf8'), 'My notes.\n');
   });
 
+  await check('a chapter that you bring back under one of its names keeps it when the Studio saves, and a file of yours at another is left alone', async () => {
+    const titles = { '02-toll.md': 'Toll', '02-toll-house.md': 'Toll House' };
+    for (const [name, mine] of [['02-toll-house.md', '02-toll.md'], ['02-toll.md', '02-toll-house.md']]) {
+      for (const day of [0, 1]) {
+        const a = await archive(`kept-name-${name.length}-${day}`);
+        await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });
+        await a.day(1);
+        await a.save([[1, 'Quay'], [2, 'Toll House']], { 2: 'Second wording.\n' });
+        await a.day(2);
+        await a.save([[1, 'Quay']]);
+        await a.day(3);
+        await fs.writeFile(path.join(a.at, mine), 'My notes.\n');
+        await a.bringBack(name, (v) => v.day === DAYS[day]);
+        const { chapters } = (await getDraft(a.dir, a.id)).manuscript;
+        assert.deepEqual(chapters.slice(0, 2).map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], [titles[name], name]]);
+        await a.save(chapters.slice(0, 2).map((c) => [c.n, c.title]), { 1: 'The quay, edited.\n' });
+        assert.equal(await fs.readFile(path.join(a.at, mine), 'utf8'), 'My notes.\n');
+        assert.equal(await fs.readFile(path.join(a.at, name), 'utf8'), ['First wording.\n', 'Second wording.\n'][day]);
+      }
+    }
+    // A day from before the Studio knew it: the name it had then says the title.
+    const a = await archive('kept-name-by-hand');
+    await a.save([[1, 'Quay']], { 1: 'The quay.\n' });
+    await fs.writeFile(path.join(a.at, '02-by-hand.md'), 'Written by hand.\n');
+    await a.day(1);
+    await a.save([[1, 'Quay'], [2, 'The Weighbridge']], { 2: 'Written on.\n' });
+    await a.day(2);
+    await a.save([[1, 'Quay']]);
+    await a.day(3);
+    await fs.writeFile(path.join(a.at, '02-the-weighbridge.md'), 'My notes.\n');
+    await a.bringBack('02-by-hand.md', (v) => v.day === DAYS[0]);
+    const { chapters } = (await getDraft(a.dir, a.id)).manuscript;
+    assert.deepEqual(chapters.slice(0, 2).map((c) => [c.title, c.file]), [['Quay', '01-quay.md'], ['By Hand', '02-by-hand.md']]);
+    await a.save([[1, 'Quay'], [2, 'By Hand']], { 1: 'The quay, edited.\n' });
+    assert.equal(await fs.readFile(path.join(a.at, '02-the-weighbridge.md'), 'utf8'), 'My notes.\n');
+  });
+
+  await check('a day on which another chapter had the number of the one you bring back does not give it its title', async () => {
+    const a = await archive('number-of-another');
+    await a.save([[1, 'Quay'], [2, 'Old']], { 1: 'The quay.\n', 2: 'The old one.\n' });
+    await fs.writeFile(path.join(a.at, '02-new.md'), 'Written by hand.\n');
+    await a.day(1);
+    await a.save([[1, 'Quay']]);
+    await a.day(2);
+    await a.save([[1, 'Quay'], [2, 'New']], { 2: 'Written on.\n' });
+    await a.day(3);
+    await a.save([[1, 'Quay']]);
+    await a.day(4);
+    for (const day of (await a.listed('02-new.md')).slice().reverse()) {
+      await a.bringBack('02-new.md', (v) => v.day === day);
+      assert.deepEqual((await getDraft(a.dir, a.id)).manuscript.chapters.map((c) => c.title), ['Quay', 'New']);
+      await a.save([[1, 'Quay']]);
+    }
+  });
+
   await check('a file of yours that has a name of a removed chapter stays itself when you bring back a day of it', async () => {
     const a = await archive('own-brought-back');
     await a.save([[1, 'Quay'], [2, 'Toll']], { 1: 'The quay.\n', 2: 'First wording.\n' });

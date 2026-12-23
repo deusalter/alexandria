@@ -344,7 +344,7 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
-function readChapterName(fileName) {
+export function readChapterName(fileName) {
   const whole = fileName.replace(/\.md$/i, '');
   const m = /^(\d{1,3})(?:[\s._-]+(.*))?$/.exec(whole);   // more digits are a date or a year
   const n = m && Number(m[1]) >= 1 ? Number(m[1]) : null;
