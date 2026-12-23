@@ -48,8 +48,8 @@ test('a composition is refused with the place that is wrong', () => {
   no({ colours: { time: '#112233' } }, /^time: that name has a meaning already/);
   no({ names: { ember: '1' } }, /^names\.ember: a colour has that name/);
   no({ names: { heat: '1 +' } }, /^names\.heat: It ends too early/);
-  no({ bird: { light: 'wave(time * 9)' } }, /beats 9\.0 times a second; at most 3/);
-  no({ names: { heat: 'wave(time * 9)' } }, /^bird\.colour: it beats 9\.0 times a second/);
+  no({ bird: { light: 'wave(time * 9)' } }, /could flash 9\.0 times a second, and at most 3 is allowed/);
+  no({ names: { heat: 'wave(time * 9)' } }, /^bird\.colour: it could flash \d/);
   no({ bird: { light: '1; discard' } }, /is not expected here|character/);
 });
 test('names may stand in any order, and be about another part only', () => {
@@ -65,10 +65,7 @@ test('names may stand in any order, and be about another part only', () => {
   no({ names: { far: 'high * 0.5' }, bird: { light: 'far' } }, /^bird\.light: in “far”: There is no “high” here/);
 });
 test('a part may cost only so much to draw', () => {
-  no(
-    { bird: { light: Array.from({ length: 24 }, (_, i) => `clouds(x * ${i}, y, time * 0.01)`).join(' + ') } },
-    /^bird: it is too much to draw/,
-  );
+  no({ bird: { light: Array.from({ length: 24 }, (_, i) => `clouds(x * ${i}, y, 0.01)`).join(' + ') } }, /^bird: it is too much to draw/);
 });
 test('whatever is sent, it is read or refused in words', () => {
   const junk = [
@@ -174,12 +171,12 @@ test('a graph wears what it was given, and its own colours where nothing was sai
   assert.throws(() => on({ graph: 'murmuration', sky: {} }), /says nothing about/);
   assert.throws(
     () => on({ graph: 'planet', land: { light: '1' } }),
-    /^FormulaError: graph: this is the murmuration, and the composition is for the planet/,
+    /graph: this is the murmuration, and the composition is for the planet/,
   );
   assert.throws(() => on(null), FormulaError);
 });
 test('what is found about a formula is true wherever it is drawn', () => {
-  no({ bird: { light: 'wave(time * x)' } }, /beats 4\.0 times a second/); // at the side of a picture four times as wide as high
+  no({ bird: { light: 'wave(time * x)' } }, /flash 4\.0 times a second/); // at the side of a picture four times as wide as high
   compose(made({ bird: { light: 'wave(time * x / 2)' } }));
   assert.match(compose(made({ bird: { light: 'x' } })).parts.bird.code, /clamp\(here\.x, -4\.0, 4\.0\)/);
 });

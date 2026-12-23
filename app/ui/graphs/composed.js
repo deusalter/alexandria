@@ -263,7 +263,7 @@ export function composeFor(graph, made, otherwise = {}) {
 }
 
 function partOf(part, said, known, colours, trees) {
-  const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k]) => [k, 'colour'])) };
+  const kinds = { ...kindsOf(known.knows), ...Object.fromEntries(colours.map(([k, v]) => [k, check(['colour', v], {})])) };
   const places = {
     ...Object.fromEntries(Object.entries(known.knows).map(([k, v]) => [k, within(v)])),
     ...Object.fromEntries(colours.map(([k, v]) => [k, glsl(['colour', v.toLowerCase()])])),
@@ -312,9 +312,9 @@ function partOf(part, said, known, colours, trees) {
       for (const k of uses) if (!mine.has(k) && Object.hasOwn(why, k)) blame(k);
       const is = check(tree, kinds);
       if (is.kind !== kind) throw new FormulaError(`it gives a ${is.kind}, and should give a ${kind}`);
-      if (is.beat > FASTEST)
+      if (!(is.beat <= FASTEST))
         throw new FormulaError(
-          `it beats ${Number.isFinite(is.beat) ? is.beat.toFixed(1) : 'more and more'} times a second; at most ${FASTEST}`,
+          `it could flash ${Number.isFinite(is.beat) ? is.beat.toFixed(1) : 'more and more'} times a second, and at most ${FASTEST} is allowed: make what moves slower, wider or softer`,
         );
       uses.forEach(needs);
       cost += is.cost;
