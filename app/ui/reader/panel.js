@@ -59,5 +59,7 @@ export function makePanel(o) {
   let from = null;
   function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from); }
-  return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { clearTimeout(wait); el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
+    again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
+    destroy() { clearTimeout(wait); el.remove(); } };
 }
