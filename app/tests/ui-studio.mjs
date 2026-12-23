@@ -1,6 +1,7 @@
 // The Studio in the running app, as a writer uses it: a manuscript begun and written, its chapters moved, words found and
 // changed, notes beside them, versions, and a server that will not take the words. Every check has its own archive.
 import fs from 'node:fs';
+import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
