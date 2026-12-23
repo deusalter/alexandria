@@ -621,7 +621,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .gd-edge .edge { flex: 1; --eg-names: calc(34 * var(--u)); }
 .gdays .eg-beneath { inset-inline: var(--eg-names) 0; }
 .gd-names { display: grid; padding-bottom: var(--s-3); }
-.gd-names button { text-align: left; color: inherit; padding: calc(4 * var(--u)) 0; font: var(--t-2)/1.3 var(--f-text); text-wrap: pretty; color: var(--ground-ink); }
+.gd-names button { text-align: start; color: inherit; padding: calc(4 * var(--u)) 0; font: var(--t-2)/1.3 var(--f-text); text-wrap: pretty; color: var(--ground-ink); }
 .gd-names button:hover { text-decoration: underline; text-underline-offset: .2em; }
 .gd-names button[data-kind=work] { font: var(--title-weight, 400) var(--t-3)/1.2 var(--f-display); font-style: var(--title-style); }
 .gd-names button[data-by=human] { font-family: var(--f-you); }
