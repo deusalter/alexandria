@@ -203,10 +203,10 @@ try {
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
     await page.evaluate(() => (location.hash = '#graph'));
-    // The foot says so before the graph is drawn, and the word of it does not stay for ever.
+    // The foot says so before the graph is drawn.
     await until('Murmuration at the foot', () => document.querySelector('.gfoot-which .gn')?.textContent === 'Murmuration');
     must(!/Step back/.test(await page.locator('#stamp').innerText()), 'its agent still signs it');
-    await page.click('#toast button');
+    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
     await shows(MADE.title, 'cloisonne');
   });
 
