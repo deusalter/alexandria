@@ -10,18 +10,21 @@ import { pathToFileURL } from 'node:url';
 const WALDEN = 'walden-and-on-the-duty-of-civil-disobedience', DAY = 864e5;
 const day = (ago) => { const d = new Date(Date.now() - ago * DAY); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const read = (dir, book, n) => { const at = path.join(dir, 'books', 'w-' + book, 'text'), id = `t-${book}-${n}`; for (const f of fs.readdirSync(at)) { const t = JSON.parse(fs.readFileSync(path.join(at, f), 'utf8')); if (t.id === id) return t; } return { id, blocks: [] }; };
+// Where a book has these words: it may be cut into chapters another way from one import to the next.
+const plain = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+const whereIs = (dir, book, words) => { const at = path.join(dir, 'books', 'w-' + book, 'text'); for (const f of fs.readdirSync(at)) { const t = JSON.parse(fs.readFileSync(path.join(at, f), 'utf8')), block = t.blocks?.find((b) => b.text && plain(b.text).includes(plain(words))); if (block) return { textId: t.id, block }; } };
 const prose = (dir, n, from, count) => read(dir, WALDEN, n).blocks.filter((b) => b.text?.length > 200).slice(from, from + count).map((b) => b.text).join('\n\n');
 
 const MARKS = [
-  [WALDEN, 3, 'I went to the woods because I wished to live deliberately', 'Deliberately: he means slowly enough to choose.'],
-  [WALDEN, 3, 'Time is but the stream I go a-fishing in.', ''],
-  [WALDEN, 3, 'Our life is frittered away by detail.', 'And he counts every nail of the house two chapters earlier.'],
-  [WALDEN, 2, 'The mass of men lead lives of quiet desperation.', 'Quiet is the word that hurts.'],
-  [WALDEN, 10, 'A lake is the landscape’s most beautiful and expressive feature.', ''],
-  ['moby-dick', 1, 'whenever it is a damp, drizzly November in my soul', 'The weather is inside him before it is outside.'],
-  ['moby-dick', 1, 'meditation and water are wedded for ever', 'Set beside the pond.'],
-  ['essays-by-ralph-waldo-emerson', 8, 'A foolish consistency is the hobgoblin of little minds', 'Everybody leaves out “foolish”.'],
-  ['phaedrus', 2, 'this discovery of yours will create forgetfulness', 'Said in writing, which is the joke.'],
+  [WALDEN, 'I went to the woods because I wished to live deliberately', 'Deliberately: he means slowly enough to choose.'],
+  [WALDEN, 'Time is but the stream I go a-fishing in.', ''],
+  [WALDEN, 'Our life is frittered away by detail.', 'And he counts every nail of the house two chapters earlier.'],
+  [WALDEN, 'The mass of men lead lives of quiet desperation.', 'Quiet is the word that hurts.'],
+  [WALDEN, 'A lake is the landscape’s most beautiful and expressive feature.', ''],
+  ['moby-dick', 'whenever it is a damp, drizzly November in my soul', 'The weather is inside him before it is outside.'],
+  ['moby-dick', 'meditation and water are wedded for ever', 'Set beside the pond.'],
+  ['essays-by-ralph-waldo-emerson', 'A foolish consistency is the hobgoblin of little minds', 'Everybody leaves out “foolish”.'],
+  ['phaedrus', 'this discovery of yours will create forgetfulness', 'Said in writing, which is the joke.'],
 ];
 const THOUGHTS = ['Walked to the reservoir before breakfast. The ice has a grain, like wood, and it rings when a stone goes over it.', 'I keep mistaking tiredness for having nothing to say.', 'Read the pond chapter again, aloud this time. The sentences are longer than I remembered, and calmer.', 'What if the second part begins with the thaw, and the first part never says it was winter?', 'Rain all day. Two pages, one of them good.', 'A lake is a poor listener but it does not interrupt.', 'Asked why I write by hand first. Because the hand cannot delete.', 'The chapter wants to be shorter than I want it to be.'];
 const CLAIMS = [
@@ -32,7 +35,7 @@ const CLAIMS = [
 
 export async function files(dir, app) {
   const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n'); };
-  [0, 1, 2, 4, 5, 9, 12, 13, 20, 31, 33, 47, 60, 75, 90, 101, 130, 160, 200, 240, 300, 380, 420].forEach((ago, i) => put(`memory/yours/${day(ago)}-entry.md`, `---\nid: h-${day(ago)}\ndate: ${day(ago)}\ntitle: \nkind: journal\n---\n\n${Array.from({ length: 1 + i % 3 }, (_, k) => THOUGHTS[(i * 3 + k) % THOUGHTS.length]).join('\n\n')}\n`));
+  [0, 1, 2, 4, 5, 9, 12, 13, 20, 31, 33, 47, 60, 75, 90, 101, 130, 160, 200, 240, 300, 380, 420].forEach((ago, i) => put(`memory/yours/${day(ago)}-entry.md`, `---\nid: h-${day(ago)}\ndate: ${day(ago)}\ntitle: ${day(ago)}\nkind: journal\n---\n\n${Array.from({ length: 1 + i % 3 }, (_, k) => THOUGHTS[(i * 3 + k) % THOUGHTS.length]).join('\n\n')}\n`));
   await (await import(pathToFileURL(path.join(app, 'tests/helpers/notes-graph-fixture.mjs')))).seedNotesGraphFixture(dir);
   for (const d of JSON.parse(fs.readFileSync(path.join(app, 'tests/fixtures/discoveries-starter.json'), 'utf8'))) put(`discoveries/${d.id}.json`, d);
 
@@ -55,18 +58,17 @@ export async function files(dir, app) {
   source('emerson-1841', 'book', 'Essays: First Series', 'Emerson', 'Ralph Waldo', 1841, { publisher: 'James Munroe and Company', 'publisher-place': 'Boston' });
   source('browne-1658', 'book', 'Hydriotaphia, Urn Burial', 'Browne', 'Thomas', 1658, { 'publisher-place': 'London' });
 
-  const [, , quote] = MARKS[0], block = read(dir, WALDEN, 3).blocks.find((b) => b.text?.includes(quote)), date = new Date(Date.now() - 2 * DAY).toISOString();
-  if (block) put('summons/s-1.json', { id: 's-1', agent: 'claude', date, prompt: 'Does he mean slowly, or on purpose?', anchor: { textId: `t-${WALDEN}-3`, block: block.id, quote }, response: ['Both, and the word carries the second inside the first. To deliberate is to weigh; he goes where there is little enough to weigh each thing.'],
+  const [, quote] = MARKS[0], here = whereIs(dir, WALDEN, quote), date = new Date(Date.now() - 2 * DAY).toISOString();
+  if (here) put('summons/s-1.json', { id: 's-1', agent: 'claude', date, prompt: 'Does he mean slowly, or on purpose?', anchor: { textId: here.textId, block: here.block.id, quote }, response: ['Both, and the word carries the second inside the first. To deliberate is to weigh; he goes where there is little enough to weigh each thing.'],
     turns: [{ id: 't1', by: 'you', text: 'Does he mean slowly, or on purpose?', date, status: 'done' }, { id: 't2', by: 'claude', text: 'Both, and the word carries the second inside the first. To deliberate is to weigh; he goes where there is little enough to weigh each thing.', date, status: 'done' }] });
 }
 
 export async function sent(dir, { base, headers }) {
   const missing = [], send = async (url, body, method = 'POST') => { const r = await fetch(base + url, { method, headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }); if (!r.ok) { missing.push(`${url}: ${r.status} ${(await r.text()).slice(0, 120)}`); return {}; } return r.json(); };
   const passages = [];
-  for (const [book, n, words, note] of MARKS) {
-    const plain = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"'), block = read(dir, book, n).blocks.find((b) => b.text && plain(b.text).includes(plain(words)));
-    if (!block) { missing.push(`not in ${book}-${n}: ${words}`); continue; }
-    const start = plain(block.text).indexOf(plain(words)), quote = block.text.slice(start, start + words.length), textId = `t-${book}-${n}`;
+  for (const [book, words, note] of MARKS) {
+    const here = whereIs(dir, book, words); if (!here) { missing.push(`not in ${book}: ${words}`); continue; }
+    const { textId, block } = here, start = plain(block.text).indexOf(plain(words)), quote = block.text.slice(start, start + words.length);
     await send('/api/annotations', { textId, block: block.id, start, end: start + quote.length, quote, kind: note ? 'note' : 'mark', ...(note && { note }) });
     passages.push({ ref: block.id, quote, workId: 'w-' + book, textId, blockId: block.id, start, end: start + quote.length });
   }
