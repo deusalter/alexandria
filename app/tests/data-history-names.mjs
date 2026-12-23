@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { moveToTrash, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, findSoundVersions, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { getDraft, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -532,6 +532,23 @@ try {
         assert.deepEqual(await a.held(), ['The quay.\n']);
       }
     }
+  });
+
+  await check('a folder you made yourself among the drafts has its earlier days too', async () => {
+    const a = await archive('own-folder');
+    const rel = 'manuscripts/Old novel/One.md';
+    await fs.mkdir(path.join(a.dir, 'manuscripts', 'Old novel'));
+    for (const n of [1, 2]) {
+      await fs.writeFile(path.join(a.dir, rel), `As it was on day ${n}.\n`);
+      await a.day(n);
+    }
+    const { versions } = await listPageHistory(a.dir, { relPath: rel });
+    assert.deepEqual(versions.map((v) => v.day).sort(), DAYS.slice(0, 2));
+    await restorePageVersion(a.dir, { relPath: rel, versionId: versions.find((v) => v.day === DAYS[0]).id });
+    assert.equal(await fs.readFile(path.join(a.dir, rel), 'utf8'), 'As it was on day 1.\n');
+    await fs.writeFile(path.join(a.dir, rel), '');
+    const found = await findSoundVersions(a.dir, [rel], { sound: (_, buf) => buf.length > 0, here: async () => true });
+    assert.ok(found.has(rel), 'the archive check offers it when the file is broken');
   });
 
   await check('a file of yours from before the chapter, under a name that the chapter had only later, is not its day', async () => {

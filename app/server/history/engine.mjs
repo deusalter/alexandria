@@ -17,7 +17,8 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -129,7 +130,7 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const clean = normalizePosix(relPath);
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
-  if (area !== 'manuscripts' || !name?.toLowerCase().endsWith('.md') || more.length) return page;
+  if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
   const days = manifests || (await readAllSnapshotManifests(archiveDir)); // newest first
@@ -964,9 +965,10 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
 
 /**
  * For each path, the newest day whose copy `sound` accepts, with the days read once for all of them. `here` says
- * whether a stored copy may be opened (one that is only in the cloud is not).
+ * whether a stored copy may be opened (one that is only in the cloud is not). A chapter that no day has whole is looked
+ * for in the versions of its draft. `held` is given every path that some day has, whole or not.
  */
-export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
+export async function findSoundVersions(archiveDir, relPaths, { sound, here, held = new Set() }) {
   const base = path.resolve(archiveDir);
   const manifests = await readAllSnapshotManifests(base);
   const found = new Map();
@@ -976,10 +978,20 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
     for (const m of page ? manifests : []) {
       const entry = await entryOnDay(base, m, page);
       if (!entry?.obj || !entry.sha256) continue;
+      held.add(relPath);
       if (!(await here(safeResolve(historyObjectsDir(base), ...entry.obj.split('/'))))) continue;
       const buf = await readHistoryObject(base, entry.obj, entry.sha256);
       if (!buf || !sound(relPath, buf)) continue;
-      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day });
+      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day, at: m.at });
+      break;
+    }
+    if (found.has(relPath) || !page?.chapter) continue;
+    const kept = (await listManuscriptChapterVersions(base, page.chapter)).sort((a, b) => (a.at < b.at ? 1 : -1));
+    if (kept.length) held.add(relPath);
+    for (const v of kept) {
+      const { buf } = await loadPageVersionBytes(base, relPath, v.id).catch(() => ({}));
+      if (!buf || !sound(relPath, buf)) continue;
+      found.set(relPath, { versionId: v.id, day: v.day, at: v.at });
       break;
     }
   }
@@ -1836,6 +1848,12 @@ function trashFilenameMatchesRelPath(trashName, relPath, alternateRelPaths = [])
   return null;
 }
 
+/** When this copy in `.trash/` was made, if by its name it is one of this page; else null. */
+export function trashStampFor(trashName, relPath) {
+  const ts = trashFilenameMatchesRelPath(trashName, relPath);
+  return ts && parseTrashTimestampIso(ts);
+}
+
 async function listTrashVersionsForPath(archiveDir, copies) {
   const [relPath, ...alternateRelPaths] = copies.paths;
   const base = path.resolve(archiveDir);
@@ -2329,6 +2347,7 @@ async function restorePageVersionUnlocked(
   const manifests = await readAllSnapshotManifests(base);
   const page = await pageOf(base, resolvedPath, manifests);
   await ensureDir(path.dirname(targetAbs));
+  if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   await atomicWriteFile(targetAbs, loaded.buf);
   if (page.chapter && !page.chapter.now) {
     try {

@@ -1,5 +1,6 @@
 /* Zwischenraum — theme manifest, graph registration, and slots. Ported from design/directions/03-atlas. */
 import * as kit from '../../js/theme-kit.js';
+import { strand } from './strand.js';
 
 const lum = hex => { const n = parseInt((hex || '#777').slice(1), 16); return ((n >> 16 & 255) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114) / 255; };
 // Gelatin-silver tonal curve: preserves light/dark variation while keeping mid-greys clear of the <4.5:1 contrast dead zone.
@@ -22,6 +23,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
+    strand,
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
       kit.stand(el, ctx, {
