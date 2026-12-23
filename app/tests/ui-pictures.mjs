@@ -51,8 +51,8 @@ try {
       return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
     };
   });
-  const open = async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`).then(() => page.reload());
+  const open = async (how = 'fresh&') => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?${how}nohint&theme=mordant#graph/pictures`).then(() => page.reload());
     await page.waitForSelector('.pictures[data-ready]');
   };
   const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
@@ -204,19 +204,25 @@ try {
       const file = path.join(srv.archiveDir, 'compositions', 'embers-under-glass.jpg'),
         was = fs.readFileSync(file, 'base64');
       await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Low Tide', author: 'Clara Fenwick', year: '1901' }), 'two.epub');
-      await open();
+      await open('');
       for (let i = 0; i < 9 && (await page.getAttribute('.sh[data-here]', 'data-id')) !== 'embers-under-glass'; i++) {
         await page.keyboard.press('ArrowRight');
         await page.waitForTimeout(150);
       }
       const now = page.locator('.sh[data-here][data-id=embers-under-glass] .sh-pic[src^="blob:"]');
       await now.waitFor();
-      const is = await now.evaluate(async img => {
-        const read = new FileReader();
-        const blob = await (await fetch(img.src)).blob();
-        return new Promise(done => ((read.onload = () => done(read.result.split(',')[1])), read.readAsDataURL(blob)));
-      });
-      must(is.startsWith('/9j/') && is !== was, 'the picture is not of today');
+      const off = await now.evaluate(async (img, kept) => {
+        const seen = async src => {
+          const i = Object.assign(new Image(), { src }),
+            pen = new OffscreenCanvas(64, 40).getContext('2d');
+          await i.decode();
+          pen.drawImage(i, 0, 0, 64, 40);
+          return pen.getImageData(0, 0, 64, 40).data;
+        };
+        const [a, b] = [await seen(img.src), await seen(kept)];
+        return a.reduce((most, v, k) => Math.max(most, Math.abs(v - b[k])), 0);
+      }, `data:image/jpeg;base64,${was}`);
+      must(off > 30, `the picture is not of today: ${off}`);
       must(fs.readFileSync(file, 'base64') === was, 'the one that is kept was changed');
     },
   );
