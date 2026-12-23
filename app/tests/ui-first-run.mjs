@@ -23,6 +23,12 @@ try {
     ok(!bad.length, bad.join('; ')); ok(await page.locator('.primary').count() === 1 && await page.locator('.primary').innerText() === 'Add your own', 'one thing stands out: your own books'); await page.close();
   });
 
+  let words = '';
+  await runner.check('with no book yet, every look is still shown with words set in it', async () => {
+    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = await page.locator('.look[aria-checked=true] .look-words').textContent();
+    ok(await page.locator('.look').count() === await page.locator('.look .look-words').count(), 'some have none');
+    ok(await page.evaluate(() => { const b = document.querySelector('.look[aria-checked=true]'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
+  });
   const page = await open('mordant', [1280, 800]); await ten(page);
   await runner.check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
     await page.locator('.shelf').focus(); await page.keyboard.press('ArrowLeft'); // from the first round to the last
@@ -45,6 +51,11 @@ try {
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);
+  });
+  await runner.check('those words are the book\'s own', async () => {
+    const get = async (at) => (await fetch(srv.baseUrl + at, { headers: srv.headers })).json(), { workId } = (await get('/api/starters')).books.find((b) => b.title === 'The Divine Comedy');
+    const its = (await get(`/api/works/${workId}/texts?include=blocks`)).texts.flatMap((t) => (t.blocks || []).map((b) => b.text)).join('\n').split('\n').map((l) => l.trim()).filter(Boolean), at = its.indexOf(words.split('\n')[0]);
+    ok(words && at >= 0 && its.slice(at, at + 6).join('\n') === words, at < 0 ? 'the first line is not in the book' : its.slice(at, at + 6).join(' / '));
   });
   await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => runner.check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
     const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); let last = '';
