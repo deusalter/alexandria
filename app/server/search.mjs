@@ -1342,10 +1342,11 @@ const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], nul
  * it is there: such a word is looked for by itself and counts only where it can be seen.
  *   words            [{ word, stands(norm) }], as `askedFor` gives them
  *   rowsFor(words)   rows, best first, for any of the words
+ *   look             how many rows are read for a word that is hidden in some of them, before it counts as nowhere
  *   read(row)        { key, raw, sent } — the text as it is and as it leaves — or null for what may not be read, which
  *                    takes no place
  */
-export async function rowsAsSeen(words, { most, rowsFor, read }) {
+export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }) {
   const found = new Map();
   let open = words;
   const alone = [];
@@ -1379,7 +1380,7 @@ export async function rowsAsSeen(words, { most, rowsFor, read }) {
         n += 1;
       }
       looked += 1;
-      if (n >= most || looked >= most * 5) break;
+      if (n >= most || looked >= look) break;
     }
   }
   return [...found.values()];
@@ -1444,6 +1445,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const rows = new Map(); // an entry is read once, as it leaves
     const entries = (await rowsAsSeen(words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) })), {
       most: limit * 4,
+      look: 1000, // they are all in the index, so it takes no time
       rowsFor: (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, false)),
       read(id) {
         if (!rows.has(id)) {

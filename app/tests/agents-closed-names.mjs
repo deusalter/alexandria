@@ -137,18 +137,19 @@ await check('an address that opens a closed note in Obsidian does not say its na
   await note('vault/quiet/Dad\'s ledger (old).md', 'Sums.\n');
   const to = 'obsidian://open?vault=Mine&file=';
   for (const name of ['vault%2Fquiet%2FMarigold%20ledger', 'quiet%2FMarigold%20ledger.md', 'Marigold%20ledger', 'Marigold+ledger', 'quiet%252FMarigold%2520ledger', "quiet%2FDad's%20ledger%20(old)", "Dad's%20ledger%20(old).md", 'quiet%2FMarigold%20ledger%23Spring']) {
-    for (const [before, after] of [['', ''], ['See ', '.'], ['See ', ', then'], ['See ', ': yes'], ['`', '`'], ['**', '**'], ['_', '_'], ['|', '|'], ['(', ')'], ['(see ', ').'], ['“', '”'], ["'", "'"], ['', '&heading=Spring'], ['[then](', ')'], ['<', '>'], ['', '，然后'], ['{"url":"', '"}']]) {
+    for (const [before, after] of [['', ''], ['See ', '.'], ['See ', ', then'], ['See ', ': yes'], ['`', '`'], ['**', '**'], ['_', '_'], ['|', '|'], ['(', ')'], ['(see ', ').'], ['“', '”'], ["'", "'"], ['', '&heading=Spring'], ['[then](', ')'], ['<', '>'], ['', '，然后'], ['{"url":"', '"}'],
+      ['Is it ', '?'], ['', '?!'], ['(', '?)'], ['**', '?**'], ['<', '?>'], ['%%', '%%'], ['', '='], ['', '%'], ['', '%3F'], ['', '%20again'], ['', '/?'], ['', '…'], ['"', '\\nNext"'], ['[then](', '?)'], ['[Marigold ledger](', '?)'], ['[Marigold ledger](<', '?>)']]) {
       const text = `${before}${to}${name}${after}`;
       const sent = await hideClosedNames(dir, text);
       assert.ok(!/marigold|dad|ledger|spring/i.test(sent), `${text} went out as ${sent}`);
-      assert.ok(sent.startsWith(before.replace(/\($/, '')), `${text} lost its beginning: ${sent}`);
+      assert.ok(sent.startsWith(before.replace(/\(?<?$/, '').replace('Marigold ledger', '…')), `${text} lost its beginning: ${sent}`);
     }
   }
-  for (const text of ['obsidian://vault/Mine/quiet/Marigold%20ledger.', 'obsidian:///home/me/Mine/vault/quiet/Marigold%20ledger.md', 'obsidian://open?path=C%3A%5CMine%5Cvault%5Cquiet%5CMarigold%20ledger.md', '[it](file:///C:/Mine/vault/quiet/Marigold%20ledger.md)', 'obsidian://open?vault=Mine&amp;file=Marigold%20ledger', 'obsidian://open?vault=Mine&file=Marigold%20led…', 'obsidian://open?file=quiet%2FMarig...']) {
+  for (const text of ['obsidian://vault/Mine/quiet/Marigold%20ledger.', 'obsidian:///home/me/Mine/vault/quiet/Marigold%20ledger.md', 'obsidian://open?path=C%3A%5CMine%5Cvault%5Cquiet%5CMarigold%20ledger.md', '[it](file:///C:/Mine/vault/quiet/Marigold%20ledger.md)', 'obsidian://open?vault=Mine&amp;file=Marigold%20ledger', 'obsidian://open?vault=Mine&file=Marigold%20led…', 'obsidian://open?file=quiet%2FMarig...', 'obsidian://new?vault=Mine&name=Marigold%20ledger', 'obsidian://search?vault=Mine&query=Marigold%20ledger?', 'obsidian://advanced-uri?vault=Mine&uid=7&filepath=quiet%2FMarigold%20ledger.md?', '[Marigold ledger](obsidian://open?vault=Mine&file=Marig…', '[Marigold ledger](file:///C:/Mine/vault/quiet/Marigold%20ledger.md?)']) {
     const sent = await hideClosedNames(dir, text);
     assert.ok(!/marig|ledger/i.test(sent), `${text} went out as ${sent}`);
   }
-  for (const text of ['See obsidian://open?vault=Mine&file=vault%2Fopen%2FLighthouse%20log.', '**obsidian://open?file=Lighthouse%20log** and https://example.org/Marigold%20ledger', 'obsidian://open?vault=Mine', 'file:///C:/Pictures/Lamp.png']) assert.equal(await hideClosedNames(dir, text), text);
+  for (const text of ['See obsidian://open?vault=Mine&file=vault%2Fopen%2FLighthouse%20log.', 'Is it obsidian://open?vault=Mine&file=vault%2Fopen%2FLighthouse%20log?', '%%obsidian://open?file=Lighthouse%20log%%', '[the log](obsidian://open?file=Lighthouse%20log&heading=June?)', 'obsidian://open?file=Not%20there?', '**obsidian://open?file=Lighthouse%20log** and https://example.org/Marigold%20ledger', 'obsidian://open?vault=Mine', 'file:///C:/Pictures/Lamp.png']) assert.equal(await hideClosedNames(dir, text), text);
 });
 
 await check('a prompt is sent without the closed names', async () => {

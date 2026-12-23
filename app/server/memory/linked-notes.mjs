@@ -575,14 +575,15 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 /** How many pages one search reads. */
 const NOTES_READ = 80;
 
-function buildOrFtsExpr(rawQuery) {
-  const tokens = bare(rawQuery)
-    .normalize('NFKC')
-    .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu) || [];
-  const unique = [...new Set(tokens.filter((t) => t.length >= 2))].slice(0, 12);
-  if (unique.length === 0) return '';
-  return unique.map((t) => `"${t}"*`).join(' OR ');
+/** The words as the index is asked for them: a short word stands for itself, a longer one also for what begins with it. */
+function buildOrFtsExpr(words) {
+  const unique = new Map();
+  for (const { word, prefix } of words) {
+    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
+      if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || /[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u.test(t));
+    }
+  }
+  return [...unique].map(([t, begins]) => `"${t}"${begins ? '*' : ''}`).join(' OR ');
 }
 
 /**
@@ -646,7 +647,7 @@ export async function searchAllowedLinkedNotes(
   const candidatePaths = new Set(await rowsAsSeen(asked, {
     most: NOTES_READ,
     * rowsFor(some) {
-      const ftsExpr = buildOrFtsExpr(some.map((w) => w.word).join(' '));
+      const ftsExpr = buildOrFtsExpr(some);
       for (let at = 0, n = 250; ftsExpr; at += n, n *= 4) {
         let rows;
         try { rows = ranked.all(ftsExpr, n, at); } catch { return; } // not a question the index understands

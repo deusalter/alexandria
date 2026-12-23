@@ -33,9 +33,15 @@ page('Board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'In
 for (let i = 0; i < 50; i++) await createMemoryEntry(dir, { title: 'A day', body: LOUD, date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10) });
 await createMemoryEntry(dir, { title: 'A long day', body: `${far} lantern, [[Diary/Xylophone|that]]. ${far}`, date: '2026-03-20' });
 await createMemoryEntry(dir, { title: 'Another', body: `${far} lantern, [[Diary/Xylophone#The quarrel in Trieste|that]]. ${far}`, date: '2026-03-21' });
+// A private page that many days are about, and one longer day that says the same name in plain words.
+page('People/Anna.md', 'x');
+for (let i = 0; i < 260; i++) page(`Days/day-${i}.md`, '[[People/Anna|she]] called.');
+page('Days/that day.md', `${far} Anna in plain words. ${far}`);
+for (let i = 0; i < 30; i++) await createMemoryEntry(dir, { title: 'A call', body: '[[People/Anna|she]] called.', date: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10) });
+await createMemoryEntry(dir, { title: 'A call', body: `${far} Anna in plain words. ${far}`, date: '2025-03-01' });
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: 'I went after [[Shut/Fjord|a page]] left the table.' });
-await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); await setExclusion(dir, 'note:Diary/Xylophone.md', true);
+await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for (const ref of ['note:Diary/Xylophone.md', 'note:People/Anna.md']) await setExclusion(dir, ref, true);
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'all', projects: [], places: [''] } } });
 
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: root, env: { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') } });
@@ -45,13 +51,17 @@ try {
   await check('a hidden name lifts no page and no day over the others, at any length of the answer', async () => {
     for (const more of [{}, { limit: 25 }, { limit: 1 }, { kind: 'memory' }, { kind: 'linked-note', limit: 25 }]) {
       const none = await search('lantern zqnowhere', more); ok(/ref="/.test(none), 'nothing is found at all');
-      for (const w of ['xylophone', 'xylo', 'Diary', 'quarrel', 'Trieste', 'marimba', 'fjord']) { const got = await search(`lantern ${w}`, more); ok(got === none, `"${w}" ${JSON.stringify(more)} changes the answer:\n${got.slice(0, 700)}\n---\n${none.slice(0, 700)}`); }
+      for (const w of ['xylophone', 'xylo', 'xyl', 'xy', 'Diary', 'dia', 'di', 'quarrel', 'Trieste', 'marimba', 'fjord']) { const got = await search(`lantern ${w}`, more); ok(got === none, `"${w}" ${JSON.stringify(more)} changes the answer:\n${got.slice(0, 700)}\n---\n${none.slice(0, 700)}`); }
     }
     for (const w of ['xylophone', 'quarrel', 'marimba', 'fjord']) ok(await search(w) === await search('zqnowhere'), `"${w}" finds something`);
   });
   await check('a word that can be seen still brings its page to the top, and what is private takes no place', async () => {
     ok(/Aaa\/seen\.md/.test((await search('lantern bassoon')).split('ref="')[1]), 'the page with both words is not first');
     ok(/Aaa\/seen\.md/.test(await search('lantern bassoon xylophone')), 'beside a hidden name it is gone'); ok((await search('lantern marimba', { kind: 'linked-note', limit: 25 })).split('ref="').length === 26, 'private pages take places');
+  });
+  await check('a name you also say in plain words is found there, however many pages link to the private one', async () => {
+    const { text } = await client.call('search_archive', { query: 'anna' }); ok(/that day\.md/.test(text) && !/day-\d/.test(text), text.slice(0, 900));
+    const one = (await client.call('search_archive', { query: 'anna', kind: 'memory', limit: 1 })).text; ok(/h-2025-03-01/.test(one), one.slice(0, 900));
   });
   await check('a quotation cannot be used to try a hidden name, and one with the name left out is found', async () => {
     const propose = (quote) => client.call('propose_note', { target: `${manuscript.id}/01`, note: 'x', quote }), right = await propose('after [[Shut/Fjord'), wrong = await propose('after [[Shut/Other');

@@ -29,7 +29,7 @@ const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(
 /** `[Na` cut inside the words of a link. */
 const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]?\(?<?[./]*)${STOP}`, 'g');
 /** The words of a link whose address was hidden, with their `[` or cut off before it. */
-const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\(…)`, 'g');
+const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\((?:<?(?:obsidian|file):\/\/)?…)`, 'gi');
 /** `](path/Na` and `th/Name.md)`. */
 const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
 const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
@@ -66,47 +66,55 @@ export function hiddenLink(raw) {
 /** An address that opens a page in Obsidian, or its file, says the page's name: `obsidian://open?vault=Mine&file=Diary%2FMarch`. */
 const PAGE_ADDRESS = /(?:obsidian|file):\/\/[^\s<>"]+/gi;
 
-/** What such an address points at, as it may have been written: with a + for a space, or encoded twice. */
+/** What such an address names, as it may have been written: with a + for a space, or encoded twice. */
 function addressed(address) {
   const [, app, rest] = /^\s*(obsidian|file):\/\/(.*)$/is.exec(address) || [];
   if (!app) return [];
   const [, before, asked = ''] = /^([^?#]*)(?:\?([\s\S]*))?$/.exec(rest) || [null, rest];
-  let to = '';
-  if (app.toLowerCase() === 'file') to = before;
-  else {
-    to = asked.split('&').map((part) => /^(?:amp;)?(?:file|path|filepath|filename)=([\s\S]+)$/i.exec(part)?.[1]).find(Boolean)
-      || /^vault\/[^/]+\/([\s\S]+)$/i.exec(before)?.[1] || /^\/([\s\S]+)$/.exec(before)?.[1] || '';
-  }
-  return to ? [...new Set([to, to.replace(/\+/g, ' ')].flatMap((t) => [decoded(t), decoded(decoded(t))]))] : [];
+  // Whatever it asks for may be a page (file, path, name, query …), but for the vault it stands in.
+  const all = app.toLowerCase() === 'file' ? [before] : [
+    ...asked.split('&').map((part) => /^(?:amp;)?(?!vault=)[^=]*=([\s\S]+)$/i.exec(part)?.[1]),
+    /^vault\/[^/]+\/([\s\S]+)$/i.exec(before)?.[1] || /^\/([\s\S]+)$/.exec(before)?.[1],
+  ];
+  return [...new Set(all.filter(Boolean).flatMap((to) => [to, to.replace(/\+/g, ' ')]).flatMap((t) => [decoded(t), decoded(decoded(t))]))];
 }
 
-/** Whether the page an address points at is 'closed' or 'open', by as much of its path as is known here; null for neither. */
+/** Whether what an address names is 'closed' or 'open', by as much of its path as is known here; null for neither. */
 function addressState(names, address) {
+  let open = false;
   for (const to of addressed(address)) {
     if (names.is(fold(to))) return 'closed';
     const parts = targetName(to).split('/');
     for (let i = 0; i < parts.length; i += 1) {
       const tail = parts.slice(i).join('/');
       if (tail && (names.has(tail) || names.has(bare(tail)))) return 'closed';
-      if (tail && (names.open(tail) || names.open(bare(tail)))) return 'open';
+      if (tail && (names.open(tail) || names.open(bare(tail)))) { open = true; break; }
     }
   }
-  return null;
+  return open ? 'open' : null;
 }
 
 /**
- * A page's address in a text, without the name if the page is closed. Where the address ends is not marked: a full stop,
- * a bracket or a star after it may belong to it or to the sentence. So the longest beginning that names a page decides.
+ * Where the name in an address ends, if what it names is closed; -1 if not. The end is not marked: whatever stands there
+ * may belong to the name or to the sentence. So the longest beginning that names a page decides.
  */
-function hideAddress(raw, names) {
+function closedUntil(names, raw) {
   const ends = [raw.length];
-  for (let i = raw.length - 1; i > 0; i -= 1) if (!/[a-z0-9%/=&?]/i.test(raw[i])) ends.push(i);
-  const scheme = /^[a-z]+:\/\//i.exec(raw)[0];
-  for (const end of ends.slice(0, 200)) {
-    const is = addressState(names, raw.slice(0, end));
-    if (is === 'open') return raw;
-    if (is === 'closed') return `${scheme}…${raw.slice(end)}`;
+  // Not where the path goes on: a folder on the way is not what it points at.
+  for (let i = raw.length - 1; i > 0; i -= 1) if (!/[a-z0-9]/i.test(raw[i]) && !/^(?:\/|%2f|%5c)[a-z0-9%]/i.test(raw.slice(i, i + 4))) ends.push(i);
+  for (const end of ends.slice(0, 1000)) {
+    const is = addressState(names, raw.slice(0, end)), escaped = /^(?:%[0-9a-f]{2}[a-z0-9]*)+/i.exec(raw.slice(end))?.[0] || '';
+    if (is === 'closed') return end + escaped.length;
+    if (is === 'open' && !escaped) return -1;
   }
+  return -1;
+}
+
+/** A page's address in a text, without the name if the page is closed. */
+function hideAddress(raw, names) {
+  const scheme = /^[a-z]+:\/\//i.exec(raw)[0];
+  const end = closedUntil(names, raw);
+  if (end > 0) return `${scheme}…${raw.slice(end)}`;
   // Cut short, it may be the beginning of a name.
   const cut = /^([\s\S]*?)(?:%[0-9a-f]?)?(?:…|\.\.\.)/i.exec(raw)?.[1];
   const starts = cut && addressed(cut).some((to) => { const t = targetName(to); return Boolean(t) && names.some((name) => name.startsWith(t) || t.split('/').some((_, i, all) => i > 0 && name.startsWith(all.slice(i).join('/')))); });
@@ -118,7 +126,7 @@ export function namesClosed(names, target) {
   const t = targetName(target);
   // A title first, as it stands or without its heading: it may hold a # or begin like an address ("Data: a diary").
   if (names.is(fold(target)) || names.is(t)) return true;
-  if (/^\s*(?:obsidian|file):\/\//i.test(target)) return addressState(names, target) === 'closed';
+  if (/^\s*(?:obsidian|file):\/\//i.test(target)) return closedUntil(names, target.trim()) > 0;
   // A web address is no name of yours, whatever its path says.
   if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
   return Boolean(t) && (names.has(t) || names.has(bare(t)));
