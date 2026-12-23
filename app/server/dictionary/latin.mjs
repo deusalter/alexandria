@@ -22,8 +22,30 @@ export function release() {
   held = null;
 }
 
-/** The headwords `key` (a Latin word as yours.mjs spells it) may be a form of, the likeliest first. */
-export function headwords(key) {
+// Common irregular paradigms and compound pronouns missing from or shadowed in Whitaker's packed table.
+// Every key and headword is already u/i-folded (as yours.mjs keyOf produces for 'la').
+const EXTRA = new Map();
+function addForms(headword, forms) {
+  for (const form of forms) {
+    if (form === headword) continue;
+    const list = EXTRA.get(form);
+    if (!list) EXTRA.set(form, [headword]);
+    else if (!list.includes(headword)) list.push(headword);
+  }
+}
+
+addForms('uolo', ['uis', 'uult', 'uultis', 'uolt', 'uoltis']);
+addForms('nolo', ['nonuis', 'nonuult', 'nonuultis']);
+addForms('malo', ['mauis', 'mauult', 'mauultis']);
+addForms('bos', ['bobus', 'bubus', 'boum']);
+addForms('malus', ['pessimus', 'pessima', 'pessimum', 'pessimi', 'pessimae', 'pessimo', 'pessimam', 'pessimorum', 'pessimarum', 'pessimis', 'pessimos', 'pessimas', 'pessime']);
+addForms('specus', ['specui', 'specum', 'specu', 'specuum', 'specubus', 'specibus']);
+addForms('deus', ['di', 'dii', 'dis', 'diis']);
+addForms('quidam', ['quaedam', 'quoddam', 'quiddam', 'cuiusdam', 'cuidam', 'quendam', 'quemdam', 'quandam', 'quamdam', 'quodam', 'quadam', 'quorundam', 'quorumdam', 'quarundam', 'quarumdam', 'quibusdam', 'quosdam', 'quasdam']);
+addForms('quisque', ['quaeque', 'quodque', 'quidque', 'quicque', 'cuiusque', 'cuique', 'quemque', 'quamque', 'quoque', 'quaque', 'quorumque', 'quarumque', 'quibusque', 'quosque', 'quasque']);
+addForms('idem', ['eadem', 'eiusdem', 'eidem', 'eundem', 'eumdem', 'eandem', 'eamdem', 'eodem', 'iidem', 'isdem', 'iisdem', 'eisdem', 'eorundem', 'earundem', 'eorumdem', 'earumdem', 'eosdem', 'easdem']);
+
+function packedHeadwords(key) {
   const packed = table();
   const { first } = packed.meta;
   let low = 0;
@@ -43,4 +65,12 @@ export function headwords(key) {
     if (form > key) break;
   }
   return [];
+}
+
+/** The headwords `key` (a Latin word as yours.mjs spells it) may be a form of, the likeliest first. */
+export function headwords(key) {
+  const extra = EXTRA.get(key);
+  const fromTable = packedHeadwords(key);
+  if (!extra) return fromTable;
+  return [...new Set([...extra, ...fromTable])];
 }

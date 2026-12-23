@@ -38,11 +38,38 @@ function inflections(word, known) {
 // Maps, not objects: a word like "constructor" must find nothing here.
 const PRONOUNS = new Map([['others', 'other'], ['theirs', 'their'], ['yourselves', 'yourself']]);
 
+const OLD_SPELLINGS = [
+  ['antient', 'ancient'],
+  ['compleat', 'complete'],
+  ['deceipt', 'deceit'],
+  ['receit', 'receipt'],
+  ['phancy', 'fancy'],
+];
+
+/** Old spellings of a word not kept under its own letters ("antient", "compleat", "cœlestial", "almanack"). */
+function oldSpellings(word) {
+  const out = [];
+  for (const [oldPart, modernPart] of OLD_SPELLINGS) {
+    if (word.includes(oldPart)) {
+      const next = word.replaceAll(oldPart, modernPart);
+      out.push({ base: next, kinds: '' }, ...inflections(next, false));
+    }
+  }
+  // Classical digraphs ("cœlestial", "æther", "mediæval") only inside longer words, never Latin -ae plurals or "foes".
+  if (word.length >= 6) {
+    if (/oe(?!s?$)/.test(word)) out.push({ base: word.replaceAll('oe', 'e'), kinds: '' });
+    if (/ae(?!s?$)/.test(word)) out.push({ base: word.replaceAll('ae', 'e'), kinds: '' });
+  }
+  return out;
+}
+
 /**
  * Comparison, adverbs, possessives, the old verb endings and old spellings. Only for a word that is not there
  * itself, so that "forest", "best" and "teeth" are left alone.
  */
 function others(word) {
+  const dStem = word.endsWith("'d") ? word.slice(0, -2) : '';
+  const stStem = word.endsWith("'st") ? word.slice(0, -3) : '';
   return [
     ...swap(word, "'s", '', ''),
     ...swap(word, "s'", 's', ''),
@@ -55,7 +82,14 @@ function others(word) {
     ...swap(word, 'iest', 'y', 'av'),
     ...swap(word, 'ier', 'y', 'a'),
     ...swap(word, "'st", '', 'v', 2),
-    ...(word.endsWith("'d") ? [...swap(word, "'d", '', 'v', 2), ...stems(`${word.slice(0, -2)}ed`, 'ed', 'v', 2)] : []),
+    ...(stStem.length >= 2 ? [{ base: `${stStem}e`, kinds: 'v', unlessForm: stStem }] : []),
+    ...stems(word, 'edst', 'v', 2),
+    ...(word.endsWith("'dst") ? [...stems(`${word.slice(0, -4)}ed`, 'ed', 'v', 2), ...swap(word, "'dst", 'd', 'v', 2)] : []),
+    ...(dStem.length >= 2 ? [
+      ...swap(word, "'d", '', 'v', 2),
+      ...stems(`${dStem}ed`, 'ed', 'v', 2),
+      { base: `${dStem}ed`, kinds: '', unlessForm: dStem },
+    ] : []),
     ...swap(word, "in'", 'ing', '', 2),
     ...swap(word, 'ly', '', 'a', 3),
     ...swap(word, 'ily', 'y', 'a', 2),
@@ -68,8 +102,10 @@ function others(word) {
     ...swap(word, 'xion', 'ction', '', 3),
     ...swap(word, 'ick', 'ic', '', 3), // "musick", "publick"
     ...swap(word, 'icks', 'ic', '', 3),
+    ...swap(word, 'ack', 'ac', '', 4), // "almanack", "zodiack"
     ...swap(word, 'men', 'man', 'n', 3), // "workmen"
     ...swap(word, 'pt', 'p', 'v', 2), // "stript", "dropt"
+    ...oldSpellings(word),
     ...(PRONOUNS.has(word) ? [{ base: PRONOUNS.get(word), kinds: '' }] : []),
     ...(word.startsWith("o'er") ? [{ base: `over${word.slice(4)}`, kinds: '' }] : []),
     // "ev'ry", "heav'n": a letter left out for the metre.
@@ -77,11 +113,12 @@ function others(word) {
   ];
 }
 
-// Two words written as one. Each half is answered; "'d" is had or would, so only the pronoun is.
+// Two words written as one. Each half is answered; "'d" and "'dst" are had or would, so only the pronoun is.
 const NOT = new Map([["won't", 'will'], ["can't", 'can'], ["shan't", 'shall']]);
 const HELPERS = new Set('do does did is are was were have has had could would should must need dare might may'.split(' '));
-const PERSONS = 'i|you|he|she|it|we|they|who|that|there|what';
+const PERSONS = 'i|you|he|she|it|we|they|thou|ye|who|that|there|what';
 const SECOND = new Map([['ll', 'will'], ['re', 'are'], ['ve', 'have'], ['m', 'am']]);
+const THOU_SECOND = new Map([['lt', 'will'], ['rt', 'be'], ['st', 'have']]);
 
 /** The words a contraction is made of, or null. */
 export function contraction(word) {
@@ -91,6 +128,8 @@ export function contraction(word) {
   if (not) return HELPERS.has(not[1]) ? [not[1], 'not'] : null;
   const it = /^'?t(is|was|were|will|would)$/.exec(word);
   if (it) return ['it', it[1]];
+  const thou = /^thou'(lt|rt|st|dst)$/.exec(word);
+  if (thou) return thou[1] === 'dst' ? ['thou'] : ['thou', THOU_SECOND.get(thou[1])];
   const person = new RegExp(`^(${PERSONS})'(ll|d|re|ve|m)$`).exec(word);
   if (person) return person[2] === 'd' ? [person[1]] : [person[1], SECOND.get(person[2])];
   return null;
@@ -99,7 +138,7 @@ export function contraction(word) {
 // The old second and third persons that no ending rule reads rightly: "canst" is not from "cane".
 const OLD_VERBS = new Map(Object.entries({ art: 'be', wast: 'be', wert: 'be', hast: 'have', hadst: 'have', hath: 'have', dost: 'do',
   didst: 'do', doth: 'do', canst: 'can', couldst: 'can', wilt: 'will', wouldst: 'will', shalt: 'shall', shouldst: 'shall',
-  mayst: 'may', mightst: 'may', saith: 'say' }));
+  mayst: 'may', mightst: 'may', saith: 'say', "mad'st": 'make', madest: 'make' }));
 
 export function guesses(word, known) {
   if (OLD_VERBS.has(word)) return [{ base: OLD_VERBS.get(word), kinds: '' }];
