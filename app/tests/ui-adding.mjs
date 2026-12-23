@@ -113,13 +113,19 @@ try {
     await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead [aria-label^="Order"]')), 'the keyboard has left the button');
   });
   // Near the end: with so many books the shelf is a bookcase, and the strip under it shows no note.
-  await runner.check('books on a disk that is unplugged wait for it, the line says so, and they come when it is back', async () => {
-    const shelf = path.join(srv.archiveDir, 'Sea shelf'), before = (await works()).length;
+  const shelf = path.join(srv.archiveDir, 'Sea shelf'); let before = 0;
+  await runner.check('books on a disk that is unplugged wait for it, and the line says so', async () => {
+    before = (await works()).length;
     fs.mkdirSync(shelf); for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(shelf, `Log ${i}.md`), words(`Log ${i}`));
     const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
     await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
-    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” is not there\. \d+ wait for it\.\s+Stop$/, 'the line');
-    fs.renameSync(shelf + ' away', shelf); await waitForCondition(async () => !await line.isVisible() && (await works()).length === before + 30, 'they do not come', 40000);
+    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line');
+    const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }]].map(cannotBeFound); });
+    ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them.', said.join(' | '));
+  });
+  await runner.check('when the disk is back they go on by themselves, and the line goes', async () => {
+    await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
+    await waitForCondition(async () => (await works()).length === before + 30, 'they do not come', 40000); await waitForCondition(async () => !await line.isVisible(), 'the line stays');
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');
