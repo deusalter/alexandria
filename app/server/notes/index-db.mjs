@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces } from '../bare.mjs';
+import { bare, bareWithPlaces, plain } from '../bare.mjs';
+import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -1769,21 +1770,25 @@ function asTypedExpr(rawQuery) {
   return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
 }
 
-/** A text in small letters without accents, letter for letter as long as it was: null if it has signs that stand alone. */
-function level(text) {
-  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
-  const out = /\p{M}/u.test(text) ? '' : text.replace(/[\u00c0-\u024f\u1e00-\u1eff]/g, (c) => c.normalize('NFD')[0]).toLowerCase();
-  return out.length === text.length ? out : null;
+const WORDS = new RegExp(`[${WORD}]+`, 'gu');
+
+/** Where a letter of plain(said) stands in what was written: [from, to]. Knowing it of every letter is slow, so only the piece that holds it is gone through that way. */
+function placeIn(said, index) {
+  for (const m of said.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+/g)) {
+    const long = plain(m[0]).length;
+    if (index < long) { const { at, end } = bareWithPlaces(m[0]); return [m.index + at[index], m.index + end[index]]; }
+    index -= long;
+  }
+  return [said.length, said.length];
 }
 
 const AROUND = 160; // letters of a note that are shown
 
 /** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
 function saidAround(all, rawQuery) {
-  const said = all.slice(0, 200_000), same = bare(said) === said ? level(said) : null;
-  const { text, at, end } = same === null ? bareWithPlaces(said) : { text: same };
-  const asked = [...bareWithPlaces(rawQuery).text.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}]+/gu)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'gu');
+  const said = all.slice(0, 200_000), text = plain(said);
+  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
   let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
   if (!first) {
     const found = [];
@@ -1797,7 +1802,7 @@ function saidAround(all, rawQuery) {
     }
   }
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
-  const last = first.index + first[0].length - 1, from = at ? at[first.index] : first.index, to = end ? end[last] : last + 1;
+  const [from] = placeIn(said, first.index), [, to] = placeIn(said, first.index + first[0].length - 1);
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
   // Not from the paragraph before: it may be in another language, and read the other way.
   const begins = a + (/^[^]*\n[^\S\n]*\n\s*/.exec(said.slice(a, from))?.[0].length || 0), whole = begins > a;

@@ -147,6 +147,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
+            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
           });
         }
       } catch {}
@@ -581,11 +582,18 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
-  for (const candidate of chain) {
+  // Closing a passage closes the margin note beside it. Opening one passage does not open the note: that
+  // passage is asked only whether it is closed.
+  const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
+  for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
+    }
+    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) : null;
+    if (besideHit) {
+      return besideHit;
     }
     if (findAllowed(candidate)) {
       return null;

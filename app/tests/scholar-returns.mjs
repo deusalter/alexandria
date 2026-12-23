@@ -310,61 +310,104 @@ await check('for=today returns empty when nothing qualifies, and surfaces writin
 // 2. Reader margin (for=chapter): excludes open chapter, echoes across library
 // ---------------------------------------------------------------------------
 
-await check('for=chapter returns cross-library echoes for the open chapter and stays quiet otherwise', async () => {
+const ECONOMY = 'The rain fell on the roof all that week, and nobody came. In the long run men hit only what they aim at. Therefore, though they should fail immediately, they had better aim at something high.';
+const seedEssays = (dir) => seedBook(dir, 'w-walden', { id: 'w-walden', title: 'Walden', author: 'Henry David Thoreau', year: 1854 }, [
+  { id: 't-walden-1', workId: 'w-walden', n: 1, title: 'Economy', blocks: [
+    { id: 't-walden-1:0', text: 'The day dawned over the pond, and the whole town was asleep in its houses until the bell rang.' },
+    { id: 't-walden-1:1', text: ECONOMY },
+    { id: 't-walden-1:2', lines: ['The wind that blows', 'is all that any body knows of the weather in these hills.'] },
+    { id: 't-walden-1:3', text: 'I say this to nobody in particular, sitting by the door in the evening light.' },
+  ] },
+  { id: 't-walden-2', workId: 'w-walden', n: 2, title: 'Sounds', blocks: [{ id: 't-walden-2:0', text: 'The whistle of the locomotive penetrates my woods summer and winter, sounding like the scream of a hawk.' }] },
+]);
+const marked = (id, workId, textId, quote, more = {}) => ({ id, date: '2026-08-01', kind: 'mark', workId, textId, target: `${textId}:0`, quote, note: '', ...more });
+
+await check('for=chapter: a mark comes back beside the one paragraph that answers it, with its place to the letter, and else nothing does', async () => {
   await withTempArchive(async (dir) => {
     const now = new Date('2026-12-22T12:00:00.000Z');
-
-    // Mark inside t-phaedrus-2 itself (should NEVER be returned when t-phaedrus-2 is open!)
-    await writeNotesFile(dir, 'w-phaedrus', [
-      {
-        id: 'a-self',
-        date: '2026-08-01',
-        kind: 'note',
-        workId: 'w-phaedrus',
-        textId: 't-phaedrus-2',
-        target: 't-phaedrus-2:1',
-        quote: 'create forgetfulness in learners',
-        note: 'External memory warning',
-      },
-    ]);
-
-    // Mark in Botany echoing external memory
+    await seedEssays(dir);
     await writeNotesFile(dir, 'w-botany', [
-      {
-        id: 'a-echo',
-        date: '2026-12-20',
-        kind: 'note',
-        workId: 'w-botany',
-        textId: 't-botany-1',
-        target: 't-botany-1:2',
-        quote: 'A herbarium cabinet acts as external memory for vanished alpine meadows.',
-        note: 'External characters and memory elixir for botany',
-      },
+      marked('a-answer', 'w-botany', 't-botany-1', 'We aim above the mark, to hit the mark.'),
+      // Two words that go together in any book, one shared word, and the words of the chapter scattered over it
+      marked('a-dawn', 'w-botany', 't-botany-1', 'Only that day dawns to which we are awake.'),
+      marked('a-one', 'w-botany', 't-botany-1', 'The hawk is aerial brother of the wave which he sails over and surveys.'),
+      marked('a-strewn', 'w-botany', 't-botany-1', 'Rain, a pond, a bell, the wind, a door and the evening, and something high above the town.'),
     ]);
+    await writeNotesFile(dir, 'w-walden', [marked('a-self', 'w-walden', 't-walden-1', 'In the long run men hit only what they aim at.')]);
 
-    // Unrelated old mark in Charts (must NOT pad for=chapter!)
-    await writeNotesFile(dir, 'w-charts', [
-      {
-        id: 'a-unrelated-old',
-        date: '2025-01-01',
-        kind: 'mark',
-        workId: 'w-charts',
-        textId: 't-charts-1',
-        target: 't-charts-1:0',
-        quote: 'Hydrographers carried tallow-armed lead lines to sample seabed shingle',
-        note: '',
-      },
+    for (const model of [undefined, null]) {
+      const res = await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now, model });
+      assert.equal(res.surface, 'chapter');
+      assert.deepEqual(res.items.map((x) => x.annotationId), ['a-answer']);
+      const { at, reason } = res.items[0];
+      assert.equal(at.blockId, 't-walden-1:1');
+      assert.equal(ECONOMY.slice(at.start, at.end), 'In the long run men hit only what they aim at.');
+      assert.deepEqual(at.words.map(([a, b]) => ECONOMY.slice(a, b)), ['hit', 'aim']);
+      assert.deepEqual(reason.sharedWords, ['hit', 'aim']);
+      assert.equal(reason.kind, 'reading');
+      assert.equal(reason.label, 'Echoes this chapter');
+      for (const textId of ['t-walden-2', 't-phaedrus-1', 't-phaedrus-2', 't-charts-1']) {
+        assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId, now, model })).items, [], textId);
+      }
+    }
+    assert.equal((await getReturningMarks(dir, { for: 'today', now })).items.some((x) => 'at' in x), false);
+
+    // The words in the chapter change: the place is found again, or the mark stays away
+    const file = path.join(dir, 'books', 'w-walden', 'text', '001.json');
+    const chapter = JSON.parse(await fs.readFile(file, 'utf8'));
+    chapter.blocks[1].text = `Once more. ${ECONOMY}`;
+    await fs.writeFile(file, JSON.stringify(chapter));
+    const moved = (await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items[0].at;
+    assert.equal(chapter.blocks[1].text.slice(moved.start, moved.end), 'In the long run men hit only what they aim at.');
+    chapter.blocks[1].text = 'Nothing of the kind is said here any more, and the page goes on about the price of nails and boards.';
+    await fs.writeFile(file, JSON.stringify(chapter));
+    assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items, []);
+    // The lines of a table of contents say nothing, whatever words stand in them
+    chapter.blocks[1].text = 'Causes of the general belief. Difficulties in the long run. The mark at which men aim, and hit. Transitions. Summary of the chapter. Conclusion.';
+    await fs.writeFile(file, JSON.stringify(chapter));
+    assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items, []);
+  });
+});
+
+await check('for=chapter: what you linked to a paragraph stands beside it, two at the most, and it all stays until you let it go', async () => {
+  await withTempArchive(async (dir) => {
+    const now = new Date('2026-12-22T12:00:00.000Z');
+    await seedEssays(dir);
+    const say = 'We aim above the mark, to hit the mark.';
+    await writeNotesFile(dir, 'w-botany', [
+      marked('a-linked', 'w-botany', 't-botany-1', 'Pressed saxifrage specimens endure for centuries', { links: ['t-walden-1:2'] }),
+      marked('a-book', 'w-botany', 't-botany-1', 'gathering month in iron-gall ink', { links: ['w-walden'] }),
     ]);
-
-    const res = await getReturningMarks(dir, { for: 'chapter', textId: 't-phaedrus-2', now });
-    assert.equal(res.surface, 'chapter');
-    assert.deepEqual(res.items.map((x) => x.annotationId), ['a-echo']);
-    assert.equal(res.items[0].reason.kind, 'reading');
-    assert.equal(res.items[0].reason.label, 'Echoes this chapter');
-
-    // Opening a chapter with no echoing marks returns empty (no unseen filler in Reader margin)
-    const quiet = await getReturningMarks(dir, { for: 'chapter', textId: 't-phaedrus-1', now });
-    assert.deepEqual(quiet.items, []);
+    await writeNotesFile(dir, 'w-charts', [marked('a-1', 'w-charts', 't-charts-1', say), marked('a-2', 'w-charts', 't-charts-1', say)]);
+    await writeNotesFile(dir, 'w-phaedrus', [marked('a-3', 'w-phaedrus', 't-phaedrus-1', '', { note: say })]);
+    const ids = async (options = {}) => (await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now, limit: 5, ...options })).items.map((x) => x.annotationId);
+    const first = await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now, limit: 5 });
+    assert.equal(first.items.length, 2);
+    assert.equal(first.items[0].annotationId, 'a-linked');
+    const whole = 'The wind that blows\nis all that any body knows of the weather in these hills.';
+    assert.deepEqual(first.items[0].at, { blockId: 't-walden-1:2', start: 0, end: whole.length, words: [] });
+    assert.deepEqual(await ids({ limit: 1 }), ['a-linked']);
+    // What was shown, here or in the morning, or kept, still stands in the margin, in the same order
+    const before = await ids();
+    for (const surface of ['today', 'chapter']) await recordShownReturns(dir, { surface, items: [{ annotationId: before[0], lead: true }, { annotationId: before[1] }] }, { now });
+    assert.deepEqual(await ids(), before);
+    await actOnReturningMark(dir, 'a-linked', { action: 'keep' }, { now });
+    assert.deepEqual(await ids(), before);
+    assert.deepEqual((await getReturningMarks(dir, { for: 'today', now, limit: 5 })).items.filter((x) => before.includes(x.annotationId)), [], 'and rests in the morning');
+    await actOnReturningMark(dir, 'a-linked', { action: 'let-go' }, { now });
+    for (const id of ['a-1', 'a-2']) await actOnReturningMark(dir, id, { action: 'let-go' }, { now });
+    assert.deepEqual(await ids(), ['a-3'], 'a note answers as a mark does');
+    // What you linked yourself comes before any echo, also from the same book, and when that book came first the last time
+    await writeNotesFile(dir, 'w-walden', [marked('a-own', 'w-walden', 't-walden-2', 'An iron stove and an axe', { links: ['t-walden-1:2'] })]);
+    await writeNotesFile(dir, 'w-charts', [marked('a-4', 'w-charts', 't-charts-1', say)]);
+    const own = await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now, recordShown: true });
+    assert.deepEqual([own.items.length, own.items[0].annotationId, own.items[0].reason.label], [2, 'a-own', 'Elsewhere in this book']);
+    const later = new Date(now.getTime() + 30 * 864e5);
+    assert.equal((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now: later })).items[0].annotationId, 'a-own');
+    // Two from one book, both linked here by you, come before an echo from another
+    const link = (id) => marked(id, 'w-walden', 't-walden-2', 'An iron stove and an axe ' + id, { links: ['t-walden-1:2'] });
+    await writeNotesFile(dir, 'w-walden', [link('a-own'), link('a-own-2')]);
+    assert.deepEqual(await ids(), ['a-own', 'a-own-2']);
   });
 });
 
@@ -556,7 +599,7 @@ await check('scholar/returns.jsonl auto-merges cleanly across two computers via 
       sharedWords: ['memory'],
     }));
     const swapped = await getReturningMarks(dir, {
-      for: 'chapter',
+      for: 'today',
       textId: 't-charts-1',
       now: new Date('2026-12-22T12:00:00.000Z'),
     });
