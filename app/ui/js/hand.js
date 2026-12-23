@@ -767,9 +767,11 @@ function brief({ verb, target: t, params: p }) {
 }
 hand.brief = brief;
 function drawStamp() {
-  const s = document.getElementById('stamp');
+  const s = document.getElementById('stamp'), at = s.contains(document.activeElement) && document.activeElement.className;
   const act = effectiveActive();
-  if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
+  // What you pressed here is drawn again, or gone with the last change: then you are on the page.
+  const goOn = () => { if (at) (s.getElementsByClassName(at)[0] || document.getElementById('main')).focus({ preventScroll: true }); };
+  if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); goOn(); return; }
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
   document.body.dataset.arranged = agents[0];
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
@@ -781,6 +783,7 @@ function drawStamp() {
     h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
     isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
+  goOn();
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',

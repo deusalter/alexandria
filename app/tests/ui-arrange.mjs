@@ -921,6 +921,16 @@ try {
     same((await hand()).at, 'Close', 'With nothing left to step back the focus is on');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
+
+    // The same in the bar.
+    await page.evaluate(() => { for (const size of [20, 22]) window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size }, reason: 'Larger letters.' }]); });
+    await page.focus('#stamp .st-back');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--text-size') === '20px', null, { timeout: 5000 });
+    same(await page.evaluate(() => document.activeElement.className), 'st-back', 'In the bar, after the first step the focus is on');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#stamp[hidden]', { state: 'attached', timeout: 5000 });
+    same((await hand()).at, 'main', 'In the bar, with nothing left to step back, the focus is on');
   });
 
   // 9. Zero uncaught page errors
