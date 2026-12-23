@@ -10,6 +10,7 @@ import '../themes/fairsheet/theme.js';
 import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
+import { announce } from './check.js';
 import { listen } from './live.js';
 import { start } from './shell.js';
 import { state } from './state.js';
@@ -27,3 +28,4 @@ window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
 
 start();
 listen();
+setTimeout(announce, 6000); // what the check found before this window was here
