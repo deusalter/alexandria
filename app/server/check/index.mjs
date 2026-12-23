@@ -305,12 +305,14 @@ async function act(a, item, made) {
         const made = mend(await fs.readFile(from), earlier.buf, item.fix.ids);
         ({ text: next, left } = made);
         let { mended } = made;
+        let letGo = 0; // days that are no longer kept
         for (const day of item.more || []) { // marks that only an older day has
           const was = await readHistoryObject(a.dir, day.obj, day.sha).catch(() => null);
           const more = was && mend(next, was, day.ids);
-          if (more) { next = more.text; left = more.left; mended += more.mended; } else left++;
+          if (more) { next = more.text; left = more.left; mended += more.mended; } else letGo++;
         }
         if (!mended) return null;
+        left += letGo;
       } else if (!unchanged(await statOrNull(from), item.stamp)) return null;
       const kept = await copyToTrash(a.dir, from);
       await atomicWriteFile(from, next);
