@@ -25,7 +25,7 @@ import {
   renderManuscriptCitationsForArchive,
 } from '../scholar/citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
-import { CaseInsensitiveSourceMap, loadFallbackSourcesMap } from '../export/scholar-citations.mjs';
+import { CaseInsensitiveSourceMap, getCachedFallbackSourcesMap } from '../export/scholar-citations.mjs';
 import {
   copyQuotationFromReader,
   deleteQuotation,
@@ -189,6 +189,41 @@ async function resolveManuscriptChapters(msDir, meta) {
   return chapters;
 }
 
+const MERGED_SOURCES_CACHE = new Map();
+const MAX_MERGED_SOURCES_CACHES = 16;
+
+function getMergedSourcesForManuscript(archiveDir, scholarSourceMap, sourcesVersion, fallbackSourceMap, fallbackVersion) {
+  const key = process.platform === 'win32'
+    ? path.resolve(archiveDir).toLowerCase()
+    : path.resolve(archiveDir);
+  const existing = MERGED_SOURCES_CACHE.get(key);
+  if (
+    existing &&
+    existing.sourcesVersion === sourcesVersion &&
+    existing.fallbackVersion === fallbackVersion
+  ) {
+    MERGED_SOURCES_CACHE.delete(key);
+    MERGED_SOURCES_CACHE.set(key, existing);
+    return existing;
+  }
+
+  const sourceMap = new CaseInsensitiveSourceMap(fallbackSourceMap);
+  for (const [k, v] of scholarSourceMap.entries()) {
+    const isPrimary = Boolean(v && typeof v.id === 'string' && v.id === k);
+    sourceMap.setWithPrecedence(k, v, { tier: 3, primary: isPrimary, overwrite: isPrimary });
+  }
+  const effectiveSourcesVersion = fallbackSourceMap.size > 0
+    ? `${sourcesVersion}:fb:${fallbackVersion}`
+    : sourcesVersion;
+  const entry = { sourcesVersion, fallbackVersion, sourceMap, effectiveSourcesVersion };
+
+  if (MERGED_SOURCES_CACHE.size >= MAX_MERGED_SOURCES_CACHES) {
+    MERGED_SOURCES_CACHE.delete(MERGED_SOURCES_CACHE.keys().next().value);
+  }
+  MERGED_SOURCES_CACHE.set(key, entry);
+  return entry;
+}
+
 async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, httpError) {
   assertSafeId(manuscriptId, 'manuscriptId');
   const msDir = safeResolve(archiveDir, 'manuscripts', manuscriptId);
@@ -205,18 +240,21 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   const styleId = String(body.style || body.styleId || meta.style || 'chicago-note-bibliography').trim();
   const t0 = performance.now();
 
-  const [cachedSources, fallbackSources, styleRecord, chapterSpecs] = await Promise.all([
+  const [cachedSources, cachedFallback, styleRecord, chapterSpecs] = await Promise.all([
     getCachedSourcesMap(archiveDir),
-    loadFallbackSourcesMap(archiveDir),
+    getCachedFallbackSourcesMap(archiveDir),
     getStyleXml(archiveDir, styleId),
     resolveManuscriptChapters(msDir, meta),
   ]);
   const { sourceMap: scholarSourceMap, version: sourcesVersion } = cachedSources;
-  const sourceMap = new CaseInsensitiveSourceMap(fallbackSources);
-  for (const [k, v] of scholarSourceMap.entries()) sourceMap.set(k, v);
-  const effectiveSourcesVersion = fallbackSources.size > 0
-    ? `${sourcesVersion}:fb:${crypto.createHash('sha1').update(JSON.stringify([...fallbackSources.entries()])).digest('hex').slice(0, 12)}`
-    : sourcesVersion;
+  const { sourceMap: fallbackSources, version: fallbackVersion } = cachedFallback;
+  const { sourceMap, effectiveSourcesVersion } = getMergedSourcesForManuscript(
+    archiveDir,
+    scholarSourceMap,
+    sourcesVersion,
+    fallbackSources,
+    fallbackVersion
+  );
   const styleXml = styleRecord.xml;
 
   const reqKeys = textsInput ? Object.keys(textsInput) : null;
