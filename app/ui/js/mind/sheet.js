@@ -555,6 +555,31 @@ export function sheet({ text, ctx, onChange, complete }) {
       else write(to);
     },
     isOpen: () => !!open,
+    /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
+        your hands the first of them stands, from the top of their field. */
+    written(links) {
+      if (!open || CODE.has(open.kind)) return null;
+      const { box } = open,
+        first = raw => {
+          let at = raw ? box.value.indexOf(raw) : -1;
+          while (at > 0 && box.value[at - 1] === '!') at = box.value.indexOf(raw, at + 1); // that one is shown, not led to
+          return at;
+        },
+        places = links.map(ways => ways.map(first).filter(at => at >= 0)).map(ats => (ats.length ? Math.min(...ats) : -1)),
+        parts = [],
+        marks = new Map();
+      let from = 0;
+      for (const at of [...new Set(places)].filter(at => at >= 0).sort((a, b) => a - b)) {
+        marks.set(at, h('span', null, box.value[at]));
+        parts.push(box.value.slice(from, at), marks.get(at));
+        from = at + 1;
+      }
+      if (!marks.size) return { box, lines: links.map(() => null) };
+      const copy = copyOf(box, el.parentElement, ...parts, box.value.slice(from)),
+        lines = places.map(at => (at < 0 ? null : { y: marks.get(at).offsetTop, high: marks.get(at).offsetHeight }));
+      copy.remove();
+      return { box, lines };
+    },
     /** One step back, or on again. */
     undo(on) {
       close();
@@ -625,7 +650,8 @@ export function sheet({ text, ctx, onChange, complete }) {
 }
 
 // ---------- where the cursor is ----------
-function mirror(box, upTo) {
+/** The words of a field, laid out as it lays them, so that a place in them can be measured. Whoever asks takes it away. */
+function copyOf(box, into, ...words) {
   const c = getComputedStyle(box),
     m = h('div', {
       style: {
@@ -637,10 +663,14 @@ function mirror(box, upTo) {
       },
     });
   for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'textIndent', 'tabSize']) m.style[p] = c[p];
-  const mark = h('span', null, '\u200b');
-  m.append(box.value.slice(0, upTo), mark, box.value.slice(upTo));
-  box.parentElement.append(m);
-  const y = mark.offsetTop,
+  m.append(...words);
+  into.append(m);
+  return m;
+}
+function mirror(box, upTo) {
+  const mark = h('span', null, '\u200b'),
+    m = copyOf(box, box.parentElement, box.value.slice(0, upTo), mark, box.value.slice(upTo)),
+    y = mark.offsetTop,
     x = mark.offsetLeft,
     line = mark.offsetHeight,
     all = m.scrollHeight;

@@ -447,7 +447,7 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
-  const aside = margin(P, n, scroll, body.el),
+  const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body);
   P.unfold = heads.draw;
   P.stop.push(heads.stop);

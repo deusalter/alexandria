@@ -228,6 +228,43 @@ try {
     await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
   });
 
+  await runner.check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
+    const long = 'Words that fill the line before the link comes, so that it stands on the second one of them, not far from its end. ';
+    put('Garden/Path.md', long + 'See [[Garden/Seen|what was seen]] there.\n\nThen [[Seen]] again.\n');
+    await at('/n/Garden/Path.md');
+    const to = page.locator('.mg-to:not([hidden])', { hasText: 'Seen' }), name = to.locator('.mg-title'), box = page.locator('.md-edit');
+    await name.waitFor();
+    /** How far its name is from the line the link is on: drawn, or in the words under your hands. */
+    const off = async () => {
+      const [r, line] = [await name.boundingBox(), await page.evaluate(() => {
+        const field = document.querySelector('.md-edit'), a = document.querySelector('.sheet .wl').getClientRects()[0], all = field?.getBoundingClientRect();
+        return field?.value.includes('Garden/Seen') ? all.top + all.height * 0.75 : a.top + a.height / 2;
+      })];
+      return Math.abs(r.y + r.height / 2 - line);
+    };
+    must((await off()) < 8, 'it is not beside its line');
+    await page.locator('.sheet .md-block').first().click({ position: { x: 4, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70), 'the words are not on two lines');
+    await page.waitForTimeout(100);
+    must((await to.count()) === 1 && (await off()) < 8, 'it does not stand beside the line you write in');
+    // Written on above it, it goes down with its line; changed itself, it stays.
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.type('One\nand two\n');
+    await page.waitForFunction(() => { const b = document.querySelector('.md-edit').getBoundingClientRect(), t = document.querySelector('.mg-to:not([hidden]) .mg-title')?.getBoundingClientRect(); return t && t.top > b.top + b.height * 0.7; });
+    await box.evaluate(b => { const to = b.value.indexOf('what was') + 4; b.setSelectionRange(to, to); });
+    for (const letter of ' then') { await page.keyboard.type(letter); must((await to.count()) === 1, 'it went while its link was written in'); }
+    await waitForCondition(() => /what then was seen/.test(read('Garden/Path.md')), 'it was not kept');
+    // The words are drawn when you press beside them, and the lines move. What you pressed opens all the same.
+    const r = await name.boundingBox();
+    await page.mouse.move(r.x + 6, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.waitForFunction(() => !document.querySelector('.md-edit'));
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+    await open('Garden/Seen.md');
+  });
+
   await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
     await at('/new/Garden');
     await page.waitForSelector('.ns-title:focus');
