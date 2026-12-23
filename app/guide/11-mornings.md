@@ -4,4 +4,4 @@ The first time you open Alexandria on a day, it opens on a page made for that da
 
 ![A morning page.](pictures/morning.webp)
 
-No two are laid out alike. The key with the nought on it brings the page back at any hour, and *Settings*, *Look* turns it off.
+No two are laid out alike. `0` brings the page back at any hour, except in the Graph, where it shows the whole drawing, and *Settings*, *Look* turns it off.

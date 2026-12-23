@@ -66,9 +66,11 @@ export function getIndexCache(idx) {
       author: t.author || '',
     });
   }
+  // The guide is about the app: no passage of it is found for you or given to an agent. What you wrote in it is yours, and is.
+  const guides = new Set(idx.db.prepare(`SELECT id FROM works WHERE instr(meta_json, '"guide":"') > 0`).all().map((w) => w.id));
   const docs = new Map();
   for (const d of idx.db.prepare("SELECT doc_id, ref_key, kind, entity_id, work_id, text_id FROM search_docs WHERE kind IN ('book', 'note', 'memory', 'note-doc')").all()) {
-    if (d.kind !== 'book' || d.text_id) docs.set(d.doc_id, d);
+    if (d.kind !== 'book' || (d.text_id && !guides.has(d.work_id))) docs.set(d.doc_id, d);
   }
   const cache = {
     db: idx.db,

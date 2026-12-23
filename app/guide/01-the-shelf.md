@@ -10,7 +10,9 @@ To add books, let go of them anywhere on the window: one file, forty, or a whole
 
 Seven numbers lead to seven places. `1` is this shelf, `2` the Reader, `3` the Studio, `4` your Notes, `5` the agents’ memory, `6` Discoveries and `7` the Graph. `/` searches all of them at once: a few letters of a title will do, and so will half a line you remember from somewhere in the middle.
 
-`Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page.
+Numbers and letters are keys only while you are not writing. In the middle of a sentence hold `Alt` with the number, and it takes you there all the same.
+
+`Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page. *Esc* closes what you opened last, one thing at a time.
 
 `F1` opens this book from anywhere, at the chapter about the place you are in. Pressed again, it takes you back there.
 

@@ -2,7 +2,7 @@
 
 Notes are yours alone and in no particular order until you give them one. The daybook is always first in the column, open at today and ready to be written on. The notes you made in books stand there too, on the day you made them, under the passage they belong to.
 
-`N` starts a note. Its first line is its name. Two square brackets and a few letters lead to another note, and beside the page you see where each of those leads and which notes lead here.
+*New* starts a note, and its first line is its name. `N` does the same inside a folder; among your days it takes you to today. Two square brackets and a few letters lead to another note, and beside the page you see where each of those leads and which notes lead here.
 
 A page you make again and again can be a template: *Use as a template* is in the menu beside its name. From then on that name stands under every empty note, or every empty day, and pressing it writes the page in. Chapters have templates too, and so have your notes on a book. *Templates*, at the foot of the column, keeps them all.
 

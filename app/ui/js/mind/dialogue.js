@@ -61,6 +61,7 @@ export function dialogue(act) {
   const submit = e => {
     if (e) e.preventDefault();
     const words = line.value.trim();
+    if (line.readOnly) return;
     if (!words) line.focus();
     else if (!running() && act.send(words)) {
       line.value = '';
@@ -168,8 +169,9 @@ export function dialogue(act) {
       ),
     );
     form.hidden = busy;
-    line.disabled = !!now.agents && !have.length;
-    send.disabled = line.disabled;
+    // With no agent here there is nobody to ask, but the keyboard stays in the line, and your words with it.
+    line.readOnly = !!now.agents && !have.length;
+    send.disabled = line.readOnly;
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];

@@ -368,7 +368,7 @@ try {
         });
 
         await page.evaluate(() => { window.location.hash = '#settings/about'; });
-        const checkBtn = page.locator('.set-about button.word');
+        const checkBtn = page.locator('.set-about button.word').last(); // the first opens the guide
         await checkBtn.waitFor({ state: 'visible', timeout: 25000 });
         assert.equal((await checkBtn.textContent()).trim(), 'Check for a new version');
         assert.equal(feedHits, 0, 'Alexandria must never contact the update feed before the person clicks');
@@ -376,7 +376,7 @@ try {
         // Press Check for a new version -> offers Take 0.9.0.
         await checkBtn.click();
         await page.waitForFunction(
-          () => document.querySelector('.set-about button.word')?.textContent.trim() === 'Take 0.9.0',
+          () => [...document.querySelectorAll('.set-about button.word')].at(-1)?.textContent.trim() === 'Take 0.9.0',
           null,
           { timeout: 20000, polling: 25 }
         );

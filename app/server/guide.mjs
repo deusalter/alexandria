@@ -89,6 +89,7 @@ async function add(archiveDir, beside) {
   if (have && await changed(archiveDir, have)) {
     if (!beside) return answer(have.id, { newer: true });
     const { guide, guideText, guideApp, ...meta } = await readJsonIfExists(metaOf(have.id), {}); // from now on it is a book like any other
+    if (meta.title === BOOK.title) meta.title = BOOK.title + ', as you changed it';
     await atomicWriteJson(metaOf(have.id), meta); have = null;
   }
   const before = have && await blocksOf(archiveDir, have.id);
@@ -100,7 +101,9 @@ async function add(archiveDir, beside) {
 /** Takes your marks along to the new edition, each to its words. One whose words are gone is kept with them, in the chapter it was in.
     Returns where every paragraph went, for the bookmarks and the place you were at, which the window keeps: { old id: new id }. */
 async function follow(archiveDir, id, before, after) {
-  const home = (t) => after.find((x) => x.title === t.title) || after[Math.min(before.indexOf(t), after.length - 1)], went = {};
+  // A chapter that has another name now is the one that says the most of the same paragraphs, before it is the one in the same place.
+  const same = (t, x) => x.blocks.filter((b) => b.text && t.blocks.some((o) => o.text === b.text)).length, home = (t) => after.find((x) => x.title === t.title)
+    || after.map((x) => [same(t, x), x]).filter(([n]) => n).sort((a, b) => b[0] - a[0])[0]?.[1] || after[Math.min(before.indexOf(t), after.length - 1)], went = {};
   for (const t of before) {
     const to = home(t), all = [to, ...after.filter((x) => x !== to)].flatMap((x) => x.blocks); went[t.id] = to.id;
     for (const b of t.blocks) went[b.id] = (all.find((x) => x.text && x.text === b.text) || likest(b, to.blocks) || to.blocks[0]).id;

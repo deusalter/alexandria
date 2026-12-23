@@ -36,6 +36,12 @@ try {
     const [note, lost] = marks(id), at = blocksOf(id).find((b) => b.id === note.target); assert.equal(at.text.slice(note.start, note.end), 'bound in a cloth of its own'); assert.equal(note.note, 'Mine is green.'); assert.equal(body.moved[three.id], at.id); assert.notEqual(three.id, at.id);
     assert.equal(lost.quote, 'another beginning'); assert.equal(lost.target, t.id, 'it is drawn at words that are not its own'); assert.equal(lost.textId, t.id); assert.ok((await api('GET', '/api/texts/' + t.id)).body.annotations.some((x) => x.id === lost.id), 'the Reader does not list it');
   });
+  await check('a chapter that has another name in the new edition, with one more before it, keeps what you wrote in it', async () => {
+    const id = (await api('GET', '/api/starters')).body.guide.workId, text = path.join(dir, 'books', id, 'text'), notes = path.join(dir, 'notes', id + '.jsonl'), were = fs.readFileSync(notes, 'utf8'); older(id);
+    const names = fs.readdirSync(text).sort(), at = files.findIndex((f) => /notes\.md$/.test(f)), file = path.join(text, names[at]), t = JSON.parse(fs.readFileSync(file, 'utf8')); t.title = 'Jottings'; t.blocks = t.blocks.map((b, i) => (i ? b : { ...b, text: 'Jottings are nobody else’s business.' })); fs.writeFileSync(file, JSON.stringify(t)); fs.rmSync(path.join(text, names[1]));
+    const meta = metaOf(id); fs.writeFileSync(path.join(dir, 'books', id, 'meta.json'), JSON.stringify({ ...meta, guideText: createHash('sha256').update(fs.readdirSync(text).sort().map((n) => fs.readFileSync(path.join(text, n), 'utf8')).join('\n')).digest('hex').slice(0, 12) })); assert.equal((await mark(t.blocks[0], 'nobody else’s business')).status, 201);
+    const { body } = await api('POST', '/api/guide'), now = fs.readdirSync(text).sort().map((n) => JSON.parse(fs.readFileSync(path.join(text, n), 'utf8')))[at]; assert.equal(now.title, 'Notes'); assert.equal(body.moved?.[t.id], now.id, 'the bookmark goes to another chapter'); assert.equal(marks(id).at(-1).textId, now.id, 'the note goes to another chapter'); fs.writeFileSync(notes, were);
+  });
   await check('an app that is older than the one the guide came with leaves it alone', async () => {
     const id = (await api('GET', '/api/starters')).body.guide.workId, file = path.join(dir, 'books', id, 'meta.json'), was = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), guide: 'from a later one', guideApp: '99.0.0' }));
     const { body } = await api('POST', '/api/guide'); assert.equal(body.work.guide, 'from a later one'); assert.equal(body.newer, undefined); assert.equal((await api('GET', '/api/starters')).body.guide.newer, false); fs.writeFileSync(file, was);
@@ -43,7 +49,7 @@ try {
   await check('a guide you have changed stays as it is; the new one stands beside it when you ask for it', async () => {
     const id = (await api('GET', '/api/starters')).body.guide.workId, now = metaOf(id).guide; older(id, { mine: true }); const yours = JSON.stringify(blocksOf(id)); assert.equal((await api('GET', '/api/starters')).body.guide.newer, true);
     const { body } = await api('POST', '/api/guide'); assert.equal(body.newer, true); assert.equal(body.work.id, id); assert.equal(JSON.stringify(blocksOf(id)), yours);
-    const { body: two } = await api('POST', '/api/guide', { beside: true }); assert.notEqual(two.work.id, id); assert.equal(metaOf(two.work.id).guide, now); assert.equal(metaOf(id).guide, undefined, 'there are two guides'); assert.equal(JSON.stringify(blocksOf(id)), yours); assert.equal(marks(id).length, 2);
+    const { body: two } = await api('POST', '/api/guide', { beside: true }); assert.notEqual(two.work.id, id); assert.equal(metaOf(two.work.id).guide, now); assert.equal(metaOf(id).guide, undefined, 'there are two guides'); assert.equal(metaOf(id).title, 'The Guide, as you changed it'); assert.equal(JSON.stringify(blocksOf(id)), yours); assert.equal(marks(id).length, 2);
     const after = (await api('GET', '/api/starters')).body.guide; assert.equal(after.workId, two.work.id); assert.equal(after.newer, false); fs.rmSync(path.join(dir, 'books', id), { recursive: true }); fs.rmSync(path.join(dir, 'notes', id + '.jsonl'));
   });
   await check('it is not in the graph until you mark something in it, and what is found in it comes after your own books', async () => {
@@ -59,6 +65,11 @@ try {
   await check('the same files make the same book', async () => assert.ok((await buildGuide()).equals(await buildGuide())));
   await check('the installed app has it too', () => assert.match(read('electron-builder.yml'), /^ {2}- guide\/\*\*\/\*$/m));
   await check('no agent looks for discoveries between the guide and your books', async () => { const { extractArchiveUnits } = await import('../server/connections/units.mjs'); const units = extractArchiveUnits(await loadArchive(dir)); assert.ok(units.length > 50); assert.ok(!JSON.stringify(units).includes('the-guide')); });
+  await check('beside your writing nothing of it is shown, though you write the very words; what you noted in it is yours', async () => {
+    const { findWhileWriting } = await import('../server/connections/while-writing.mjs'), { getIndexCache } = await import('../server/connections/passages.mjs'), { withArchiveIndex } = await import('../server/archive.mjs');
+    const own = 'It cannot change a word of the book, or of yours, and it cannot hide who did it.'; assert.ok(all.includes(own), 'the guide no longer says this'); const { items } = await findWhileWriting(dir, { paragraph: 'The page then rearranges itself. ' + own }); assert.deepEqual(items.map((x) => x.ref), []);
+    const { docs, book } = await withArchiveIndex(dir, async (idx) => ({ docs: [...getIndexCache(idx).docs.values()], book: idx.db.prepare("SELECT id FROM works WHERE title = 'The Guide'").get().id })); assert.deepEqual(docs.filter((d) => d.kind === 'book' && d.work_id === book), []); assert.ok(docs.some((d) => d.kind === 'book'), 'no book is left'); assert.ok(docs.some((d) => d.kind === 'note' && d.work_id === book), 'your note is not among them');
+  });
   await check('every key in it is a key, and does what it says', () => {
     const keys = read('ui/js/everywhere.js') + read('ui/js/commands.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
     const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]); for (const k of new Set(said)) assert.ok(known.includes(k) || /^[1-7]$/.test(k), `${k} is no key`);

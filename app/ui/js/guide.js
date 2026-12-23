@@ -11,7 +11,7 @@ import { store } from './store.js';
 /** The chapter about a place, by the name of its file in guide/. */
 export const ABOUT = {
   library: 'the-shelf', reader: 'the-page', studio: 'the-desk', 'human-memory': 'notes', 'agent-memory': 'what-they-know', discovery: 'between-two-books', graph: 'between-two-books',
-  morning: 'mornings', days: 'mornings', sources: 'chapter-and-verse', questions: 'chapter-and-verse', export: 'the-desk', 'bring-in': 'the-desk', versions: 'the-desk', gathered: 'the-hand',
+  morning: 'mornings', days: 'where-it-is-kept', sources: 'chapter-and-verse', questions: 'chapter-and-verse', export: 'the-desk', 'bring-in': 'the-desk', versions: 'the-desk', gathered: 'the-hand',
   'settings/look': 'eleven-rooms', 'settings/agents': 'asking', settings: 'where-it-is-kept', margin: 'the-margin', ask: 'asking', hand: 'the-hand',
 };
 function here() {
