@@ -95,7 +95,10 @@ class Picture extends WidgetType {
   toDOM(view) { return this.draw(this.name, view); }
   ignoreEvent() { return false; }
 }
-const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+// The end of the last word and what closes it; one letter where words are written without spaces between them.
+const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S[^\s\p{L}\p{N}]{0,3})$/u;
+export const lastWord = (before) => LAST.exec(before)?.[0].length || 0, KEEP = Decoration.mark({ class: 'ed-keep', inclusiveEnd: true });
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
@@ -123,9 +126,12 @@ export function setting(o = {}) {
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
-        const a = line.from + li.search(/\S/); deco.push(BEFORE.range(line.from, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
+        const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
       for (const p of pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off)) {
+        if (p.kind === 'note' || p.kind === 'ref') { // a line does not end between a word, its stop and the sign after them
+          const s = line.text, z = /^[^\s\p{L}\p{N}[*]{1,3}/u.exec(s.slice(p.to - line.from)); deco.push(KEEP.range(p.from - lastWord(s.slice(lead + off, p.from - line.from)), p.to + (z ? z[0].length : 0)));
+        }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));

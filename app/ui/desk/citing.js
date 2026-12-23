@@ -6,6 +6,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendo
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
+import { KEEP, lastWord } from '../studio/setting.js';
 import { footnotes } from '../studio/sides.js';
 import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
@@ -46,7 +47,8 @@ export function makeCiting(room) {
     for (const c of state.field(all)) {
       if (open(state, c)) continue; if (!c.note) { const d = Decoration.replace({ widget: new Printed(c) }).range(c.from, c.to); deco.push(d); whole.push(d); continue; }
       const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
-      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')), side: 1 }).range(c.to + after)); whole.push(d); number = c.to + after;
+      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')) }).range(c.to + after)); whole.push(d); number = c.to + after;
+      if (!c.name || c.name.length < 25) deco.push(KEEP.range(c.from - gap - (c.name ? 0 : lastWord(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))), number)); // on one line with its word: so the number has no side of its own, which would end what is held before it
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
   }
