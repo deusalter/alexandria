@@ -26,12 +26,15 @@ await check('a book that says its language by name is broken by the rules of tha
   return whole;
 }, []);
 
-await check('a dash that brings in a name never stays behind at the end of a line', async () => {
-  const { setBlock } = await import('/ui/reader/set.js'), text = 'And the great whales wallow there upon the sea. —Hackluyt', box = document.createElement('div'); box.className = 'book'; box.style.cssText = 'position: absolute; font-size: 20px'; document.body.append(box);
-  const el = setBlock({ kind: 'p', text }, { lang: 'en' }); box.append(el); await document.fonts.ready; const torn = () => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), at = (i) => { let n; w.currentNode = el; while ((n = w.nextNode())) { if (i < n.data.length) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().top; } i -= n.data.length; } }; const d = text.indexOf('—'); return Math.abs(at(d) - at(d + 1)) > 5; };
-  let n = 0; for (let w = 160; w < 620; w += 3) { box.style.width = w + 'px'; if (torn()) n++; } const held = el.querySelector('.goes-on'), out = [n, held.textContent, el.textContent === text]; held.style.whiteSpace = 'normal'; let was = 0; for (let w = 160; w < 620; w += 3) { box.style.width = w + 'px'; if (torn()) was++; } box.remove();
-  return [...out, was > 0, ['one—two', 'a — b', '—Well, he said'].map((t) => !!setBlock({ kind: 'p', text: t }).querySelector('.goes-on'))];
-}, [0, '—H', true, true, [false, false, false]]);
+await check('a dash ends a line and never begins one, and one that brings in a name goes with it', async () => {
+  const { setBlock, setNote } = await import('/ui/reader/set.js'), box = document.createElement('div'); box.className = 'book'; box.style.cssText = 'position: absolute; font-size: 20px'; document.body.append(box); await document.fonts.ready;
+  const top = (el, i) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode()); i -= n.data.length) if (i < n.data.length) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().top; } };
+  // How often the two letters at i stand on two lines, at 153 widths: as it is set, and as it would be without the rule.
+  const torn = (el, i) => { box.replaceChildren(el); return ['', 'normal'].map((ws) => { for (const x of el.querySelectorAll('.dash')) x.style.whiteSpace = ws; let n = 0; for (let w = 160; w < 620; w += 3) { box.style.width = w + 'px'; if (Math.abs(top(el, i) - top(el, i + 1)) > 5) n++; } return n; }); };
+  const p = (text) => setBlock({ kind: 'p', text }, { lang: 'en' }), out = [], tell = (el, i) => { const [now, was] = torn(el, i); out.push([now, was > 0]); };
+  const a = 'And the great whales wallow there upon the sea. —Hackluyt', b = 'What is true for you in your private heart is true for all men,—that is genius.', c = '“The great poet makes us feel our own wealth.”—EMERSON, The Over-Soul.', note = setNote({ id: 'n', mark: '1', text: c }, { lang: 'en' }).querySelector('.fpara'); note.querySelector('.fnmark').remove();
+  tell(p(a), a.indexOf('—')); tell(p(b), b.indexOf('—') - 1); tell(note, c.indexOf('—')); box.remove(); return [out, p(b).textContent === b, ['a — b', '—Well, he said', 'Mr. —— said'].map((t) => !!p(t).querySelector('.dash'))];
+}, [[[0, true], [0, true], [0, true]], true, [false, false, false]]);
 
 await check('the first words of a chapter that a book has in capitals stand in small ones, as its first line does', async () => {
   const { led, opening, setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), hy = await hyphenatorFor('en');
