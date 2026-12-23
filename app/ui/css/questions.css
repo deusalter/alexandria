@@ -28,8 +28,8 @@
 .ev-side[aria-checked=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
 .ev-shut { margin-left: auto; min-width: var(--control-h, 36px); min-height: var(--control-h, 36px); font-size: var(--t-4); line-height: 1; color: var(--ink-soft); }
 .ev-shut:hover { color: var(--ink); background: var(--wash-1); }
-.ev-note, .ev-new { width: 100%; box-sizing: border-box; border: 0; background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); padding: var(--s-2) var(--s-4); }
-.ev-note { border-bottom: 1px solid var(--rule); }
+:where(.ev-pick) > .ev-note, .ev-new { width: 100%; box-sizing: border-box; border: 0; background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); padding: var(--s-2) var(--s-4); }
+:where(.ev-pick) > .ev-note { border-bottom: 1px solid var(--rule); }
 .ev-new { border-top: 1px solid var(--rule); font-family: var(--f-display); font-style: var(--title-style, normal); }
 .ev-note::placeholder, .ev-new::placeholder { color: var(--ink-soft); opacity: 1; }
 .ev-note:focus-visible, .ev-new:focus-visible { outline: none !important; box-shadow: inset 0 -2px 0 var(--accent) !important; background: var(--wash-1); }
