@@ -51,12 +51,28 @@ try {
       ['Graph', async ({ go, page }) => { await go('#graph'); await page.waitForFunction(() => document.getElementById('graph-host')?.dataset.state === 'ready', null, { timeout: 60000 }); }],
       ['Themes', async (app) => { await app.go('#library'); for (const id of [...ALL_THEMES.slice(1), 'mordant']) { await app.page.evaluate(async (t) => { const { setTheme } = await import('/ui/js/themes.js'); setTheme(t); }, id); await app.quiet(id, { ...drawn, rest: 60 }); } }]],
   };
+  const searched = runner.check('what you searched for all day does not pile up', async () => {
+    const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json();
+    const { blocks } = await get('/api/texts/' + (await get('/api/corpus.json')).works[0].anchorTexts[0]);
+    const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
+    assert.ok(words.length >= 120, `${words.length} words to search for`);
+    const app = await openWatched(browser, srv);
+    const left = await leaves(app, 'Forty searches', async (n) => {
+      await app.page.keyboard.press('/');
+      await app.page.waitForFunction(() => document.activeElement?.matches('input'));
+      for (let i = n * 40; i < n * 40 + 40; i++) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, words[i]); await app.quiet('Search', { rest: 40, moving: true }); }
+      await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
+    }, 1);
+    assert.equal(left, '', 'forty more searches leave');
+    await app.context.close();
+  });
   await Promise.all(Object.entries(lanes).map(async ([name, places]) => {
     const app = await openWatched(browser, srv);
     await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places));
     await runner.check(`${name}: no errors`, async () => assert.deepEqual(app.errors, []));
     await app.context.close();
   }));
+  await searched;
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop(false);
