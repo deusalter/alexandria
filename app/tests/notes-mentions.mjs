@@ -114,6 +114,25 @@ try {
     assert.deepEqual(await mentions('Ishmael.md'), []);
   });
 
+  await check('a comment over a block of code moves nothing', async () => {
+    await make('Narwhal.md', 'A tusk.\n');
+    const text = '%% aside\n\n```\nNarwhal\n```\n\nNarwhal %% and every page of it names the Narwhal once.\n';
+    await make('Commented.md', text);
+    const [m] = await mentions('Narwhal.md');
+    assert.equal(m.words, 'Narwhal');
+    assert.equal(m.at, text.lastIndexOf('Narwhal'));
+    assert.equal(await link(m), text.slice(0, m.at) + '[[Narwhal]]' + text.slice(m.end));
+  });
+
+  await check('little words, the longer of two names, and a footnote', async () => {
+    for (const word of ['It', 'Or', 'Who']) await make(`${word}.md`, 'A film.\n');
+    await make('Little.md', 'it is, or who knows\n');
+    for (const word of ['It', 'Or', 'Who']) assert.deepEqual(await mentions(`${word}.md`), []);
+    await make('Zadkiel.md', '---\naliases: [Zadkiel Quorum]\n---\n');
+    await make('Foot.md', 'So it was.[^1]\n\n[^1]: said Zadkiel Quorum later.\n[ref]: http://example.com/Zadkiel\n');
+    assert.deepEqual((await mentions('Zadkiel.md')).map((x) => x.words), ['Zadkiel Quorum']);
+  });
+
   await check('many notes are answered quickly and not all at once', async () => {
     await make('Queequeg.md', 'A harpooner.\n');
     for (let i = 0; i < 45; i++) await make(`Log ${i}.md`, `Day ${i}. Queequeg slept.\n`);

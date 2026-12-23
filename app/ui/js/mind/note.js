@@ -344,6 +344,7 @@ export async function note(P, at) {
       // A link to itself is renamed too: take that over, unless you have written more since.
       if (now.content !== saved && body.text() === saved) body.set(now.content);
       saved = now.content;
+      aside.say(now);
     } catch (e) {
       if (title.value === asked) title.value = stem(P.path);
       fit();

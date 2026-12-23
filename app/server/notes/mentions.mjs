@@ -20,7 +20,9 @@ function ordinary(name) {
   if (/\s/.test(name)) return false;
   const entries = lookup(name);
   const today = entries.filter((e) => e.source === sources().wordnet.name);
-  return today.length ? today.some((e) => e.word === e.word.toLowerCase()) : entries.length > 0;
+  if (today.some((e) => e.word === e.word.toLowerCase())) return true;
+  // "it", "or" and "who" are kept today only as initials; the old book has the words.
+  return today.every((e) => e.word === e.word.toUpperCase()) && entries.length > today.length;
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -38,7 +40,8 @@ const SHUT = [
   /\$(?!\s)[^$\n]*?(?<!\s)\$(?!\d)/g,
   /<[^<>\n]*>/g, // a tag, or an address in angle brackets
   /!?\[\[[^\n[\]]*\]\]/g,
-  /!?\[[^\n[\]]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\n[\]]*\]|:.*)?/g, // links, their addresses, anything else in brackets
+  /^[ \t>]*\[(?!\^)[^\]\n]*\]:.*$/gm, // where a link by reference leads; a footnote's words are prose
+  /!?\[[^\n[\]]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\n[\]]*\])?/g, // links, their addresses, anything else in brackets
   /\b(?:https?|file|obsidian):\S+|\bwww\.\S+/g,
   /(?<![\p{L}\p{N}])#[\p{L}\p{N}_/-]+/gu, // a tag
   /^[ \t>]*#{1,6}[ \t].*$/gm, // a heading, which other links may name word for word
@@ -50,8 +53,11 @@ const blank = (s) => s.replace(/[^\n]/g, '\0');
 function written(content) {
   let out = '',
     from = 0;
+  // A comment may hold a block of code, or end inside one: the stretches lie over each other.
   for (const r of unlinkable(content)) {
-    out += content.slice(from, r.start) + blank(content.slice(r.start, r.end));
+    if (r.end <= from) continue;
+    const start = Math.max(from, r.start);
+    out += content.slice(from, start) + blank(content.slice(start, r.end));
     from = r.end;
   }
   out += content.slice(from);
@@ -126,7 +132,9 @@ export async function getMentions(archiveDir, path) {
     for (const { find, common } of names) {
       for (const m of open.matchAll(find)) {
         if (common && !named(content, m.index)) continue;
-        if (!first || m.index < first.at) first = { at: m.index, end: m.index + m[0].length };
+        const end = m.index + m[0].length;
+        // Of two names that begin at one place, the longer is the one written there.
+        if (!first || m.index < first.at || (m.index === first.at && end > first.end)) first = { at: m.index, end };
         break;
       }
     }

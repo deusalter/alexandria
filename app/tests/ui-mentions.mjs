@@ -58,6 +58,14 @@ try {
     must(read('Diary.md') === changed, read('Diary.md'));
   });
 
+  await runner.check('under a new name the note is looked for again', async () => {
+    put('Elsewhere.md', 'The Cetacean sounded.\n');
+    await page.waitForFunction(() => fetch('/api/notes/list?q=Elsewhere').then(r => r.json()).then(j => j.notes.length));
+    await page.fill('.ns-title', 'Cetacean');
+    await page.press('.ns-title', 'Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.mg-named u')].some(x => x.textContent === 'Cetacean'));
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -18,7 +18,10 @@ export function margin(P, n, scroll, body) {
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
     last = now;
-    if (body && P.path && P.path !== asked) mentions(); // a new name is named in other places
+    if (body && P.path && calledBy() !== asked) {
+      named = []; // a new name is written in other places
+      mentions();
+    }
     const seen = new Set();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
@@ -67,7 +70,8 @@ export function margin(P, n, scroll, body) {
           'div',
           { class: 'mg-named' },
           h('a', { class: 'mg-at', href: toNote(m.path) }, h('span', { class: 'mg-by' }, m.title || stem(m.path)), h('span', { class: 'mg-say' }, quoted(m.text, m.start, m.stop))),
-          b('Link', () => link(m), 'mg-link', { 'aria-label': 'Link “' + m.words + '” in ' + (m.title || stem(m.path)) }),
+          // The second click of a double one is not for the next place.
+          b('Link', e => e.detail > 1 || link(m), 'mg-link', { 'aria-label': 'Link “' + m.words + '” in ' + (m.title || stem(m.path)) }),
         ),
       });
     if (some.length < named.length)
@@ -90,15 +94,18 @@ export function margin(P, n, scroll, body) {
     named = [], // where its name is written in other notes without a link
     asked = null,
     last = n;
+  const calledBy = () => [P.path, ...(last.aliases || [])].join('\n');
   async function mentions() {
-    const path = (asked = P.path),
-      got = await ask('/api/notes/mentions', { path }).catch(() => null);
-    if (!got || path !== P.path) return;
+    const names = (asked = calledBy()),
+      got = await ask('/api/notes/mentions', { path: P.path }).catch(() => null);
+    if (!got || names !== calledBy()) return;
     named = got.mentions;
     say(last);
   }
   /** Puts the brackets around the name where it stands. Only if that note is still as it was when it was quoted. */
   async function link(m) {
+    if (m.pressed) return;
+    m.pressed = true;
     try {
       const { note } = await ask('/api/notes/file', { path: m.path });
       if (note.rev !== m.rev || note.content.slice(m.at, m.end) !== m.words) return mentions();
@@ -110,6 +117,7 @@ export function margin(P, n, scroll, body) {
         await changed();
       });
     } catch (e) {
+      mentions();
       failed(e.status === 409 ? new Error('That note has changed since, so it was left as it is.') : e);
     }
   }
@@ -119,8 +127,8 @@ export function margin(P, n, scroll, body) {
     const path = P.path,
       { note } = await ask('/api/notes/file', { path });
     if (path !== P.path || !box.isConnected) return;
-    asked = null;
     say({ ...last, backlinks: note.backlinks });
+    await mentions();
   }
   const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
   function place() {
