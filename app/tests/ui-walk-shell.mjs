@@ -140,7 +140,7 @@ try {
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return st.theme === 'tacet' && st['light.tacet'] === chosenLight;
+      return st.theme === 'tacet' && st.light === chosenLight;
     }, 'Server /api/state did not persist theme and light', 8000);
 
     // Navigate to #discovery so lastPlace is #discovery
@@ -153,7 +153,7 @@ try {
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return st.theme === 'tacet' && st['light.tacet'] === chosenLight && st.lastPlace === '#discovery';
+      return st.theme === 'tacet' && st.light === chosenLight && st.lastPlace === '#discovery';
     }, 'Server /api/state did not persist theme, light, and lastPlace', 8000);
 
     // Reload same tab
