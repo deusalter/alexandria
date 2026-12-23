@@ -3,6 +3,7 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { WINDOW, api, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -91,6 +92,7 @@ export async function listen() {
   told('change', (c, id) => {
     heard = id; revision = c.revision;
     if (c.clientId === WINDOW) return;
+    if (c.changes.some(x => x.kind === 'check')) emit('check');
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
