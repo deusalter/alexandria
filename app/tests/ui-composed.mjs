@@ -1,12 +1,8 @@
 #!/usr/bin/env node
 // UI test: a composition an agent made (ui/graphs/composed.js) is worn by the graphs and taken off again. Worn, it is what
 // was asked for; for whoever asked for no movement it stands still; one that is refused changes nothing; of two asked for at
-<<<<<<< HEAD
-// once the last is worn; and without it the graph is exactly as it was.
-import { PARTS } from '../ui/graphs/composed.js';
-=======
 // once the last is worn; and without it the graph is exactly as it was. A face that comes late moves no name.
->>>>>>> mind/as-it-was
+import { PARTS } from '../ui/graphs/composed.js';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const MADE = {
