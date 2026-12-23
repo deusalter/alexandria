@@ -12,7 +12,7 @@ import { indexAt, section } from '../studio/text.js';
 // Whether there is such a thing at all. You turn it off under Type.
 export const READY = true;
 
-const REST = 2500, BREATH = 700, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
+const REST = 2500, BREATH = 500, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
 // Words of any script, also where no space parts them. Little words of Latin script do not count.
 const CUT = new Intl.Segmenter(undefined, { granularity: 'word' }), wordsOf = (t) => new Set([...CUT.segment(t.toLowerCase())].filter((s) => s.isWordLike && !/^[a-z0-9]{1,2}$/.test(s.segment)).map((s) => s.segment));
 // The sentence of yours that an open slip is about, underlined as lightly as can be, as long as it says what it said.
@@ -56,7 +56,8 @@ export function makeNear(room) {
   function drop() { stand = null; take(); }
   function halt() { flight?.ac.abort(); flight = null; }
   function leave() { clearTimeout(timer); here = null; quiet = false; halt(); drop(); }
-  const map = (p, ch) => { if (p) { p.from = ch.mapPos(p.from, 1); p.to = ch.mapPos(p.to, -1); } };
+  // Its end is that of its words: Enter takes a space after them away, and what stood behind the space would be on the new line.
+  const map = (p, u) => { if (p) { const end = p.from + u.startState.sliceDoc(p.from, p.to).trimEnd().length; p.from = u.changes.mapPos(p.from, 1); p.to = Math.max(p.from, u.changes.mapPos(end, -1)); } };
   // Your sentence keeps its place while you write around it, and is let go once it says something else.
   function moved(u) { const s = it?.said; if (!s) return; const from = u.changes.mapPos(s.from, 1), to = u.changes.mapPos(s.to, -1); it.said = u.state.sliceDoc(from, Math.max(from, to)) === s.words ? { ...s, from, to } : null; }
   // Whether you are in the paragraph it is about, or have gone on writing into the one directly after it.
@@ -68,7 +69,7 @@ export function makeNear(room) {
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
     if (!on()) { if (here || stand || flight) leave(); return; }
-    if (u.docChanged) { map(here, u.changes); for (const x of [stand, flight]) if (x) { map(x.p, u.changes); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } } moved(u); typed = performance.now(); }
+    if (u.docChanged) { map(here, u); for (const x of [stand, flight]) if (x) { map(x.p, u); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
@@ -82,6 +83,7 @@ export function makeNear(room) {
   // One at a time. An agent takes a while: meanwhile you go on, and the answer comes beside the paragraph it is about. What
   // stands beside the one before it stays until then.
   async function ask(p, done) {
+    p = p && { ...p, text: p.text.trimEnd() };
     const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return;
     const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, sent = p.text.slice(0, 6000), current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
     let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
@@ -112,7 +114,7 @@ export function makeNear(room) {
     const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, it.asks), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
   }
   async function answer(yes) {
-    try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to) };   // as it stands now
+    try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to).trimEnd() };   // as it stands now
     if (ours) { room.view().focus(); drop(); }
     if (yes && ours && p) { asked = asked.filter((x) => x !== p.text); halt(); ask(p, x.went); }
   }
@@ -143,5 +145,5 @@ export function makeNear(room) {
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
   function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; if (it.asks) { later(); return true; } away = put(away, it); still(); drop(); return true; }
-  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; leave(); } };
+  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), holds: (target) => !!el?.contains(target), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; leave(); } };
 }
