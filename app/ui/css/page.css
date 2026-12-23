@@ -25,8 +25,8 @@ html[data-theme] .book .text-title.caps.long { font-size: calc(38 * var(--u, 1px
 html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book[dir=rtl] :is(.text-title, .blk-h) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
-.book .quoted { text-indent: calc(1.35em - .34em); }
-.book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
+.book .quoted { text-indent: calc(1.35em - var(--hang, .34em)); } .book .one { --hang: .2em; }
+.book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
 .book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
@@ -37,7 +37,7 @@ html[data-theme] .book[dir=rtl] .pn { right: auto; left: calc(100% + 14px); text
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
-.book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; }
+.book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
@@ -110,7 +110,7 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(var(--line) * 3); }
-.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; }   /* a hanging quotation mark would be cut at the edge */
+.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned:not(.verse) .stanza .line.quoted { text-indent: -2.4em; }   /* a hanging quotation mark would be cut at the edge */
 .book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 

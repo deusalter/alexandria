@@ -71,6 +71,12 @@ await check('words in small capitals carry no places to break them, and every pl
   let lost = 0; for (let i = 0; i < text.length; i++) { const r = rangeOf(el, i, i + 1); if (offsetAt(el, r.startContainer, r.startOffset) !== i || r.toString().replaceAll(SHY, '') !== text[i]) lost++; } const all = el.textContent, sc = el.querySelector('.sc').textContent; el.remove(); return [sc, all.split(SHY).length > 2, lost];
 }, ['president', true, 0]);
 
+await check('a quotation mark that opens a line of verse stands out into the margin, a single one by less, and an apostrophe does not', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), page = document.createElement('section'), el = setBlock({ id: 'v', kind: 'verse', text: 'Man is his own star,\n"Man is his own star,\n\'Man is his own star,\' he said,\n\'Mid the snow,\n  "Man is his own star."' }, { lang: 'en' }); page.className = 'page reading reader book'; page.innerHTML = '<article class="column"></article>'; page.firstChild.append(el); document.body.append(page);
+  const size = parseFloat(getComputedStyle(el).fontSize), at = [...el.querySelectorAll('.line')].map((l) => { const n = l.firstChild, r = document.createRange(), i = n.data.search(/\S/); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; });
+  const by = at.map((x) => Math.round((at[0] - x) / size * 100) / 100); page.remove(); return [...by.slice(0, 4), el.textContent.slice(20, 42)];
+}, [0, .34, .2, 0, '“Man is his own star,‘']);
+
 await check('in Glossa the name over verse stands in the middle of the page', async () => {
   const { setOpening } = await import('/ui/reader/set.js'), css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/themes/glossa/theme.css' }), page = document.createElement('section'), col = document.createElement('article'); await new Promise((r) => { css.onload = r; document.head.append(css); });
   document.documentElement.dataset.theme = 'glossa'; page.className = 'page reading reader book verse'; page.style.setProperty('--verse', '90px'); col.className = 'column'; col.style.width = '600px'; col.append(setOpening({ title: 'INFERNO' })); page.append(col); document.body.append(page);

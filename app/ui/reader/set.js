@@ -86,6 +86,9 @@ function spansFor(b, marks, textLen = 0) {
 // Who speaks, when a paragraph of a dialogue begins with it in capitals: SOCRATES: My dear Phaedrus.
 const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
 
+// An opening quotation mark stands out into the margin, so that the letters stand under each other.
+const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(t); return !m ? '' : /[‘']/.test(m[1]) ? ' quoted one' : ' quoted'; };
+
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
@@ -102,7 +105,7 @@ export function setBlock(b, o = {}) {
     text.split('\n').forEach((line, i) => {
       const src = Array.isArray(b.lines) ? b.lines[i] : null, own = /^[ \u00A0\t]*/.exec(line)[0].length;
       const indent = src && typeof src === 'object' && src.indent != null ? src.indent : Math.min(6, own / 2);
-      el.append(put(h('span', { class: 'line', style: indent ? `--in:${indent}` : null }), from, from + line.length));
+      el.append(put(h('span', { class: 'line' + hangs(shown.slice(from, from + line.length)), style: indent ? `--in:${indent}` : null }), from, from + line.length));
       from += line.length + 1;
     });
   } else if (kind === 'quote') {
@@ -134,7 +137,7 @@ export function setBlock(b, o = {}) {
       h('tbody', null, (b.rows || []).map((r) => row(r, 'td')))));
   } else if (kind === 'break') el = h('div', { class: 'blk break' + (text ? '' : ' bare'), role: 'separator' }, text ? put(h('span')) : '');
   else {
-    el = put(h('p', { class: 'blk' + (/^[“‘"'«]/.test(text) ? ' quoted' : '') }));
+    el = put(h('p', { class: 'blk' + hangs(shown) }));
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
   if (b.lang) el.lang = b.lang; if (b.dir) el.dir = b.dir;
