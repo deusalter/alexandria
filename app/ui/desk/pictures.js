@@ -5,7 +5,8 @@ import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { h, picture } from '../js/dom.js';
 import { pictureIn, turned } from '../studio/picture.js';
 import { lines } from '../studio/setting.js';
-import { indexAt, section } from '../studio/text.js';
+import { bodyOf, indexAt, section, sectionOf } from '../studio/text.js';
+import { nameIt, placeIn, spotFor } from './late.js';
 
 const TAKEN = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,image/bmp', isPicture = (f) => /^image\//.test(f.type), addressOf = (id, name) => `/api/manuscripts/${encodeURIComponent(id)}/pictures/${encodeURIComponent(name)}`;
 // The picture whose line this is: its caption stands from a to b in the text.
@@ -67,9 +68,11 @@ function under(view, x, y) {
   const el = document.elementFromPoint(x, y)?.closest('.cm-line'), line = el && view.contentDOM.contains(el) && view.state.doc.lineAt(view.posAtDOM(el)), pos = view.posAtCoords({ x, y }, false); return !line || (pos >= line.from && pos <= line.to) ? pos : line.to;
 }
 
-// room: { id, root, view(), say(text, act) }
+const open = new Map();   // the pictures of the draft that is open, by its id
+
+// room: { id, api, root, view(), say(text, act), toast(text) once the draft is left }
 export function makePictures(room) {
-  const sizes = new Map(), coming = new Set(); let dead = false;
+  const sizes = new Map(), coming = new Set(), work = new Set(); let dead = false, saved = null;
   // How large they are is learned before the page is set, when there are any.
   async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
@@ -86,13 +89,23 @@ export function makePictures(room) {
     const from = blank ? line.from : line.to, before = st.sliceDoc(Math.max(s.body, from - 2), from), after = st.sliceDoc(line.to, Math.min(s.end, line.to + 2)), lead = from === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n', tail = !after || after === '\n\n' ? '' : after.startsWith('\n') ? '\n' : '\n\n';
     view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, ...(follow ? { selection: { anchor: from + lead.length + 2 }, effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }), scrollIntoView: true } : {}), userEvent: 'structure' }); place.at = from + lead.length + 2;
   }
-  async function bring(files) {
+  const bring = (files) => { const w = bringing(files).finally(() => work.delete(w)); work.add(w); return w; };
+  // You have left the draft. What it had is saved first.
+  async function late(kept, place) {
+    await saved; for (let i = 0; open.get(room.id) && !open.get(room.id).take(kept, place.was); i++) { if (i > 200) throw new Error(''); await new Promise((r) => setTimeout(r, 50)); }
+    if (!open.has(room.id)) await nameIt(room, place.was, kept.src); place.was = { ...place.was, words: `![](${kept.src})` };
+  }
+  function take(kept, was) {
+    const view = room.view(); if (!view) return false; const s = sectionOf(view.state, 'chapter', was.n); if (!s) throw new Error('Its chapter is gone.'); sizes.set(kept.name, [kept.width, kept.height]);
+    const { at, insert } = spotFor(bodyOf(view.state, s), was, kept.src); view.dispatch({ changes: { from: s.body + at, insert }, userEvent: 'structure' }); return true;
+  }
+  async function bringing(files) {
     const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.'); const place = { at: view.state.selection.main.head }; coming.add(place);
     for (const file of files) {
       try {
-        const body = await ready(file), r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures?name=${encodeURIComponent(file.name || '')}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body }), kept = await r.json(); if (!r.ok) throw new Error(kept.error); if (dead) return;
+        const body = await ready(file), r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures?name=${encodeURIComponent(file.name || '')}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body }), kept = await r.json(); if (!r.ok) throw new Error(kept.error); if (dead) { await late(kept, place); continue; }
         sizes.set(kept.name, [kept.width, kept.height]); put(kept.src, place);
-      } catch (e) { if (!dead) room.say(`${file.name || 'The picture'} could not be brought in.${/^(The source image|InvalidState|EncodingError)/.test(e.name + e.message) || !e.message ? '' : ' ' + e.message}`); }
+      } catch (e) { (dead ? room.toast : room.say)?.(`${file.name || 'The picture'} could not be brought in.${/^(The source image|InvalidState|EncodingError)/.test(e.name + e.message) || !e.message ? '' : ' ' + e.message}`); }
     }
     coming.delete(place); if (!dead) view.focus();
   }
@@ -103,5 +116,11 @@ export function makePictures(room) {
       dragover(e) { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; },
       drop(e, view) { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = under(view, e.clientX, e.clientY); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; },
     }))];
-  return { extensions, learn, draw, bring, choose: () => field.click(), destroy() { dead = true; field.remove(); } };
+  const me = { take }; open.set(room.id, me); const still = () => (work.size ? Promise.all([...work]) : null);
+  return {
+    extensions, learn, draw, bring, still, choose: () => field.click(),
+    // before: what is still being saved of the draft. -> what is still being brought in, or null
+    leave(before) { if (open.get(room.id) === me) open.delete(room.id); saved = Promise.resolve(before).catch(() => {}); const st = room.view()?.state; if (st && !dead) for (const p of coming) { const s = section(st, indexAt(st, p.at)); p.was = { n: s.n, ...placeIn(bodyOf(st, s), p.at - s.body) }; } dead = true; return still(); },
+    destroy() { this.leave(saved); field.remove(); },
+  };
 }
