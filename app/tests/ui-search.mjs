@@ -107,14 +107,17 @@ try {
     ok(fold('край') === 'край' && fold('КРАЙ') === 'край', `Cyrillic mangled: ${fold('край')}`);
     ok(fold('한국어') === '한국어', `Korean mangled: ${fold('한국어')}`);
     ok(fold('がっこう') === 'がっこう', `Japanese mangled: ${fold('がっこう')}`);
-    ok(fold('ΛΌΓΟΣ') === 'λόγος' && fold('ἀλήθεια') === 'ἀλήθεια', `Greek mangled: ${fold('ΛΌΓΟΣ')}`);
+    ok(fold('ΛΌΓΟΣ') === 'λογοσ' && fold('ἀλήθεια') === 'αληθεια', `Greek mangled: ${fold('ΛΌΓΟΣ')}`);
     const said = (text, q) => marked(text, termsOf(q)).filter((p) => p[1]).map((p) => p[0]).join('|');
     ok(said('日本語の図書館とがっこうの本。', 'がっこう') === 'がっこう', said('日本語の図書館とがっこうの本。', 'がっこう'));
     ok(marked('あ'.repeat(120) + '図書館' + 'い'.repeat(120), termsOf('図書館'), 150).some(([t, is]) => is && t === '図書館'), 'long unspaced CJK snippet dropped match');
     ok(said('Мой край родной.', 'край') === 'край', said('Мой край родной.', 'край'));
     ok(said('한국어 도서관과 바다.', '한국어') === '한국어', said('한국어 도서관과 바다.', '한국어'));
     ok(said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ') === 'λόγος', said('Ο λόγος και ἀλήθεια.', 'ΛΌΓΟΣ'));
-    for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος']]) {
+    for (const [text, typed, want] of [['Ο λόγος και ἀλήθεια.', 'αληθεια', 'ἀλήθεια'], ['Ο λόγος και ἀλήθεια.', '"λογος και"', 'λόγος και'], ['ἐν ἀρχῇ ἦν ὁ λόγος'.normalize('NFD'), 'αρχη', 'ἀρχῇ'.normalize('NFD')], ['هٰذَا كِتَابٌ قَدِيمٌ', 'كتاب', 'كِتَابٌ'], ['هٰذَا كِتَابٌ قَدِيمٌ', '"كتاب قديم"', 'كِتَابٌ قَدِيمٌ'],
+      ['كتاب قديم', 'كِتَاب', 'كتاب'], ['شَلوم שָׁלוֹם עֲלֵיכֶם', 'שלום', 'שָׁלוֹם'], ['شَלום שָׁלוֹם', '"שלו"', ''], ['Ёлка и йод', 'елка', 'Ёлка'], ['Ёлка и йод', 'иод', '']])
+      ok(said(text, typed) === want, `${typed} in ${text}: ${said(text, typed)}`);
+    for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος'], ['λογος', 'λόγος']]) {
       const hits = await type(q);
       ok(hits.some((r) => r.includes(expectMark)), `Search missed ${q}: ${hits.join(' / ')}`);
       const mark = await page.locator('.fi-hit mark').first().innerText();
@@ -243,6 +246,30 @@ try {
     await page.waitForSelector('.page.library');
     const afterLeave = await type('icebound');
     ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('what you marked or noted in any book stands under Marked, with its book and chapter, and opens there', async () => {
+    const made = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Cordwainers', author: 'Ann Last', chapters: [{ title: 'Awls', body: ['First a plain paragraph.', 'The tumblers of the lock were filed by hand.'] }, { title: 'Lasts', body: ['Another one.'] }] }), 'cord.epub');
+    const textId = made.texts[0], chapter = await (await fetch(srv.baseUrl + '/api/texts/' + textId, { headers: srv.headers })).json(), block = (chapter.text || chapter).blocks.find((b) => b.text.includes('tumblers'));
+    const start = block.text.indexOf('tumblers'), { annotation } = await post('/api/annotations', { textId, block: block.id, start, end: start + 'tumblers of the lock'.length, quote: 'tumblers of the lock', kind: 'mark' });
+    const beside = block.text.indexOf('filed by hand');
+    await post('/api/annotations', { textId, block: block.id, start: beside, end: beside + 'filed by hand'.length, quote: 'filed by hand', kind: 'note', note: 'Ask the locksmith.' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
+    await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
+    ok(mine >= 0, found.join(' / '));
+    ok(!found.some((r) => r.startsWith('In books | ')), 'the passage comes again under In books: ' + found.join(' / '));
+    await page.locator('#finder .fi-chips').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
+    await page.locator('#finder .fi-chips').getByText('Everything').click();
+    await waitForCondition(async () => (await page.locator('.fi-see mark.hl').count()) === 1 && /tumblers of the lock were filed/.test(await seen()), 'it is not shown in its paragraph, painted');
+    ok((await page.locator('.fi-see mark.hl').innerText()) === 'tumblers of the lock', 'other words are painted');
+    ok(!(await under().then(async () => { await type('cordwainers'); return under(); })).some((r) => r.startsWith('Marked | ')), 'a book’s title brings its marks');
+    await type('tumblers'); await page.keyboard.press('Enter');
+    await page.waitForSelector(`.book mark.hl[data-a~="${annotation.id}"]`);
+    ok((await page.evaluate(() => location.hash)).startsWith('#reader/' + textId), await page.evaluate(() => location.hash));
+    await type('locksmith');
+    ok((await under()).some((r) => r.startsWith('Marked | Ask the locksmith. Your note, The Cordwainers, Awls')), 'your note in the margin is not found: ' + (await under()).join(' / '));
+    await waitForCondition(async () => /Ask the locksmith\.\s+The tumblers of the lock were filed by hand/.test(await seen()), 'your note does not stand over the words: ' + (await seen()));
     await page.keyboard.press('Escape');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
