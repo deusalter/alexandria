@@ -183,7 +183,6 @@ export async function note(P, at) {
     give: (text, at, own) => {
       begun = { text, at };
       say(own); // one that writes itself in leaves you at the name
-      names.sync();
     },
     back: () => body.start(),
   });
@@ -196,6 +195,7 @@ export async function note(P, at) {
     begun.says = now.text;
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
+    names.sync(); // the name may be all that is on the page
   };
   const nameIn = () => begun && body.text() === begun.says && say(true, true);
   /** Nothing of yours is on the page. */

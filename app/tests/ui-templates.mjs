@@ -206,6 +206,15 @@ try {
     await page.keyboard.press('Control+z');
     await name('Field walk').waitFor();
     must(!/Knots|Seen/.test(await says()), 'one Ctrl+Z did not take it back: ' + JSON.stringify(await says()));
+    // Where the name is all a template asks for, the templates lie under an empty page and go with the name's first letter.
+    fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n{{title}}\n\n{{cursor}}\n');
+    await at('/new');
+    await title.fill('S');
+    await page.waitForFunction(() => /S/.test(document.querySelector('.ns-body .md-block')?.textContent || ''));
+    await title.fill('');
+    await name('Field walk').waitFor();
+    await title.fill('Solo');
+    await name('Field walk').waitFor({ state: 'hidden' });
     fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n## Seen\n\n{{cursor}}\n');
   });
 
