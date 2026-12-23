@@ -590,6 +590,7 @@ try {
     await page.waitForSelector('[data-block]');
     await fold(kept);
     must((await ask()) === kept, 'it asks about a line');
+    await quiet();
     await page.keyboard.press('n');
     await until('a note begins', () => document.activeElement.closest('.note'));
     must(await page.evaluate(id => !!document.querySelector(`[data-block="${id}"] mark[data-a~="${document.activeElement.closest('.note').dataset.a}"]`), kept), 'the note is on a line');
@@ -608,14 +609,16 @@ try {
     // With turned pages it is about the page that is open.
     await at('reader/' + text.id);
     await page.waitForSelector('[data-block]');
-    await page.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+    await page.keyboard.press('y');
+    await page.getByRole('radio', { name: 'Turn' }).or(page.getByRole('button', { name: 'Turn' })).first().click();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reading-host.turning');
     await fold(...ids.filter((_, i) => i % 4));
     await page.locator('.shut').first().waitFor();
     await page.evaluate(() => AX.state.page.flow.turn(1));
     await until('the page turns', () => AX.state.page.flow.place().sheet === 2);
     must((await ask()) !== ids[1], 'it asks about the first page');
     await unfold();
-    await page.evaluate(() => AX.state.page.flow.setType({ turned: false }));
     // The note you are writing stays, and so does the whole passage an address names.
     await at('reader/' + text.id);
     const note = page.locator('.book .note', { hasText: 'Mine to keep' });
