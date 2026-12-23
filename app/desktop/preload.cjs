@@ -506,7 +506,13 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
   await notes;
   await copyUnsaved('last');
-  if (studio) { ready({ saved, dirty: !saved }); return; }
+  if (studio) {
+    // Its words are kept. A question half typed beside them is not: you are asked, as you are everywhere else.
+    const asking = saved ? findOpenUnsavedComposers().filter((el) => el.matches('.dl-line')) : [];
+    if (freeze) for (const field of asking) field.readOnly = true;
+    ready(asking.length ? { saved: false, dirty: true, reason: 'open-composer' } : { saved, dirty: !saved });
+    return;
+  }
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
