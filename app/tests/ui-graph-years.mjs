@@ -72,6 +72,8 @@ try {
     const { page } = planet;
     for (const [params, want] of [
       [{ to: 2010, over: 0 }, 2013],
+      [{ to: 0, over: 0 }, 2013],
+      [{ over: 0 }, 2028],
       [{ from: 2030, to: 2035, over: 0 }, 2028],
       [{ from: 2027, to: 2020, over: 0 }, 2020],
     ]) {
@@ -90,7 +92,12 @@ try {
     const [from, to] = await page.evaluate(() => ['.from', '.to'].map(s => document.querySelector('#scrub ' + s).textContent));
     must(from === '2013' && to === '2028', `${from} to ${to}`);
     const lit = await page.evaluate(() => [window.__cloisonne.state.year, Math.max(...window.__cloisonne.W.yearF)]);
-    must(lit[1] < lit[0], `what has a date still to come has no light: ${lit}`);
+    must(lit[1] + 0.35 <= lit[0], `what is new, or has a date still to come, is not lit through: ${lit}`);
+    const said = await page.evaluate(async () => {
+      await window.graph.direct([{ agent: 'claude-code', verb: 'time', target: null, params: { year: 2035 }, reason: '' }]);
+      return window.graph.record().at(-1).said;
+    });
+    must(said === 'set the year scale to 2028', said);
     for (const [sweep, want] of [
       [[2020, 2026], 2026.999],
       [[2027, 2020], 2020.999],

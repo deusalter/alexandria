@@ -518,11 +518,12 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   lap('aggregates');
 
   // when each record entered the archive, as a fraction of a year (real records by their date; generated ones spread across their year)
+  // A pane needs a third of a year to be lit through (render.js): each has that before its year is out.
   const yearF = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     let f = hash(i * 3 + 1) * 0.98;
     const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const m = +d.slice(5, 7), dd = +d.slice(8, 10); f = ((m - 1) * 30.5 + dd) / 366; } }
-    yearF[i] = year[i] > LAST_YEAR ? LAST_YEAR + 0.98 : year[i] + f; // a date still to come lies with this year
+    yearF[i] = Math.min(year[i], LAST_YEAR) + 0.64 * f; // what has a date still to come lies with this year
   }
   const world = {
     yearF, opal,
