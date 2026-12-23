@@ -30,7 +30,7 @@ function takenNote(x) {
     foot: /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: '#errands/' + x.from }, 'from an errand') });
   if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
-  return { agent: x.agent, target: x.target, el };
+  return { id: 'taken/' + x.id, agent: x.agent, target: x.target, el };
 }
 const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
@@ -39,7 +39,7 @@ on('taken', () => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
       const both = i => i.el.dataset.taken || i.el.dataset.two;
       for (const i of P.items.left.filter(both)) flow.drop(P, i.el);
-      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons });
+      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id });
       flow.settle(P);
     }
   });
