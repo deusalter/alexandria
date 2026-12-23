@@ -171,7 +171,7 @@ html[data-theme=fairsheet][data-surface=studio] #main {
 }
 
 html[data-theme=fairsheet] ::selection {
-  background: color-mix(in srgb, var(--p-you) 16%, transparent);
+  background: color-mix(in srgb, var(--p-you) 15%, transparent);
 }
 
 /* ── Top navigation strip (#head) in outer chart margin ─────────────────── */
