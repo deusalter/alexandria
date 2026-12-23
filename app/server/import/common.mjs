@@ -1309,6 +1309,54 @@ async function keepWhatDiffers(oldDir, newDir, saved, keepAt) {
   }
 }
 
+const workLocks = new Map();
+
+/** One change at a time to a book's folder. */
+export function withWorkLock(lockKey, fn) {
+  const prev = workLocks.get(lockKey) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    },
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    }
+  );
+  workLocks.set(lockKey, tail);
+  return next;
+}
+
+/**
+ * Puts right what a replace that stopped half way left in .alexandria/import-staging: the old book goes back when
+ * books/ has none, and otherwise what the new one does not hold goes to trash/replaced/. Only for a time when
+ * no book is being written: before the server listens, and before a restore.
+ */
+export async function recoverInterruptedReplaces(archiveDir) {
+  const stagingRoot = safeResolve(archiveDir, '.alexandria', 'import-staging');
+  const entries = await fs.readdir(stagingRoot, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const stamp = entry.isDirectory() && /^prev-((.+)-\d+-[0-9a-f]{4})$/.exec(entry.name);
+    if (!stamp) continue;
+    try {
+      const oldDir = safeResolve(stagingRoot, entry.name);
+      // A long id is cut short in the folder's name; the book's own details have it whole.
+      let id = stamp[2];
+      const meta = await readJsonIfExists(safeResolve(oldDir, 'meta.json'), null).catch(() => null);
+      if (typeof meta?.id === 'string' && meta.id.slice(0, 100) === id) id = meta.id;
+      const bookDir = safeResolve(archiveDir, 'books', id);
+      if (await pathExists(bookDir)) {
+        await keepWhatDiffers(oldDir, bookDir, new Set(), safeResolve(archiveDir, 'trash', 'replaced', stamp[1]));
+      } else {
+        await ensureDir(safeResolve(archiveDir, 'books'));
+        await renameDirWithRetry(oldDir, bookDir);
+      }
+    } catch {
+      // It stays where it is, to be tried again.
+    }
+  }
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1336,39 +1384,7 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
-
   const metaPath = safeResolve(bookDir, 'meta.json');
-  let existingMeta = null;
-  if (existedBefore) {
-    try {
-      existingMeta = await readJsonIfExists(metaPath, null);
-    } catch {
-      existingMeta = null;
-    }
-  }
-
-  const existingCoverFile =
-    existingMeta && existingMeta.cover
-      ? typeof existingMeta.cover === 'string'
-        ? existingMeta.cover
-        : typeof existingMeta.cover.file === 'string'
-          ? existingMeta.cover.file
-          : null
-      : null;
-  const existingCoverSafe =
-    existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
-      ? safeResolve(bookDir, existingCoverFile)
-      : null;
-  const existingCoverExists = existingCoverSafe ? await pathExists(existingCoverSafe) : false;
-
-  // Preserve the person's chosen cover across re-imports and Replace, and keep an existing
-  // cover when replacing with a format that has no cover of its own.
-  const preserveExistingCover = Boolean(
-    existingMeta &&
-      existingMeta.cover &&
-      existingCoverExists &&
-      (existingMeta.coverCustom === true || !(cover && cover.buffer && cover.ext))
-  );
 
   // Stage all files in a temporary directory inside .alexandria/import-staging so cancellation
   // during large writes never leaves partial or overwritten files in books/.
@@ -1390,21 +1406,6 @@ export async function writeImportedWork(archiveDir, {
       await atomicWriteFile(safeResolve(stageDir, `source${cleanExt}`), sourceBuffer);
     }
 
-    if (preserveExistingCover && existingCoverSafe && existingCoverFile) {
-      checkAbort();
-      const existingCoverBuf = await fs.readFile(existingCoverSafe);
-      await atomicWriteFile(safeResolve(stageDir, existingCoverFile), existingCoverBuf);
-    } else if (cover && cover.buffer && cover.ext) {
-      checkAbort();
-      const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
-      await atomicWriteFile(safeResolve(stageDir, coverFile), cover.buffer);
-      workMeta.cover = {
-        file: coverFile,
-        width: cover.width ?? null,
-        height: cover.height ?? null,
-      };
-    }
-
     if (assets.length > 0) {
       const stageAssetsDir = safeResolve(stageDir, 'assets');
       await ensureDir(stageAssetsDir);
@@ -1423,80 +1424,136 @@ export async function writeImportedWork(archiveDir, {
       await atomicWriteJson(safeResolve(stageTextDir, t.filename), t.data);
     }
 
-    const finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
-    if (preserveExistingCover && existingMeta && existingMeta.cover) {
-      finalMeta.cover = existingMeta.cover;
-      if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
-    }
+    // The details and the cover are read only now, under the lock that changing them takes: what you changed
+    // while the book was being built is kept, and a change that comes during the swap waits for the new book.
+    let finalMeta;
+    await withWorkLock(path.resolve(bookDir), async () => {
+      const existsNow = await pathExists(bookDir);
+      if (existedBefore && !existsNow) {
+        throw httpError(409, 'This book was moved to the trash while it was being replaced, so it was not replaced.');
+      }
+      let existingMeta = null;
+      if (existsNow) {
+        try {
+          existingMeta = await readJsonIfExists(metaPath, null);
+        } catch {
+          existingMeta = null;
+        }
+      }
 
-    checkAbort();
-    await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
+      const existingCoverFile =
+        existingMeta && existingMeta.cover
+          ? typeof existingMeta.cover === 'string'
+            ? existingMeta.cover
+            : typeof existingMeta.cover.file === 'string'
+              ? existingMeta.cover.file
+              : null
+          : null;
+      const existingCoverSafe =
+        existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
+          ? safeResolve(bookDir, existingCoverFile)
+          : null;
+      const existingCoverExists = existingCoverSafe ? await pathExists(existingCoverSafe) : false;
 
-    // Synchronous commit gate: once past this check, the book commits atomically and cancel cannot undo it.
-    checkAbort();
-    if (typeof onCommit === 'function') {
-      onCommit();
-    }
+      // Preserve the person's chosen cover across re-imports and Replace, and keep an existing
+      // cover when replacing with a format that has no cover of its own.
+      const preserveExistingCover = Boolean(
+        existingMeta &&
+          existingMeta.cover &&
+          existingCoverExists &&
+          (existingMeta.coverCustom === true || !(cover && cover.buffer && cover.ext))
+      );
 
-    await ensureDir(safeResolve(archiveDir, 'books'));
+      if (preserveExistingCover && existingCoverSafe && existingCoverFile) {
+        checkAbort();
+        const existingCoverBuf = await fs.readFile(existingCoverSafe);
+        await atomicWriteFile(safeResolve(stageDir, existingCoverFile), existingCoverBuf);
+      } else if (cover && cover.buffer && cover.ext) {
+        checkAbort();
+        const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
+        await atomicWriteFile(safeResolve(stageDir, coverFile), cover.buffer);
+        workMeta.cover = {
+          file: coverFile,
+          width: cover.width ?? null,
+          height: cover.height ?? null,
+        };
+      }
 
-    if (!existedBefore) {
-      await renameDirWithRetry(stageDir, bookDir);
-    } else {
-      // Never delete a person's files: what the new book does not hold as it was goes to trash/.
-      const saved = new Set();
-      const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
-      try {
-        const entries = await fs.readdir(bookDir);
-        const incomingSourceName = `source${cleanExt}`;
-        for (const entry of entries) {
-          if (!/^source\.[a-z0-9]+$/i.test(entry)) continue;
-          const oldSrcPath = safeResolve(bookDir, entry);
-          let shouldTrash = entry.toLowerCase() !== incomingSourceName;
-          if (!shouldTrash && sourceBuffer && sourceBuffer.length > 0) {
-            try {
-              const oldBuf = await fs.readFile(oldSrcPath);
-              shouldTrash = !oldBuf.equals(sourceBuffer);
-            } catch {
-              shouldTrash = true;
+      finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
+      if (preserveExistingCover && existingMeta && existingMeta.cover) {
+        finalMeta.cover = existingMeta.cover;
+        if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
+      }
+
+      checkAbort();
+      await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
+
+      // Synchronous commit gate: once past this check, the book commits atomically and cancel cannot undo it.
+      checkAbort();
+      if (typeof onCommit === 'function') {
+        onCommit();
+      }
+
+      await ensureDir(safeResolve(archiveDir, 'books'));
+
+      if (!existsNow) {
+        await renameDirWithRetry(stageDir, bookDir);
+      } else {
+        // Never delete a person's files: what the new book does not hold as it was goes to trash/.
+        const saved = new Set();
+        const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+        try {
+          const entries = await fs.readdir(bookDir);
+          const incomingSourceName = `source${cleanExt}`;
+          for (const entry of entries) {
+            if (!/^source\.[a-z0-9]+$/i.test(entry)) continue;
+            const oldSrcPath = safeResolve(bookDir, entry);
+            let shouldTrash = entry.toLowerCase() !== incomingSourceName;
+            if (!shouldTrash && sourceBuffer && sourceBuffer.length > 0) {
+              try {
+                const oldBuf = await fs.readFile(oldSrcPath);
+                shouldTrash = !oldBuf.equals(sourceBuffer);
+              } catch {
+                shouldTrash = true;
+              }
+            }
+            if (shouldTrash) {
+              const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
+              await ensureDir(trashReplacedDir);
+              await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
+              saved.add(entry);
             }
           }
-          if (shouldTrash) {
-            const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
-            await ensureDir(trashReplacedDir);
-            await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
-            saved.add(entry);
-          }
-        }
-      } catch {
-        // ignore trash-copy failures on unreadable legacy directories
-      }
-
-      if (!preserveExistingCover && existingCoverExists && existingCoverSafe && existingCoverFile && cover && cover.buffer) {
-        try {
-          const oldCoverBuf = await fs.readFile(existingCoverSafe);
-          if (!oldCoverBuf.equals(cover.buffer)) {
-            const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
-            await ensureDir(trashCoversDir);
-            await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
-            saved.add(existingCoverFile);
-          }
         } catch {
-          // ignore
+          // ignore trash-copy failures on unreadable legacy directories
         }
-      }
 
-      const backupDir = safeResolve(stagingRoot, `prev-${stamp}`);
-      await renameDirWithRetry(bookDir, backupDir);
-      try {
-        await renameDirWithRetry(stageDir, bookDir);
-      } catch (swapErr) {
-        await renameDirWithRetry(backupDir, bookDir).catch(() => {});
-        throw swapErr;
+        if (!preserveExistingCover && existingCoverExists && existingCoverSafe && existingCoverFile && cover && cover.buffer) {
+          try {
+            const oldCoverBuf = await fs.readFile(existingCoverSafe);
+            if (!oldCoverBuf.equals(cover.buffer)) {
+              const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
+              await ensureDir(trashCoversDir);
+              await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
+              saved.add(existingCoverFile);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        const backupDir = safeResolve(stagingRoot, `prev-${stamp}`);
+        await renameDirWithRetry(bookDir, backupDir);
+        try {
+          await renameDirWithRetry(stageDir, bookDir);
+        } catch (swapErr) {
+          await renameDirWithRetry(backupDir, bookDir).catch(() => {});
+          throw swapErr;
+        }
+        // The new book is in place by now. If the old files cannot be moved, they stay where they are.
+        await keepWhatDiffers(backupDir, bookDir, saved, safeResolve(archiveDir, 'trash', 'replaced', stamp)).catch(() => {});
       }
-      // The new book is in place by now. If the old files cannot be moved, they stay where they are.
-      await keepWhatDiffers(backupDir, bookDir, saved, safeResolve(archiveDir, 'trash', 'replaced', stamp)).catch(() => {});
-    }
+    });
 
     // Auto-place any waiting highlights that belong to this book.
     try {
