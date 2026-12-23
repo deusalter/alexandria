@@ -40,7 +40,9 @@ try {
       return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
     };
   });
-  await page.route('**/api/agents', r => r.fulfill({ json: { agents: ['claude', 'codex'].map(id => ({ id, installed: true, version: '1' })) } }));
+  await page.route('**/api/agents', r =>
+    r.fulfill({ json: { agents: ['claude', 'codex'].map(id => ({ id, installed: true, version: '1' })) } }),
+  );
   const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
   const says = data => page.evaluate(d => window.says(d), data);
   const shows = async (title, graph) => {
@@ -76,6 +78,7 @@ try {
       scope: 'shell',
       do: [{ verb: 'graph.compose', target: {}, params: { graph: 'cloisonne', wish: 'like the end of a fire' } }],
     });
+    await page.click('.sh-blank >> text=Send it');
     const second = await asked(2);
     must(
       second.to === 'compositions/ask' && second.wish === 'like the end of a fire' && second.graph === 'cloisonne',
@@ -127,6 +130,7 @@ try {
   await runner.check('what Codex paints is signed Codex, above and at the foot', async () => {
     const before = await page.evaluate(() => window.asked.length);
     await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'low water' } }]);
+    await page.click('.sh-blank >> text=Send it'); // Codex has not seen your graph before
     const ask = await asked(before + 1);
     must(ask.to === 'compositions/ask' && ask.agent === 'codex', `asked ${JSON.stringify(ask).slice(0, 160)}`);
     await says({ composition: { ...MADE, title: 'Low Water' } });
