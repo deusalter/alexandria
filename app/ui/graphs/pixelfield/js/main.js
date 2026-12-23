@@ -8,6 +8,7 @@ import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
+let notesAt = null;   // where that page lies in the window
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.get('embed') === '1' || HOSTED;
 if (EMBED) document.body.classList.add('embed');
@@ -681,6 +682,7 @@ function drawOverlay(v, sem, now) {
     if (f.x > 1) occ.push([0, 0, f.x * s, v.h]); if (f.x + f.w < Wc - 1) occ.push([(f.x + f.w) * s, 0, v.w, v.h]);
     if (f.y > 1) occ.push([0, 0, v.w, f.y * s]); if (f.y + f.h < Hc - 1) occ.push([0, (f.y + f.h) * s, v.w, v.h]);
   }
+  const own = notesAt?.(); if (own) occ.push(own.map((n) => n * dpr / v.pd)); // the page of your notes
   const hit = (r, list = occ) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const letterOcc = [];
   const placedMotifs = new Set(), placedMotifNames = new Set();
@@ -3154,6 +3156,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
   propose: (agent) => startProposal(performance.now(), agent),
+  /** The names of books that are written over the page of your notes: none. */
+  overNotes: () => { const p = notesAt?.(), v = state.view; return p && (state.titleHits || []).filter((t) => bufToCss(v, t.x0) < p[2] && bufToCss(v, t.x1) > p[0] && bufToCss(v, t.y0) < p[3] && bufToCss(v, t.y1) > p[1]).map((t) => CL[t.c].name); },
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
@@ -3195,6 +3199,7 @@ const sched = createRest({
 });
 
 mine.place(page({
+  lies: (where) => { notesAt = where; },
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
