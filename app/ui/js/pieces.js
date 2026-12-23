@@ -122,11 +122,12 @@ export function pick(name, options, chosen, choose) {
   return root;
 }
 
-/** One of a few: a row of words, the chosen one marked. Arrows move among them. */
-export function choice(name, options, chosen, choose) {
+/** One of a few: a row of words, the chosen one marked. Arrows move among them, and choose; with passed they only call that,
+    for a choice that must be pressed. */
+export function choice(name, options, chosen, choose, passed = choose) {
   const row = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': name }, options.map(([id, label]) =>
     h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === chosen), tabindex: id === chosen ? 0 : -1, onclick: () => choose(id) }, label)));
-  roam(row, choose);
+  roam(row, passed);
   return row;
 }
 /** Arrows move among the radios of a row. */
