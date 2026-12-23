@@ -262,6 +262,13 @@ try {
     }));
     ok(inOver.overOpen && inOver.activeInOver, 'ArrowDown inside discovery overlay escaped or closed it: ' + JSON.stringify(inOver));
 
+    // The passages cannot take the focus: they are heard with Open, each once and with its book.
+    const way = await page.evaluate(() => ({
+      said: [...document.querySelectorAll('.gc-over a.main')].map(a => a.getAttribute('aria-description')).join(),
+      seen: [...document.querySelectorAll('.gc-over .leaf')].map(l => [l.querySelector('.lf-words').textContent.trim(), l.querySelector('.lf-book').textContent]),
+    }));
+    ok(way.seen.length === 2 && way.seen.flat().every(w => w && way.said.split(w).length === 2), 'The passages are not heard: ' + JSON.stringify(way));
+
     // ArrowLeft on .gc-over steps back cleanly to "Two benchmarks" (closing .gc-over)
     await page.keyboard.press('ArrowLeft');
     await waitForCondition(async () => !await page.locator('.gc-over').count() && (await page.locator('.gc h2').textContent())?.trim() === 'Two benchmarks', 'ArrowLeft from .gc-over did not step back to Two benchmarks');
@@ -295,6 +302,14 @@ try {
     for (const [key, heard] of walk) ok(heard.length === 1 && !twice(heard).length, `${key} is not said once: ${JSON.stringify(heard)}`);
     ok(!ear.kept.length, 'Keys the screen reader would keep for itself: ' + ear.kept.join(' '));
 
+    // Find says that there is nothing, once, however much more you write.
+    await page.locator('.gfoot-find').focus();
+    await ear.said();
+    await page.keyboard.type('qzxv', { delay: 60 });
+    const none = await ear.said({ quiet: 400 });
+    ok(none.filter(l => l.includes('Nothing by that name')).length === 1, 'Heard when nothing is found: ' + JSON.stringify(none));
+    await page.keyboard.press('Escape');
+
     // Chosen while you are somewhere else, it is announced, both ends and why, and the focus stays.
     await page.locator('#to-search').focus();
     await ear.said();
@@ -307,6 +322,20 @@ try {
     const away = await ear.said({ quiet: 400 });
     ok(id && away.length === 1 && away[0].startsWith('¶ '), 'Heard from elsewhere: ' + JSON.stringify(away));
     ok(await page.evaluate(() => document.activeElement.id === 'to-search'), 'The focus was taken');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+
+    // A thing with more ties than are listed says so at the last of them, as the line under it does.
+    const drawing = page.frames().find(x => x.url().includes('/graphs/'));
+    await drawing.evaluate(() => {
+      const to = i => ({ id: String(i), kind: 'cites', by: 'book', why: null, discovery: null, to: { id: 'x-' + i, title: 'Tide ' + i, kind: 'note', by: 'you' } });
+      parent.postMessage({ type: 'graph.select', node: { id: 'x-0', title: 'Tides', kind: 'note', by: 'you', tied: 9, ties: [to(1), to(2)] } }, '*');
+    });
+    await page.waitForSelector('.gc-ties button >> text=Tide 2');
+    await page.locator('.gc-ties button').first().focus();
+    await ear.said();
+    const last = await ear.press('ArrowDown');
+    ok(last.length === 1 && last[0].includes('Tide 2') && last[0].split('and 7 more').length === 2, 'Heard at the last tie: ' + JSON.stringify(last));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });
