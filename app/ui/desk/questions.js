@@ -62,17 +62,19 @@ export async function makeQuestions(o) {
   }
 
   // Words that could not be kept wait for their line to be on the page again.
+  // A line that has them again keeps them until they are kept, or the page goes: then they wait anew.
+  const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) if (t.value.trim() && t.value !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, t.value); };
   const hold = (t, v) => { if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
 
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); t.defaultValue = n.title; let was = n.title;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; after?.(v); change(n, { title: v }).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; going.add(t); after?.(v); change(n, { title: v }).finally(() => going.delete(t)).then(() => { t.defaultValue = v; if (lost.get(t.dataset.key) === v) lost.delete(t.dataset.key); after?.(v); }, () => { was = old; t.defaultValue = old; hold(t, v); if (!dead) after?.(old); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; };
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; going.delete(t); };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -133,5 +135,5 @@ export async function makeQuestions(o) {
     if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); dead = true; root.remove(); } };
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }

@@ -6,6 +6,7 @@ import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
+import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
@@ -62,7 +63,7 @@ const context = shell => ({
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
