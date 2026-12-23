@@ -206,6 +206,8 @@ async function run() {
       for (const n of await find('l b')) assert.ok(n.match.text.length < 260, 'only what stands around it');
       await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Four', content: 'In one language.\n\nثم بيتان من الشعر هنا.' });
       await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Five', content: '灯'.repeat(4500) + '\n' + '火'.repeat(4500) + ' and the harbour.' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Six', content: 'the sea and '.repeat(400) + 'then the white whale. ' + 'the sea and '.repeat(400) });
+      assert.match((await find('the whale'))[0].match.text, /the white whale/, 'a word that is everywhere does not hide the other');
       assert.equal(quoted((await find('harbour'))[0]), 'harbour', 'after two long runs without a space');
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });

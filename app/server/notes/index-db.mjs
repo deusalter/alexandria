@@ -1784,6 +1784,7 @@ function placeIn(said, index) {
 }
 
 const AROUND = 160; // letters of a note that are shown
+const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
 
 /** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
 function saidAround(all, rawQuery) {
@@ -1792,14 +1793,25 @@ function saidAround(all, rawQuery) {
   const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
   let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
   if (!first) {
-    const found = [];
-    asked.forEach((words, which) => { let n = 0; for (const m of text.matchAll(where(words))) { m.which = which; found.push(m); if (++n >= 300) break; } });
+    const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
+    // Where a word is everywhere, those beside the rarer ones count, however far down they stand.
+    const rare = all.filter((some) => some.length < MANY).flat().sort((a, b) => a.index - b.index);
+    all.forEach((some, which) => {
+      if (some.length < MANY) return;
+      const rx = where(asked[which]); let next = null;
+      for (const m of rare) {
+        if (next && next.index > m.index + NEAR) continue;
+        rx.lastIndex = Math.max(0, m.index - NEAR);
+        while ((next = rx.exec(text)) && next.index < m.index + NEAR) { next.which = which; found.push(next); }
+        if (!next) break;
+      }
+    });
     found.sort((a, b) => a.index - b.index);
-    let most = 0;
-    for (let i = 0; i < found.length && most < asked.length; i++) {
-      const near = new Set();
-      for (let j = i; j < found.length && found[j].index - found[i].index < AROUND - 60; j++) near.add(found[j].which);
-      if (near.size > most) { most = near.size; first = found[i]; }
+    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
+    for (let i = 0; i < found.length && (most < asked.length || apart); i++) {
+      const near = new Set(); let to = 0;
+      for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
+      if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
     }
   }
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
