@@ -609,7 +609,7 @@ try {
         window.hearing.observe(say, { childList: true, characterData: true, subtree: true });
       });
     const heard = async (...parts) => {
-      await page.waitForFunction(part => window.said.some(s => s.includes(part)), parts[0]);
+      await page.waitForFunction(part => window.said.some(s => s.includes(part)), parts[1]);
       await page.waitForTimeout(150); // anything said after it would cut it off
       const said = await page.evaluate(() => window.said);
       must(
@@ -617,11 +617,13 @@ try {
         `what is said: ${JSON.stringify(said)}`,
       );
     };
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); // the page turns while it is said
     await hear();
     await page.fill('.dl-line', 'Who else counts?');
     await page.press('.dl-line', 'Enter');
     await is('#gathered');
     await heard('Claude Code: Aldridge does, and the sea ignores him. They are side by side.', 'Claude Code arranged the page: ');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     must(
       sent[0].allowRearrange === true && sent[0].state.supportedVerbs.includes('passages.gather'),
       'the agent was not told what it may do',
