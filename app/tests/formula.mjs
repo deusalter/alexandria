@@ -106,6 +106,11 @@ test('how often it can go up and down in a second is found before it is drawn', 
   near(beat('ramp(wave(time), #000000, #ffffff, #000000, #ffffff)'), 3);
   near(beat('pick(time * 4, #000000, #ffffff)'), 2);
   near(beat('lch(0.5, 0.3, time * 2)'), 2);
+  near(beat('abs(fract(time * 2) - 0.5) * 2'), 2);
+  near(beat('wave(time * 9) * 0.05'), 0); // too little to be seen
+  // what only drifts does not flash, however much of it there is
+  assert.ok(beat('light(ember, clamp(lightness(mix(ember, #3a4048, clouds(age * 3 + time * 0.03, one))) + 0.05 * wave(time * 0.1)))') < 1);
+  assert.ok(beat('mix(#203040, #e0e8f0, 0.5 * hump(fract(age + time * 0.01) - 0.5, 0, 0.02) + 0.4 * clouds(one * 9, time * 0.05))') < 2.5);
 });
 const FLASHES = [
   'wave(time * 4)',
@@ -271,6 +276,8 @@ test('formulas nobody thought of do not flash more than is found either', () => 
   const forms = [
     'wave(A)|fract(A)|(A) % 0.3|hump(A, 0.5, 0.2)|smoothstep(0.3, 0.7, A)|step(0.5, A)|abs(A - 0.5)|sqrt(A)|(A) ^ 3|floor(A * 3) / 3',
     '(A + B)|(A - B)|(A) * (B)|(A) * 4|min(A, B)|max(A, B)|(A > 0.5 ? B : A)|mix(A, B, C)|A / (B + 0.4)|0.2 / (A)',
+    'abs(fract(A) - 0.5)|dist(fract(A) - 0.5, B)|lightness(ramp(A, #000000, ember, #ffffff, #304060))|lightness(ember * (A) + #203040)',
+    'lightness(mix(light(ember, A), ember, B))|lightness(pick(A, ember, #ffffff, #102030))|lightness(A > 0.5 ? ember : light(ember, B))',
     'noise(A, B)|clouds(A, 0.5)|sin(A)|angle(A - 0.5, B - 0.5)|dist(A - 0.5, B - 0.3)|random(floor(A))|line(A, 8)|(A) ^ -2',
   ].flatMap(row => row.split('|'));
   const make = deep => (deep ? one(forms).replace(/\b[ABC]\b/g, () => make(deep - 1)) : plain());
@@ -287,7 +294,7 @@ test('formulas nobody thought of do not flash more than is found either', () => 
     if (!text.includes('time') || found > 3) continue;
     allowed++;
     const at = [],
-      truths = { age: next(), one: next() },
+      truths = { age: next(), one: next(), ember: [0.6, 0.1, 0.1] },
       from = next() * 200;
     let low = Infinity,
       high = -Infinity,
