@@ -17,6 +17,7 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { recoverInterruptedReplaces } from '../import/common.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -1405,9 +1406,17 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
+  const listed = new Map(); // by its name in small letters
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
+    const named = listed.get(relPosix.toLowerCase());
+    if (named) {
+      if (named.path === relPosix) return;
+      // Renamed only in its capitals since it was listed: one file, not two.
+      const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
+      if (was.ino === is.ino && was.dev === is.dev) return;
+    }
     // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
     if (collected.length + 1 >= maxEntries) {
       throw httpError(
@@ -1421,6 +1430,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
+    listed.set(relPosix.toLowerCase(), { path: relPosix, fullPath });
   }
 
   async function walk(currentDir, relPrefix) {
@@ -1501,6 +1511,9 @@ async function collectArchiveFileEntries(
     }
   }
 
+  await walk(base, '');
+  // And once more for what arrived meanwhile: a file moved into a folder already listed, out of one not yet
+  // listed, is seen nowhere the first time. Where it was, if that was listed, reading it fails and all starts again.
   await walk(base, '');
   collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   assertNoPathCollisions(
@@ -2263,6 +2276,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       const preservedName = `pre-restore-${stamp}-${rand}`;
       const stagingDir = safeResolve(trashRoot, stagingName);
       const preservedAt = safeResolve(trashRoot, preservedName);
+      // The restore clears .alexandria/, so what a cut-short replace left there is put back first.
+      await recoverInterruptedReplaces(base);
       const interruptedDir = safeResolve(trashRoot, `interrupted-restore-${stamp}-${rand}`);
       const stagedShaMap = new Map();
 

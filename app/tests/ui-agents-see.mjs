@@ -87,8 +87,25 @@ try {
     await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
     await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
     await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
-    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor(); ok(!/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
     equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
+  });
+
+  await check('a no is said at once, and taken back only when it could not be kept', async () => {
+    const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.see-writing'), yes = () => line.getByRole('radio', { name: 'Yes' }), no = () => line.getByRole('radio', { name: 'No' }); await yes().click(); await line.getByText(/Claude Code may read/).waitFor();
+    let on; const held = new Promise(r => { on = r; }); await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }); });
+    await no().click(); const said = await line.innerText(), at = await page.evaluate(() => document.activeElement.dataset.id); on(); ok(/may Claude Code read/.test(said) && !/Claude Code may read/.test(said), 'the agent still may: ' + said); equal(at, 'no', 'The focus');
+    await line.getByText(/Claude Code may read/).waitFor(); equal((await kept()).allowed, true, 'What is kept'); await page.unroute('**/api/discoveries/settings');
+    await no().click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); await line.getByText(/may Claude Code read .*\? Never/).waitFor();
+  });
+
+  await check('a no pressed right after a yes is what is kept, also when the yes is slow', async () => {
+    const line = page.locator('.see-writing'), sent = []; let on; const held = new Promise(r => { on = r; });
+    await page.route('**/api/discoveries/settings', async r => { if (r.request().method() !== 'PUT') return r.continue(); const { allowed } = r.request().postDataJSON().whileWriting; sent.push(allowed); if (allowed) await held; await r.continue(); });
+    await line.getByRole('radio', { name: 'Yes' }).click(); await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(() => sent.includes(false), 'the no waits for the yes');
+    await page.evaluate(() => { window.__said = []; new MutationObserver(() => __said.push(document.querySelector('.see-writing').innerText)).observe(document.querySelector('.see-writing').parentNode, { childList: true }); });
+    on(); await waitForCondition(() => sent.length === 3, 'the no is not sent after the yes'); await page.waitForFunction(() => window.__said.length); await page.unroute('**/api/discoveries/settings');
+    equal((await getDiscoverySettings(dir)).whileWriting.allowed, false, 'What is kept'); ok(!(await page.evaluate(() => __said)).some(x => /Claude Code may read/.test(x)), 'it says for a moment that the agent may'); equal(await line.locator('[aria-checked=true]').innerText(), 'No', 'The answer');
   });
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
