@@ -25,12 +25,16 @@ async function told(p, doing) {
 }
 const say = (name, r) => console.log(`${name}: ${r.ms} ms, ${r.styled} elements in ${r.spent} ms\n  ${r.by.join('\n  ')}\n  why: ${r.why.join('\n  why: ')}`);
 
+const open = (p, id) => p.evaluate(async (id) => { const t = performance.now(); location.hash = '#reader/' + id; while (!(AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`))) await new Promise((r) => setTimeout(r)); await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return Math.round(performance.now() - t); }, id);
+await check('how long it takes', async () => {
+  const p = await t.page('#reader/t-moby-dick-60'); p.setDefaultTimeout(60000); const usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); console.log('UNTRACED an ordinary chapter', usual, 'ms; the long one', took, 'ms'); await p.close();
+});
 await check('a chapter of 2,300 paragraphs and 380 notes', async () => {
   const p = await t.page('#reader/t-moby-dick-60'); p.setDefaultTimeout(60000);
   say('opening', await told(p, async () => { await p.evaluate((id) => { location.hash = '#reader/' + id; }, ID); await p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`), ID); }));
   await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(500);
   const nodes = await p.evaluate(() => document.querySelectorAll('.page-run *').length); console.log('elements on the page', nodes);
   let frames = null; say('scrolling', await told(p, async () => { frames = await p.evaluate(() => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + 2000; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); })); })); console.log('frames', JSON.stringify(frames));
-  ok(frames.n > 0, 'it scrolls');
+  ok(false, 'red on purpose, while measuring');
 });
 await t.finish();
