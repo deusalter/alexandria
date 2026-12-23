@@ -37,6 +37,12 @@ else {
       const kept = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')), fill = async (field, words) => { t = await start(); await t.page.keyboard.press('Alt+c'); await t.page.waitForSelector('.desk-panel .pp-row.here'); await t.page.click(field); await t.page.keyboard.press('End'); await t.page.keyboard.type(words); await close(t); t = null; };
       await fill('.pp-about', 'The ferry is late.'); equal(kept().chapters[0].summary, 'The ferry is late.', 'what happens in it'); await fill('.pp-book', ' at Night'); equal(kept().title, 'The Ferry at Night', 'its title');
     });
+    await runner.check('a question half typed beside the manuscript is asked about before the window closes', async () => {
+      t = await start(); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
+      const asked = () => t.app.evaluate(() => globalThis.asked.map((d) => d.buttons.join())), answer = (n) => t.app.evaluate(({ dialog }, n) => { globalThis.asked = []; dialog.showMessageBoxSync = (_w, o) => { globalThis.asked.push(o); return n; }; }, n);
+      await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(async () => (await asked()).length === 1, 'not asked about', 8000);
+      equal([await asked(), await line.inputValue(), await line.evaluate((el) => el.readOnly)], [['Close Anyway,Stay'], 'Who saw the tide', false], 'you stay, and go on typing'); await answer(0); await close(t); t = null;
+    });
     await runner.check('a chapter’s name the archive would not take is there when the app opens again', async () => {
       t = await start(); await t.page.route('**/draft', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue()); await put(t.page, 'Low Water'); await t.page.keyboard.type(' at Dawn');
       await waitForCondition(() => copies().includes('Low Water at Dawn'), 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(name(), 'Low Water', 'not in the archive');

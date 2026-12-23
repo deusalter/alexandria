@@ -504,7 +504,12 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
   await notes;
   await copyUnsaved('last');
-  if (studio) { ready({ saved, dirty: !saved }); return; }
+  if (studio) {
+    const typed = saved ? findOpenUnsavedComposers() : []; // the manuscript is safe; a question beside it is not sent yet
+    if (freeze) for (const field of typed) field.readOnly = true;
+    ready(typed.length ? { saved: false, dirty: true, reason: 'open-composer' } : { saved, dirty: !saved });
+    return;
+  }
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
