@@ -128,34 +128,39 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
   if (area !== 'manuscripts' || !name?.toLowerCase().endsWith('.md') || more.length) return page;
+  const key = pageKey(clean);
+  const isIt = (file) => pageKey(chapterPath(msId, file)) === key;
   const days = manifests || (await readAllSnapshotManifests(archiveDir)); // newest first
   const live = chaptersOf(await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null)).map((c) => ({ c, info: chapterInfo(msId, c, true, days) }));
-  const now = live.find(({ c }) => normalizePosix(c.file) === name);
+  const now = live.find(({ c }) => isIt(c.file));
   if (now) return { ...page, chapter: now.info };
 
   // Every chapter that had this name, those that are there first, then the newest.
-  const had = live.filter(({ c }) => namesOf(c).includes(name)).map(({ info }) => info);
+  const had = live.filter(({ c }) => namesOf(c).some(isIt)).map(({ info }) => info);
   for (const m of days) {
     for (const c of chaptersOf(await manuscriptOnDay(archiveDir, m, msId))) {
-      if (!namesOf(c).includes(name)) continue;
+      if (!namesOf(c).some(isIt)) continue;
       const cur = live.find((x) => Number(x.c.n) === Number(c.n));
       let known = false;
       for (const info of [...had, ...(cur ? [cur.info] : [])]) {
-        if ((await chapterPathOnDay(archiveDir, m, info)) !== chapterPath(msId, c.file)) continue;
+        if (!(await wasOnDay(archiveDir, m, info, chapterPath(msId, c.file)))) continue;
         if (!had.includes(info)) had.push(info);
         known = true;
         break;
       }
-      if (!known) had.push({ ...chapterInfo(msId, c, false, days), others: cur ? namesOf(cur.c) : [] });
+      if (!known) had.push({ ...chapterInfo(msId, c, false, days), others: cur ? namesOf(cur.c) : [], taken: live.map((x) => x.c.file) });
     }
   }
   if (!had.length) return page;
   const own = { ...page, others: had };
-  if (await safeStat(safeResolve(archiveDir, ...clean.split('/')))) return own;
-  for (const m of days) {
-    if (!m.files.some((x) => normalizePosix(x.path) === clean)) continue;
-    for (const info of had) if ((await chapterPathOnDay(archiveDir, m, info)) === clean) return { ...page, chapter: info };
+  if (await safeStat(safeResolve(archiveDir, ...clean.split('/')))) {
+    for (const info of had) if ((await daysOf(archiveDir, info)).here.has(key)) return { ...page, chapter: info };
     return own;
+  }
+  // Also when that day has given the chapter up: it was the chapter's name then.
+  for (const m of days) {
+    for (const info of had) if (await wasOnDay(archiveDir, m, info, clean)) return { ...page, chapter: info };
+    if (m.files.some((x) => pageKey(x.path) === key)) return own;
   }
   return { ...page, chapter: had[0] };
 }
@@ -163,13 +168,13 @@ async function pageOf(archiveDir, relPath, manifests = null) {
 /** The file a page was on a day. For a page that was not there it is null, or a path that this day does not have. */
 async function pathOnDay(archiveDir, manifest, { relPath, chapter, others }) {
   if (chapter) return chapterPathOnDay(archiveDir, manifest, chapter);
-  for (const info of others) if ((await chapterPathOnDay(archiveDir, manifest, info)) === relPath) return null;
+  for (const info of others) if (await wasOnDay(archiveDir, manifest, info, relPath)) return null;
   return relPath;
 }
 
 async function entryOnDay(archiveDir, manifest, page) {
   const at = await pathOnDay(archiveDir, manifest, page);
-  return (at && manifest.files.find((f) => normalizePosix(f.path) === at)) || null;
+  return (at && manifest.files.find((f) => pageKey(f.path) === pageKey(at))) || null;
 }
 
 /** `manuscript.json` as it was on a day. A day is read once for each request, so this is too. */
@@ -192,14 +197,20 @@ async function manuscriptOnDay(archiveDir, manifest, msId) {
 
 const fileOfDay = (m) => m._fileName || `${m.id}.json`;
 
+const lower = (name) => normalizePosix(name).toLowerCase();
+const among = (names, name) => [...names].some((x) => lower(x) === lower(name));
+
 /**
- * The file a chapter was on each day that has it (`files`), every name it had (`names`), and those of
- * other chapters that had its number (`others`). Its number stays with it, but once a chapter is removed, a file that you
- * add by hand may get its number. So days count back (and on) from the chapter as long as it was there. Behind a day of the
- * same computer without it, only those count that have a name of this chapter. A day that has no `manuscript.json` has the
- * chapter when it has a file of its name.
+ * The file a chapter was on each day that has it (`files`), every name it had (`names`), those of other chapters that had
+ * its number (`others`), and the files that are it now (`here`). Its number stays with it, but once a chapter is removed, a
+ * file that you add by hand may get its number. So days count back (and on) from the chapter as long as it was there. Behind
+ * a day of the same computer without it, only those count that have a name of this chapter.
+ *
+ * A file that no chapter has (`loose`) is a chapter before `manuscript.json` says so, when you added it by hand or brought it
+ * back. It is this one when it was there until then, when it has words that were this chapter's, and as long as it stays
+ * after that. A day that has no `manuscript.json` has the chapter when it has a file of its name.
  */
-async function chapterDays(archiveDir, { msId, chNum, file, formerFiles, now, manifests, others: later = [] }) {
+async function chapterDays(archiveDir, { msId, chNum, file, formerFiles, now, manifests, others: later = [], taken = [] }) {
   const days = manifests || (await readAllSnapshotManifests(archiveDir)); // newest first
   const rows = [];
   for (const m of days) {
@@ -207,43 +218,99 @@ async function chapterDays(archiveDir, { msId, chNum, file, formerFiles, now, ma
     const list = chaptersOf(meta);
     rows.push({ m, meta, list, ch: list.find((c) => Number(c.n) === chNum) });
   }
+  const loose = (row, wanted) => {
+    row.loose ??= row.m.files.filter((f) => f.path.includes(msId)).map((f) => ({ f, at: normalizePosix(f.path).split('/') }))
+      .filter(({ at }) => at.length === 3 && at[0] === 'manuscripts' && at[1] === msId && !row.list.some((c) => lower(c.file) === lower(at[2])))
+      .map(({ f, at }) => ({ name: at[2], f }));
+    return row.loose.find((x) => x.name === wanted) || row.loose.find((x) => lower(x.name) === lower(wanted));
+  };
+  const firstLoose = (row, wanted) => wanted.map((name) => loose(row, name)).find(Boolean);
+
   const names = new Set([...formerFiles, file]);
   const others = new Set(later);
   const out = new Map();
+  const add = (row, its) => {
+    for (const name of its) names.add(name);
+    out.set(fileOfDay(row.m), chapterPath(msId, its.at(-1)));
+  };
   const walk = (from, step, computer) => {
     let gone = false;
+    let last = now ? [...formerFiles, file] : [];
     for (let i = from; rows[i]; i += step) {
       const { m, meta, ch } = rows[i];
-      if (!ch) {
-        if (meta && (computer === undefined || computer === m.machineTag)) gone = true;
+      const its = ch ? namesOf(ch) : [];
+      if (ch && (!gone || its.some((name) => among(names, name)))) {
+        gone = false;
+        computer = m.machineTag;
+        last = its;
+        add(rows[i], its);
         continue;
       }
-      const its = namesOf(ch);
-      if (gone && !its.some((name) => names.has(name))) {
-        for (const name of its) others.add(name);
-        continue;
-      }
-      gone = false;
-      computer = m.machineTag;
-      for (const name of its) names.add(name);
-      out.set(fileOfDay(m), chapterPath(msId, ch.file));
+      for (const name of its) others.add(name);
+      const there = step > 0 && !gone && firstLoose(rows[i], [...last].reverse());
+      if (there) add(rows[i], [there.name]);
+      else if (meta && (computer === undefined || computer === m.machineTag)) gone = true;
     }
   };
-  const start = now ? 0 : Math.max(0, rows.findIndex((r) => r.ch && normalizePosix(r.ch.file) === file));
+  const start = now ? 0 : Math.max(0, rows.findIndex((r) => r.ch && lower(r.ch.file) === lower(file)));
   walk(start, 1);
   walk(start - 1, -1, rows[start]?.m.machineTag);
 
-  // A file that you added by hand is a chapter before `manuscript.json` says so, under a name it had when that first did.
-  const first = rows.findLastIndex((r) => out.has(fileOfDay(r.m)));
-  const early = rows[first]?.ch ? namesOf(rows[first].ch) : [...names];
-  for (const [i, { m, meta, list }] of rows.entries()) {
-    if (out.has(fileOfDay(m)) || (i <= first && meta)) continue;
-    const taken = new Set(list.map((c) => chapterPath(msId, c.file)));
-    const there = new Set(m.files.map((f) => normalizePosix(f.path)));
-    const was = (i > first ? early : [...names]).reverse().map((name) => chapterPath(msId, name)).find((p) => there.has(p) && !taken.has(p));
-    if (was) out.set(fileOfDay(m), was);
+  const first = rows.findLastIndex((r) => r.ch && out.has(fileOfDay(r.m)));
+  const early = (first < 0 ? [...names] : namesOf(rows[first].ch)).reverse();
+  let words = null;
+  const wereIts = async (sha256) => (words ??= await wordsOfChapter(archiveDir, { msId, chNum, names, others, out, days })).has(sha256);
+  let back = null; // the loose file that is this chapter, from day to day
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (out.has(fileOfDay(row.m))) {
+      back = null;
+      continue;
+    }
+    let there = null;
+    if (!row.meta) there = firstLoose(row, i > first ? early : [...names].reverse());
+    else if (back) there = loose(row, back.name);
+    for (const name of there || !row.meta ? [] : [...names].reverse()) {
+      const x = loose(row, name);
+      if (!x || !x.f.words || !(await wereIts(x.f.sha256))) continue;
+      there = x;
+      break;
+    }
+    if (there) add(row, [there.name]);
+    if (there && row.meta) back = { name: there.name, computer: row.m.machineTag };
+    else if (row.meta && back?.computer === row.m.machineTag) back = null;
   }
-  return { files: out, names, others };
+
+  const here = new Set(now ? [pageKey(chapterPath(msId, file))] : []);
+  for (const name of now ? [] : names) {
+    if (among(taken, name)) continue;
+    const buf = await safeReadBuf(safeResolve(archiveDir, ...chapterPath(msId, name).split('/'))).catch(() => null);
+    if (!buf) continue;
+    if ((back && lower(back.name) === lower(name)) || (tryDecodeUtf8(buf)?.trim() && (await wereIts(sha256Buf(buf))))) here.add(pageKey(chapterPath(msId, name)));
+  }
+  return { files: out, names, others, here };
+}
+
+/** The words a chapter had: on its days, in the copies in the trash under its names, and in the versions of the draft. */
+async function wordsOfChapter(archiveDir, { msId, chNum, names, others, out, days }) {
+  const words = new Set();
+  for (const m of days) {
+    const at = out.get(fileOfDay(m));
+    const f = at && m.files.find((x) => pageKey(x.path) === pageKey(at));
+    if (f?.words) words.add(f.sha256);
+  }
+  const paths = [...names].map((name) => chapterPath(msId, name));
+  for (const e of await safeReadDir(safeResolve(archiveDir, '.trash'))) {
+    if (!e.isFile() || !trashFilenameMatchesRelPath(e.name, paths[0], paths)) continue;
+    const buf = await safeReadBuf(safeResolve(archiveDir, '.trash', e.name)).catch(() => null);
+    if (buf) words.add(sha256Buf(buf));
+  }
+  for (const v of await listManuscriptVersions(archiveDir, msId).catch(() => [])) {
+    const full = await loadVersionFull(archiveDir, msId, v.id).catch(() => null);
+    const buf = full && ofChapter(full, { chNum, names, others });
+    if (buf) words.add(sha256Buf(buf));
+  }
+  return words;
 }
 const daysOf = (archiveDir, chapter) => (chapter.days ??= chapterDays(archiveDir, chapter));
 
@@ -251,6 +318,8 @@ const daysOf = (archiveDir, chapter) => (chapter.days ??= chapterDays(archiveDir
 async function chapterPathOnDay(archiveDir, manifest, chapter) {
   return (await daysOf(archiveDir, chapter)).files.get(fileOfDay(manifest)) ?? null;
 }
+const wasOnDay = async (archiveDir, manifest, chapter, relPath) =>
+  pageKey((await chapterPathOnDay(archiveDir, manifest, chapter)) ?? '') === pageKey(relPath);
 
 /**
  * The names under which copies of a page may be in the trash, its path first (`paths`), those of them that another page had
@@ -260,29 +329,31 @@ async function copiesOf(archiveDir, manifests, page) {
   const { relPath, chapter, others } = page;
   if (!chapter && !others.length) return { paths: [relPath], shared: new Set(), own: new Set(), theirs: new Set() };
   const [, folder] = relPath.split('/');
-  const names = chapter ? [...(await daysOf(archiveDir, chapter)).names].map((name) => chapterPath(chapter.msId, name)) : [];
+  const its = chapter ? await daysOf(archiveDir, chapter) : { names: [], here: new Set() };
+  const names = [...its.names].map((name) => chapterPath(chapter.msId, name));
   const paths = [...new Set([relPath, ...names])];
-  const shared = new Set(others.length ? [relPath] : []);
+  const keys = new Set(paths.map(pageKey));
+  const shared = new Set(others.length ? [pageKey(relPath)] : []);
   const own = new Set();
   const theirs = new Set();
   for (const m of manifests) {
-    const at = await pathOnDay(archiveDir, m, page);
+    const at = pageKey((await pathOnDay(archiveDir, m, page)) ?? '');
     for (const f of m.files) {
-      const p = f.path.includes(folder) ? normalizePosix(f.path) : '';
-      if (!paths.includes(p)) continue;
+      const p = f.path.includes(folder) ? pageKey(f.path) : '';
+      if (!keys.has(p)) continue;
       if (p !== at) shared.add(p);
       (p === at ? own : theirs).add(f.sha256);
     }
   }
   for (const p of names) {
-    if (!(chapter.now && p === chapterPath(chapter.msId, chapter.file)) && (await safeStat(safeResolve(archiveDir, ...p.split('/'))))) shared.add(p);
+    if (!its.here.has(pageKey(p)) && (await safeStat(safeResolve(archiveDir, ...p.split('/'))))) shared.add(pageKey(p));
   }
   return { paths, shared, own, theirs };
 }
 
 /** Whether a copy in the trash is one of this page: true, false, or null when another page had the name and no day its words. */
 function isCopyOf({ paths, shared, own, theirs }, trashName, sha256) {
-  if (paths.some((p) => !shared.has(p) && trashFilenameMatchesRelPath(trashName, p))) return true;
+  if (paths.some((p) => !shared.has(pageKey(p)) && trashFilenameMatchesRelPath(trashName, p))) return true;
   return own.has(sha256) ? true : theirs.has(sha256) ? false : null;
 }
 
@@ -1356,19 +1427,18 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
 
     const targetList = [...targets];
-    const targetKeys = new Set(targetList.map(pageKey));
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
 
     // A chapter goes under every name it had, and never a file beside it, like a sync copy.
     const pages = [];
     const trashed = [];
-    const ownKeys = new Set(targetKeys); // every name these pages had
+    const ownKeys = new Set(); // every name these pages had, and no other page
     for (const t of targetList) {
       const page = await pageOf(base, t, manifests);
       const copies = await copiesOf(base, manifests, page);
       pages.push(page);
-      for (const p of copies.paths) if (!copies.shared.has(p)) ownKeys.add(pageKey(p));
+      for (const p of copies.paths) if (!copies.shared.has(pageKey(p))) ownKeys.add(pageKey(p));
       trashed.push(...(await listForgettableTrashCopies(base, t, copies, manifests)));
     }
 
@@ -1397,7 +1467,8 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const rec = {
       name: `${new Date().toISOString().replace(/[-:.]/g, '')}-${crypto.randomBytes(4).toString('hex')}.json`,
       at: new Date().toISOString(),
-      pages: [...ownKeys].map(pagePrint),
+      // Of a name that another page had too, a day that cannot be read does not say whose words it has. It gives up nothing.
+      pages: ownKeys.size ? [...ownKeys].map(pagePrint) : ['shared'],
       files: [...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)],
       days: [...manifests._unreadable],
     };
@@ -1833,11 +1904,11 @@ async function listForgettableTrashCopies(archiveDir, relPath, copies, manifests
 }
 
 /** The chapter in a version of the draft, or null: another may have had its number then. */
-async function chapterInVersion(archiveDir, full, chapter) {
-  const { names, others } = await daysOf(archiveDir, chapter);
-  const file = normalizePosix(full.entries.find((e) => Number(e?.n) === chapter.chNum)?.file);
-  return others.has(file) && !names.has(file) ? null : full.buffersByN.get(chapter.chNum) ?? null;
+function ofChapter(full, { chNum, names, others }) {
+  const file = full.entries.find((e) => Number(e?.n) === chNum)?.file;
+  return among(others, file) && !among(names, file) ? null : full.buffersByN.get(chNum) ?? null;
 }
+const chapterInVersion = async (archiveDir, full, chapter) => ofChapter(full, { ...(await daysOf(archiveDir, chapter)), chNum: chapter.chNum });
 
 async function listManuscriptChapterVersions(archiveDir, ch) {
   if (!ch) return [];
