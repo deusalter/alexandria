@@ -300,11 +300,28 @@ try {
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
     must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(/^New discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
     await page.keyboard.press('Escape');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
+  });
+
+  await runner.check('in a narrow window everything at the foot is still in it', async () => {
+    const was = items;
+    items = [make(1), make(2), make(3, { status: 'kept' }), make(4, { status: 'contested' }), make(5, { status: 'dismissed' })];
+    await at('discovery');
+    await page.waitForSelector('.fd-step');
+    for (const width of [1040, 960, 683, 600]) {
+      await page.setViewportSize({ width, height: 800 }); // beside another window, half of two common screens, and the narrowest window
+      const all = await page.locator('.fd-foot :is(a, button)').evaluateAll(all => all.map(e => e.getBoundingClientRect().toJSON()));
+      must(all.length > 7 && all.every(r => r.left >= 0 && r.right <= width && r.bottom <= 800), `the foot does not fit in ${width}: ${JSON.stringify(all)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    items = was;
+    await at('discovery');
+    await page.waitForSelector('.fd-foot');
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {

@@ -1188,8 +1188,30 @@ function rebuildMenu() {
         if (!parentWin || parentWin.isDestroyed()) return;
         const res = await getUpdater().check();
         if (parentWin.isDestroyed()) return;
-        if (res.status === 'available') {
-          const canDownload = getUpdater().state().canTake;
+        const offerInstaller = async ({ version, isPortable }) => {
+          const buttons = isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
+          const choice = await dialog.showMessageBox(parentWin, {
+            type: 'info',
+            title: 'Update Verified',
+            message: `Alexandria ${version} is downloaded and verified.`,
+            buttons,
+            defaultId: 0,
+            cancelId: buttons.length - 1,
+          });
+          if (choice.response === 0) {
+            const opened = await getUpdater().open();
+            if (!opened.ok && !parentWin.isDestroyed()) {
+              await dialog.showMessageBox(parentWin, { type: 'warning', title: 'Update', message: opened.error });
+            }
+          } else if (!isPortable && choice.response === 1) {
+            getUpdater().show();
+          }
+        };
+        const known = getUpdater().state();
+        if (known.phase === 'ready') {
+          await offerInstaller(known); // it is here already, also when the check could not be made now
+        } else if (res.status === 'available') {
+          const canDownload = known.canTake;
           const buttons = canDownload
             ? ['Download and Verify', 'Open Release Page', 'Later']
             : ['Open Release Page', 'Later'];
@@ -1206,7 +1228,7 @@ function rebuildMenu() {
           });
           if (canDownload && choice.response === 0) {
             const dl = await getUpdater().take();
-            if (parentWin.isDestroyed()) return;
+            if (parentWin.isDestroyed() || dl.stopped) return;
             if (!dl.ok) {
               await dialog.showMessageBox(parentWin, {
                 type: 'warning',
@@ -1215,24 +1237,7 @@ function rebuildMenu() {
               });
               return;
             }
-            const nextButtons = dl.isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
-            const nextChoice = await dialog.showMessageBox(parentWin, {
-              type: 'info',
-              title: 'Update Verified',
-              message: `Alexandria ${dl.version} is downloaded and verified.`,
-              detail: dl.fileName,
-              buttons: nextButtons,
-              defaultId: 0,
-              cancelId: nextButtons.length - 1,
-            });
-            if (nextChoice.response === 0) {
-              const opened = await getUpdater().open();
-              if (!opened.ok && !parentWin.isDestroyed()) {
-                await dialog.showMessageBox(parentWin, { type: 'warning', title: 'Update', message: opened.error });
-              }
-            } else if (!dl.isPortable && nextChoice.response === 1) {
-              getUpdater().show();
-            }
+            await offerInstaller(dl);
           } else if ((canDownload && choice.response === 1) || (!canDownload && choice.response === 0)) {
             if (res.releaseUrl) void shell.openExternal(res.releaseUrl);
           }
@@ -1458,6 +1463,12 @@ function registerIpcHandlers() {
   ipcMain.handle('desktop:download-update', async (event) => {
     if (!isMainSender(event)) return null;
     await getUpdater().take();
+    return getUpdater().state();
+  });
+
+  ipcMain.handle('desktop:stop-update', async (event) => {
+    if (!isMainSender(event)) return null;
+    await getUpdater().stop();
     return getUpdater().state();
   });
 
