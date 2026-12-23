@@ -126,7 +126,7 @@ body.dark #search li .c { color: var(--agent); }
 #legend { position: fixed; left: 24px; top: 80px; width: min(440px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--ink); padding: 12px 14px 10px;
   -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); max-height: calc(100vh - 104px); overflow: auto; scrollbar-width: thin; z-index: 8; }
 #legend h3 { margin: 0 0 6px; font: 400 11px "Departure Mono"; border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
-#legend h3 .x { cursor: pointer; padding: 0 4px; }
+#legend h3 .x { cursor: pointer; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; }
 #legend h3 .x:hover { background: var(--ink); color: var(--paper); }
 #legend .rule { text-transform: none; font: italic 13px/1.4 "Literata", serif; margin: 0 0 8px; }
 #legend .guide { text-transform: none; font: 400 12.5px/1.42 "Literata", serif; margin: 0 0 8px; padding: 6px 8px; border-left: 2px solid var(--field); }
@@ -280,7 +280,7 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 12px - max
 </div>
 
 <aside id="legend" hidden>
-  <h3><span>LEGEND<span class="alone"> &amp; KEYS</span></span><span class="x" data-close="legend">×</span></h3>
+  <h3><span>LEGEND<span class="alone"> &amp; KEYS</span></span><button type="button" class="x" data-close="legend" aria-label="Close">×</button></h3>
   <div id="legArr" hidden></div>
   <p class="rule">Every dot of tone counts real particles or real relations, and every line is a real relation. Only the drifting dust, its flicker, and resolution dissolves are decoration — press <b data-hosted="Shift D">D</b> to remove them.</p>
   <p class="guide"><b>Halftone islands</b> are motifs of related records (denser tone = more records). <b>Blue squares on the sea</b> are currents of relations between motifs. <b>Red squares &amp; stepped lines</b> are bridge discoveries joining motifs. <b>Scroll</b> re-prints finer (1:4 → 1:2 → 1:1) down to passages.</p>

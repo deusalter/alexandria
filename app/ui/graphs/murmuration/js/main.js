@@ -2028,7 +2028,7 @@ window.addEventListener('keyup', (e) => {
   if (k === 'u') uPress = 0;
 });
 detail.addEventListener('click', (e) => { if (e.target.closest('.open') && ui.sel >= 0) openPage(ui.sel); });
-for (const b of ['#helpbtn', '#legend .shut']) $(b)?.addEventListener('click', () => { ui.legend = !ui.legend; $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
+for (const [b, does] of [['#helpbtn', () => !ui.legend], ['#legend .shut', () => false]]) $(b)?.addEventListener('click', () => { ui.legend = does(); $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
 $('#arr-mark')?.addEventListener('click', (e) => { if (e.target.closest('.u-btn')) toast(choreo.toggleUntouched() ? 'untouched — the sky as it stood before any agent' : 'the arrangement again'); });
 
 let toastT = 0;

@@ -290,6 +290,11 @@ async function behaves(name) {
       });
     await page.frameLocator('#g').locator('#legend :is(.shut, .lg-close, [data-close])').click();
     await until(() => !graph().graph.legend());
+    // The keyboard is with the graph again, not on something that cannot be seen, and does not come back to it.
+    const inLegend = () => page.evaluate(() => !!graph().document.activeElement?.closest('#legend'));
+    must(!(await inLegend()), 'the keyboard is still on the closed legend');
+    await page.keyboard.press('Tab');
+    must(!(await inLegend()), 'Tab goes into the closed legend');
     await ask({ op: 'room', ...ROOM });
     must(!errors.length, errors.join(' | '));
   } finally {

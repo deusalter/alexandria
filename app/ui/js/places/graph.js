@@ -119,7 +119,11 @@ export const closeGraphSelection = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
-const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: 64 }, gid);
+const room = gid => {
+  const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
+    foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64 }, gid);
+};
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
@@ -290,6 +294,9 @@ export function mount(main) {
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
   find = graphFind(foot, tell);
+  let tall = 0; // the line is higher in a large window, and in some themes
+  const grown = new ResizeObserver(() => foot.offsetHeight !== tall && ((tall = foot.offsetHeight), room()));
+  grown.observe(foot);
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => tell({ op: 'legend' }));
   G.show(gid);
@@ -317,6 +324,7 @@ export function mount(main) {
       return false;
     },
     destroy() {
+      grown.disconnect();
       tell({ op: 'clear' });
       card = find = null;
       wide(false);

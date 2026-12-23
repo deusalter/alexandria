@@ -1013,6 +1013,7 @@ let REDUCED = reducedMQ.matches;
 if (reducedMQ.addEventListener) reducedMQ.addEventListener('change', (e) => { REDUCED = e.matches; });
 function develop(el, show, ms = 420, done) {
   clearInterval(el._dev);
+  el.style.pointerEvents = show ? '' : 'none';   // it is closed from the first moment, though it can be seen for a while
   if (!state.deco || REDUCED) { el.hidden = !show; el.style.maskImage = el.style.webkitMaskImage = ''; done && done(); return; }
   el.hidden = false;
   const frames = Math.max(2, Math.round(ms / 1000 * 12)); let k = 0;

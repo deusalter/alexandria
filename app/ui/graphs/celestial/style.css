@@ -69,6 +69,7 @@ kbd { font-family: "Old Standard TT", serif; font-style: normal; font-size: 11px
   padding: 18px 26px 12px; font-family: "IM Fell English", serif; color: var(--ink2); font-size: 14px;
   scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
 }
+#legend:focus { outline: none; }
 #legend .lg-close { position: absolute; top: 12px; right: 16px; background: none; border: 1px solid var(--rule); color: var(--faint); font-family: "Old Standard TT", serif; font-size: 11.5px; padding: 1px 7px; cursor: pointer; }
 #legend .lg-close:hover { color: var(--ink); border-color: var(--ink2); }
 #legend h2 { font-family: "IM Fell English SC", serif; font-weight: 400; letter-spacing: 0.3em; font-size: 15px; margin: 0 0 6px; color: var(--ink); text-align: center; }

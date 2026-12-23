@@ -79,11 +79,21 @@ if (HOSTED) {
 }
 
 function toLegend() {
-  const l = legend(),
-    on = document.activeElement;
-  if (!l) return void (on?.closest('#legend') && on.blur());
+  const l = legend();
+  if (!l) return;
   l.tabIndex = -1;
   l.focus({ preventScroll: true });
+}
+/** Closed, however that was done, it lets go of the keyboard, and Tab does not come to it. */
+function watchLegend() {
+  const l = document.getElementById('legend'),
+    see = () => {
+      l.inert = !legend();
+      if (l.inert && l.contains(document.activeElement)) document.activeElement.blur();
+    };
+  if (!l) return;
+  new MutationObserver(see).observe(l, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+  see();
 }
 
 const say = message => window.parent.postMessage(message, location.origin);
@@ -91,6 +101,7 @@ const say = message => window.parent.postMessage(message, location.origin);
 export function hosted(g) {
   const { nodes, edges } = g.graph;
   wake = () => g.sched.wake();
+  watchLegend();
   const where = new Map();
   nodes.forEach((n, i) => {
     if (n.ref) where.set(n.ref, i);
