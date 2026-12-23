@@ -2,6 +2,7 @@
 // named) through the region (ranges, coasts, routes) to the ground (a leaning landscape where records' own sentences lie
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { buildWorld, KIND, KIND_NAMES, TYPE_NAMES } from './layout.js';
 import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
@@ -38,7 +39,7 @@ const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
 const hexRGB = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-const Y0 = 2011, Y1 = 2026;
+const Y0 = FIRST_YEAR, Y1 = LAST_YEAR;
 const fmt = (n) => Math.round(n).toLocaleString('en-GB').replace(/,/g, ' ');
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -223,8 +224,8 @@ function resize() {
   if (S.unsized) { S.unsized = false; home(true); if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams(); }   // it began without a window to fit
 }
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
-function home(instant) {
-  // the presented hemisphere: centred on the land's own weight, north up
+// the presented hemisphere: centred on the land's own weight, north up
+function homeT() {
   let T;
   if (!W.massifs.length) {
     T = [1, 0, 0];
@@ -235,6 +236,10 @@ function home(instant) {
     // tip it a little so the limb and the terminator both show
     T = norm(add(T, north(T), -0.10));
   }
+  return T;
+}
+function home(instant) {
+  const T = homeT();
   const dOrb = C.orbitD();
   if (instant) { C.T = T; C.N = north(T); C.D = dOrb; S.logD = S.tLogD = Math.log(dOrb); C.update(0); dirty = true; }
   else flyTo(T, dOrb, north(T));
@@ -429,6 +434,10 @@ canvas.addEventListener('pointerup', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
@@ -1022,6 +1031,29 @@ const joinApp = () => mine.join({
         const spanX = Math.max(1, maxX - minX), spanY = Math.max(1, maxY - minY);
         const scale = Math.max(spanX / aw, spanY / ah);
         if (scale > 1) D1 = Math.min(C.maxD(), D1 * Math.pow(scale, 0.85));
+      }
+    }
+    C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
+    flyTo(T1, D1, N1);
+  },
+  // The whole globe, turned no further than these need to lie on the near side and in the free part.
+  face(list, free) {
+    S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2);
+    const c = norm(list.reduce((sum, i) => add(sum, W.dir(i)), [0, 0, 0])), D1 = C.orbitD(), edge = Math.min(40, 0.12 * Math.min(free.w, free.h));
+    const saved = { T: C.T, N: C.N, D: C.D, rT: C.rT, ok: C.ok };
+    let T1 = homeT(), N1 = north(T1);
+    const see = () => { C.T = T1; C.N = N1; C.D = D1; C.ok = false; C.update(0); return C.project(C.place(c, C.radius(eFast(W, c)))); };
+    const at = see(), half = C.fpx / Math.sqrt((1 + D1) ** 2 - 1) * 0.72;   // how far from its middle a place on the globe is still seen well
+    const within = (v, from, size) => Math.max(from + edge, Math.min(from + size - edge, v));
+    if (dot(c, T1) < 0.55 || Math.hypot(at[0] - S.vcx, at[1] - S.vcy) > half * 1.2 || at[0] !== within(at[0], free.x, free.w) || at[1] !== within(at[1], free.y, free.h)) {
+      // a little above the middle, for the ring passes in front below it
+      let ox = within(S.vcx, free.x, free.w) - S.vcx, oy = within(S.vcy - half * 0.35, free.y, free.h) - S.vcy;
+      const far = Math.hypot(ox, oy); if (far > half) { ox *= half / far; oy *= half / far; }
+      T1 = c; N1 = north(c);
+      for (let it = 0; it < 14; it++) {
+        const p = see(), turn = C.dist / C.fpx;
+        T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
+        N1 = Math.abs(c[2]) > 0.95 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
       }
     }
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);

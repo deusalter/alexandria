@@ -101,6 +101,8 @@ try {
     await line.press('Enter');
   };
   const rests = () => page.waitForFunction(() => document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
+  /** Something else was written to the archive, and it has been read again. */
+  const news = () => page.evaluate(async () => (await import('/ui/js/state.js')).state.place.follow());
   const wordsOf = () => page.locator('.dl-a .ans-body').allInnerTexts();
 
   await at('reader/' + book.text);
@@ -121,7 +123,7 @@ try {
     next = { text: 'It says that a coast is a decision.' };
     await page.keyboard.press('@');
     await page.waitForSelector('.margin.left .dl-who button');
-    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex', 'the agents on this computer');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,Both', 'the agents on this computer');
     await ask('What is this about?');
     await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
     await rests();
@@ -136,9 +138,10 @@ try {
   });
 
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
-  const reopen = async () => {
+  const reopen = async meanwhile => {
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
+    await meanwhile?.();
     const read = page.waitForResponse('**/api/conversations/*');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
@@ -232,7 +235,13 @@ try {
     await page.keyboard.press('Escape');
     await rests();
     must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
-    await reopen();
+    // The archive's list has an answer only once it is whole. Read again because of something else, it does not take this one away.
+    await reopen(async () => {
+      await lookAgain();
+      await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
+      await news();
+      must(/It begins/.test(await page.locator('.margin.left .gloss').innerText()), 'stopped and closed, it goes from the margin with the next news');
+    });
     next = { text: 'It goes out with the tide.', hold: true };
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes out/.test(document.querySelector('.dl-said').innerText));
@@ -288,6 +297,8 @@ try {
     await address('#reader');
     // On a busy computer the list of conversations is older than the margin, and what the server has kept comes late.
     await page.evaluate(() => window.ALEXANDRIA.summons.forEach(s => s.followups?.splice(1)));
+    await news();
+    must(/It goes on/.test(await page.locator('.margin.left .gloss').innerText()), 'an older copy takes the place of the last answer');
     let kept = () => {};
     const late = new Promise(done => (kept = done)),
       hold = async route => (await late, await route.continue().catch(() => {}));
@@ -502,6 +513,7 @@ try {
     await page.keyboard.press('@');
     await line.fill('What is this book about?');
     must((await page.textContent('.dl-dock .dl-title')) === book.title, 'it does not say what it is about');
+    must(await page.locator('.dl-dock').evaluate(e => getComputedStyle(e).borderTopStyle === 'solid' && e.offsetHeight > e.clientHeight), 'it has no edge, and the books under it look cut off');
     await page.click('.dl-send');
     await page.waitForFunction(() => /about charts/.test(document.querySelector('.dl-dock')?.innerText || ''));
     must(asked.at(-1).anchor.ref === book.work, `anchor ${JSON.stringify(asked.at(-1).anchor)}`);
