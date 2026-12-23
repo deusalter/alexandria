@@ -17,7 +17,7 @@ put('w-nights', { title: 'ألف ليلة وليلة', language: 'Arabic' }, [['
 put('w-houses', { title: 'Between Two Houses', language: 'en' }, [['The translator', [EN + ' ' + EN, AR, { text: JA, em: [[0, 3]] }, HI, '山水', { kind: 'verse', text: 'واحد\nاثنان' }, EN]], ['二軒の家', [JA + JA + JA, EN]]]);
 // Books as they are brought in, with a direction stored on their paragraphs.
 async function bring(name, lang, paras) { const { work } = await importHtmlBuffer(t.dir, Buffer.from(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${name}</title></head><body><h1>${name}</h1>${paras.map((p) => `<p>${p}</p>`).join('')}<table><tr><td>Night</td><td>12</td></tr></table></body></html>`), name + '.html'), at = path.join(t.dir, 'books', work.id, 'text'); return JSON.parse(fs.readFileSync(path.join(at, fs.readdirSync(at).sort()[0]), 'utf8')); }
-const broughtRight = await bring('ليال', 'ar', [AR, EN, AR, 'Hamlet ' + AR]), broughtLeft = await bring('Words', 'en', [EN, 'שלום is the Hebrew word for peace, and it is used as a greeting at meeting and at parting.', HE, EN]);
+const broughtRight = await bring('ليال', 'ar', [AR, EN, '1234', AR, 'Hamlet ' + AR, 'The word سلام is a greeting, and it is said at meeting and at parting in many lands.']), broughtLeft = await bring('Words', 'en', [EN, 'שלום is the Hebrew word for peace, and it is used as a greeting at meeting and at parting.', HE, EN, 'Hamlet ' + AR]);
 await t.restart();
 const ways = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .blk`)].map((e) => [getComputedStyle(e).direction, e.closest('[lang]').lang].join(' ')), id);
 // Where the first letter of a paragraph stands in its column, and its number.
@@ -39,7 +39,7 @@ await check('in an English chapter each other script has its own way, language, 
 });
 await check('a book that was brought in: an English paragraph in an Arabic one runs from the left, and one word of another script at the start turns nothing', async () => {
   ok(broughtRight.blocks.some((b) => b.dir === 'rtl' && b.text === EN), 'nothing is stored on it any more: this check needs another book');
-  for (const [book, want] of [[broughtRight, ['rtl', 'ltr', 'rtl', 'rtl', 'ltr']], [broughtLeft, ['ltr', 'ltr', 'rtl', 'ltr', 'ltr']]]) {
+  for (const [book, want] of [[broughtRight, ['rtl', 'ltr', 'ltr', 'rtl', 'rtl', 'ltr', 'ltr']], [broughtLeft, ['ltr', 'ltr', 'rtl', 'ltr', 'rtl', 'ltr']]]) {
     const p = await t.page('#reader/' + book.id, { w: 1440, h: 900 }); equal(await p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .blk:not(h2, h3)`)].map((e) => getComputedStyle(e).direction), book.id), want, book.title); await p.close();
   }
 });

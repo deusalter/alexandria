@@ -3,7 +3,6 @@
 // the box of a task, pictures, and where a link leads when it says something else.
 const RTL = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\u200F\u061C]/u;
 const FIRST = /<!--[\s\S]*?-->|<\/?[a-z][^<>]*>|\[\^[^\]\s]+\]|\[![\w-]+\]|\[x\]\s|!\[\[[^\]]*\]\]|\[\[[^\]|]*\||!\[[^\]]*\]\([^()\s]*\)|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)|&#?\w+;|(?<![\p{L}\p{N}_&/])#([\p{L}\p{N}_/-]+)|\[(?:[^[\]]*?\s)?-?@[^[\]]+\]|(?<=\])\([^()\s]*\)|https?:\/\/\S+|`[^`]*`|([\p{L}\u200E\u200F\u061C])/giu;
-const FROM_RIGHT = new RegExp(RTL.source, 'gu');
 const way = (letter) => (RTL.test(letter) ? 'rtl' : 'ltr');
 
 /** 'rtl', 'ltr', or `was` when there is no letter to tell by (nothing yet, a number, a row of dashes). A row of tags
@@ -58,19 +57,17 @@ export function languageOf(text, known = null) {
 }
 /** Writes the language on an element. Where the letters do not tell it, the page's own stands. */
 export const speak = (el, lang) => { if (lang) el.lang = lang; else el.removeAttribute('lang'); };
+/** Whether one word or two among many is all that runs this way: then the words together run the other. */
+function few(dir, text) { let right = 0, left = 0; for (const c of text.match(/\p{L}/gu) || []) if (RTL.test(c)) right++; else left++; return dir === 'rtl' ? left > right * 3 : right > left * 3; }
 /** Whether words can run the way that is stored with them: a paragraph in English does not run from the right, whatever its book does. */
-export const canRun = (dir, text) => !/\p{L}/u.test(text) || (dir === 'rtl' ? RTL.test(text) : /\p{L}/u.test(text.replace(FROM_RIGHT, '')));
-/** The way of a paragraph on a page: the way of its first letter; but where that is one word or two among many, the page's own. */
-function runsOn(text, page) {
-  const first = directionOf(text); if (!first || first === page.dir) return first;
-  const all = count(text, /\p{L}/gu), right = count(text, FROM_RIGHT), here = page.dir === 'rtl' ? right : all - right;
-  return here > (all - here) * 3 ? page.dir : first;
-}
+export const canRun = (dir, text) => /\p{L}/u.test(text) && !few(dir, text);
+/** The way of a paragraph: the way of its first letter; but where that is one word or two among many, the way of the others. */
+function runsOn(text) { const first = directionOf(text); return first && few(first, text) ? (first === 'rtl' ? 'ltr' : 'rtl') : first; }
 /** What the paragraphs of a page say of themselves where they differ from it: { dir, lang } for each, or nothing. One
     without letters runs as the one before it. Latin letters on a page of another script are of no known language. */
 export function differing(texts, page) {
   const LATIN = !languageOf(SAMPLE[String(page.lang || '').split('-')[0]] || ''); let was = page.dir, east = EAST.test(page.lang || '') ? page.lang : null;
-  const all = texts.map((t) => { was = runsOn(t, page) || was; return { dir: was, lang: /\p{L}/u.test(t) ? languageOf(t, page.lang) || (LATIN ? null : 'und') : null }; });
+  const all = texts.map((t) => { was = runsOn(t) || was; return { dir: was, lang: /\p{L}/u.test(t) ? languageOf(t, page.lang) || (LATIN ? null : 'und') : null }; });
   east ||= all.find((x) => EAST.test(x.lang))?.lang;
   return all.map(({ dir, lang }) => { if (EAST.test(lang)) east = lang; else if (lang === 'zh' && east) lang = east; return { ...(dir !== page.dir && { dir }), ...(lang && lang !== page.lang && { lang }) }; });
 }
