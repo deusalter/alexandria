@@ -40,6 +40,12 @@ function line(pieces, right, y, apart = false) {
   }
   return ops;
 }
+/** Draws an English line with Hebrew words in it, from the left. As on real pages those come from another font (here: another size), and so apart. */
+function fromLeft(text, y) {
+  let x = 80; const ops = [];
+  for (const p of text.match(/[A-Za-z][A-Za-z :.]*|[\u05d0-\u05ea]+| +/g)) { if (p.trim()) ops.push(RIGHT.test(p) ? { x, y, str: [...p].reverse().join(''), size: SIZE - .1 } : { x, y, str: p }); x += p.length * STEP; }
+  return ops;
+}
 /** Breaks a text into runs: words with their spaces, brackets, Latin words and numbers. */
 const pieces = (s) => s.match(/[A-Za-z][A-Za-z ]*[A-Za-z]|\d+|[()[\]«»]| +|[^\s()[\]«»A-Za-z\d]+/g);
 const page = (texts, o = {}) => texts.flatMap((t, i) => line(pieces(t), 520, 80 + i * 60, o.apart));
@@ -85,14 +91,13 @@ try {
   });
   await check('an English line on a page of Hebrew keeps its order, though one of the words at its ends is Hebrew', async () => {
     const he = paragraph(HE, 60, 1), said = ['The first word is שמים', 'שמים is the name used here.', 'Now learn the word for heaven: שמים', 'The word for earth is ארץ and it is feminine.', 'הספר The Old Man and the Sea', 'The Old Man and the Sea הוא ספר ישן'];
-    const left = (t, y) => { let x = 80; return t.match(/[A-Za-z][A-Za-z :.]*|[\u05d0-\u05ea]+| +/g).flatMap((p) => { const at = x; x += p.length * STEP; return p.trim() ? [{ x: at, y, str: RIGHT.test(p) ? [...p].reverse().join('') : p }] : []; }); };
-    const ops = [...set([he], { right: 520, width: 440 }), ...said.flatMap((t, i) => (i < 4 ? left(t, 400 + i * 40) : line(pieces(t), 520, 400 + i * 40)))];
+    const ops = [...set([he], { right: 520, width: 440 }), ...said.flatMap((t, i) => (i < 4 ? fromLeft(t, 400 + i * 40) : line(pieces(t), 520, 400 + i * 40)))];
     assert.deepEqual((await read([ops])).slice(1), said);
   });
   await check('an English paragraph that fills its lines on a page of Hebrew keeps its order in each', async () => {
     const words = 'the word שמים stands at the end or at the start of a line in a book for learners and'.split(' '), text = 'Here ' + Array.from({ length: 90 }, (_, i) => words[i % words.length]).join(' ') + ' so on.';
     let l = '', y = 480; const ops = set([paragraph(HE, 130, 1)], { right: 520, width: 440 });
-    const draw = () => { let x = 80; for (const p of l.match(/[A-Za-z][A-Za-z .]*|[\u05d0-\u05ea]+| +/g)) { if (p.trim()) ops.push({ x, y, str: RIGHT.test(p) ? [...p].reverse().join('') : p }); x += p.length * STEP; } y += 16; };
+    const draw = () => { ops.push(...fromLeft(l, y)); y += 16; };
     let ends = 0; for (const w of text.split(' ')) { if (l.length + 1 + w.length > 73) { if (RIGHT.test(l.split(' ')[0]) || RIGHT.test(l.split(' ').at(-1))) ends++; draw(); l = w; } else l += (l ? ' ' : '') + w; } draw();
     assert.ok(ends, 'no line begins or ends with the word'); assert.equal((await read([ops])).at(-1), text);
   });
