@@ -98,6 +98,18 @@ try {
     await page.getByRole('button', { name: 'Close' }).click(); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
     await page.getByRole('link', { name: 'Details' }).click(); await page.waitForSelector('#det-note'); ok(await page.inputValue('#det-note') === 'Written after they came.', 'and so do its details'); await page.getByRole('button', { name: 'Close' }).click(); await page.waitForSelector('.lib-lead .menu-word');
   });
+  await runner.check('what you write of a book while the books are read again is not taken back', async () => {
+    const [{ id }] = await works(); let holding = false, letGo; const gate = new Promise((r) => { letGo = r; });
+    const hold = async (route) => { const came = await route.fetch(); if (!holding) { holding = true; await gate; } await route.fulfill({ response: came }).catch(() => {}); };
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${id}/details`); await page.waitForSelector('#det-title'); await page.route('**/api/corpus.js**', hold);
+    try {
+      await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['# Meanwhile\n\nIt came while something else was written down.\n'], 'Meanwhile.md')); document.querySelector('.page.details').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); });
+      await waitForCondition(async () => holding, 'the books are not read again', 15000);
+      await page.fill('#det-note', 'Written while they were read.'); await page.press('#det-note', 'Tab'); await waitForCondition(async () => /^Saved/.test(await page.locator('.det-row.tall .det-said').innerText()), 'the note is not kept');
+    } finally { letGo(); }
+    await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); await page.unroute('**/api/corpus.js**', hold);
+    await page.getByRole('button', { name: 'Close' }).click(); await page.waitForSelector('.lib-lead .menu-word'); const said = await page.locator('.lib-hand').innerText(); ok(/Written while they were read/.test(said), said);
+  });
   await runner.check('the keyboard stays on Read while the shelf is drawn again, and the list lies over the books', async () => {
     await page.locator('.lib-hand .primary').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
     await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .primary')), 'the keyboard is left nowhere');
