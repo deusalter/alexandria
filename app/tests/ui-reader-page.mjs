@@ -20,6 +20,24 @@ await t.together([
   () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
     const p = await t.page(M + '42'); await press(p, 'f'); await p.keyboard.type('whale'); await press(p, 'Alt+]'); await active(p, 't-moby-dick-43'); await p.close();
   }),
+  () => check('a book opens also when the archive is read again while its chapters are on their way', async () => {
+    for (const [asked, part, before] of [['w-phaedrus', '/api/works/w-phaedrus/texts', 0], ['w-phaedrus', '/api/works/w-phaedrus/texts', 1], ['t-phaedrus-1', '/api/texts/t-phaedrus-1', 1], ['t-phaedrus-1', '/api/works/w-phaedrus/texts', 0]]) {
+      const p = await t.page('#library', { ready: '.page.library' }), again = () => p.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); });
+      for (let i = 0; i < before; i++) await again();
+      let letGo, came; const held = new Promise((r) => { letGo = r; }), waiting = new Promise((r) => { came = r; }); let first = true;
+      await p.route((u) => u.pathname === part, async (r) => { if (first) { first = false; came(); await held; } await r.continue(); });
+      await p.evaluate((x) => AX.go('#reader/' + x), asked); await waiting; await again(); letGo();
+      const what = `${asked}, ${part} held, read again ${before} times before`;
+      await p.waitForSelector('.book[data-text="t-phaedrus-1"] .blk', { timeout: 8000 }).catch(async () => { throw new Error(what + ': ' + (await p.innerText('.page.reader').catch(() => 'nothing')).slice(0, 90)); });
+      equal(await p.evaluate(() => { const ids = ALEXANDRIA.texts.filter((x) => x.workId === 'w-phaedrus').map((x) => x.id); return [ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), ALEXANDRIA.isTextLoaded('t-phaedrus-1'), ids.length - new Set(ids).size]; }), [true, true, 0], what);
+      await p.close();
+    }
+  }),
+  () => check('a chapter that is drawn is here, with its book, also when the archive was read again just before', async () => {
+    const p = await t.page('#library', { ready: '.page.library' });
+    await p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.openChapter('t-phaedrus-1'); await a.refresh(); if (ALEXANDRIA.isTextLoaded('t-phaedrus-1')) throw new Error('still here'); a.keepChapter('t-phaedrus-1'); });
+    await p.waitForFunction(() => ALEXANDRIA.isTextLoaded('t-phaedrus-1') && ALEXANDRIA.isWorkTextsLoaded('w-phaedrus')); await p.close();
+  }),
   () => check('after a restart, a chapter not yet here says what to do', async () => {
     const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
     await p.route('**/api/texts/t-moby-dick-120', (r) => r.fulfill({ status: 403, json: { error: said, code: 'invalid_token' } })); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector(`.saying .read-status >> text=${said}`);
@@ -312,6 +330,30 @@ await check('a bookmark is kept, listed, and taken away with undo', async () => 
   await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
   await p.unroute('**/api/state');
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
+});
+await check('two windows on one book: each changes only its own bookmarks', async () => {
+  const a = await t.page(M + '50'), b = await t.page(M + '60');
+  const marks = async () => { const { state } = await a.evaluate(async () => (await fetch('/api/state')).json()); return (state['bookmarks.w-moby-dick'] || []).map((m) => +m.textId.split('-').at(-1)).sort().join(); };
+  const then = async (want, what) => { let got; for (let i = 0; i < 100 && (got = await marks()) !== want; i++) await a.waitForTimeout(80); equal(got, want, what); };
+  await then('41', 'the one already there'); await press(b, 'b'); await then('41,60', 'added in the other window');
+  await press(a, 'b'); await then('41,50,60', 'added in this one, and the other stays');
+  await press(b, 'b'); await then('41,50', 'taken away there, where this one was never seen');
+  await press(a, 'b'); await then('41', 'taken away here'); await a.click('.read-status >> text=Undo'); await then('41,50', 'undone here');
+  await a.close(); await b.close();
+});
+await check('a bookmark that could not be saved is saved with the next one, also after a reload', async () => {
+  const p = await t.page(M + '70'), marks = async () => (await p.evaluate(async () => (await fetch('/api/state')).json())).state['bookmarks.w-moby-dick'].map((m) => +m.textId.split('-').at(-1)).sort((x, y) => x - y);
+  const before = await marks();
+  // Refused inside the page, so that the save a closing page sends is refused too.
+  await p.addInitScript(() => { const real = window.fetch; window.fetch = (url, o) => (sessionStorage.getItem('refuse') && o?.method === 'PUT' && String(o.body).includes('"bookmarks.') ? ((window.refused = (window.refused || 0) + 1), Promise.reject(new TypeError('refused'))) : real.call(window, url, o)); });
+  const refused = () => p.waitForFunction(() => window.refused);
+  await p.reload(); await p.waitForSelector('.book .blk'); await settle(p); await p.evaluate(() => sessionStorage.setItem('refuse', '1'));
+  await press(p, 'b'); await refused();
+  await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await refused(); await settle(p); // and still refused
+  await p.evaluate(() => sessionStorage.removeItem('refuse')); await press(p, ']'); await active(p, 't-moby-dick-71'); await settle(p); await press(p, 'b');
+  const want = [...before, 70, 71].sort((x, y) => x - y).join(); let got;
+  for (let i = 0; i < 100 && (got = (await marks()).join()) !== want; i++) await p.waitForTimeout(80);
+  equal(got, want, 'both, and the ones there before'); await p.close();
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
   const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
