@@ -157,10 +157,16 @@ window.addEventListener('message', ev => {
 // ---------- the picture it wears ----------
 /** Puts what you wear on a graph, or takes it off, before you see it. */
 const due = gid => (worn()?.graph === gid ? worn().id : null);
-async function dress(gid) {
+/** What there is to wait for, or null when it wears what it should. */
+function dress(gid) {
   const rec = G.frames[gid], id = due(gid);
-  if ((rec.wears || null) === id) return;
-  rec.wears = id;
+  if ((rec.wears || null) !== id) {
+    rec.wears = id;
+    const going = rec.dressing = putOn(rec, id).then(() => { if (rec.dressing === going) rec.dressing = null; });
+  }
+  return rec.dressing || null;
+}
+async function putOn(rec, id) {
   try {
     const made = id && (await all()).find(c => c.id === id);
     await rec.frame.contentWindow.graph.wear(made || null);
@@ -205,7 +211,7 @@ onChange(what => what === 'worn' && G.shown && redraw({ keepScroll: false }));
 
 async function markReady(gid) {
   const rec = G.frames[gid];
-  await dress(gid);
+  while (dress(gid)) await rec.dressing;
   if (G.frames[gid] !== rec) return;
   rec.ready = true;
   room(gid);
@@ -271,10 +277,10 @@ function forwardKeys(win) {
 
 G.show = function (gid) {
   load(gid);
-  const rec = G.frames[gid];
-  if (rec.ready && (rec.wears || null) !== due(gid)) {
+  const rec = G.frames[gid], going = rec.ready && dress(gid);
+  if (going) {
     host.dataset.state = 'loading';
-    dress(gid).then(() => { if (G.frame === rec.frame) host.dataset.state = 'ready'; });
+    going.then(() => { if (G.frame === rec.frame && !rec.dressing) host.dataset.state = 'ready'; });
   }
   G.shown = true; host.classList.add('on');
   requestAnimationFrame(place); place();
