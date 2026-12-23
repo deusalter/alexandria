@@ -432,7 +432,8 @@ try {
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
 
-    // 6. What you stopped can be asked for again.
+    // 6. What you stopped can be asked for again, once the archive has said what was asked in it.
+    await page.waitForFunction(() => !/Asked elsewhere/.test(document.querySelector('.margin.left .dl-said')?.innerText ?? 'Asked elsewhere'));
     next = { text: 'This time it comes to its end.' };
     await page.click('.dl-again');
     await says('This time it comes to its end.');
