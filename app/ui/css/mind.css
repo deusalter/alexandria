@@ -115,7 +115,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list a { margin-left: 0; }
 .nc-list a { display: block; position: relative; text-decoration: none; color: inherit; }
 .nc-list a:hover { background: var(--wash-1); }
-.nc-list a:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
+.nc-list :is(a, button):focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
 .nc-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-3) 0 var(--s-3) var(--s-3); }
 .nc-list a.on::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 2px; background: var(--accent); }
 .nc-day, .nc-dir, .nc-note { font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0 var(--s-2) var(--s-3); }
@@ -140,7 +140,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .nc-here { font: var(--t-3)/1.35 var(--f-label); margin: 0 0 var(--s-2) var(--s-3); }
 .nc-more { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: var(--s-2); }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
-.nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 1px solid var(--accent); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
+.nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-3) 0; margin-left: calc(-1 * var(--s-3)); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
