@@ -685,8 +685,11 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
-export function isPartHeading(line) {
+// A line is read as a part by how short and title-like it is. Where the file already says it
+// is a heading over chapters (`asHeading`), "Part II:" may be followed by any title.
+export function isPartHeading(line, { asHeading = false } = {}) {
   const trimmed = String(line || '').trim();
+  if (asHeading) return trimmed.length <= 200 && PART_HEADING_RE.test(trimmed);
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
   const m = PART_HEADING_RE.exec(trimmed);
@@ -1109,6 +1112,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
   let jc = null;
   let listInfo = null;
   let isQuoteIndent = false;
+  let endsSection = false;
 
   if (pPr) {
     const pPrKids = nodeChildren(pPr);
@@ -1126,6 +1130,12 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
 
     const jcEl = findChild(pPrKids, 'jc');
     if (jcEl) jc = getAttr(jcEl, 'val') || null;
+
+    const sectEl = findChild(pPrKids, 'sectPr');
+    if (sectEl) {
+      const type = findChild(nodeChildren(sectEl), 'type');
+      endsSection = !type || getAttr(type, 'val') !== 'continuous';
+    }
 
     const numPr = findChild(pPrKids, 'numPr');
     if (numPr) {
@@ -1212,6 +1222,8 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     isTitle,
     isSubtitle,
     isSceneBreak: isSceneBreakStyle || (headingLevel === null && isSceneBreakText(plainText)),
+    isSceneBreakStyle,
+    endsSection,
     isQuote,
     listInfo,
     jc: jc || (style ? style.jc : null),
@@ -1484,11 +1496,57 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   return chunks.join('\n\n');
 }
 
+/**
+ * The first page of a standard manuscript: a name and a count of words, perhaps an address, the title, perhaps a
+ * subtitle and "by" somebody, and then a new page. Anything else on that page means it is not one, and it is kept.
+ */
+function readManuscriptTitlePage(paras, author) {
+  const length = paras.findIndex((p, i) => i > 0 && (p.newSection || p.leadingPageBreak));
+  if (length < 2 || length > 20) return null;
+  const page = paras.slice(0, length);
+  if (!/(?:^|\t)\s*(?:(?:about|approximately|approx\.?|circa|c\.)\s*)?\d[\d.,\u00a0\u202f ]*\s*words?$/i.test(page[0].plainText)) return null;
+  if (page.some((p) => p.headingLevel !== null || p.listInfo || p.isQuote || collectTokenFootnoteIds(p.tokens).length)) return null;
+  const at = page.findIndex((p) => p.isTitle);
+  if (at < 1) return null;
+  let subtitle = '';
+  let by = '';
+  const rest = page.slice(at + 1);
+  for (let i = 0; i < rest.length; i++) {
+    const text = rest[i].plainText.trim();
+    if (rest[i].isSubtitle && !subtitle) subtitle = text;
+    else if (/^by$/i.test(text) && i === rest.length - 2) by = rest[++i].plainText.trim();
+    else if (/^by\s+\S/i.test(text) && i === rest.length - 1) by = text.replace(/^by\s+/i, '');
+    else return null;
+  }
+  // Whatever else the page said (an address above the title, another name beside the count) is named to you.
+  const first = page[0].plainText.split('\t');
+  const names = [author, by].map((n) => String(n || '').trim().toLowerCase());
+  const other = page.slice(1, at).map((p) => p.plainText.trim());
+  if (first.length > 1 && first[0].trim() && !names.includes(first[0].trim().toLowerCase())) other.unshift(first[0].trim());
+  return { length, title: page[at].plainText.trim(), subtitle, author: by, other };
+}
+
+/**
+ * Takes away the "THE END" a manuscript closes with: the last words before any bibliography, set as a scene break,
+ * or centred in a document with a manuscript's title page. Words of your own are set as ordinary paragraphs.
+ */
+function removeEndMark(paras, manuscript) {
+  for (let i = paras.length - 1; i >= 0; i--) {
+    const p = paras[i];
+    if (p.plainText === 'THE END' && (p.isSceneBreakStyle || (manuscript && p.jc === 'center'))) {
+      paras.splice(i, 1);
+      return true;
+    }
+    if (p.headingLevel !== 1 && !/bibliography/i.test(p.styleId)) return false;
+  }
+  return false;
+}
+
 function findPartH1IndicesInDocx(bodyParas) {
   const partIndices = new Set();
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
-    if (p.headingLevel !== 1 || !isPartHeading(p.plainText)) continue;
+    if (p.headingLevel !== 1 || !isPartHeading(p.plainText, { asHeading: true })) continue;
     // Check if there is at least one Heading 2 before the next Heading 1.
     for (let j = i + 1; j < bodyParas.length; j++) {
       if (bodyParas[j].headingLevel === 1) break;
@@ -1529,13 +1587,17 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
 
-  // Propagate trailing page breaks onto the next non-empty paragraph.
+  // Propagate trailing page breaks, and section ends, onto the next non-empty paragraph.
   let pendingBreak = false;
+  let pendingSection = false;
   const paras = [];
   for (const p of allParas) {
+    if (pendingSection) p.newSection = true;
+    pendingSection = Boolean(p.endsSection);
     const hasContent = Boolean(p.plainText || p.tokens.some((t) => t.type === 'footnote'));
     if (!hasContent) {
       if (p.leadingPageBreak || p.trailingPageBreak) pendingBreak = true;
+      pendingSection ||= Boolean(p.newSection);
       continue;
     }
     if (pendingBreak) {
@@ -1550,7 +1612,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
 
   let title = coreProps.title || '';
   let subtitle = coreProps.subtitle || '';
-  const byline =
+  let byline =
     (typeof options.byline === 'string' && options.byline.trim()) ||
     (typeof options.author === 'string' && options.author.trim()) ||
     coreProps.author ||
@@ -1558,9 +1620,25 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const kind = normalizeKind(options.kind);
   const splitMode = options.splitMode || 'auto';
 
+  // A title page set as a manuscript's gives the title and who wrote it; it is not a chapter.
+  const titlePage = readManuscriptTitlePage(paras, coreProps.author);
+  if (titlePage) {
+    // The page is what you see and may have retyped; the file's properties still say what it was. The page wins,
+    // except where its title is only the kept one as the format sets it, in capitals. Compared as the export
+    // writes it: going down from capitals would not give "ß" back.
+    const asSet = (s) => String(s).replace(/\s+/g, ' ').trim().toUpperCase();
+    if (titlePage.title && titlePage.title.replace(/\s+/g, ' ').trim() !== asSet(title)) title = titlePage.title;
+    subtitle = titlePage.subtitle || subtitle;
+    if (!options.byline?.trim?.() && !options.author?.trim?.()) byline = titlePage.author || byline;
+    addWarning(warnings, titlePage.other.length
+      ? `The title page was read as the title and author. These lines of it were not kept: ${titlePage.other.join(' / ')}`
+      : 'The title page was read as the title and author.');
+  }
+  const framed = removeEndMark(paras, Boolean(titlePage));
+
   // Extract leading Title / Subtitle style paragraphs before chapter prose begins,
   // carrying any footnotes attached to them into the first chapter.
-  let bodyStart = 0;
+  let bodyStart = titlePage ? titlePage.length : 0;
   const leadingTitleFns = [];
   while (bodyStart < paras.length && (paras[bodyStart].isTitle || paras[bodyStart].isSubtitle)) {
     if (paras[bodyStart].isTitle && !title) {
@@ -1574,7 +1652,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
 
   // Skip an explicit author byline paragraph immediately after Title/Subtitle when it matches
   // the document's own author metadata and is followed by a heading or split.
-  if (bodyStart > 0 && coreProps.author && bodyStart < paras.length) {
+  if (!titlePage && bodyStart > 0 && coreProps.author && bodyStart < paras.length) {
     const authorNorm = coreProps.author.trim().toLowerCase();
     const cur = paras[bodyStart];
     const next = paras[bodyStart + 1];
@@ -1730,7 +1808,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
         .slice(i + 1)
         .some((q, off) => partH1Indices.has(i + 1 + off) || isSplitHeading(q, i + 1 + off, inPartWithH2));
 
-      if (p.headingLevel !== 2 && isPartHeading(p.plainText) && nextIsSplit) {
+      // A heading with nothing under it but the next heading names a part, however long it is.
+      const overNext = p.headingLevel === 1 && bodyParas[i + 1] && isSplitHeading(bodyParas[i + 1], i + 1, inPartWithH2);
+      if (p.headingLevel !== 2 && nextIsSplit && isPartHeading(p.plainText, { asHeading: Boolean(overNext) })) {
         flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
         parts.push({ n: partNum, title: p.plainText });
@@ -1769,6 +1849,12 @@ function parseDocxBuffer(buffer, filename, options = {}) {
       part: currentPart,
       text: renderDocxChapterBlocks(currentParas, notesMap, currentHeadingFns, warnings),
     });
+  }
+
+  // The manuscript format writes "Chapter 2 — " before a chapter's own title. It is taken off again, where the
+  // number is the chapter's own place.
+  if (titlePage || framed) {
+    rawChapters.forEach((ch, i) => { ch.title = String(ch.title).replace(new RegExp(`^Chapter ${i + 1} \u2014 (?=\\S)`), ''); });
   }
 
   return {
@@ -2290,7 +2376,7 @@ function findPartLinesInMarkdown(headings, partLevel = 1) {
   const partLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level !== partLevel || !isPartHeading(h.title)) continue;
+    if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
       if (headings[j].level === chapterLevel) {
@@ -2459,6 +2545,7 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
     if (
       currentTitle === null &&
       rawChapters.length === 0 &&
+      parts.length === 0 &&   // under a part's title a line is yours, even one that is your name
       bookTitleHeadingIdx >= 0 &&
       isLeadingTitleMetaOnly(currentLines, { byline, subtitle })
     ) {
@@ -3659,7 +3746,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     status: 'drafting',
     started: today,
     words: totalWords,
-    targetWords: kind === 'essay' || kind === 'essays' ? 30000 : 80000,
+    targetWords: null, // how long it is to be is yours to say
     premise: options.premise != null ? String(options.premise) : '',
     synopsis: [],
     parts,
