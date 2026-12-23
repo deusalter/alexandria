@@ -103,7 +103,11 @@ try {
   await runner.check('an agent puts one on that is kept, not one that is not there; what you choose comes before it', async () => {
     const [no] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'nothing-of-the-kind' } }]);
     must(no.status === 'refused' && /no such picture/.test(no.why), JSON.stringify(no));
-    const [yes] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    // Also at the moment when something else is written to the archive, and the pictures are being read again.
+    const [yes] = await page.evaluate(async () => {
+      (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] });
+      return window.alexandria.direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    });
     must(yes.status === 'applied', JSON.stringify(yes));
     must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
     must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
