@@ -203,7 +203,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       step(-1);
     } else if (e.key === 'ArrowDown' && flat && !box.value.slice(at).includes('\n') && onEdgeLine(box, at, 1)) {
       e.preventDefault();
-      step(1);
+      if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
       // joins this block to the one above it
       const i = blocks.findLastIndex(b => b.end <= open.start);
@@ -227,7 +227,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
       else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
-    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey) {
+    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
       const m = /b/i.test(e.key) ? '**' : '*',
         z = box.selectionEnd;
@@ -395,13 +395,43 @@ export function sheet({ text, ctx, onChange, complete }) {
     return false;
   }
 
+  /** Opens the page for writing at a place in its source. */
+  function write(at) {
+    const i = blocks.findLastIndex(b => b.start <= at),
+      b = blocks[i];
+    if (b && at <= b.end) return edit(b, at - b.start, el.children[i]);
+    if (b && !src.slice(b.end, at).includes('\n')) return edit({ ...b, end: at }, at - b.start, el.children[i]);
+    const room = h('div'); // a place of its own, between two blocks
+    el.insertBefore(room, el.children[i + 1] || null);
+    edit({ start: at, end: at, kind: 'text' }, 0, room);
+  }
+
+  let next = null; // where to begin in a page that was written for you, while it is as it was written
+
   paint();
   return {
     el,
     close,
+    /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere.
+        `stay`: you are busy elsewhere, so it is where you begin when you come into the page. */
+    fill(t, at, stay) {
+      close();
+      remember();
+      src = plain(t);
+      crlf = ends(t);
+      paint();
+      change();
+      if (at == null) return;
+      const to = plain(t.slice(0, at)).length;
+      if (stay) next = { to, src };
+      else write(to);
+    },
     isOpen: () => !!open,
     text: words,
     start() {
+      const begin = next?.src === src ? next.to : null;
+      next = null;
+      if (begin != null) return write(begin);
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
       else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);
