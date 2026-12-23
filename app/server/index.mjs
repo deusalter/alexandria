@@ -70,6 +70,7 @@ function resolveServerToken(explicitToken) {
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/dictionary/folder') return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];

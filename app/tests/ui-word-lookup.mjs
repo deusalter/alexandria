@@ -1,4 +1,4 @@
-// A word looked up in the Reader: from the words over a selection or with L, in the language of its passage, with the
+// A word looked up in the Reader: from the words over a selection or with W, in the language of its passage, with the
 // other places it stands in your books. It opens where the contents do.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,9 +48,9 @@ try {
     equal(await p.locator('.selbar button:text-is("Look up")').count(), 0);
   });
 
-  await check('L opens a line to type a word in; a form leads to its word; the contents take its place', async () => {
+  await check('W opens a line to type a word in; a form leads to its word; the contents take its place', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
-    await p.keyboard.press('l');
+    await p.keyboard.press('w');
     await p.waitForSelector(panel);
     ok((await focused(p)).includes('lw-word'), 'the keyboard is in the line: ' + await focused(p));
     await p.keyboard.type('whales');
@@ -65,7 +65,7 @@ try {
 
   await check('a long entry opens further, five places become all of them, and a place is gone to with a way back', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
-    await p.keyboard.press('l');
+    await p.keyboard.press('w');
     await p.keyboard.type('whale');
     await p.keyboard.press('Enter');
     await p.waitForSelector(`${panel} .lw-more`);
@@ -91,12 +91,22 @@ try {
     equal(await p.locator(`${panel} .lw-src`).textContent(), 'small');
   });
 
-  await check('a language with no dictionary says so, and where one goes', async () => {
-    const p = await t.page('#reader/t-german-1');
+  await check('a language with no dictionary says so, and the folder where one goes opens', async () => {
+    const p = await t.page('#reader/t-german-1'), sent = [];
+    // Answered here: a test must not open windows.
+    await p.route('**/api/dictionary/folder', (r) => { sent.push(r.request().postDataJSON()); r.fulfill({ json: { folder: 'dictionaries/de', path: '<archive>/dictionaries/de', opened: sent.length === 1 } }); });
     await lookUp(p, 't-german-1:1', 'Ungeziefer');
     equal(await p.locator(`${panel} .lw-none`).textContent(), 'No German dictionary.');
     ok((await p.locator(`${panel} .lw-how`).textContent()).includes('dictionaries/de'), 'the folder is named');
     equal(await p.locator(`${panel} .lw-entry`).count(), 0, 'and no English meaning is given');
+    const folder = p.locator(`${panel} .lw-folder`);
+    equal(await folder.textContent(), 'dictionaries/de');
+    await folder.focus();
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.activeElement.classList.contains('lw-folder'));
+    await folder.click();
+    await p.waitForFunction(() => document.querySelector('.word-panel .lw-folder').textContent === '<archive>/dictionaries/de');
+    equal(sent, [{ language: 'de' }, { language: 'de' }], 'and where nothing opens it, the path is said');
   });
 } finally {
   await t.finish();

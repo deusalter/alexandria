@@ -42,7 +42,7 @@ export const HELD = { key: 'U', name: 'Without the agents' };
 
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
-  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['L', 'Look up a word'], ['B', 'Bookmark'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
+  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
   studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt G', 'Edits'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt B', 'A book beside it'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],

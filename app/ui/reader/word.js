@@ -55,9 +55,20 @@ export function makeWord(o) {
     h('span', { class: 'pp-line' }, (hit.snippet || []).map(([text, match]) => (match ? h('b', null, text) : text))),
     h('span', { class: 'lw-where' }, hit.title || ''));
 
+  // The folder's name opens it, so that no path has to be typed. Where nothing can open it, the whole path is said.
+  function folder(code) {
+    const link = h('button', { type: 'button', class: 'word lw-folder', onclick: async () => {
+      try {
+        const at = await o.api('POST', '/api/dictionary/folder', { language: code });
+        if (!at.opened) link.textContent = at.path;
+      } catch (e) { link.after(' ' + e.message); }
+    } }, `dictionaries/${code}`);
+    return line('lw-how', 'Put one in ', link, ' in your archive.');
+  }
+
   function none(answer) {
     const { name, code } = answer.language;
-    if (!answer.dictionary) return [line('lw-none', `No ${name} dictionary.`), code ? line('lw-how', `Put one in dictionaries/${code} in your archive.`) : null];
+    if (!answer.dictionary) return [line('lw-none', `No ${name} dictionary.`), code ? folder(code) : null];
     return answer.found ? [] : [line('lw-none', name === 'English' ? 'Not in the dictionary.' : `Not in your ${name} dictionaries.`)];
   }
 

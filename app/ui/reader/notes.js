@@ -285,7 +285,7 @@ export function makeNotes(o) {
 
   // A word or a short phrase can be looked up; a passage cannot.
   const lookable = (sel) => !!o.lookUp && !!sel && !sel.other && sel.quote.trim().length <= 80 && sel.quote.trim().split(/\s+/).length <= 4;
-  const look = (sel, from) => (lookable(sel) ? [word('Look up', 'L', () => { hide(); o.lookUp(from()); })] : []);
+  const look = (sel, from) => (lookable(sel) ? [word('Look up', 'W', () => { hide(); o.lookUp(from()); })] : []);
 
   // ---- the four words over a selection, and over a mark ----
   const bar = h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }); host.append(bar);

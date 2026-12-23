@@ -1,7 +1,10 @@
 // A word looked up, offline. See app/CONTRACT.md.
+import fs from 'node:fs/promises';
 import { sizes, sources } from '../dictionary/english.mjs';
 import { languageOf, lookUp, spellings } from '../dictionary/lookup.mjs';
+import { system } from '../dictionary/open-folder.mjs';
 import { listYours } from '../dictionary/yours.mjs';
+import { safeResolve } from '../fs-atomic.mjs';
 
 const LONGEST = 80;
 
@@ -22,6 +25,19 @@ export const routes = [
         manuscript: query.get('manuscript'),
         places: query.get('places') === '0' ? false : query.get('places') === 'all' ? 'all' : true,
       }));
+    },
+  },
+  {
+    // The place for your own dictionaries of a language: made if it is not there, and shown to you.
+    method: 'POST',
+    path: '/api/dictionary/folder',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const code = languageOf((await readJsonBody(req))?.language)?.code;
+      if (!/^[a-z]{2,3}$/.test(code || '')) throw httpError(400, 'Which language?');
+      const folder = `dictionaries/${code}`;
+      const dir = safeResolve(archiveDir, folder);
+      await fs.mkdir(dir, { recursive: true });
+      sendJson(res, 200, { folder, path: dir, opened: await system.open(dir) });
     },
   },
   {

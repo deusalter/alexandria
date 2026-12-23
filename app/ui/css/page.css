@@ -174,6 +174,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 /* A word looked up, in the same place: the word, what each dictionary says, and where else it stands. */
 .word-panel .lw-word { height: auto; padding-block: var(--s-1); font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.25; }
 .lw-entry, .lw-none, .lw-how { margin: 0; padding: var(--s-3) var(--s-4) 0 var(--edge, 52px); font-family: var(--f-text); }
+.word.lw-folder { display: inline; height: auto; padding: 0; margin: 0; font: inherit; color: var(--ink); white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .lw-none { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; } .lw-how { padding-top: var(--s-1); font-size: var(--t-2); line-height: 1.45; color: var(--ink-soft); overflow-wrap: anywhere; }
 .lw-head { margin: 0; font-size: var(--t-3); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; } .lw-of, .lw-ipa { font-weight: 400; color: var(--ink-soft); }
 .lw-body { max-height: 11em; overflow: hidden; font-size: var(--t-2); line-height: 1.5; overflow-wrap: anywhere; } .lw-body.open { max-height: none; }

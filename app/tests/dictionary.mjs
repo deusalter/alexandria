@@ -10,6 +10,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { lookup, release, sizes, sources } from '../server/dictionary/english.mjs';
 import { languageOf, passageLanguage, spellings } from '../server/dictionary/lookup.mjs';
+import { system } from '../server/dictionary/open-folder.mjs';
 import { pack, unpack } from '../server/dictionary/packed.mjs';
 
 let failed = 0;
@@ -264,6 +265,24 @@ try {
     assert.equal((await get('lookup?word=%E2%80%94')).status, 400);
     assert.equal((await get(`lookup?word=${'a'.repeat(200)}`)).status, 400);
     assert.ok([401, 403].includes((await get('lookup?word=go', null)).status));
+  });
+
+  await check('the folder for your dictionaries of a language is made and shown, and no other folder', async () => {
+    const opened = [], open = system.open;
+    system.open = async (dir) => { opened.push(dir); return true; };
+    const ask = (body, token = server.token) => fetch(`${base}/api/dictionary/folder`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { 'X-Alexandria-Token': token }) }, body: JSON.stringify(body) });
+    try {
+      const made = await (await ask({ language: 'de' })).json();
+      assert.deepEqual([made.folder, made.opened], ['dictionaries/de', true]);
+      assert.ok((await fs.stat(path.join(archiveDir, 'dictionaries', 'de'))).isDirectory());
+      assert.deepEqual(opened, [made.path]);
+      assert.equal((await ask({ language: 'de' })).status, 200, 'and again, when it is already there');
+      for (const body of [{ language: '../..' }, { language: 'de/../../x' }, { language: '' }, {}]) assert.equal((await ask(body)).status, 400, JSON.stringify(body));
+      assert.ok([401, 403].includes((await ask({ language: 'fr' }, null)).status), 'not without the token');
+      assert.equal(opened.length, 2);
+    } finally {
+      system.open = open;
+    }
   });
 
   await check('the list names each dictionary, its licence and its language', async () => {
