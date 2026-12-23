@@ -453,6 +453,7 @@ html[data-theme=glossa] .mk-agent[data-agent=claude] {
   hyphens: auto;
   -webkit-hyphens: auto;
 }
+html[data-theme=glossa] :is(.ec-say, .du-say).mk-agent { text-align: start; } /* a claim is a line or two */
 html[data-theme=glossa] .mk-agent[data-agent=codex] {
   font-family: var(--f-codex);
   font-size: 12.5px;
