@@ -78,13 +78,13 @@ async function main() {
       );
       assert.equal(res.failed.length, 0);
 
-      // Same check through ImportQueue.enqueueFolder
+      // Same check through ImportQueue.enqueueFolder (which stores basenames in item.filename)
       const q = getImportQueue(queueArchiveDir);
       const enq = await q.enqueueFolder(savedDir, { allowOutsideArchive: true });
       const qNames = enq.items.map((x) => x.filename).sort();
       assert.deepEqual(
         qNames,
-        ['Bericht.htm', 'Harbour Essay.html', 'study_files/notes.txt'],
+        ['Bericht.htm', 'Harbour Essay.html', 'notes.txt'],
         `Queued folder import must also skip saved-page asset folders, got ${JSON.stringify(qNames)}`
       );
       closeImportQueue(queueArchiveDir);
