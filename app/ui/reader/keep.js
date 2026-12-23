@@ -12,36 +12,46 @@ function lock() { if (locked) return; locked = true; navigator.locks?.request(he
 // Tells whether the window that kept some words is gone. Without locks: when it has been still for a while.
 async function gone() { try { const open = new Set((await navigator.locks.query()).held.map((l) => l.name)); return (w) => !open.has(held(w.from)); } catch { return (w) => Math.abs(Date.now() - w.at) >= QUIET; /* the clock may have been set back */ } }
 
+// A note that is gone leaves its id to the next one made, so an id alone does not say which note some words belong to.
+// Its quote does, since the page may find it elsewhere in the paragraph than the archive has it written down.
+const sameNote = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && (w.quote && a.quote ? w.quote === a.quote : a.start === w.start && a.end === w.end);
+const sameSpot = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+
 export function makeKeep(ctx) {
   const { local } = ctx;
   const read = () => { try { return JSON.parse(local.getItem(KEY)) || {}; } catch { return {}; } };
   const write = (all) => { try { if (Object.keys(all).length) local.setItem(KEY, JSON.stringify(all)); else local.removeItem(KEY); } catch { /* no room: the page still has the words */ } ctx.unsaved?.(); };
   lock(); const mine = (id) => me + ' ' + id, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // What this window kept for a note that had this id before goes under a name of its own.
+  function aside(all, id, spot) { const k = mine(id), w = all[k]; if (!w || sameNote(w, spot)) return false; delete all[k]; all[k + ' ' + w.at] = w; known.add(k + ' ' + w.at); return true; }
+
   function put(id, words, replaceKey) {
     if (!local) return mine(id);
     const all = read(), k = mine(id);
     if (replaceKey && replaceKey !== k) delete all[replaceKey];
+    aside(all, id, words);
     known.add(k);
     all[k] = { ...words, id, from: me, at: Date.now() };
     write(all);
     return k;
   }
-  function drop(id, extraKey) {
+  function drop(id, extraKey, spot) {
     if (!local) return;
     const all = read(), k = mine(id);
-    let changed = false;
+    let changed = !!spot && aside(all, id, spot);
     if (k in all) { delete all[k]; changed = true; }
     if (extraKey && extraKey in all) { delete all[extraKey]; changed = true; }
     if (changed) write(all);
   }
   // Finds a kept entry for an existing note: prefers this window's entry, then any unresolved conflict.
-  function find(id, currentRev) {
+  function find(id, currentRev, spot) {
     if (!local) return null;
     const all = read(), own = mine(id);
+    if (aside(all, id, spot)) write(all);
     if (own in all) return { key: own, entry: all[own] };
     for (const [key, w] of Object.entries(all)) {
-      if (!w || w.id !== id) continue;
+      if (!w || w.id !== id || !sameNote(w, spot)) continue;
       if (w.conflict || (w.rev && currentRev && w.rev !== currentRev)) return { key, entry: w };
     }
     return null;
@@ -64,13 +74,13 @@ export function makeKeep(ctx) {
     for (let [key, w] of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
-      const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => sameSpot(w, a) && w.note.startsWith(a.note || ''));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
       if (!w.note && !was) { const all = read(); delete all[key]; write(all); continue; }   // emptied, and gone since
       try {
         let a = was;
-        if (!was) a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key }))).annotation;
+        if (!was) a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: w.rev ? `${key} ${w.at}` : key }))).annotation;
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;
           const patch = (rev) => fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, ...(rev ? { rev } : {}) })).catch(async (e) => {
