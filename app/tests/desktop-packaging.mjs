@@ -213,6 +213,16 @@ await runner.check('packaging: release workflow triggers only on version tags or
   assert.match(wf, /CSC_IDENTITY_AUTO_DISCOVERY=false/);
 });
 
+await runner.check('packaging: a tag whose release exists already builds nothing', async () => {
+  const dir = path.join(REPO_ROOT, '.github', 'workflows');
+  if (!fs.existsSync(dir)) return;
+  for (const [file, builds] of [['release.yml', ['windows', 'macos']], ['macos-desktop.yml', ['macos-dmg']]]) {
+    const wf = (await fsp.readFile(path.join(dir, file), 'utf8')).replace(/\r\n/g, '\n');
+    assert.match(wf, /gh release view "\$GITHUB_REF_NAME"/, `${file} asks whether the release exists`);
+    for (const job of builds) assert.match(wf, new RegExp(`\n  ${job}:\n    needs: gate\n    if: needs\\.gate\\.outputs\\.build == 'true'`), `${file}: ${job} waits for that answer`);
+  }
+});
+
 await runner.check('packaging: RELEASE.md covers unsigned warnings, signing secrets, and enabling updates', async () => {
   const doc = await fsp.readFile(path.join(APP_DIR, 'docs', 'RELEASE.md'), 'utf8');
   assert.match(doc, /SmartScreen/i);

@@ -9,6 +9,7 @@ import {
   renderManuscriptCitationsForArchive,
 } from '../server/scholar/citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
+import { shortTitleAlone } from '../server/scholar/util.mjs';
 import {
   deleteCustomStyle,
   listStyles,
@@ -712,6 +713,13 @@ await check('Regression pass 4: footnote block interrupters, code blocks after l
 </style>`;
   const rBack = await renderManuscriptCitations('One [@m, 5]. Two [@w]. Three [@m, 7].', { sources, styleXml: oscolaBackRef });
   assert.equal(rBack.notes[2].text, 'Melville (n 1) 7.');
+  // Your own footnotes are counted as they are printed, and a work first cited in one of them is found there
+  const own = async (md, more = {}) => (await renderManuscriptCitations(md, { sources, styleXml: oscolaBackRef, ...more })).citations.map((c) => c.text);
+  assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Again.[^b] Three [@m, 7].\n\n[^a]: Mine.\n[^b]: Mine too.\n'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
+  assert.deepEqual((await own('Zero [@w]. One.[^a] Two [@m, 7].\n\n[^a]: See [@m, 5].\n')).slice(1, 2), ['Melville (n 2) 7.']);
+  assert.deepEqual(await own('A[^none] [@m, 5]. B [@m, 7].'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.'], 'a footnote without its words has a number too');
+  // Numbers begin again in each chapter: there it is cited in full, and then by the number it has in that chapter
+  assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Two [@w]. Three [@m, 7].\n\n[^a]: Mine.\n', { priorClusters: [{ items: [{ key: 'w' }] }, { items: [{ key: 'm', locator: '1' }] }] }).then((t) => [t[0], t[2]]), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
 
   // 6. Tab-indented ``` after paragraph is prose; unclosed fence inside list ends when list ends
   assert.equal((await renderManuscriptCitations('A paragraph\n\t```\nstill prose.\n\nLater [@e].\n', { sources })).citations.length, 1);
@@ -1094,6 +1102,67 @@ await check('Issue #37: footnote ref before colon stays in reading order, and ti
   const proc = createCslProcessor({ styleXml: titleStyle, styleId: 'tc', sources, citedIds: ['beta'] });
   const rendered = proc.formatCitationCluster([{ key: 'beta' }]).text;
   assert.equal(rendered, 'U.S. Policy and C\u030capek’s Plays, e.g. Roe v. Wade');
+});
+
+await check('MLA and Chicago author-date put a comma after the first of two editors, whose name is turned round', async () => {
+  const sources = [{ id: 'two', type: 'book', title: 'Letters', publisher: 'Pub', editor: [{ family: 'Doe', given: 'Jane' }, { family: 'Roe', given: 'Kim' }], issued: { 'date-parts': [[2001]] } }];
+  for (const styleId of ['mla', 'chicago-author-date']) {
+    const { bibliography } = await renderManuscriptCitations('See [@two].', { sources, styleId });
+    assert.ok(bibliography[0].text.startsWith('Doe, Jane, and Kim Roe'), `${styleId}: ${bibliography[0].text}`);
+  }
+});
+
+await check('a footnote written about in a comment, in code or in a quotation is no footnote, and does not move Ibid.', async () => {
+  const sources = [
+    { id: 'alpha', type: 'book', title: 'Alpha Book', author: [{ family: 'Ada', given: 'M.' }], issued: { 'date-parts': [[2001]] } },
+    { id: 'beta', type: 'book', title: 'Beta Book', author: [{ family: 'Bram', given: 'J.' }], issued: { 'date-parts': [[2002]] } },
+  ];
+  const tail = '\n\nFirst [@alpha, 1].\n\nThen[^n].\n\n[^n]: Later [@alpha, 2].\n';
+  for (const head of ['<!-- see [^n] -->', 'Write `[^n]` for one.', '```\n[^n]\n[^n]: As in this.\n```', '> [^n]: Somebody else’s note.', '- [^n]: One in a list.']) {
+    const { citations } = await renderManuscriptCitations(head + tail, { sources, styleId: 'chicago-note-bibliography' });
+    const [body, note] = [false, true].map((x) => citations.find((c) => c.inFootnote === x));
+    assert.ok(body?.text.startsWith('M. Ada, Alpha Book'), `${head}: ${body?.text}`);
+    assert.ok(note?.text.startsWith('Ibid.'), `${head}: ${note?.text}`);
+  }
+  // What stands in a footnote is still one, and a reference in a quotation still counts.
+  const quoted = await renderManuscriptCitations('> He says so.[^n]\n\nThen [@alpha, 2].\n\n[^n]: First [@alpha, 1].\n', { sources, styleId: 'chicago-note-bibliography' });
+  assert.ok(quoted.citations.find((c) => !c.inFootnote).text.startsWith('Ibid.'));
+});
+
+await check('title case leaves vs., etc. and et al. small, and knows letters whose accent is written apart', async () => {
+  const styleOf = (how) => `<?xml version="1.0" encoding="utf-8"?><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>T</title><id>http://example.org/t</id></info><citation><layout><text variable="title" text-case="${how}"/></layout></citation></style>`;
+  const set = (title, how) => createCslProcessor({ styleXml: styleOf(how), styleId: how, sources: [{ id: 't', type: 'book', title }], citedIds: ['t'] }).formatCitationCluster([{ key: 't' }]).text;
+  assert.equal(set('man vs. nature, letters etc. and the school of smith et al. today', 'title'), 'Man vs. Nature, Letters etc. and the School of Smith et al. Today');
+  assert.equal(set('the u.s.’s part in it, cf. vol. two', 'title'), 'The U.S.’s Part in It, cf. Vol. Two');
+  assert.equal(set('the e\u0301.u. at work', 'title'), 'The E\u0301.U. at Work');
+  assert.equal(set('Walks A\u0300 Paris', 'sentence'), 'Walks a\u0300 paris');
+  assert.equal(set('Letters etc. The later years', 'title'), 'Letters etc. The Later Years');
+  assert.equal(set('Letters etc. The later years', 'sentence'), 'Letters etc. The later years');
+});
+
+await check('two works of one author never shorten to the same title', async () => {
+  const by = [{ family: 'Vance', given: 'Eleanor' }], styleXml = await fs.readFile(new URL('../server/scholar/styles/chicago-note-bibliography.csl', import.meta.url), 'utf8');
+  const notes = (titles, more = {}) => {
+    const sources = titles.map((title, i) => ({ id: 's' + i, type: 'book', title, author: by, ...(more[i] || {}) }));
+    const engine = createCslProcessor({ styleXml, styleId: 'chicago-note-bibliography', sources, citedIds: sources.map((s) => s.id) });
+    for (const s of sources) engine.formatCitationCluster([{ key: s.id }]);
+    engine.formatCitationCluster([{ key: 'nobody' }, { key: 's0' }]);
+    return sources.map((s) => engine.formatCitationCluster([{ key: s.id }]).text.replace(/^Vance, /, '').replace(/\.$/, ''));
+  };
+  const LONG = 'The Collected Letters and Papers of the Northern Harbour Masters', OTHER = 'The Collected Letters and Diaries of the Southern Harbour Masters';
+  assert.deepEqual(notes([LONG, OTHER]), ['The Collected Letters and Papers', 'The Collected Letters and Diaries']);
+  assert.deepEqual(notes([LONG]), ['The Collected Letters'], 'alone it stays short');
+  assert.deepEqual(notes(['Tides: The Early Years', 'Tides: The Later Years']), ['Tides: The Early Years', 'Tides: The Later Years']);
+  assert.deepEqual(notes([LONG, OTHER], { 0: { 'title-short': 'The Collected Letters' } }), ['The Collected Letters', 'The Collected Letters and Diaries'], 'a short title of yours stays');
+});
+
+await check('a short title that begins with the author does not name the author twice', () => {
+  const emerson = [{ family: 'Emerson', given: 'Ralph Waldo' }];
+  assert.equal(shortTitleAlone('Emerson, Essays', 'Essays', emerson), 'Essays');
+  assert.equal(shortTitleAlone('Ralph Waldo Emerson, Essays', 'Essays: First Series', emerson), 'Essays');
+  assert.equal(shortTitleAlone('Emerson, Mind on Fire', 'Emerson, Mind on Fire: A Life', emerson), 'Emerson, Mind on Fire');
+  assert.equal(shortTitleAlone('Moby-Dick', 'Moby-Dick; or, The Whale', emerson), 'Moby-Dick');
+  assert.equal(shortTitleAlone(undefined, 'Essays', undefined), '');
 });
 
 if (failed > 0) {

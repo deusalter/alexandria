@@ -114,7 +114,7 @@ async function main() {
       assert.ok(!args('--dangerous').includes('--model'));
     });
 
-    await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer, user config, and subagents (while keeping MCP working)', () => {
+    await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer/pictures, web search, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
       assert.ok(inv.args.includes('--ignore-user-config'));
@@ -128,6 +128,7 @@ async function main() {
         }
         assert.ok(found, `Codex invocation must disable feature "${feat}"`);
       }
+      assert.ok(inv.args.includes('web_search="disabled"'), 'what you wrote must not become a web search');
       const cdIdx = inv.args.indexOf('-C');
       assert.equal(inv.args[cdIdx + 1], '/tmp/empty-dir');
     });
@@ -421,7 +422,7 @@ if (agent === 'claude') {
         await fs.writeFile(path.join(notesRoot, 'Letters', 'B', 'Okapi.md'), '# Okapi B\n\nSecret B.\n', 'utf8');
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'HeadingLink.md'),
-          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn link](../Letters/Zebracorn%20Diary.md).\n',
+          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]] and [wrapped\nZebracorn Diary](../Letters/Zebracorn%20Diary.md).\n',
           'utf8'
         );
         await fs.writeFile(

@@ -1,7 +1,9 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { bare } from './bare.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -55,12 +57,12 @@ const COMBINING_MARK_RE = /\p{M}/u;
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 function normalizeCharLower(cluster) {
-  // Only strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61),
-  // composing non-Latin NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が, Greek) to NFC lowercase.
+  // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
+  // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
     return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
-  return cluster.normalize('NFC').toLowerCase();
+  return bare(cluster.normalize('NFC')).toLowerCase();
 }
 
 /**
@@ -1367,7 +1369,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
     }
 
-    const row = idx.db.prepare(`SELECT doc_id, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
+    const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
     const chapters = [];
     const entries = [];
@@ -1410,7 +1412,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       }
     }
     for (const r of entries) {
-      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content || '') : [r.content || ''];
+      // Agents ask here: a note to yourself in a draft is not among what they find.
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(closed(struck(r.content || '', NOTES))) : [r.content || ''];
       const from = pieces.length;
       for (const p of paragraphs) add(r, r.entity_id, p);
       if (pieces.length === from) add(r, r.entity_id, r.title);
