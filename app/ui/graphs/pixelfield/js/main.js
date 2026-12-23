@@ -646,7 +646,7 @@ function drawOverlay(v, sem, now) {
   const hit = (r, list = occ) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const letterOcc = [];
   const placedMotifs = new Set(), placedMotifNames = new Set();
-  state.titleHits = [];
+  state.titleHits = []; state.atEdge = [];
   const sortActive = !state.original && (!!ARR.st.sort || !!(ARR.anim && ARR.anim.isSort));
   // Identify primary motif(s) targeted by an arrangement so the subject's large title ALWAYS stays placed first
   const agentSubjects = new Set();
@@ -849,26 +849,28 @@ function drawOverlay(v, sem, now) {
   for (const r of layoutFigures(v, occ, sem)) { occ.push(r); letterOcc.push(r); }
   // the off-sheet index: drawn relations whose far end is off the sheet are named at the margin, grouped by motif
   if (focusNode >= 0 && focusRel && !state.ambient) {
-    const [fx, fy] = toBuf(v, X[focusNode], Y[focusNode]);
+    const [fx, fy] = toBuf(v, X[focusNode], Y[focusNode]), s = dpr / v.pd, f = lastFree || { x: 0, y: 0, w: Wc, h: Hc };
+    const m = 14, x0 = (f.x + m) * s, y0 = (f.y + m) * s, x1 = (f.x + f.w - m) * s, y1 = (f.y + f.h - m) * s;   // the margin of what the app leaves free
     const gm = new Map();
     for (const [j] of focusRel.drawn) {
       const [jx, jy] = toBuf(v, X[j], Y[j]);
-      if (jx >= 0 && jy >= 0 && jx < v.w && jy < v.h) continue;
+      if (jx >= f.x * s && jy >= f.y * s && jx < (f.x + f.w) * s && jy < (f.y + f.h) * s) continue;
       const o = gm.get(comm[j]) || { n: 0, x: 0, y: 0 }; o.n++; o.x += jx; o.y += jy; gm.set(comm[j], o);
     }
     for (const [c, o] of [...gm.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 10)) {
       const tx = o.x / o.n, ty = o.y / o.n, dx = tx - fx, dy = ty - fy;
-      const m = 6, tX = dx > 0 ? (v.w - m - fx) / dx : dx < 0 ? (m - fx) / dx : Infinity, tY = dy > 0 ? (v.h - m - fy) / dy : dy < 0 ? (m - fy) / dy : Infinity;
+      const tX = dx > 0 ? (x1 - fx) / dx : dx < 0 ? (x0 - fx) / dx : Infinity, tY = dy > 0 ? (y1 - fy) / dy : dy < 0 ? (y0 - fy) / dy : Infinity;
       const t = Math.min(tX, tY); if (!isFinite(t) || t <= 0) continue;
       const ex = fx + dx * t, ey = fy + dy * t;
       const sc = v.P >= 4 ? (Wc >= 2100 ? 3 : 2) : 1;
       const offPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
       const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
-      let x = Math.round(clamp(ex - bw / 2, 4, v.w - bw - 4)), y = Math.round(clamp(ey - bh / 2, 4, v.h - bh - 4));
+      if (bw > x1 - x0) continue;
+      const x = Math.round(clamp(ex - bw / 2, x0, x1 - bw)), y = Math.round(clamp(ey - bh / 2, y0, y1 - bh));
       const q = [x - 1, y - 1, x + bw + 1, y + bh + 1];
       if (hit(q)) continue;
-      occ.push(q); letterOcc.push(q);
+      occ.push(q); letterOcc.push(q); state.atEdge.push(q);
       if (K > 1) {
         octx.setTransform(1, 0, 0, 1, 0, 0);
         octx.drawImage(rawB.c, 0, 0, rawB.w, rawB.h, Math.round(x * K), Math.round(y * K), rawB.w * sc, rawB.h * sc);
@@ -3072,6 +3074,7 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
   propose: (agent) => startProposal(performance.now(), agent),
   /** The names of books that are written over the page of your notes: none. */
+  atEdge: () => state.atEdge.map((q) => q.map((n) => bufToCss(state.view, n))),
   overNotes: () => { const p = notesAt?.(), v = state.view; return p && (state.titleHits || []).filter((t) => bufToCss(v, t.x0) < p[2] && bufToCss(v, t.x1) > p[0] && bufToCss(v, t.y0) < p[3] && bufToCss(v, t.y1) > p[1]).map((t) => CL[t.c].name); },
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },

@@ -236,6 +236,21 @@ async function behaves(name) {
       must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
       const over = await page.evaluate(() => graph().__pf.overNotes());
       must(over?.length === 0, `${over} on the page of your notes`);
+      // What a chapter is tied to beyond the window is named inside the part the app leaves free.
+      await ask({ op: 'go', id: link.source.id });
+      for (let i = 0; i < 8 && !(await page.evaluate(() => graph().__pf.atEdge().length)); i++) {
+        await ask({ op: 'nearer' });
+        await still();
+      }
+      const edge = await page.evaluate(() => graph().__pf.atEdge());
+      must(edge.length, 'what lies beyond the window has no name');
+      const [w, h] = [SIZE.width - ROOM.right, SIZE.height - ROOM.bottom];
+      must(
+        edge.every(([x0, y0, x1, y1]) => x0 > ROOM.left + 8 && y0 > ROOM.top + 8 && x1 < w - 8 && y1 < h - 8),
+        `a name at the edge is not in the free part: ${JSON.stringify(edge)}`,
+      );
+      await ask({ op: 'clear', back: true });
+      await still();
     }
     if (name === 'planet') {
       const [ring, crossed] = await page.evaluate(() => {
