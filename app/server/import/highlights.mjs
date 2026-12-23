@@ -8,9 +8,12 @@ import {
   safeResolve,
   ensureDir,
   atomicWriteFile,
+  atomicWriteJson,
   readJsonIfExists,
   slugify,
+  stillHolds,
   todayIso,
+  untilKept,
 } from '../fs-atomic.mjs';
 import {
   httpError,
@@ -20,10 +23,12 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { parseReaderFile, readAppleFile, readerFormat, READER_FORMATS, sourceOf } from './readers.mjs';
 import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
+const APPLE_NAMES_REL = path.join('highlights', 'apple-books.json');
 const TRASH_HIGHLIGHTS_REL = path.join('trash', 'highlights');
 const MAX_HIGHLIGHT_FILE_BYTES = 128 * 1024 * 1024; // 128 MB cap (covers large KoboReader.sqlite)
 
@@ -32,6 +37,7 @@ export const HIGHLIGHT_FORMATS = new Set([
   'kindle-html',
   'kobo-sqlite',
   'readwise-csv',
+  ...READER_FORMATS,
 ]);
 
 export function isHighlightFormat(fmt) {
@@ -102,8 +108,8 @@ function makeBookGroupKey(title, author) {
   return `hb-${digest}`;
 }
 
-function makeImportKey({ bookTitle, quote, note }) {
-  const t = normalizeBookTitleForMatch(stripSubtitle(bookTitle || ''));
+function makeImportKey({ bookTitle, bookRef, quote, note }) {
+  const t = bookRef || normalizeBookTitleForMatch(stripSubtitle(bookTitle || '')); // the name of its book may only come later
   const q = normMatchKey(quote || '');
   const n = normSpace(note || '');
   return (
@@ -277,6 +283,8 @@ function looksLikeReadwiseCsvText(text) {
 export function detectHighlightFormat(filename = '', buffer = null) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   const buf = Buffer.isBuffer(buffer) ? buffer : null;
+  const other = buf && readerFormat(filename, buf);
+  if (other) return other;
 
   if (buf && buf.length >= 16 && buf.subarray(0, 16).equals(SQLITE_MAGIC)) {
     return 'kobo-sqlite';
@@ -870,7 +878,9 @@ async function readKoboFromCopiedPath(copyDbPath) {
   }
 }
 
-export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
+export const parseKoboSqliteBuffer = (buffer, sourcePath = null) => fromCopy(buffer, sourcePath, readKoboFromCopiedPath);
+
+async function fromCopy(buffer, sourcePath, read) {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-kobo-'));
   const copyPath = path.join(tmpDir, 'KoboReader.sqlite');
   try {
@@ -898,7 +908,7 @@ export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
     if (!copiedFromPath) {
       await fs.writeFile(copyPath, buffer);
     }
-    return await readKoboFromCopiedPath(copyPath);
+    return await read(copyPath);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1654,6 +1664,19 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
+/** Adds these marks to the files of their books, after every line that is there. */
+async function addMarks(archiveDir, byWork) {
+  await ensureDir(safeResolve(archiveDir, 'notes'));
+  for (const [workId, marks] of byWork) {
+    const file = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
+    await untilKept(async () => {
+      const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
+      await atomicWriteFile(file, [...lines, ...marks.map((mark) => JSON.stringify(mark))].join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+    });
+  }
+}
+
 async function readJsonlFile(filePath) {
   let raw = '';
   try {
@@ -1784,7 +1807,14 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 
   const fmt = detectHighlightFormat(filename, buf);
   if (!fmt) {
-    throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+    throw httpError(400, 'There are no highlights in this file that can be read.');
+  }
+  if (fmt === 'apple-books' || fmt === 'apple-library') {
+    const read = await fromCopy(buf, sourcePath, (file) => readAppleFile(file, fmt));
+    return { format: fmt, source: sourceOf(fmt), ...(fmt === 'apple-library' ? { items: [], titles: read } : { items: read }) };
+  }
+  if (sourceOf(fmt)) {
+    return { format: fmt, source: sourceOf(fmt), items: parseReaderFile(fmt, buf, sourcePath || filename) };
   }
 
   if (fmt === 'kobo-sqlite') {
@@ -1803,7 +1833,33 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
     return { format: fmt, source: 'readwise', items: parseReadwiseCsv(text) };
   }
 
-  throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+  throw httpError(400, 'There are no highlights in this file that can be read.');
+}
+
+/** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
+const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+
+/**
+ * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;
+ * for marks that come later the names are kept.
+ */
+async function nameWaitingBooks(archiveDir, titles) {
+  const named = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    if (titles.size) await atomicWriteJson(safeResolve(archiveDir, APPLE_NAMES_REL), { ...(await appleNames(archiveDir)), ...Object.fromEntries(titles) });
+    const waitingPath = safeResolve(archiveDir, WAITING_REL);
+    const rows = await readJsonlFile(waitingPath);
+    let count = 0;
+    const lines = rows.map(({ raw, obj }) => {
+      const book = obj && !obj.bookTitle && titles.get(obj.bookRef);
+      if (!book) return raw;
+      count++;
+      return JSON.stringify({ ...obj, bookTitle: book.title, bookAuthor: book.author, key: makeBookGroupKey(book.title, book.author) });
+    });
+    if (count) await atomicWriteFile(waitingPath, lines.join('\n') + '\n', 'utf8');
+    return count;
+  });
+  const { placed, works } = named ? await reconcileWaitingHighlights(archiveDir) : { placed: 0, works: [] };
+  return { named, placed, works };
 }
 
 export async function importHighlightsBuffer(archiveDir, buffer, filename = '', options = {}) {
@@ -1816,7 +1872,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     throw err;
   }
 
-  const { format, source, items: parsedItems } = await parseHighlightsBuffer(buffer, filename, {
+  const { format, source, items: parsedItems, titles } = await parseHighlightsBuffer(buffer, filename, {
     sourcePath: options.sourcePath || null,
   });
 
@@ -1824,6 +1880,16 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     const err = new Error('Import was cancelled.');
     err.name = 'AbortError';
     throw err;
+  }
+
+  if (titles) {
+    options.onCommit?.();
+    const { named, placed, works: found } = await nameWaitingBooks(archiveDir, titles);
+    return { ok: true, kind: 'highlights', format, source, total: 0, placed, waiting: 0, duplicates: 0, names: titles.size, named, fromWaiting: placed, works: found };
+  }
+  if (parsedItems.some((item) => item.bookRef && !item.bookTitle)) {
+    const names = await appleNames(archiveDir);
+    for (const item of parsedItems) if (!item.bookTitle && names[item.bookRef]) Object.assign(item, { bookTitle: names[item.bookRef].title, bookAuthor: names[item.bookRef].author });
   }
 
   // Phase 1 (read-only, OUTSIDE the write lock, yielding between highlights so the app stays responsive):
@@ -1891,7 +1957,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
         newWaiting.push({
           id: state.allocWaitingId(),
-          key: makeBookGroupKey(item.bookTitle, item.bookAuthor),
+          key: makeBookGroupKey(item.bookTitle || item.bookRef, item.bookAuthor),
+          ...(item.bookRef ? { bookRef: item.bookRef } : {}),
           bookTitle: item.bookTitle || '',
           bookAuthor: item.bookAuthor || '',
           source: item.source || source,
@@ -1959,14 +2026,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
 
     // Write newly placed highlights atomically per workId
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [workId, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     // Write newly waiting highlights atomically
@@ -2231,14 +2291,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     }
 
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [wid, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${wid}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     if (changed) {

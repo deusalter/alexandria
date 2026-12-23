@@ -1,6 +1,7 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
+import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
@@ -165,7 +166,7 @@ export function column(P) {
         'div',
         { class: 'nc-top' },
         P.find,
-        b('New', () => newNote(P), '', { title: 'New note (N)' }),
+        b('New', () => newNote(P), '', keyed('N', 'New note')),
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
@@ -433,14 +434,36 @@ export const fileName = s =>
     .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+/* The renames and moves this window has made. A page goes by the new names of those not yet answered when it was
+   opened and of all that come after, and waits for one that is on its way before it saves. */
+const moves = [];
+export const newName = (path, { from, to }) => (path === from ? to : path.startsWith(from + '/') ? to + path.slice(from.length) : null);
+/** For a page just opened: the moves it has not heard of yet, one at a time; null for one that failed. */
+export function movesAhead() {
+  let next = moves.findIndex(m => !m.over);
+  if (next < 0) next = moves.length;
+  return { any: () => next < moves.length, next: () => moves[next++].done };
+}
 async function move(from, to, isFolder) {
   const here = openPage;
   await openPage?.save?.(); // the last words go with it
-  const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
+  const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
+    one = { over: false };
+  one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
+  moves.push(one);
+  const done = await posted;
   forget();
   linksFollowed(done);
+  // The note on screen takes its new name first: what it saves as it closes goes there.
+  await openPage?.shift?.();
   if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
+  else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
   return done;
+}
+function follow(P, moved) {
+  const path = P.path && newName(P.path, moved),
+    folder = newName(P.folder, moved);
+  if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
   const n = (done.updatedFiles || []).length;
@@ -465,10 +488,10 @@ export async function throwAway(path, then) {
     forget();
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
-      const here = openPage;
+      const here = openPage; // none when you have left your notes: you are not brought back
       await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (here && openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
     });
   } catch (e) {
     failed(e);
@@ -571,7 +594,7 @@ export async function contents(P) {
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
   const late = h('div', { class: 'fp-lates' }, missing());
-  const stop = on('versions:changed', () => (P.page.isConnected ? late.replaceChildren(...missing()) : stop()));
+  P.stop.push(on('versions:changed', () => late.replaceChildren(...missing())));
   P.leaf.append(
     h(
       'div',
