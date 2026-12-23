@@ -80,8 +80,8 @@ try {
   await runner.check('what did not come back with a day is said, and so is a day that cannot be brought back now', async () => {
     const answer = (status, body) => page.route('**/api/history/days/*/restore', r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }), { times: 1 });
     await page.reload(); await page.waitForSelector('.ad-row');
-    await answer(200, { ok: true, checkpointId: null, madePrivate: ['a', 'b'], changedMeanwhile: ['c'], booksNotBroughtBack: [{ id: 'w-x', title: 'X' }] });
-    await button('Bring this day back').press('Enter'); await said('is back. 2 notes stay closed to agents. 1 page has newer words and stays as it is. 1 book stays in the trash.');
+    await answer(200, { ok: true, checkpointId: null, madePrivate: ['a', 'b'], changedMeanwhile: ['c'], booksNotBroughtBack: [{ id: 'w-x', title: 'X' }], notKept: ['memory/notes/a.png', 'memory/notes/b.png'] });
+    await button('Bring this day back').press('Enter'); await said('is back. 2 notes stay closed to agents. 1 page has newer words and stays as it is. 1 book stays in the trash. 2 files were not kept from that day.');
     must(!(await page.locator('#toast button').count()), 'an Undo of nothing');
     await page.waitForSelector('.page.all:not([aria-busy])'); await answer(200, { ok: true, checkpointId: 'x' });
     await button('Bring this day back').press('Enter'); await page.waitForSelector('#toast button'); await page.waitForSelector('.page.all:not([aria-busy])');
