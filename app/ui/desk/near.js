@@ -44,6 +44,11 @@ export function freeAt(top, last, height, taken) {
 // You are asked for your yes once in a sitting, and after three sittings without an answer it stands in Settings alone. Each agent counts for itself.
 // It counts once you have had the time to read it, with the window in front, or have put it away.
 const sitting = new Set(), SITTINGS = 3, STOOD = 4000, AGAIN = 800;
+const END = /[.!?…。！？]["”’»)\]*_]*$/, last = (s) => s.trimEnd().match(/\S+$/)?.[0], first = (s) => s.trimStart().match(/^\S+/)?.[0];
+/** Where a sentence of yours stands, word for word and with nothing written on to it, or -1. was: the paragraph it was read in, at: where it stood there. */
+export function standsAt(words, was, at, now) {
+  for (let i = now.indexOf(words); i >= 0; i = now.indexOf(words, i + 1)) { const a = now.slice(0, i), b = now.slice(i + words.length); if ((!a.trim() || END.test(a.trimEnd()) || last(a) === last(was.slice(0, at))) && (!b.trim() || END.test(words) || first(b) === first(was.slice(at + words.length)))) return i; } return -1;
+}
 /** The words around a quotation, as whole sentences where they are near: [before, after]. */
 export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
@@ -63,7 +68,7 @@ export function names(author, title) {
 
 // room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
 export function makeNear(room) {
-  const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [], other = false;   // other: you said yes, but to an agent you have since exchanged
+  const key = 'near.' + room.id; let timer = 0, sign = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [], other = false;   // other: you said yes, but to an agent you have since exchanged
   // here: the paragraph you are in. stand: { p, went }, the one that has a slip beside it. flight: { p, went, ac }, the one that is asked about.
   // Each is this paragraph, or the one you have just finished (went: you have gone on into the next).
   const on = () => READY && !none && room.store.get('type.studio', {}).near !== false, fresh = (p) => p && { ...p };
@@ -82,8 +87,14 @@ export function makeNear(room) {
     const text = state.sliceDoc(p.from, p.to), parts = [...text.matchAll(/(?:[^\n]*\S[^\n]*(?:\n|$))+/g)]; if (parts.length < 2) return; const its = wordsOf(p.text), much = (m) => [...wordsOf(m[0])].filter((w) => its.has(w)).length;
     const m = parts.reduce((best, x) => (much(x) > much(best) ? x : best)); p.from += m.index; p.to = p.from + m[0].trimEnd().length;
   }
-  // Your sentence keeps its place while you write around it, and is let go once it says something else.
-  function moved(u) { const s = it?.said; if (!s) return; const from = u.changes.mapPos(s.from, 1), to = u.changes.mapPos(s.to, -1); it.said = u.state.sliceDoc(from, Math.max(from, to)) === s.words ? { ...s, from, to } : null; }
+  // Your sentence keeps its place while you write around it, and is let go once it says something else. The agent has
+  // read it as it was: its name and its side go too, when you pause, and are back when the sentence is.
+  function reads(x, state) {
+    const { from, to } = stand.p, now = state.sliceDoc(from, to), { s, was } = x.read, words = s && was.slice(s.start, s.end), at = words ? standsAt(words, was, s.start, now) : -1;
+    x.said = at < 0 ? null : { from: from + at, to: from + at + words.length }; return words ? at >= 0 : now.trimEnd().slice(0, 6000) === was;
+  }
+  function moved(u) { if (!it?.read || !stand) return; const signs = reads(it, u.state); if (signs === it.signs) return; it.signs = signs; if (it.judged && it.agent) signed(it); }
+  function signed(mine) { clearTimeout(sign); sign = setTimeout(() => { if (dead || it !== mine || !el) return; if (performance.now() - typed < BREATH) return signed(mine); draw(); settle(); }, 60); }
   // Whether you are in the paragraph it is about, or have gone on writing into the one directly after it.
   function by(x, state, wrote) {
     const at = state.selection.main.head, { p } = x; if (at >= p.from && at <= p.to) { x.went = false; return true; } if (at < p.from || !(x.went || wrote)) return false;
@@ -124,8 +135,8 @@ export function makeNear(room) {
     let whom; const must = other; other = false; if (question) { try { whom = (await room.yes.whileWriting()).agent; } catch { return over(); } if (!must && (sitting.has(whom) || (times()[whom] || 0) >= SITTINGS)) return over(); }
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
-    const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1; drop(); stand = { p: q, went: mine.went };
-    it = question ? { asks: room.yes.asks(whom), whom, must } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
+    drop(); stand = { p: q, went: mine.went };
+    it = question ? { asks: room.yes.asks(whom), whom, must } : { ...found, rest, read: { s: found.sentence, was: sent } }; if (found) it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
     wait(room.view().state);
   }
 
@@ -138,7 +149,7 @@ export function makeNear(room) {
   // How it bears on the paragraph is said only by an agent that has read both, and signs it.
   function draw() {
     if (it.asks) return drawAsks();
-    const held = el?.contains(document.activeElement), agent = it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
+    const held = el?.contains(document.activeElement), agent = it.signs && it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
     el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '', 'aria-keyshortcuts': '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, ...keyed('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
     el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.short || it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });

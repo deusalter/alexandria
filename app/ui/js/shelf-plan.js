@@ -30,10 +30,10 @@ export function linesOf(title, px, length, measure) {
     W, H: the room, and caseH: the room for a case, which leaves a smaller strip below it; u: one unit; chosen: an id; still: the chosen book does not change who faces you;
     air: the room above the books, in units; apart: the room between two groups. With little air a case has as many rows as
     let the books be largest; with much, as few as will do.
-    measure(text, px): its width on a spine.
+    measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 130, apart = 16, measure }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
 
@@ -58,20 +58,20 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
           lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + 3 * u);
         }
-        const last = row.books.at(-1);
-        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u) : face || last.face ? wide : 3 * u;
+        const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
+        const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + w > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else { x += gap; if (first) owed = null; }
         // A group that runs on is named again only in a row that would otherwise name nothing.
         const runsOn = first && b !== g.books[0] && !owed;
         if (runsOn) row.later = g.name;
         if (first && !runsOn && g.name) owed = g.name;
-        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + measure(owed, 15 * u) + 14 * u; owed = null; };
+        const call = (at) => { row.names.push({ x: at, name: owed }); named = at + nameWide(owed) + 14 * u; owed = null; };
         if (first && owed && x > named) call(x);
         if (first) row.runs.push({ x });
         first = false;
         row.books.push({ id: b.id, x, w, h, px, lines, face });
         x += w; row.end = row.runs.at(-1).end = x;
-        if (owed && x > named + measure(owed, 15 * u)) call(named); // the name before it was in the way: a little further on
+        if (owed && x > named + nameWide(owed)) call(named); // the name before it was in the way: a little further on
       }
     }
     for (const r of rows) { if (r.later && !r.names.length) r.names.push({ x: 0, name: r.later }); delete r.later; }
@@ -109,7 +109,49 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     if (best && air >= 100) break;
   }
   if (best) return { ...best.p, over };
-  return { ...lay('case', 176 * u, 26 * u, 30 * u), over, scrolls: true };
+  const whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); // as many rows as go whole into the window
+  const rowH = caseH / whole, base = 30 * u; // in a low window the air above the books gives way before the books do
+  p = lay('case', rowH, Math.max(16 * u, Math.min(26 * u + over / whole, rowH - base - 120 * u)), base);
+  return { ...p, over: 0, scrolls: p.rows.length > whole, shown: whole };
+}
+
+/** Where a shelf that scrolls has to stand so that row i is seen, with every row in the window whole; null when it stands
+    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. */
+export function standAt(p, i, s, first) {
+  const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
+  return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
+}
+
+/** Whether a book is seen in a shelf that stands there. */
+export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.some((b) => b.id === id)); return !p.scrolls || i < 0 || standAt(p, i, s) == null; };
+
+/** A shelf laid out anew, for a window of another size or for other books, stands on a whole row again: the one whose first book
+    stood at the top before. was: the plan it had, s: where it stood in it. */
+export function standAgain(p, was, s) {
+  if (!was?.scrolls || !p.scrolls || s < 2) return 0;
+  const id = was.rows[Math.min(was.rows.length - 1, Math.max(0, Math.round((s - was.over) / was.rowH)))].books[0]?.id, i = p.rows.findIndex((r) => r.books.some((b) => b.id === id));
+  return i > 0 ? p.over + i * p.rowH : 0;
+}
+
+/** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
+    snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
+    Returns what holds it still, for whoever moves the shelf otherwise. */
+export function restOnRows(el, plan) {
+  let was = el.scrollTop, down = true, wait = 0, frame = 0; el._rest?.abort(); el._rest = new AbortController();
+  const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); };
+  const later = (ms) => { clearTimeout(wait); wait = setTimeout(rest, ms); };
+  on('wheel', (e) => { if (e.deltaY) still(); }); on('pointerdown', still); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
+  on('scroll', () => { clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
+  on('scrollend', () => later(80)); // a trackpad stops many times on its way
+  function rest() {
+    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight;
+    if (!p?.scrolls || !el.isConnected || s < 2 || s > end - 2) return; // the browser rounds: a pixel is no way
+    const at = (s - p.over) / p.rowH, near = Math.round(at); if (near > 0 && Math.abs(at - near) * p.rowH < 2) return;
+    const m = down ? Math.max(1, Math.ceil(at)) : Math.floor(at), to = Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
+    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; if (k < 1) frame = requestAnimationFrame(step); };
+    cancelAnimationFrame(frame); step();
+  }
+  return still;
 }
 
 /** The book straight above (by = -1) or below (by = 1) this one, or null. */
@@ -145,12 +187,23 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   }
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
-  const scrolls = !at.w;
-  if (scrolls) { const c = Math.max(1, Math.floor((W + gx) / (least * u + gx))); at = { c, w: (W - gx * (c - 1)) / c }; }
-  const h = scrolls || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
+  const tight = !at.w;
+  let whole = 0; // how many rows go into the window when not all do
+  if (tight) {
+    // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the
+    // least between them. Cells a little smaller than the least are better than a window half empty.
+    const c0 = Math.max(1, Math.floor((W + gx) / (least * u + gx))), cell = (c) => (W - gx * (c - 1)) / c; let found = Infinity;
+    at = { c: c0, w: cell(c0) };
+    for (let c = Math.ceil(c0 * 1.1); c >= c0 * .7; c--) {
+      if (cell(c) < least * .92 * u && c > c0) continue;
+      const row = top + tall(cell(c) / u) * u, k = Math.floor(caseH / (row + Math.max(gy * .5, over))); if (!k) continue; // the gap under a row holds the room above the first
+      const cost = Math.abs(caseH / k - row - gy) / u + Math.max(0, c0 - c) * 5 + Math.max(0, 1 - cell(c) / (least * u)) * 500; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
+    }
+  }
+  const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
   // What is left over goes between the rows and the columns, up to a limit.
   if (n > at.c && at.c > 1) gx = Math.max(gx, Math.min(at.w * .7, (W - at.c * at.w) / (at.c - 1)));
-  const rowH = scrolls ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
+  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
   let i = 0;
   for (const g of sets) g.ids.forEach((id, k) => {
     const x = (i % at.c) * (at.w + gx);
@@ -163,5 +216,5 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   });
   if (middle && rows.length === 1 && sets.length < 2) { const by = (W - rows[0].end) / 2; for (const list of [rows[0].books, rows[0].runs]) for (const o of list) { o.x += by; if (o.end) o.end += by; } rows[0].end += by; }
   const base = rowH - top - h;
-  return { mode: 'case', rows, rowH, growth: top, base, nameY: 0, width: W, over, roomy, scrolls };
+  return { mode: 'case', rows, rowH, growth: top, base, nameY: 0, width: W, over, roomy, scrolls: tight && rows.length > whole, shown: whole || 1 };
 }
