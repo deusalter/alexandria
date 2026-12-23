@@ -51,8 +51,8 @@
       "expectedRelation": "earlier",
       "category": "echo",
       "targetWorkId": "w-essays-by-ralph-waldo-emerson",
-      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
-      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:46",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-7",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-7:46",
       "paragraph": "I booked two weeks in Lisbon to get away from the flatness that had settled on me all winter. It cleared customs with me, unpacked beside me, and was sitting on the end of the bed by the second morning.",
       "rationale": "Emerson says the traveller wakes abroad beside the same sad self he fled."
     },
@@ -62,8 +62,8 @@
       "expectedRelation": "contradicts",
       "category": "counter-claim",
       "targetWorkId": "w-essays-by-ralph-waldo-emerson",
-      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
-      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:18",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-7",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-7:18",
       "paragraph": "If a councillor argued for the bike lanes in spring and against them by autumn, I stop listening. A serious person works out a position once and then stands by it, and every reversal is a small confession that there was never anything underneath.",
       "rationale": "Emerson calls foolish consistency a hobgoblin and urges saying today's truth even if it contradicts yesterday's."
     },
@@ -161,8 +161,8 @@
       "expectedRelation": "contradicts",
       "category": "counter-claim",
       "targetWorkId": "w-leaves-of-grass",
-      "targetTextId": "t-leaves-of-grass-118",
-      "targetBlockId": "t-leaves-of-grass-118:3",
+      "targetTextId": "t-leaves-of-grass-119",
+      "targetBlockId": "t-leaves-of-grass-119:3",
       "paragraph": "People say that explaining a thing kills the wonder of it, yet the night the lecturer put the orbital equations on the board was the night I first really felt the size of the sky. Every chart he added made me want to look up longer.",
       "rationale": "Whitman's speaker grows sick of the astronomer's charts and leaves to look at the stars in silence."
     },
