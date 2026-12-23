@@ -15,7 +15,7 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, linesOf, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
+import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -80,7 +80,7 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
 export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
   el.classList.add('stand', 'even');
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
-  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
+  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it will be drawn, asked once for each layout
   const nameWide = t => { if (!known.has(t)) { el.append(name); name.textContent = t; known.set(t, name.offsetWidth); name.remove(); } return known.get(t); };
   let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
@@ -107,7 +107,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function layout() {
     known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
-    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }

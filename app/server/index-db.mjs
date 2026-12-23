@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
-import { askedBy, takeWriter } from './writers.mjs';
+import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -75,6 +75,9 @@ const ASYNC_BLOCK_READ_BATCH = 16;
 const COLD_HEADSTART_MS = 35;
 const SWEEP_TELLS_EVERY_MS = 2000;
 const WATCH_DEBOUNCE_MS = 50;
+// A request writes its files one after the other: for this long the watcher leaves them to it. An agent may think for
+// minutes, and what others write meanwhile is not to wait for that.
+const LEAVE_TO_REQUEST_MS = 2_000;
 
 function yieldEventLoop() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -1169,6 +1172,7 @@ export class ArchiveIndex extends EventEmitter {
     this._diskTextFileMap = new Map();
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
+    this._recentMutations = []; // [{ scopes, until }]
     this._gone = new Map(); // files the scan at work does not find any more -> as they were
     this._foundBy = new Set(); // who wrote the files it found changed
     this._stmts = null;
@@ -1493,7 +1497,7 @@ export class ArchiveIndex extends EventEmitter {
     // Files are written down through these alone, so that a scan knows which it found changed.
     const { upsertFile, deleteFile, deleteFilesByPrefix } = this._stmts;
     this._stmts.upsertFile = {
-      run: (rel, kind, id, mtime, size) => { this._found(rel, `${mtime} ${size}`); return upsertFile.run(rel, kind, id, mtime, size); },
+      run: (rel, kind, id, mtime, size) => { this._found(rel, stateOf(mtime, size)); return upsertFile.run(rel, kind, id, mtime, size); },
     };
     this._stmts.deleteFile = { run: (rel) => { this._found(rel, null); return deleteFile.run(rel); } };
     this._stmts.deleteFilesByPrefix = {
@@ -2368,6 +2372,7 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
+    this._recentMutations.push({ scopes: dirtyPaths?.length ? dirtyPaths.map(toPosixRel) : null, until: Date.now() + LEAVE_TO_REQUEST_MS });
   }
 
   async flushWatchChanges() {
@@ -2395,6 +2400,8 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
     }
+    const mine = this._recentMutations.findIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
+    if (mine !== -1) this._recentMutations.splice(mine, 1);
 
     let result;
     if (normalizedPaths) {
@@ -3239,13 +3246,13 @@ export class ArchiveIndex extends EventEmitter {
   /** Each file a scan writes down passes here: `now` is how it found it, null when it is gone. */
   _found(rel, now) {
     const row = this._gone.has(rel) ? null : this._stmts.fileByPath.get(rel);
-    const was = row ? `${row.mtime_ms} ${row.size}` : this._gone.get(rel) ?? null;
+    const was = row ? stateOf(row.mtime_ms, row.size) : this._gone.get(rel) ?? null;
     if (now === null) {
       if (was) this._gone.set(rel, was);
       return;
     }
     this._gone.delete(rel);
-    if (now !== was) this._foundBy.add(takeWriter(path.join(this.archiveDir, rel)));
+    if (now !== was) this._foundBy.add(takeWriter(path.join(this.archiveDir, rel), now));
   }
 
   /** The window's name a change may bear: that of the one window everything in it was written for. */
@@ -5693,19 +5700,15 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  _pathOverlapsPendingScope(wp) {
-    if (this._pendingFullMutations > 0) return true;
-    for (const sp of this._pendingMutationScopes.keys()) {
-      if (
-        wp === sp ||
-        wp.startsWith(`${sp}/`) ||
-        sp.startsWith(`${wp}/`) ||
-        (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
-      ) {
-        return true;
-      }
-    }
-    return false;
+  /** Whether a request that has just begun may be writing `wp`, or anything when that is not said. */
+  _isLeftToRequest(wp = null) {
+    const now = Date.now();
+    return this._recentMutations.some(({ scopes, until }) => until > now && (!wp || !scopes || scopes.some((sp) =>
+      wp === sp ||
+      wp.startsWith(`${sp}/`) ||
+      sp.startsWith(`${wp}/`) ||
+      (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+    )));
   }
 
   _scheduleWatchSync() {
@@ -5713,16 +5716,16 @@ export class ArchiveIndex extends EventEmitter {
     this._watchTimer = setTimeout(() => {
       this._watchTimer = null;
       if (this.closed) return;
-      if (this._hasPendingMutations()) {
-        if (this._pendingFullMutations > 0 || this._watchNeedsFullScan) {
-          this._scheduleWatchSync();
-          return;
-        }
+      if (this._watchNeedsFullScan && this._isLeftToRequest()) {
+        this._scheduleWatchSync();
+        return;
+      }
+      if (this._hasPendingMutations() && !this._watchNeedsFullScan) {
         // Flush any dirty watcher paths outside active mutation scopes right away so long-running
         // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
         const readyPaths = [];
         for (const wp of [...this._watchDirtyPaths]) {
-          if (!this._pathOverlapsPendingScope(wp)) {
+          if (!this._isLeftToRequest(wp)) {
             readyPaths.push(wp);
             this._watchDirtyPaths.delete(wp);
           }

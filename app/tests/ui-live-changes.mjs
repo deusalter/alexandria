@@ -230,6 +230,20 @@ try {
     await says(reading(2, long));
     await has('Reading 4', 0); await has('Reading 2');
     equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
+    // A claim you took stands there once, however often something comes after it.
+    const taken = path.join(srv.archiveDir, 'proposals'), claim = { id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:3`, note: 'The keeper counts in fathoms.', reason: 'e-9100: a claim', date: '2026-01-02' };
+    fs.mkdirSync(taken, { recursive: true });
+    fs.writeFileSync(path.join(taken, 'notes.jsonl'), JSON.stringify(claim) + '\n');
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms');
+    for (const n of [6, 7]) {
+      await says(reading(2, long), reading(n, 'One more, number ' + n + '.'));
+      await has('One more, number ' + n);
+      await has('counts in fathoms');
+    }
+    fs.rmSync(path.join(taken, 'notes.jsonl'));
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms', 0);
     await says(); fs.rmSync(path.join(talks, 's-9100.json'));
     await has('Reading 2', 0); await has('when the tide is in', 0);
   });

@@ -3,7 +3,7 @@
 // they are never part of the book's text: offsets.js skips them and copying removes them.
 export const SHY = '\u00AD';
 const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/en-us.js') }; for (const id of ['da', 'de', 'el', 'es', 'fr', 'it', 'la', 'nl', 'pl', 'pt']) LOAD[id] = () => import(`${OF}${id}.js`);
-const ready = new Map();
+const ready = new Map(), here = new Map();
 
 const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
 const letters = (w) => /\p{M}/u.test(w) ? w.normalize('NFC').length : w.length;   // an accent written apart is not one more
@@ -59,9 +59,12 @@ export function makeHyphenator(patterns, lang = 'en') {
 
 const plain = { breaks: () => [], soften: (t) => t };
 // The hyphenator for a language, or one that does nothing when we have no patterns for it.
+export const keyOf = (lang) => String(lang || 'en').toLowerCase().split(/[-_]/)[0];
 export function hyphenatorFor(lang) {
-  const key = String(lang || 'en').toLowerCase().split('-')[0];
+  const key = keyOf(lang);
   if (!LOAD[key]) return Promise.resolve(plain);
-  if (!ready.has(key)) ready.set(key, LOAD[key]().then((m) => makeHyphenator(m.default, key), () => plain));
+  if (!ready.has(key)) ready.set(key, LOAD[key]().then((m) => makeHyphenator(m.default, key), () => plain).then((hy) => { here.set(key, hy); return hy; }));
   return ready.get(key);
 }
+// The same without waiting, for one that was asked for before.
+export const hyphenatorHere = (lang) => here.get(keyOf(lang)) || plain;

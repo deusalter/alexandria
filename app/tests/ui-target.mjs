@@ -12,8 +12,8 @@ const kept = (a) => { const { targetWords = null, targetDate = null, dayTarget =
 
 const checks = [
   () => check('nothing until you ask; then so many words in a day, counted as the archive counts them', async () => {
-    const a = await t.archive(HUNDRED), p = await open(a), asked = []; p.on('request', (r) => { const u = new URL(r.url()).pathname; if (u.startsWith('/api/') && u.includes('/days')) asked.push(u); });   /* days.js is the panel's code, fetched ahead */ await write(p, ' One two three.'); await told(p, '103 words'); await p.waitForTimeout(1800); equal(asked, [], 'nobody asked'); equal(await foot(p), '103 words');
-    await contents(p); equal(await p.isVisible(BY), false, 'no day without a length'); await set(p, DAY, '50'); await told(p, '103 words  ·  3 of 50 today'); await saved(a, [null, null, 50]); await p.keyboard.press('Escape'); await write(p, ' Four five.'); await told(p, '105 words  ·  5 of 50 today');
+    const a = await t.archive(HUNDRED), p = await open(a), asked = []; p.on('request', (r) => { if (/^\/api\/.*\/days$/.test(new URL(r.url()).pathname)) asked.push(r.url()); }); await write(p, ' One two three.'); await told(p, '103 words'); await p.waitForTimeout(1800); equal(asked, [], 'nobody asked'); equal(await foot(p), '103 words');
+    await contents(p); equal(await p.isVisible(BY), false, 'no day without a length'); await set(p, DAY, '50'); await told(p, '103 words  ·  3 of 50 today'); ok(asked.length, 'now it is asked'); await saved(a, [null, null, 50]); await p.keyboard.press('Escape'); await write(p, ' Four five.'); await told(p, '105 words  ·  5 of 50 today');
     await p.reload(); await told(p, '105 words  ·  5 of 50 today'); await contents(p); await set(p, DAY, ''); await told(p, '105 words'); await saved(a, [null, null, null]);
   }),
   () => check('a length by a day: today’s share of it, which stands still while you write; the length gone, the day goes too', async () => {

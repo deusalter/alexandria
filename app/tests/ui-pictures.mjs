@@ -33,7 +33,6 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce', acceptDownloads: true });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
-  await page.clock.setFixedTime(new Date('2026-12-01T01:00:00'));   // Cloisonné is lit by the clock: at noon it is red enough to pass for worn
   page.setDefaultTimeout(60000);
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/agents', r =>
@@ -76,7 +75,21 @@ try {
     }, shot);
   };
 
+  /** The painted graph as it is with nothing worn. */
+  const byName = async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
+    await page.waitForTimeout(700); // the picture that stood there until then has gone
+    return red();
+  };
+  let plain = 0;
+
   await runner.check('the first sheet is blank, with the agents that are on this computer', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
+    await page.waitForSelector('#graph-host[data-state=ready]');
+    plain = await byName();
     await open();
     await page.waitForFunction(() => document.querySelectorAll('.sh-who button').length === 2);
     must((await page.locator('.sh').count()) === 1, 'there is more than the blank one');
@@ -143,17 +156,14 @@ try {
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       must(/Embers Under Glass\s*Claude Code/.test(await page.locator('.gfoot-which').innerText()), 'its title is not at the foot');
       await page.waitForTimeout(700); // the picture that stood there until then has gone
-      must((await red()) > 30, `it does not wear it${again ? ' after a restart' : ''}: ${await red()}`);
+      const now = await red();
+      must(now > plain + 15, `it does not wear it${again ? ' after a restart' : ''}: ${now}, and ${plain} without it`);
     }
   });
 
   await runner.check('a graph chosen by its name takes it off', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Cloisonné');
-    await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
-    await page.waitForSelector('#graph-host[data-state=ready]');
-    await page.waitForTimeout(700);
-    must((await red()) < 25, `it is still worn: ${await red()}`);
+    const now = await byName();
+    must(Math.abs(now - plain) <= 3, `it is still worn: ${now}, and ${plain} before it was`);
   });
 
   let file = null;
