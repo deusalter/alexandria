@@ -331,7 +331,8 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   for (const { job, parsed } of parsedChapters) {
     processor.startChapter();
     if (!job.includeInOutput) {
-      for (const { cluster, inFootnote } of parsed.ordered) {
+      for (const { cluster, inFootnote, unread } of parsed.ordered) {
+        if (unread) continue;
         if (isNoteStyle && !inFootnote) noteCounter++;
         processor.recordClusterHistory(cluster.items);
       }
@@ -339,7 +340,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
     }
 
     const renderedByIndex = new Array(parsed.clusters.length);
-    for (const { cluster, inFootnote, noteInChapter } of parsed.ordered) {
+    for (const { cluster, inFootnote, unread, noteInChapter } of parsed.ordered) {
       const itemsWithStatus = cluster.items.map((it) => {
         const src = citedSourceMap.get(it.key) || null;
         return { ...it, sourceId: src ? src.id : null, missing: !src };
@@ -348,6 +349,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
       const formatted = processor.formatCitationCluster(itemsWithStatus, {
         inText: cluster.inText,
         noteNumber: noteInChapter,
+        unread,
       });
 
       const hasMissing = itemsWithStatus.some((it) => it.missing);
