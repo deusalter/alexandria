@@ -13,7 +13,7 @@ import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
-import { createManuscript } from '../server/writes.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -151,6 +151,45 @@ try {
       await save([5]);
       assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).nextN, 6);
     }
+  });
+
+  await check('a draft in which a chapter got the number 2026 shows every file of that year that you put there, and takes new chapters', async () => {
+    const d = await draft();
+    const meta = JSON.parse(await fs.readFile(d.file, 'utf8'));
+    await fs.writeFile(path.join(d.at, '2026-2025-03-05-second.md'), 'Second, of long ago.\n');
+    await fs.writeFile(d.file, JSON.stringify({ ...meta, nextN: 2027, chapters: [...meta.chapters, { n: 2026, title: '2025 03 05 Second', file: '2026-2025-03-05-second.md' }] }));
+    const before = (await d.open()).manuscript.chapters.map((c) => c.n);
+    await fs.writeFile(path.join(d.at, '2026-01-15-third.md'), 'Third.\n');
+    await fs.writeFile(path.join(d.at, '2026.md'), 'Of the whole year.\n');
+    const { manuscript, texts } = await d.open();
+    assert.deepEqual(manuscript.chapters.map((c) => c.n), [...before, 2027, 2028]);
+    assert.deepEqual([texts['2026'].text, texts['2027'].text, texts['2028'].text], ['Second, of long ago.\n', 'Third.\n', 'Of the whole year.\n']);
+  });
+
+  await check('nor are four digits with noughts before them, and a second file of the same day is not a copy of the first', async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Days' });
+    const at = path.join(dir, 'manuscripts', id);
+    const shown = async () => { const { manuscript, texts, nextN } = await getDraft(dir, id); return [manuscript.chapters.map((c) => [c.n, texts[String(c.n).padStart(2, '0')].text.trim()]), nextN]; };
+    await fs.writeFile(path.join(at, '0302-first.md'), 'First.\n');
+    assert.deepEqual(await shown(), [[[1, 'First.']], 2]);
+    const { texts } = await getDraft(dir, id);
+    await saveDraft(dir, id, { base: { '01': texts['01'].rev }, order: [{ n: 1, title: 'One' }], texts: { '01': 'First, and more.\n' } });
+    await fs.writeFile(path.join(at, '0001-notes.md'), 'Notes.\n');
+    await fs.writeFile(path.join(at, '2025-03-02-walk.md'), 'A walk.\n');
+    await fs.writeFile(path.join(at, '2025-03-02-walk 2.md'), 'Another walk.\n');
+    const [chapters, nextN] = await shown();
+    assert.deepEqual([chapters.map((c) => c[0]), nextN], [[1, 2, 3, 4], 5]);
+    assert.deepEqual(chapters.map((c) => c[1]).sort(), ['A walk.', 'Another walk.', 'First, and more.', 'Notes.']);
+  });
+
+  await check('a chapter that is saved alone mends a count that was taken from a date', async () => {
+    const d = await draft();
+    const meta = JSON.parse(await fs.readFile(d.file, 'utf8'));
+    await fs.writeFile(d.file, JSON.stringify({ ...meta, nextN: 20250303 }));
+    await saveManuscriptChapter(d.dir, d.id, 1, { title: 'One', text: 'First, and more.\n' });
+    assert.equal(JSON.parse(await fs.readFile(d.file, 'utf8')).nextN, Math.max(...meta.chapters.map((c) => c.n)) + 1);
   });
 } finally {
   closeAllArchiveIndexes();

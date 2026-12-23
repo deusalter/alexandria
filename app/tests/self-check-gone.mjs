@@ -144,6 +144,16 @@ await check('a new page from the same template, or with one line of it, does not
   assert.deepEqual(listed((await look(dir)).items), ['gone memory/notes/long.md'], 'the renamed one is still called gone');
 });
 
+await check('a chapter named by its day is gone, though another of that year came since, and is called by its name', async () => {
+  const dir = await archive('years', { 'manuscripts/ms-door/2025-03-02-first.md': 'What I saw on the second of March.\n' });
+  await lose(dir, 'manuscripts/ms-door/2025-03-02-first.md');
+  await put(dir, 'manuscripts/ms-door/2025-03-05-second.md', 'Something else, three days on.\n');
+  await look(dir);
+  const { items } = await getCheck(dir);
+  assert.deepEqual(items.filter((i) => i.file?.includes('2025-')).map((i) => i.file), ['manuscripts/ms-door/2025-03-02-first.md']);
+  assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
+});
+
 await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
   const dir = await archive('trash', {
     'scholar/projects/rp-one/project.json': '{"id":"rp-one"}', 'scholar/projects/rp-two/project.json': '{"id":"rp-two"}',

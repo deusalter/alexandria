@@ -9,8 +9,6 @@ import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
-/** A file whose name begins with more digits than this has a year or a date there. */
-export const MAX_N_IN_NAME = 999;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_SLUG_BYTES = 60;
@@ -359,15 +357,16 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
   const ns = new Set();
   for (const d of entries) {
     if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
-    if (m) {
-      const num = parseInt(m[1], 10);
-      if (Number.isInteger(num) && num >= 1 && num <= MAX_N_IN_NAME) {
-        ns.add(num);
-      }
-    }
+    const n = numberInName(d.name);
+    if (n !== null) ns.add(n);
   }
   return ns;
+}
+
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
@@ -414,8 +413,7 @@ export async function discoverUnlistedChapters(
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
     if (copyOfChapter(fileName, mdFiles) !== null) continue;
-    const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
-    if (ours && declaredNs.has(parseInt(ours[1], 10)) && !isKeptFromObsidian(fileName)) {
+    if (declaredNs.has(numberInName(fileName)) && !isKeptFromObsidian(fileName)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
