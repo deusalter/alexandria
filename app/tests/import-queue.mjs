@@ -589,6 +589,24 @@ async function run() {
       const trashedBytes = await fs.readFile(path.join(tmpArchive, 'trash', 'replaced', origTrashName), 'utf8');
       assert.ok(trashedBytes.includes('ORIGINAL FIRST EDITION'));
 
+      // A file you put in a book's folder, and the old details, go to the trash and are not deleted.
+      await fs.mkdir(path.join(tmpArchive, 'books', journeyId, 'mine'), { recursive: true });
+      await fs.writeFile(path.join(tmpArchive, 'books', journeyId, 'mine', 'thoughts.txt'), 'KEEP-THESE-WORDS');
+      const qAgain = await (await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'c.md' },
+        body: origMd,
+      })).json();
+      const stateOf = (id, state) => waitFor(async () => (await apiJson(srv.baseUrl, 'GET', '/api/import')).json.items.find((x) => x.id === id && x.state === state) || null);
+      await stateOf(qAgain.item.id, 'same');
+      assert.equal((await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(qAgain.item.id)}`, { action: 'replace' })).status, 200);
+      await stateOf(qAgain.item.id, 'done');
+      const kept = (await fs.readdir(path.join(tmpArchive, 'trash', 'replaced'), { recursive: true })).map((f) => f.split(path.sep).join('/'));
+      const mine = kept.find((f) => f.endsWith('/mine/thoughts.txt'));
+      assert.ok(mine, kept.join(', '));
+      assert.equal(await fs.readFile(path.join(tmpArchive, 'trash', 'replaced', mine), 'utf8'), 'KEEP-THESE-WORDS');
+      assert.ok(kept.includes(mine.replace('mine/thoughts.txt', 'meta.json')), 'the old details are kept');
+
       // (b) Re-importing an EPUB with its own cover preserves a user-chosen cover
       const epubWithCoverZip = new AdmZip(buildEpub({ title: 'Cover Keep Test', author: 'Sam Keeper', body: 'Book text.' }));
       const builtInPng = buildSolidPng(80, 120, 180, 50, 50);
