@@ -58,6 +58,6 @@ export default async ({ page, shot }) => {
   await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => document.fonts.ready);
   await page.locator('.writing-page .cm-line', { hasText: 'Half-way over' }).click(); await page.keyboard.press('Control+ArrowDown'); await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Alt+b'); await page.waitForSelector('.beside-book'); await page.locator('.beside-kinds button', { hasText: 'Notes' }).click(); await page.waitForTimeout(600); await shot('notes');
-  await page.keyboard.type('rope'); await page.waitForTimeout(600); await shot('found'); await page.keyboard.press('Enter'); await page.waitForSelector('.note-beside .sheet p'); await page.waitForTimeout(600); await shot('read');
+  await page.keyboard.type('rope'); await page.waitForTimeout(600); await page.keyboard.press('Enter'); await page.waitForSelector('.note-beside .sheet p'); await page.waitForTimeout(600);
   await page.locator('.note-beside .sheet p').last().click(); await page.keyboard.press('Control+End'); await page.waitForTimeout(300);
 };
