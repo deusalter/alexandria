@@ -433,6 +433,10 @@ canvas.addEventListener('pointerup', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
