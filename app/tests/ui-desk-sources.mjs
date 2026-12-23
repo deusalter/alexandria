@@ -31,9 +31,6 @@ const checks = [
   () => check('in the smallest window a source can be read, open and closed', async () => {
     const { p } = await open(); await p.setViewportSize({ width: 600, height: 800 }); equal(await brokenWords(p, '.page.sources'), [], 'closed'); await p.click('.src.one'); await p.waitForSelector('.src.open'); equal(await brokenWords(p, '.page.sources'), [], 'open');
   }),
-  () => check('in the smallest window a source can be read, open and closed', async () => {
-    const { p } = await open(); await p.setViewportSize({ width: 600, height: 800 }); equal(await brokenWords(p, '.page.sources'), [], 'closed'); await p.click('.src.one'); await p.waitForSelector('.src.open'); equal(await brokenWords(p, '.page.sources'), [], 'open');
-  }),
   () => check('what cannot be kept stays written, and can be kept again', async () => {
     const { p, kept, until } = await open([YATES], '#sources/yates-1966'); await p.waitForFunction(() => document.activeElement.dataset.field === 'publisher-place'); await p.route('**/api/scholar/sources/*', (r) => r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }) : r.continue());
     await p.keyboard.type('London'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.querySelector('.src-said').textContent.includes('The disk is full.')); equal(await p.textContent('[data-field=publisher-place]'), 'London', 'still written'); await p.unroute('**/api/scholar/sources/*');
