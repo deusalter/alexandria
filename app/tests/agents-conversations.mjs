@@ -342,7 +342,7 @@ async function main() {
 
       await started;
       assert.ok(threadIdCaptured);
-      const stopRes = stopConversation(threadIdCaptured);
+      const stopRes = stopConversation(archiveDir, threadIdCaptured);
       assert.equal(stopRes.stopped, true);
 
       let stoppedErr = null;
