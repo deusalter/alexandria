@@ -96,6 +96,37 @@ try {
     equal(await page.locator('.dl-line').inputValue(), 'Who put the lamp out?', 'The question after Cancel');
   });
 
+  await check('the words you chose go along, and whoever you name with @ goes', async () => {
+    const words = '“On night 1 the lamp was put out by the keeper’s own hand, and nobody was told.”';
+    await open('#reader/t-harbour-1');
+    await page.locator('[data-block="t-harbour-1:1"]').waitFor();
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('[data-block="t-harbour-1:1"]')));
+    await page.keyboard.press('a');
+    await page.locator('.dl-line').fill('@codex Why was that?');
+    await page.locator('.dl-errand').click();
+    await page.locator('.et-calls', { hasText: '5 calls to Codex' }).waitFor();
+    equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'Who is marked');
+    await page.locator('.sl-what').click();
+    await page.getByRole('menu').getByText('Some books…').click();
+    equal(await text('.en-about .eo-about'), words, 'What it is about');
+    equal([await page.locator('.en-q').inputValue(), await text('.en-acts span')], ['Why was that?', 'Codex'], 'The question, and who reads');
+    await page.getByRole('button', { name: 'Send off' }).click();
+    await page.locator('.eo-q').waitFor();
+    equal(await text('.eo-about'), words, 'Under the question');
+    const [{ id: sent, agent, question }] = await errandsNow();
+    equal([agent, question, await page.locator('.eo-about').getAttribute('href')], ['codex', 'Why was that?', '#reader/t-harbour-1?at=t-harbour-1:1'], 'What went');
+    await waitForCondition(async () => (await errandsNow())[0].state === 'done', 'it does not come back');
+    // With nothing chosen there is nothing to take along, and the next errand does not find these words again.
+    await page.evaluate(() => { location.hash = '#errands/new'; });
+    await page.locator('.en-q').waitFor();
+    equal(await page.locator('.en-about .eo-about').count(), 0, 'On the next one');
+    await fetch(srv.baseUrl + '/api/errands/' + sent, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
+    await open('#reader/t-harbour-1');
+    await page.locator('[data-block="t-harbour-1:1"]').waitFor();
+    await page.keyboard.press('a');
+    await page.locator('.dl-line').fill('Who put the lamp out?');
+  });
+
   const letGo = holdAt(3);
   await check('sent off, you stay where you are; its page says where it is, and shows what it has found so far', async () => {
     await page.locator('.dl-who button', { hasText: 'Claude Code' }).click();

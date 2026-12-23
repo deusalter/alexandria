@@ -441,7 +441,7 @@ try {
     setConversationRunner(async ({ prompt }) => (prompts.push(prompt), prompt.includes('"findings":[{"text"') ? '{"findings":[]}' : '{"claims":[]}'));
     setErrandPartChars(null);
     try {
-      const e = await a.until(await a.send({ agent: 'antigravity', question: '"?" '.repeat(500) }), 'done');
+      const e = await a.until(await a.send({ agent: 'antigravity', question: '"?" '.repeat(500), anchor: { textId: id, block: `${id}:1`, quote: '"?" '.repeat(500) } }), 'done');
       assert.ok(prompts.length > 2);
       const longest = Math.max(...prompts.map((p) => p.length + p.match(/["\\]/g).length));
       assert.ok(longest < 32_000, `${longest} characters on a command line`);
@@ -510,6 +510,37 @@ try {
     try {
       assert.ok((await a.call('GET', '/api/errands')).errands.every((e) => e.state === 'stopped'));
     } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('the words you chose go along with every call, and never once they are private', async () => {
+    const a = await open('about', { harbour: NIGHTS.slice(0, 3), island: NIGHTS.slice(0, 1) });
+    const seen = [], later = gate();
+    setConversationRunner(goodAgent(seen, async (n) => { if (n === 6) await later.held; }));
+    try {
+      const anchor = { textId: 't-island-1', block: 't-island-1:1', quote: 'nobody was\n told' };
+      const e = await a.until(await a.send({ anchor }), 'done');
+      assert.deepEqual(e.about, { ref: 't-island-1:1', textId: 't-island-1', workId: 'w-island', title: 'Night 1', quote: 'nobody was told' });
+      assert.equal(seen.length, 4);
+      assert.ok(seen.every((s) => s.prompt.includes('The question: Who put the lamp out?\nIt is asked about these words: "nobody was told"\n')), 'In every call');
+      const sent = (await fs.readFile(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      assert.ok(sent.length === 4 && sent.every((s) => JSON.stringify(s).includes('t-island-1:1')), 'What was sent says so');
+
+      const id = await a.send({ anchor });
+      while (seen.length < 6) await new Promise((r) => setTimeout(r, 10));
+      await setExclusion(a.dir, 'w-island', true, {});
+      later.letGo();
+      const halted = await a.until(id, 'stopped');
+      assert.match(halted.problem, /never to be sent/);
+      assert.equal(seen.length, 6, 'Another call went out with them');
+      assert.equal(halted.calls.made, 2, 'A call that was not made is counted');
+      const plan = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'], anchor });
+      assert.match(plan.blockedReason, /never to be sent/);
+      assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works: ['w-harbour'], anchor })).status, 403);
+      assert.equal((await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'] })).blockedReason, null, 'Without them it may go');
+    } finally {
+      later.letGo();
       await a.srv.close();
     }
   });

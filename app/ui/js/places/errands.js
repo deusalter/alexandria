@@ -5,7 +5,7 @@
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
+import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
@@ -267,6 +267,7 @@ function one(page, id, chosenId) {
     left.replaceChildren(
       ...[
         h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
+        e.about ? aboutWords(e.about) : null,
         h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => ask('POST', `/api/errands/${id}/stop`).then(r => (take(r), loadErrands()), sorry)) : null),
         edges(e, { lit }),
         verdict() ? h('p', { class: 'eo-nothing voice', 'data-agent': e.agent }, verdict().text) : null,
@@ -390,7 +391,7 @@ function compose(page) {
     tie();
   });
   const send = b('Send off', off, 'main big'),
-    line = terms({ ask: () => ({ agent: carried.agent, works: carried.works }), ready: p => ((plan = p), ready(), tie()) });
+    line = terms({ ask: () => ({ agent: carried.agent, works: carried.works, anchor: carried.anchor }), ready: p => ((plan = p), ready(), tie()) });
   const ready = () => {
     send.disabled = !plan || !q.value.trim();
   };
@@ -409,15 +410,17 @@ function compose(page) {
     send.disabled = true;
     try {
       const errand = await sendOff({ ...plan, question: q.value.trim() });
-      Object.assign(carried, { question: '', works: [] });
+      Object.assign(carried, { question: '', works: [], anchor: null });
       go('#errands/' + errand.id, { replace: true });
     } catch (e) {
       sorry(e);
       ready();
     }
   }
+  const about = h('p', { class: 'en-about' });
+  if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
   drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();
