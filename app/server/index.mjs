@@ -443,6 +443,11 @@ function parseCliArgs(argv) {
   return { archiveDir, port };
 }
 
+const OPTIONS = `npm start -- [options]
+  --port <number>     The port to listen on (${DEFAULT_PORT}; 0 takes a free one)
+  --archive <folder>  The archive to open (dev-archive, inside app)
+  --help, -h          Print this and stop`;
+
 function isDirectEntry() {
   if (!process.argv[1]) return false;
   const entry = path.resolve(process.argv[1]);
@@ -455,6 +460,7 @@ function isDirectEntry() {
 
 if (isDirectEntry()) {
   (async () => {
+    if (process.argv.slice(2).some((arg) => arg === '--help' || arg === '-h')) return console.log(OPTIONS);
     const { archiveDir, port } = parseCliArgs(process.argv.slice(2));
     const envToken = process.env.ALEXANDRIA_TOKEN ? process.env.ALEXANDRIA_TOKEN.trim() : undefined;
     const started = await startServer({ archiveDir, port, token: envToken });
