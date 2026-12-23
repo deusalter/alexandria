@@ -46,8 +46,9 @@ export const startMoving = (path, isFolder = false) => {
   go(toFolder(parent(path)));
 };
 on('archive:changed', e => {
-  if ((e.changes || []).some(c => c.kind === 'notes')) forget();
+  if ((e.changes || []).some(c => c.kind === 'notes')) emit('notes:elsewhere', { paths: null });
 });
+on('notes:elsewhere', () => forget());
 
 // ---------- the column: one folder, like a page of contents ----------
 async function level(folder, again) {
@@ -386,6 +387,7 @@ async function move(from, to, isFolder) {
 }
 export function linksFollowed(done) {
   const n = (done.updatedFiles || []).length;
+  if (n) emit('notes:elsewhere', { paths: null }); // the open note may be one of them
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
 }
 async function putHere(P) {

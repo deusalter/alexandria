@@ -3,11 +3,12 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { WINDOW, api, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
 
-// What the page holds. Remembered settings and the files of your notes folder are not part of it.
+// What the page holds. Remembered settings are not part of it, and the files of your notes folder are told of apart: the open one follows by itself (mind/note.js).
 const HELD = new Set(['work', 'text', 'annotation', 'manuscript', 'memory', 'agent-memory', 'summons', 'discovery']);
 const GATHER = 250; // one saving often touches several files
 
@@ -65,6 +66,12 @@ async function read() {
   }
   timer = setTimeout(read, 1000);
 }
+/** Notes that were written elsewhere, by their paths, or any of them. Many at once are told of once. */
+let notes = new Set(), telling = null;
+function tellNotes(paths) {
+  if (!paths) notes = null; else if (notes) for (const p of paths) notes.add(p);
+  telling ||= setTimeout(() => { const paths = notes; telling = null; notes = new Set(); emit('notes:elsewhere', { paths }); }, GATHER);
+}
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 
 let heard = null;  // the last change told of: which run of the server, and its number there
@@ -84,14 +91,16 @@ export async function listen() {
   told('ready', (r, id) => {
     pause = 1000; reached = true;
     if (heard === null) heard = id;
-    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); }
+    if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); tellNotes(null); }
     revision = r.revision;
   });
   told('change', (c, id) => {
     heard = id; revision = c.revision;
     if (c.clientId === WINDOW) return;
+    const free = c.changes.filter(x => x.kind === 'note-doc' && x.relPath);
+    if (free.length) tellNotes(free.map(x => x.relPath));
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); tellNotes(null); });
 }

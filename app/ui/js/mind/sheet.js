@@ -41,6 +41,11 @@ export function sheet({ text, ctx, onChange, complete }) {
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
+  let composing = false; // a word is being put together by a keyboard that needs several keys for it
+  el.addEventListener('compositionstart', () => (composing = true));
+  for (const over of ['compositionend', 'focusout']) el.addEventListener(over, () => (composing = false));
+  /** Some of the words are selected, to copy them. */
+  const holds = () => { const s = getSelection(); return !!s && !s.isCollapsed && el.contains(s.anchorNode); };
   let pressing = false,
     stale = false,
     painted = src,
@@ -396,6 +401,42 @@ export function sheet({ text, ctx, onChange, complete }) {
       open = null;
       hide();
       paint();
+    },
+    /** The same page as it was written elsewhere: only what differs is drawn anew, and your cursor and what you are looking
+        at stay where they were. Not while held() says that you are in the middle of something. */
+    held: () => pressing || composing || (!open && holds()),
+    take(t) {
+      const box = open?.box;
+      const room = bare(), sel = box && !room && [box.selectionStart, box.selectionEnd].map(x => x + open.start);
+      if (room) shut();
+      const next = plain(t), least = Math.min(src.length, next.length);
+      let head = 0, tail = 0;
+      while (head < least && src[head] === next[head]) head++;
+      while (tail < least - head && src[src.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+      const same = src.length - tail, by = next.length - src.length, // from here on all is as it was, only further on
+        moves = at => (at <= head ? at : at >= same ? at + by : Math.min(at, same + by)),
+        place = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
+      // what holds still: the lines you write in, or the first block in view
+      const view = el.closest('.scroller'), edge = view?.getBoundingClientRect().top ?? 0,
+        first = [...el.children].findIndex(d => d.getBoundingClientRect().bottom > edge + 1),
+        held = box || el.children[first], was = held?.getBoundingClientRect().top,
+        stays = box ? null : blocks[first] && moves(blocks[first].start),
+        focus = el.contains(document.activeElement);
+      src = next;
+      crlf = ends(t);
+      told = src;
+      before.length = after.length = 0; // taking back would take back what was written elsewhere
+      open = null;
+      hide();
+      paint();
+      if (room || (sel && !blocks.length)) atEnd();
+      else if (sel) {
+        const [a, z] = sel.map(moves), i = place(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
+        edit(b, within(a), el.children[i]);
+        open.box.setSelectionRange(within(a), within(z));
+      } else if (focus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+      const now = open?.box || (held?.isConnected ? held : stays != null && el.children[place(stays)]);
+      if (view && now && was != null && (box || was < edge || first > 0)) view.scrollTop += now.getBoundingClientRect().top - was;
     },
     destroy() {
       hide();

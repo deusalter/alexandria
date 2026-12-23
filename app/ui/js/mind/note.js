@@ -1,6 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { api } from '../archive.js';
-import { emit } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -218,6 +218,29 @@ export async function note(P, at) {
       }
     }
   }
+  /** The file was written elsewhere. With nothing unsaved here the page takes the new words, with your cursor and what you
+      are looking at where they were. Else it stays as it is, and the next save keeps both. */
+  const keepUp = () => inTurn(async () => {
+    const settled = () => P.path && !left && P.page.isConnected && body.text() === saved;
+    if (!settled()) return;
+    if (body.held()) return void later();
+    let now;
+    try {
+      now = (await ask('/api/notes/file', { path: P.path })).note;
+    } catch (e) {
+      return; // it is gone, or cannot be read now: what you see stays
+    }
+    if (typeof now?.content !== 'string' || !settled()) return;
+    const news = now.content !== saved;
+    if (news && body.held()) return void later();
+    if (news) body.take(now.content);
+    mtime = now.mtimeMs;
+    rev = now.rev || null;
+    if (!news) return;
+    saved = now.content;
+    learn(now);
+    aside.say(now);
+  });
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');
@@ -380,7 +403,12 @@ export async function note(P, at) {
     const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
     if (t) t.scrollIntoView();
   }
+  let again = null;
+  const later = () => (clearTimeout(again), (again = setTimeout(keepUp, 400))); // you are in the middle of a press or a word
+  const offElsewhere = on('notes:elsewhere', ({ paths }) => P.path && (!paths || paths.has(P.path)) && keepUp());
   P.stop.push(async () => {
+    offElsewhere();
+    clearTimeout(again);
     clearTimeout(timer);
     body.close();
     body.destroy();
