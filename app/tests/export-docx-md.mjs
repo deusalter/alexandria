@@ -11,6 +11,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { buildBook } from '../server/export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
 import { parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
 import { getExportOptions } from '../server/export/options.mjs';
@@ -503,6 +505,15 @@ try {
     // Confirm source file on disk was never modified.
     const onDisk = await fs.readFile(safeResolve(tmpDir, 'manuscripts', novel.id, '01-benchmarks.md'), 'utf8');
     assert.equal(onDisk, ch1Text);
+  });
+
+  await check('A chapter label that names two chapters keeps both in a citation', async () => {
+    for (const [chapter, shown] of [['Chapter 2-3', /2[-\u2013]3/], ['Chapter II\u2013IV', /II[-\u2013]IV|2[-\u2013]4/i]]) {
+      const cited = await formatPassageCitation(tmpDir, { quote: 'The same words.', author: 'Clara Fenwick', title: 'Letters', chapter, locator: '\u00B64', style: 'chicago' });
+      assert.match(cited.citation, shown, cited.citation);
+    }
+    const named = await formatPassageCitation(tmpDir, { quote: 'The same words.', author: 'Clara Fenwick', title: 'Letters', chapter: 'Chapter I-Civil', locator: '\u00B64', style: 'chicago' });
+    assert.doesNotMatch(named.citation, /I[-\u2013]Civ/i, 'a name after a hyphen is not a second number: ' + named.citation);
   });
 
   await check('Passage citation resolves book/chapter/block via Scholar CSL in Chicago, Author-Date, MLA, APA, Plain, and custom CSL', async () => {
@@ -1080,6 +1091,74 @@ try {
     assert.ok(!md.content.includes('PRIVATE'), 'Commented-out quote leaked in Markdown');
     assert.ok(md.content.includes('KEEPME paragraph.'));
   });
+  await check('A note referred to from inside a note is printed in it, with its citation, in Word, EPUB and PDF', async () => {
+    const { manuscript: nm } = await createManuscript(tmpDir, { title: 'Notes On Notes', kind: 'essay' });
+    await saveManuscriptChapter(tmpDir, nm.id, 1, {
+      title: 'One',
+      text: 'Said once.[^d]\n\n[^d]: Refers onward.[^e]\n\n[^e]: The onward note, see [@plato-phaedrus, 275a].[^f]\n\n[^f]: The last of them.',
+    });
+    const { parseMarkdown: parse } = await import('../server/export/markdown-ast.mjs');
+    const folded = parse('A.[^a]\n\n[^a]: One.[^b]\n\n[^b]: Two, back to [^a] and [^b].').footnotes.get('a');
+    assert.deepEqual(folded.folds, ['b'], 'a circle of notes ends');
+
+    const word = await exportManuscriptDocx(tmpDir, nm.id, { preset: 'essay' });
+    const book = await exportManuscriptEpub(tmpDir, nm.id, {});
+    const print = await buildBook(tmpDir, nm.id, {});
+    const inZip = (buffer, pick) => new AdmZip(buffer).getEntries().filter((e) => pick(e.entryName)).map((e) => e.getData().toString('utf8')).join('');
+    for (const [kind, out, text] of [
+      ['Word', word, inZip(word.buffer, (n) => n === 'word/footnotes.xml')],
+      ['EPUB', book, inZip(book.buffer, (n) => n.endsWith('.xhtml'))],
+      ['PDF', print, print.html],
+    ]) {
+      if (text !== undefined) {
+        const plain = text.replace(/<[^>]+>/g, '').replace(/\u00AD/g, '');
+        assert.ok(!/\[\^?[def]\]/.test(plain), kind + ' prints a label');
+        for (const words of ['Refers onward.*', '* The onward note', '275a', '\u2020 The last of them.']) assert.ok(plain.includes(words), kind + ' lacks ' + words);
+      }
+      assert.ok(!(out.warnings || []).some((w) => w.includes('never referenced')), kind + ': ' + out.warnings);
+    }
+  });
+
+  await check('Note marks go after the stop and the closing quote, and take nothing of yours apart', async () => {
+    const { prepareManuscriptCitations } = await import('../server/export/scholar-citations.mjs');
+    await fs.mkdir(safeResolve(tmpDir, 'scholar', 'sources'), { recursive: true });
+    await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato-phaedrus.json'), { id: 'plato-phaedrus', type: 'book', title: 'Phaedrus', author: [{ family: 'Plato' }] });
+    for (const [text, set] of [
+      ['As @plato-phaedrus [275a]. Next.', 'As Plato.# Next.'],
+      ['It ends.\n[@plato-phaedrus]: and more.', 'It ends.#: and more.'],
+      ['A line\n[@plato-phaedrus]: and more.', 'A line:# and more.'],
+      ['Heading\n===\n[@plato-phaedrus] starts.', 'Heading\n===\n# starts.'],
+      ['Sub\n---\n[@plato-phaedrus] starts.', 'Sub\n---\n# starts.'],
+      ['See [@plato-phaedrus]![a map](m.png).', 'See#![a map](m.png).'],
+      ['It is "a drug [@plato-phaedrus]". Then.', 'It is "a drug".# Then.'],
+      ['It is "a drug [@plato-phaedrus] [@plato-phaedrus]" and more.', 'It is "a drug"## and more.'],
+      ["It is 'a drug [@plato-phaedrus]' and more.", "It is 'a drug'# and more."],
+    ]) {
+      const ms = { chapters: [{ n: 1, rawText: text }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const out = plan.chapterPlans.get(ms.chapters[0]).splicedMarkdown.replace(/\uE000AXCITE:\d+\uE001/g, '#');
+      assert.equal(out, set, JSON.stringify(text));
+    }
+
+    // Inside a note of your own, the citation's stop goes only where your sentence goes on.
+    for (const [after, goes] of [
+      ['.', true], [', too.', true], [' and more.', true], ['<!-- ax-quote id="q" -->, too.', true], [' (my italics).', true],
+      ['\u2014and more.', true], [' *passim*.', true], ['\n    and more.', true], [' Compare the rest.', false], ['\n\nand apart.', false], ['', false],
+    ]) {
+      const ms = { chapters: [{ n: 1, rawText: 'A.[^1]\n\n[^1]: See [@plato-phaedrus]' + after }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const [cite] = plan.chapterPlans.get(ms.chapters[0]).citationMap.values();
+      assert.equal(cite.trimTrailingPeriod, goes, JSON.stringify(after));
+    }
+    for (const [after, goes] of [[' and more.', false], ['.', true]]) {
+      const ms = { chapters: [{ n: 1, rawText: 'A.[^1]\n\n[^1]: See [@plato-phaedrus, Acme Inc.]' + after }] };
+      const plan = await prepareManuscriptCitations(tmpDir, ms, { citationStyle: 'chicago-note-bibliography' });
+      const [cite] = plan.chapterPlans.get(ms.chapters[0]).citationMap.values();
+      assert.ok(cite.runs.map((r) => r.text).join('').endsWith('Inc.'));
+      assert.equal(cite.trimTrailingPeriod, goes, 'after an abbreviation: ' + JSON.stringify(after));
+    }
+  });
+
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
