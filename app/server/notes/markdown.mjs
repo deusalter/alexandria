@@ -215,14 +215,16 @@ function parseYamlScalar(raw) {
       if (quote) {
         if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
           cur += ch + inner[++i];
+        } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+          cur += ch + inner[++i]; // two of them are one apostrophe
         } else if (ch === quote) {
           cur += ch;
           quote = null;
         } else {
           cur += ch;
         }
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
+      } else if ((ch === '"' || ch === "'") && /(^|[{:,])\s*$/.test(cur)) {
+        quote = ch; // one inside an item is an apostrophe
         cur += ch;
       } else if (ch === ',') {
         const parsed = parseYamlScalar(cur);
@@ -237,6 +239,56 @@ function parseYamlScalar(raw) {
     return items;
   }
   return v;
+}
+
+/** A list in brackets that goes on over several lines, brought onto one. (The page reads it the same way: ui/js/mind/markdown.js) */
+function wholeLists(lines) {
+  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
+  const read = (s, [depth, quote, starts]) => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quote) {
+        if (quote === '"' && c === '\\') i++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (/\s/.test(c)) continue;
+      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
+      else if (c === '[') depth++;
+      else if (c === ']') depth--;
+      starts = '[,{:'.includes(c);
+    }
+    return [depth, quote, starts];
+  };
+  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
+  const deep = s => s.length - s.trimStart().length;
+  const out = [];
+  let prose = -1; // how far in the property stands whose lines are prose
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
+      out.push(line);
+      continue;
+    }
+    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
+    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
+      const first = bare(line);
+      let z = i,
+        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
+      const pieces = [first],
+        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
+      // As far as the next property, and never so far that a list that has no end costs time.
+      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
+        const more = lines[++z].trim();
+        if (!more || more.startsWith('# ')) continue;
+        pieces.push(bare(more));
+        at = read(pieces.at(-1), at);
+      }
+      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
+    }
+    out.push(line);
+  }
+  return out;
 }
 
 /**
@@ -272,8 +324,10 @@ export function parseFrontMatter(text) {
   }
 
   const data = {};
-  const lines = match[1].split(/\r?\n/);
+  const lines = wholeLists(match[1].split(/\r?\n/));
   let currentListKey = null;
+  let nestedKey = null;
+  let nestedAt = 0;
   let currentBlockKey = null;
   let currentBlockLines = [];
   let blockIndent = 0;
@@ -308,8 +362,15 @@ export function parseFrontMatter(text) {
 
     const listMatch = /^\s*-\s+(.*)$/.exec(line);
     if (listMatch && currentListKey) {
-      if (!Array.isArray(data[currentListKey])) data[currentListKey] = [];
       const val = parseYamlScalar(listMatch[1]);
+      const held = data[currentListKey];
+      if (held && !Array.isArray(held) && nestedKey) {
+        // A list inside a property inside this one
+        if (!Array.isArray(held[nestedKey])) held[nestedKey] = [];
+        if (val !== null && val !== '') held[nestedKey].push(val);
+        continue;
+      }
+      if (!Array.isArray(held)) data[currentListKey] = [];
       if (val !== null && val !== '') data[currentListKey].push(val);
       continue;
     }
@@ -322,6 +383,7 @@ export function parseFrontMatter(text) {
         if (rest === '') {
           data[key] = [];
           currentListKey = key;
+          nestedKey = null;
         } else {
           currentListKey = null;
           currentBlockKey = key;
@@ -339,8 +401,11 @@ export function parseFrontMatter(text) {
       }
       if (data[currentListKey] && !Array.isArray(data[currentListKey])) {
         const subKv = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
-        if (subKv) {
+        const deep = line.length - line.trimStart().length;
+        if (subKv && !(Array.isArray(data[currentListKey][nestedKey]) && deep > nestedAt)) { // not what goes on under an item of its list
+          nestedAt = deep;
           data[currentListKey][subKv[1]] = parseYamlScalar(subKv[2]);
+          nestedKey = subKv[2].trim() ? null : subKv[1];
         }
       }
     }

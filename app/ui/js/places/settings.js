@@ -2,7 +2,7 @@
 import { backup } from '../../desk/backup.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { every, keyLabel, run } from '../commands.js';
+import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
@@ -199,9 +199,10 @@ function keys(host) {
   }
 
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', h('span', null, 'While you type', h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
     PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }

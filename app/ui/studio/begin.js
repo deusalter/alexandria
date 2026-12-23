@@ -14,5 +14,5 @@ export function begin(host, { ctx, all }) {
   const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
   const words = (m) => m.words ? Number(m.words).toLocaleString('en') : '';
   const root = h('div', { class: 'page desk-begin even' }, h('h1', { class: 'sr-only' }, 'Studio'), h('div', { class: 'begin-in' }, form, list.length ? h('nav', { class: 'begin-list', 'aria-label': 'Manuscripts' }, list.map((m) => h('a', { href: '#studio/' + m.id }, h('span', { class: 'begin-name' }, m.title), h('span', { class: 'begin-n' }, words(m))))) : null)); host.append(root);
-  return { ready: Promise.resolve(), key: () => false, id: null, show: () => false, again() {}, retune() {}, focus: () => field.focus(), destroy() { root.remove(); } };
+  return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again() {}, retune() {}, focus: () => field.focus(), destroy() { root.remove(); } };
 }

@@ -85,6 +85,10 @@ export function dialogue(act) {
     e.stopPropagation(); // the keys of the page are not for somebody writing
   });
 
+  // Where there is no line to write on, while an answer comes or with no agent here, the keys are the dialogue's all the
+  // same: left where they were, they would go into the manuscript.
+  const hold = () => el.focus({ preventScroll: true });
+
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function rows() {
     const writing = !!line.value.trim() || !now.turns.length;
@@ -142,7 +146,8 @@ export function dialogue(act) {
     const all = exchanges(now.turns),
       last = all.at(-1),
       busy = running(),
-      have = now.agents || [];
+      have = now.agents || [],
+      writing = document.activeElement === line;
     title.hidden = !now.title;
     title.textContent = now.title || '';
     said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
@@ -171,6 +176,7 @@ export function dialogue(act) {
     form.hidden = busy;
     line.disabled = !!now.agents && !have.length;
     send.disabled = line.disabled;
+    if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     const answered = last ? last.answers.filter(t => t.status === 'done') : [];
@@ -213,15 +219,14 @@ export function dialogue(act) {
     /** An answer as it is read out: its words without their signs. */
     aloud: t => (bodies.get(t)?.innerText || '').replace(/\s+/g, ' ').trim(),
     /** While an answer comes there is no line to write on, but Esc still stops it. */
-    wait() {
-      el.focus({ preventScroll: true });
-    },
+    wait: hold,
     focus(words) {
       if (words != null) line.value = words;
       grow();
       rows();
       line.focus({ preventScroll: true });
       line.setSelectionRange(line.value.length, line.value.length);
+      if (document.activeElement !== line) hold();
     },
   };
 }
