@@ -205,6 +205,11 @@ try {
       await m.save((d) => ({ base: Object.fromEntries(['01', '02'].map((k) => [k, d.texts[k].rev])), order: back, texts: { '03': 'Three, mine.\n' } }));
       assert.deepEqual(await m.pairs(), pair, 'It came back');
       assert.deepEqual(await m.texts(), ['One, and more.\n', 'Two.\n', 'Three, mine.\n']);
+      // And when the Studio has seen what was kept as a chapter meanwhile: then both are chapters.
+      await m.save((d, order) => ({ order: order.filter((c) => c.n !== 3) }));
+      await m.save((d, order) => ({ order: [...back, ...order.filter((c) => c.n > 3)], texts: { '03': 'Three, mine.\n' } }));
+      assert.deepEqual(await m.pairs(), []);
+      assert.deepEqual(await m.texts(), ['One, and more.\n', 'Two.\n', 'Three, mine.\n', 'Three, theirs.\n']);
     });
   }
 
