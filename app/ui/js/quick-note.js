@@ -38,7 +38,6 @@ let activeEntry = null; // { id, body, date } when updating an entry edited duri
 // Whether every saved word is still there: what was added went in at one place. Anything else may be
 // another note, and a saved note is only ever written over when it loses nothing.
 function keeps(text, saved) {
-  if (text.startsWith(saved)) return true;
   const a = saved.split(/\s+/).filter(Boolean), b = text.split(/\s+/).filter(Boolean);
   if (b.length < a.length) return false;
   let p = 0, s = 0;
@@ -178,8 +177,10 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
       } else {
         if (bridge && typeof bridge.notifySaved === 'function') bridge.notifySaved(entryId);
         setFailed(false);
-        if (!updating && bodyEl.value.startsWith(attemptText)) {
-          bodyEl.value = bodyEl.value.slice(attemptText.length).replace(/^\r?\n/, '');
+        // What was saved is taken off only where the new words begin apart from it: "Sam" is not the start of "Samantha".
+        const more = bodyEl.value.slice(attemptText.length);
+        if (!updating && bodyEl.value.startsWith(attemptText) && (/^\s/.test(more) || /\s$/.test(attemptText))) {
+          bodyEl.value = more.replace(/^\r?\n/, '');
           activeEntry = null;
         } else if (entryId) {
           // Changed other than at the end while the save was in flight: the next save writes this entry anew, if it keeps every word.
