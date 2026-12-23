@@ -18,9 +18,12 @@ export function allEntries(local) {
   } catch { /* no storage */ }
   return out.sort((a, b) => (a.w.at || 0) - (b.w.at || 0));
 }
-// Until December 2026 all windows had one record. It goes only when all that was in it has an entry.
+// Until December 2026 all windows had one record, and a tab from then may still write it: its newer words count. Each entry
+// leaves the record before it is written by itself, because there may be no room for both; if there is none, it goes back.
 function split(local) {
-  const old = local.getItem(NOTES); if (old === null) return; let all = true;
-  for (const [key, w] of Object.entries(parsed(old) || {})) if (w && rawOf(local, key) === null) all = keepEntry(local, key, w) && all;
-  if (all) local.removeItem(NOTES);
+  const old = local.getItem(NOTES), rest = parsed(old); if (old === null) return; const put = () => Object.keys(rest).length ? local.setItem(NOTES, JSON.stringify(rest)) : local.removeItem(NOTES);
+  if (rest) for (const [key, w] of Object.entries(rest)) {
+    const had = parsed(rawOf(local, key)); delete rest[key]; put();
+    if (w && (!had || (w.at || 0) > (had.at || 0)) && !keepEntry(local, key, w)) { local.setItem(NOTES, old); return; }
+  } else local.removeItem(NOTES);
 }

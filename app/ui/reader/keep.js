@@ -54,19 +54,21 @@ export function makeKeep(ctx) {
   // how many the archive would not take. One after the other: a book opened meanwhile must not send the same words again.
   function recover() { const left = local ? allEntries(local) : []; return left.length ? last = last.catch(() => {}).then(() => bring(left)) : Promise.resolve({ done: [], refused: 0 }); }
   async function bring(left) {
-    const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations;
-    // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
-    const late = left.filter(({ key, w }) => !known.has(key) && !w.conflict); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.map(({ w }) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused }; } }
+    const done = []; let refused = 0; await Promise.allSettled([...sending]); let there = ctx.A.annotations; const now = new Map();
     // This page as it was before it was loaded again may hold its lock for a moment longer.
     if ((await gone(), left.some(({ w }) => w.from !== me && !away(w)))) { await wait(400); await gone(); }
     const isGone = away; left = left.filter(({ w }) => w.from === me || isGone(w));
+    // A page that was closed may have sent its last words without hearing back. Look again before sending them twice.
+    const late = left.filter(({ key }) => !known.has(key)); if (late.length) { await wait(Math.min(ARRIVES, Math.max(0, ...late.filter(({ w }) => !w.conflict).map(({ w }) => w.at + ARRIVES - Date.now())))); try { there = (await ctx.api('GET', '/api/corpus.json')).annotations || there; } catch { return { done, refused: left.length }; } }
     for (let { key, raw, w } of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const still = () => rawOf(local, key) === raw;
       const taken = !still() && [key, mine(w.id)].map((k) => ({ k, r: rawOf(local, k) })).find(({ r }) => { const x = parsed(r); return x?.conflict && x.note === w.note; }); if (taken) { key = taken.k; raw = taken.r; w = parsed(raw); }
       const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
       if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
-      const was = same(there);
+      const was = now.get(w.id) || same(there), theirs = w.from !== me;
+      // It waits for your choice. So it is never sent, only shown beside what the archive has now.
+      if (w.conflict && was && was.note !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
       try {
         let a = was;
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
@@ -75,11 +77,11 @@ export function makeKeep(ctx) {
           const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && w.from === me && !w.conflict && own(cur) && still()) return patch(cur.rev); throw e; });   // its own later words; those of another window wait for you
           a = res.annotation || { ...a, note: w.note, kind: 'note' };
         }
-        arrived(a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
+        if (!theirs) arrived(a); now.set(a.id, a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push({ ...a, theirs });
         if (still() && dropEntry(local, key)) ctx.unsaved?.();
       } catch (e) {
         if (e.status === 409 && e.data?.annotation) {
-          ctx.remember?.('change', e.data.annotation);   // what the archive has now is what stands beside yours
+          now.set(e.data.annotation.id, e.data.annotation); ctx.remember?.('change', e.data.annotation);   // what the archive has now is what stands beside yours
           if (still() && !w.conflict && keepEntry(local, key, { ...w, conflict: true })) ctx.unsaved?.();
           done.push({ conflict: true, key, id: was?.id || w.id, textId: w.textId, note: w.note, rev: w.rev || null, current: e.data.annotation });
         } else {

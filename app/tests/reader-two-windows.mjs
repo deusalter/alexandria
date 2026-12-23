@@ -188,5 +188,51 @@ await check('words kept by the version before this one are found', async () => {
   assert.equal(stored(), '');
 });
 
+await check('words that wait for your choice are never sent, not even when the archive has what they began from', async () => {
+  for (const rev of ['r0', undefined]) {
+    newBrowser();
+    const archive = newArchive(), a = await openWindow(archive);
+    a.keep.put('a-1', { ...archive.at, note: 'Mine', ...(rev && { rev }), conflict: true });
+    a.close();
+    const b = await openWindow(archive);
+    for (let i = 0; i < 2; i++) assert.deepEqual((await b.keep.recover()).done.map((x) => [x.conflict, x.note, x.current.note]), [[true, 'Mine', 'As it was']]);
+    assert.equal(archive.notes[0].note, 'As it was');
+    holds('Mine');
+  }
+});
+
+await check('words sent for a window that is gone are another’s: what this one writes may not go over them', async () => {
+  newBrowser();
+  const archive = newArchive(), a = await openWindow(archive), b = await openWindow(archive);
+  type(a, archive, 'Of the one that is closed');
+  news();
+  a.close();
+  type(b, archive, 'Of the one that stays');
+  const { done } = await b.keep.recover(), first = done.find((x) => x.note === 'Of the one that is closed');
+  assert.equal(first.theirs, true);
+  assert.equal(b.keep.own({ ...archive.notes[0] }), false);
+  assert.deepEqual(done.filter((x) => x.conflict).map((x) => [x.note, x.current.note]), [['Of the one that stays', 'Of the one that is closed']]);
+  holds('Of the one that stays');
+});
+
+await check('a tab from before that is still open: its newer words count, and without room nothing leaves its record', async () => {
+  newBrowser();
+  const archive = newArchive(), OLD = 'alexandria.unsaved-notes', record = (note, at) => JSON.stringify({ 'old a-1': { ...archive.at, id: 'a-1', note, from: 'old', at, rev: 'r0' } });
+  const { allEntries } = await import('../ui/reader/unsaved.js');
+  const { local } = await openWindow(archive);
+  for (const [note, at] of [['He', 5], ['Hello, world', 6]]) {
+    local.setItem(OLD, record(note, at));
+    assert.deepEqual(allEntries(local).map((x) => x.w.note), [note]);
+    assert.equal(local.getItem(OLD), null);
+  }
+  const { setItem } = local;
+  setItem(OLD, record('Hello, world, again', 7));
+  local.setItem = (k, v) => { if (k !== OLD) throw new Error('QuotaExceededError'); setItem(k, v); };
+  allEntries(local);
+  holds('Hello, world, again');
+  local.setItem = setItem;
+  assert.deepEqual(allEntries(local).map((x) => x.w.note), ['Hello, world, again']);
+});
+
 console.log(failed ? `failed: ${failed}` : 'all passed');
 process.exit(failed ? 1 : 0);
