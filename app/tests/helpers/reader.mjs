@@ -1,4 +1,5 @@
 // A small archive with one or two real books from the seed, and the Reader open in it.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,18 +9,25 @@ export { equal, ok } from './bare.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dev-archive', 'books');
 
+// Each check closes the copies of the app it opened: kept until the end of the suite they take gigabytes.
+const own = new AsyncLocalStorage();
+function makeRunner() {
+  const runner = createRunner();
+  return { ...runner, check: (name, fn) => runner.check(name, async () => { const mine = []; try { await own.run(mine, fn); } finally { await Promise.allSettled(mine.map((c) => c.close())); } }) };
+}
+
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
 export async function openReader(books = ['w-moby-dick'], beside = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
   for (const b of books) fs.cpSync(path.join(SEED, b), path.join(dir, 'books', b), { recursive: true });
   let srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || createRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
+  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || makeRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
     async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.route('**/api/state', (r) => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.fallback()); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.route('**/api/state', (r) => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.fallback()); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
