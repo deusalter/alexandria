@@ -37,6 +37,7 @@ export const MAX_WEB_IMAGES = 40;
 export const MAX_WEB_REDIRECTS = 5;
 export const WEB_HTML_TIMEOUT_MS = 15_000;
 export const WEB_IMAGE_TIMEOUT_MS = 10_000;
+export const WEB_TOTAL_PAGE_TIMEOUT_MS = 45_000;
 export const MIN_ARTICLE_WORDS = 200;
 
 const BLOCKED_HOST_EXACT = new Set([
@@ -1594,12 +1595,21 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
   let finalUrl = options._prefetchedFinalUrl || null;
   let rawContentType = options._prefetchedContentType || '';
   let contentType = rawContentType.split(';')[0].trim().toLowerCase();
+  const totalTimeoutMs = Math.max(
+    100,
+    Number(options.totalTimeoutMs) || WEB_TOTAL_PAGE_TIMEOUT_MS
+  );
+  const pageDeadline = Date.now() + totalTimeoutMs;
 
   if (!htmlBuffer) {
+    const htmlTimeoutMs = Math.min(
+      options.timeoutMs || WEB_HTML_TIMEOUT_MS,
+      Math.max(100, pageDeadline - Date.now())
+    );
     const fetched = await safeFetchUrl(rawUrl, {
       accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
       maxBytes: MAX_WEB_HTML_BYTES,
-      timeoutMs: options.timeoutMs || WEB_HTML_TIMEOUT_MS,
+      timeoutMs: htmlTimeoutMs,
       maxRedirects: MAX_WEB_REDIRECTS,
       signal: options.signal || null,
       _testNetwork: options._testNetwork || null,
@@ -1721,12 +1731,14 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
       throw makeAbortError();
     }
     if (extractedAssets.length >= MAX_WEB_IMAGES || totalImageBytes >= MAX_WEB_TOTAL_IMAGE_BYTES) break;
+    const remainingPageMs = pageDeadline - Date.now();
+    if (remainingPageMs <= 0) break;
     try {
       const remaining = Math.min(MAX_WEB_IMAGE_BYTES, MAX_WEB_TOTAL_IMAGE_BYTES - totalImageBytes);
       const imgResp = await safeFetchUrl(imgUrl, {
         accept: 'image/webp,image/png,image/jpeg,image/gif,*/*;q=0.1',
         maxBytes: remaining,
-        timeoutMs: options.imageTimeoutMs || WEB_IMAGE_TIMEOUT_MS,
+        timeoutMs: Math.min(options.imageTimeoutMs || WEB_IMAGE_TIMEOUT_MS, remainingPageMs),
         maxRedirects: MAX_WEB_REDIRECTS,
         signal: options.signal || null,
         _testNetwork: options._testNetwork || null,
