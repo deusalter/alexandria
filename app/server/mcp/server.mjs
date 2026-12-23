@@ -29,9 +29,9 @@ import {
 } from '../memory/linked-notes.mjs';
 import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
-import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 import { realQuote } from '../agents/quotes.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
