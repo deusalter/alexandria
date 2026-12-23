@@ -18,11 +18,13 @@ function archiveTrashDir(archiveDir) {
  * would be too long.
  */
 function trashedFileOf(trashFileName, msId) {
-  const m = /^[^-]+-[^-]+-(?:manuscripts__(.+?)__(.+)|([0-9a-f]{10})-(.+))$/i.exec(trashFileName);
+  const [, name] = /^[^-]+-[^-]+-(.+)$/.exec(trashFileName) || [];
+  const flat = `manuscripts__${msId}__`;
+  if (name?.startsWith(flat)) return name.includes('__', flat.length) ? null : name.slice(flat.length);
+  const m = /^([0-9a-f]{10})-(.+)$/i.exec(name || '');
   if (!m) return null;
-  if (m[1]) return m[1] === msId && !m[2].includes('__') ? m[2] : null;
   const hashOf = (rel) => crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
-  return ['/', '\\'].some((sep) => hashOf(['manuscripts', msId, m[4]].join(sep)) === m[3]) ? m[4] : null;
+  return ['/', '\\'].some((sep) => hashOf(['manuscripts', msId, m[2]].join(sep)) === m[1]) ? m[2] : null;
 }
 
 function parseTrashedChapterName(trashFileName, msId) {
@@ -56,10 +58,10 @@ export async function trashChapterFile(archiveDir, msId, fileName) {
 
 /**
  * Return every chapter number `n` that has ever been moved to `<archive>/.trash/`
- * for this manuscript, so `nextN` never reuses a trashed chapter's number.
+ * for this manuscript, so `nextN` never reuses a trashed chapter's number. `msId` is only compared with the names there,
+ * so it may be any folder that a person put among the drafts.
  */
 export async function listTrashedChapterNs(archiveDir, msId) {
-  assertManuscriptId(msId);
   const ns = new Set();
   const entries = await listDirSafe(archiveTrashDir(archiveDir));
   for (const entry of entries) {

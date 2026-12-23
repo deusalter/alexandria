@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
-import { contentRevision } from '../server/fs-atomic.mjs';
+import { contentRevision, moveToTrash } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
@@ -110,6 +110,17 @@ try {
     assert.deepEqual(manuscript.chapters.map((c) => c.n), [1, 2, 4]);
     const { manuscripts } = await loadArchive(d.dir);
     assert.deepEqual(manuscripts.find((m) => m.id === d.id).chapters.map((c) => c.n), [1, 2, 4]);
+  });
+  await check('a folder you made yourself among the drafts opens as before, and its numbers count too', async () => {
+    const dir = path.join(root, 'own');
+    await ensureArchiveLayout(dir);
+    const at = path.join(dir, 'manuscripts', 'My__old novel');
+    await fs.mkdir(at);
+    await fs.writeFile(path.join(at, 'manuscript.json'), '{"title":"My old novel","chapters":[{"n":1,"title":"One","file":"01-one.md"}]}');
+    for (const [name, text] of [['01-one.md', 'First.\n'], ['02-two.md', 'Second.\n'], ['epilogue.md', 'My own.\n']]) await fs.writeFile(path.join(at, name), text);
+    await moveToTrash(dir, path.join(at, '02-two.md'));
+    const { manuscripts } = await loadArchive(dir);
+    assert.deepEqual(manuscripts.map((m) => m.chapters.map((c) => c.n)), [[1, 3]]);
   });
 } finally {
   closeAllArchiveIndexes();
