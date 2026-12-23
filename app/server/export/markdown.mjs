@@ -247,10 +247,6 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
     .join('\n');
 }
 
-/**
- * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
- * The person's chapter prose is preserved verbatim.
- */
 /** Headings inside a chapter, moved below the chapter's own, each as far as the others. */
 function headingsBelow(body, level) {
   const lines = body.split('\n'), at = [];
@@ -267,6 +263,10 @@ function headingsBelow(body, level) {
   return lines.join('\n');
 }
 
+/**
+ * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
+ * The person's chapter prose is preserved verbatim, but for the level of its headings in a single file.
+ */
 export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const layout = options.layout === 'chapters' ? 'chapters' : 'single';
