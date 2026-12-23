@@ -1198,10 +1198,10 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
       }
     }
     // A tag that came from Calibre before and is no longer here was taken away by you, and stays away.
-    if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
+    if (Array.isArray(calibreMeta.tags)) {
       const cameBefore = Array.isArray(next.calibreTags) ? next.calibreTags : next.calibreKey ? calibreMeta.tags : [];
       const fresh = preserveExisting ? calibreMeta.tags.filter((t) => !cameBefore.includes(t)) : calibreMeta.tags;
-      next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
+      if (fresh.length) next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
       next.calibreTags = [...new Set([...cameBefore, ...calibreMeta.tags])];
     }
     if (calibreMeta.description && !next.description) {
