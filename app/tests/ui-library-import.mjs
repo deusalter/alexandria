@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-epub-'));
@@ -85,6 +85,20 @@ try {
     await page.waitForSelector('.lib-title', { timeout: 6000 });
     const count = await page.evaluate(() => window.ALEXANDRIA.works.length);
     if (count !== 2) throw new Error(`Expected 2 works after reload, got ${count}`);
+  });
+
+  // Books of one day, in the order they came
+  await runner.check('by date added, the books of one day stand as they came', async () => {
+    const book = (title, line) => createSampleEpub({ title, author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I', body: [line] }] });
+    for (const title of ['Zebra Shoals', 'Middle Water', 'Anchor Bay']) await importEpubApi(srv.baseUrl, book(title, title + ' lay under fog until the bells of the evening boat.'), title + '.epub');
+    const shelf = async () => {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5);
+      await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by date added' }).click();
+      return page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => ALEXANDRIA.works.find(w => 'book-' + w.id === b.id).title));
+    };
+    const want = ['The Northern Soundings', 'The Second Voyage', 'Zebra Shoals', 'Middle Water', 'Anchor Bay'].join();
+    const got = (await shelf()).join(); if (got !== want) throw new Error('They stand as ' + got);
   });
 
   // 6. Theme & state persistence across reload
