@@ -122,7 +122,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null;
       await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [{ ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
       const take = objectsIn((o) => { for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x.none) continue; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
-      try { await streamAgentReply({ agent, prompt, archiveDir, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
+      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
     };
     try {
       await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) { if (stop.signal.aborted && !signal?.aborted) return; failed ||= e; stop.abort(); } } }));

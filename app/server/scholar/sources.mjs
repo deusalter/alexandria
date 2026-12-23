@@ -25,6 +25,7 @@ import {
   pathExists,
   safeReadDir,
   withArchiveLock,
+  shortTitleAlone,
 } from './util.mjs';
 
 export const CSL_TYPES = new Set([
@@ -1646,10 +1647,11 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
 
   const buildInput = () => {
     const isWeb = meta.sourceFormat === 'web';
+    const short = shortTitleAlone(meta.short, meta.title, normalizeNameList(meta.author));
     const cslInput = {
       type: isWeb ? 'webpage' : (meta.kind === 'article' ? 'article-journal' : 'book'),
       title: meta.title || workId,
-      ...(meta.short && meta.short !== meta.title ? { 'title-short': meta.short } : {}),
+      ...(short && short !== meta.title ? { 'title-short': short } : {}),
       ...(meta.author ? { author: meta.author } : {}),
       ...(meta.translator ? { translator: meta.translator } : {}),
       ...(meta.editor ? { editor: meta.editor } : {}),
