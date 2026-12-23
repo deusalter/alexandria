@@ -51,6 +51,7 @@ function makeLibrary(library, books) {
 let srv = null, browser = null;
 try {
   makeLibrary(library, BOOKS); makeLibrary(path.join(dir, 'Many'), MANY);
+  fs.writeFileSync(path.join(dir, 'global.py.json'), JSON.stringify({ library_path: library })); process.env.CALIBRE_CONFIG_DIRECTORY = dir; // what Calibre says of itself, and never the one on this computer
   srv = await startRealServer();
   await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub', srv.token);
   browser = await launchBrowser();
@@ -69,6 +70,11 @@ try {
     await page.getByLabel('Where your Calibre library is').fill(folder); await page.keyboard.press('Enter');
   };
   const before = here();
+
+  await runner.check('the folder Calibre says it keeps its books in stands there already', async () => {
+    await open(); await page.getByRole('button', { name: 'Add from' }).click({ timeout: ms }); await page.locator('.menu-list button', { hasText: 'A Calibre library' }).click();
+    await until(at => document.querySelector('.cal-where')?.value === at, fs.realpathSync(library));
+  });
 
   await runner.check('a folder that is no Calibre library says so, and keeps what you wrote', async () => {
     await open(); await lookInside(dir);
@@ -97,6 +103,7 @@ try {
     for (const theme of ['mordant', 'tacet', 'lucubration']) {
       await open(theme); await lookInside(library); await main('Bring in 3 books');
       await page.keyboard.press('End'); await page.keyboard.press('Space'); await main('Bring in 2 books');
+      const said = await page.locator('.shelf [aria-selected=true]').first().getAttribute('aria-description'); must(/^left out/.test(said), `${theme} says of it: ${said}`);
       await word('Take it').click(); await main('Bring in 3 books');
       await choose('Order', 'by series'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
       await word('Leave out the series').click(); await main('Bring in 1 book');

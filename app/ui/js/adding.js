@@ -91,12 +91,14 @@ function settle() {
   closing = setTimeout(async () => {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
-    await show();
-    const n = added.length, left = asked().length;
-    const hlNote = highlightsLine(hlSummary), wait = hlSummary.waiting;
+    // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
+    const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
     added = []; shown = 0;
     hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
-    const msg = [(!line && n) ? `${count(n, 'book')} added.` : '', hlNote, (!line && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    await drawn;
+    const away = !there && !line, left = asked().length;
+    const hlNote = highlightsLine(heard), wait = heard.waiting;
+    const msg = [(away && n) ? `${count(n, 'book')} added.` : '', hlNote, (away && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : null);
     tell();
   }, 200);
@@ -124,7 +126,7 @@ export function add(files) {
   stopped = false; sending.push(...files); tell(); send();
   if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
 }
-function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
   try {

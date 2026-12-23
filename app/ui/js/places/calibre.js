@@ -3,7 +3,7 @@
 import { addingLine, goOnAdding } from '../adding.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
-import { count, pick, toast } from '../pieces.js';
+import { announce, count, pick, toast } from '../pieces.js';
 import { behind, back, go, openTarget, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -11,9 +11,12 @@ import { store } from '../store.js';
 const HERE = '#library/calibre', chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 let S = null; // { folder, busy, error, books, out, show, sort, selected, going }: stays as you left it until you ask again
 
+/** Where your library is: where you said last, or where Calibre itself says it is. */
+const known = async () => store.get('calibre.folder', '') || (await api('GET', '/api/import/calibre/where').catch(() => ({}))).folder || '';
+
 /** From the Library: which folder, and then its books. */
 export async function begin() {
-  const was = store.get('calibre.folder', '') || '', folder = chooser ? await chooser(was) : was;
+  const was = await known(), folder = chooser ? await chooser(was) : was;
   if (chooser && !folder) return;
   S = { folder };
   if (chooser) look(); // in a browser you name the folder on the page
@@ -54,6 +57,7 @@ const byAuthor = (a, b) => a.authorSort.localeCompare(b.authorSort);
 /** Where the library is: for a browser, or when it was not there. */
 function where(page, close) {
   const box = h('input', { class: 'cal-where', value: S?.folder || store.get('calibre.folder', '') || '', placeholder: /Win/.test(navigator.userAgent) ? 'C:\\Users\\you\\Calibre Library' : /Mac/.test(navigator.userAgent) ? '/Users/you/Calibre Library' : '/home/you/Calibre Library', 'aria-label': 'Where your Calibre library is', spellcheck: 'false', autocomplete: 'off', disabled: S?.busy });
+  if (!box.value) known().then(at => { if (at && !box.value) box.value = at; });
   const open = folder => { if (!folder) return box.focus(); S = { folder }; look(); redraw(); };
   page.append(h('form', { class: 'cal-ask', onsubmit: e => { e.preventDefault(); open(box.value.trim().replace(/^"|"$/g, '')); } },
     h('h1', null, 'A Calibre library'), box, S?.error ? h('p', { role: 'alert' }, S.error) : null,
@@ -85,19 +89,20 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
   const line = addingLine(), [whole, none] = [['All', false], ['None', true]].map(([name, out]) => h('button', { type: 'button', class: 'word', onclick: () => leave(ready, out) }, name));
   const lead = h('div', { class: 'lib-lead' }, h('h1', null, pick('Which books', shows, S.show, choose('show')), ' ', pick('Order', Object.entries(orders).map(([id, [name]]) => [id, name]), sort, choose('sort'))),
     S.show === 'ready' ? h('div', { class: 'cal-all' }, whole, none) : null, h('div', { class: 'lib-do' }, line.el, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close')));
-  const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
+  const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, shelf, strip);
 
   let shown = 0; S.dyed = () => { shown ||= setTimeout(() => { shown = 0; if (S?.books) { ctx.all = ctx.works = all(); draw(); } }, 1000); }; dye(S);
   const inHand = () => ctx.all.find(b => b.id === ctx.selected);
   const ctx = {
     all: standing, groups, works: standing, sort, selected: standing.some(b => b.id === S.selected) ? S.selected : standing[0].id, matches: null,
-    select(id) { ctx.selected = S.selected = id; draw(); },
+    select(id) { const other = id !== ctx.selected; ctx.selected = S.selected = id; draw(); const b = inHand(); if (other) shelved.told(b.title, b.author); },
     open(id) { const b = ctx.all.find(x => x.id === id); if (b.workId) app.go(openTarget(b.workId)); else if (b.state === 'ready') leave([b], !S.out.has(b.n)); },
   };
   /** Leaves these books out, or takes them after all. */
   function leave(books, out) {
     if (S.going) return;
+    if (shelf.contains(document.activeElement) || books.length > 1) announce(`${books.length > 1 ? count(books.length, 'book') : books[0].title} ${out ? 'left out' : 'taken'}.`); // a button says it with its own name
     for (const b of books) S.out[out ? 'add' : 'delete'](b.n);
     ctx.all = ctx.works = all(); // another list, so that a shelf draws its books again
     draw();
@@ -125,7 +130,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     fitTitle(strip);
     if (on !== false) (strip.querySelectorAll('button')[on] || strip.querySelector('button'))?.focus({ preventScroll: true });
   }
-  const shelved = shelve(page, shelf, app, ctx, held, 'The books in this Calibre library'), draw = shelved.draw;
+  const shelved = shelve(page, shelf, app, ctx, held, 'The books in this Calibre library', b => [b.state === 'here' ? 'in your books' : b.state !== 'ready' ? why(b) : S.out.has(b.n) ? 'left out' : '', b.series, b.yearLabel].filter(Boolean).join(', ')), draw = shelved.draw;
   app.onKey([' ', 'Delete'], () => { const b = inHand(); if (b.state === 'ready') leave([b], !S.out.has(b.n)); });
   return { destroy: () => { clearTimeout(shown); if (S) S.dyed = null; shelved.leave(); line.leave(); }, focus: () => strip.querySelector('.primary') };
 }
