@@ -42,7 +42,7 @@ else {
     });
     await runner.check('a note the archive would not take is there when the app opens again', async () => {
       t = await start(); await t.page.route('**/api/annotations*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' })); await note(t.page, 'Refused at first', 1);
-      const copied = () => /"unsaved:-notes"[^}]*Refused at first/.test(copies());
+      const copied = () => /"unsaved:-notes[^"]*"[^}]*Refused at first/.test(copies());
       await waitForCondition(copied, 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(saved().length, 1, 'not in the archive');
       t = await start(); await t.page.waitForSelector('.book .nt >> text=Refused at first', { timeout: 15000 }); await close(t); t = null; equal(saved().filter((n) => n === 'Refused at first').length, 1, 'kept, once');
     });
