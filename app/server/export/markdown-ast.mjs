@@ -105,17 +105,21 @@ export function smartenText(input) {
 
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
-  rule(`(^|[\\s(\\[{\\u2018\\uE000])"(?=${S}[^\\s\\uE000])`, '$1\u201C');
-  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018'])`, '$1\u201C');
+  // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
+  // A single mark that itself opens may stand between the start and the double one.
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
+  // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
+  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
   rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
   // Apostrophe inside words (don't, l'homme, O'Connor)
   rule(`([\\p{L}\\p{M}\\p{N}]${S})'(?=${S}[\\p{L}\\p{N}])`, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
-  rule(`(^|[\\s(\\[{\\u2014\\u2013\\u201C\\uE000])'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
+  rule(`((?:^|[\\s(\\[{\\u2014\\u2013\\u201C])${S})'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  rule(`(^|[\\s(\\[{\\u201C\\uE000])'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000])`, '$1\u2018');
   rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
   return s.replace(/'/g, '\u2019');
@@ -163,12 +167,12 @@ function applySmartTypographyToInlines(nodes) {
   const collect = (list) => {
     for (const node of list || []) {
       if (node.type === 'text') leaves.push(node);
-      else if (node.type === 'code' || node.type === 'lineBreak') {
-        // Act as a word/boundary separator without mutating code text.
-        leaves.push(null);
-      } else if (node.children) {
-        collect(node.children);
-      }
+      else if (node.type === 'lineBreak') leaves.push(null);
+      else if (node.children) collect(node.children);
+      // Code, a picture, a note mark or a citation stands where a word would: a mark after it closes.
+      // The stand-in is only read; what it stands for is never changed. A note mark or picture that
+      // begins a paragraph stands for no word: what follows it opens.
+      else if (node.type === 'code' || leaves.at(-1)) leaves.push({ text: 'a' });
     }
   };
   collect(nodes);
