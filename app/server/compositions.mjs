@@ -159,7 +159,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
       ? again(body.graph, graph, unnumbered(attempt), { ...how, round, rounds, refused, notes })
       : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
-  await recordOutbound(archiveDir, {
+  const sent = await recordOutbound(archiveDir, {
     agent,
     purpose: 'graph:compose',
     place: 'graph',
@@ -182,6 +182,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const mixed = new Set();
   const said_ = await streamAgentReply({
     agent,
+    outboundId: sent.id,
     prompt,
     typed: wish,
     archiveDir,
