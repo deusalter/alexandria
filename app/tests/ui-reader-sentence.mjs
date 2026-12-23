@@ -89,8 +89,10 @@ await t.together([
     // Upwards it is made shorter than nothing first, and is still the passage when it grows on the other side.
     for (const [w, h] of [[1280, 800], [1920, 1080]]) { await p.keyboard.press('Escape'); await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(500); await p.keyboard.press('PageDown'); await p.waitForTimeout(400); await press(p, 'j'); straight = (await state()).askew; await hold('Shift+ArrowUp', 14, `up at ${w}`); ok((await state()).line, 'the line is still beside it'); await hold('Shift+ArrowDown', 6, 'and down again'); }
     // Words chosen with the mouse are no passage, and the page stays straight all the same.
-    await p.keyboard.press('Escape'); await p.evaluate(async () => { const { rangeOf } = await import('/ui/reader/offsets.js'), c = AX.state.page.flow.active.col, b = c.getBoundingClientRect(), el = [...c.querySelectorAll('.blk')].find((e) => e._text?.length > 80 && [...e.getClientRects()].some((r) => r.left >= b.left - 9 && r.left < b.right)); const q = rangeOf(el, 20, 30), s = getSelection(); s.removeAllRanges(); s.addRange(q); });
-    await hold('Shift+ArrowUp', 8, 'words chosen otherwise'); ok(empty > 0, 'never came by nothing');
+    const byMouse = () => p.evaluate(async () => { const { rangeOf } = await import('/ui/reader/offsets.js'), c = AX.state.page.flow.active.col, b = c.getBoundingClientRect(), el = [...c.querySelectorAll('.blk')].find((e) => e._text?.length > 80 && [...e.getClientRects()].some((r) => r.left >= b.left - 9 && r.left < b.right)); const q = rangeOf(el, 20, 30), s = getSelection(); s.removeAllRanges(); s.addRange(q); });
+    await p.keyboard.press('Escape'); await byMouse(); await hold('Shift+ArrowUp', 8, 'words chosen otherwise');
+    // Letter by letter, ten back is nothing at all, wherever the lines break.
+    await byMouse(); empty = 0; await hold('Shift+ArrowLeft', 14, 'back past nothing'); ok(empty > 0, 'never came by nothing');
   }),
   () => check('M twice at once leaves nothing, also over two paragraphs', async () => {
     const p = await t.page('#reader/t-moby-dick-10'); await p.route('**/api/annotations', async (r) => { await new Promise((d) => setTimeout(d, 300)); await r.continue(); }); await press(p, 'j'); await press(p, 'j'); await p.keyboard.press('m'); await p.keyboard.press('m'); await p.waitForTimeout(900); await until(() => kept(10).length === 0, 'the mark is gone'); equal(await p.locator('.book[data-text="t-moby-dick-10"] mark').count(), 0, 'on the page as well');
