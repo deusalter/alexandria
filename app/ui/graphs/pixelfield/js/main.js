@@ -1211,7 +1211,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (state.ambient && performance.now() - state.ambientSince > 1500 && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) exitAmbient();
-  if (down && !e.buttons) letGo();   // it was let go of where nobody could tell us
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (down) {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
     if (down.moved) {

@@ -77,24 +77,29 @@ async function taken(name) {
       await page.mouse.up({ button: 'right' });
     });
     await page.mouse.move(320, 210);
-    await still('a button that is up', async () => {
-      await page.mouse.down();
-      await page.evaluate(() => {
-        for (let i = 1; i < 6; i++)
-          document.getElementById('gl').dispatchEvent(
-            new PointerEvent('pointermove', {
-              pointerId: 1,
-              bubbles: true,
-              buttons: 0,
-              clientX: 320 + i * 8,
-              clientY: 210 + i * 5,
-              movementX: 8,
-              movementY: 5,
-            }),
-          );
+    for (const [what, buttons] of [
+      ['a button that is up', 0],
+      ['the right button, with the first one up', 2],
+    ]) {
+      await still(what, async () => {
+        await page.mouse.down();
+        await page.evaluate(buttons => {
+          for (let i = 1; i < 6; i++)
+            document.getElementById('gl').dispatchEvent(
+              new PointerEvent('pointermove', {
+                pointerId: 1,
+                bubbles: true,
+                buttons,
+                clientX: 320 + i * 8,
+                clientY: 210 + i * 5,
+                movementX: 8,
+                movementY: 5,
+              }),
+            );
+        }, buttons);
       });
-    });
-    await page.mouse.up();
+      await page.mouse.up();
+    }
     // Pressed on something, and the window lost before it was let go: it was not chosen.
     const heard = async lost => {
       await page.evaluate(() => {

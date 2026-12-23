@@ -410,7 +410,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   userInput(e); S.mx = e.clientX; S.my = e.clientY;
-  if (S.drag && !e.buttons) letGo();   // it was let go of where nobody could tell us
+  if (S.drag && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!S.drag) { S.hoverDirty = true; return; }
   const g = S.drag; const dt = Math.max(1 / 240, S.frameDt || 1 / 60);
   let d1 = g.d ? C.toGround(e.clientX, e.clientY, true) : null;

@@ -1172,7 +1172,7 @@ canvas.addEventListener('pointerdown', (e) => {
   cam.fly = null; cam.anchor = null; cam.omega = null; cam.dragging = true; canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (down && !e.buttons) letGo();   // it was let go of where nobody could tell us
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!down) {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
@@ -1201,7 +1201,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (c >= 0 && zl < 2.2) goCluster(c);
       else if (st.sel >= 0) backOut();
     }
-  } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
+  } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.

@@ -1875,7 +1875,7 @@ let lastDt = 1 / 60, pointer = { x: -1, y: -1, in: false, t: 0 };
 canvas.addEventListener('pointermove', (e) => {
   pointer = { x: e.clientX, y: e.clientY, in: true, t: performance.now() };
   if (ui.ambient && performance.now() - ambStartedAt > 800) stopAmbient();
-  if (down && !e.buttons) letGo();   // it was let go of where nobody could tell us
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!cam.dragging || !down) return;
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
   if (!down.moved) return;
