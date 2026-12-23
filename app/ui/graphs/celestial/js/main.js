@@ -1832,7 +1832,9 @@ function figAt(c, w, useBase = false) {
 // constellation names along the parallels: placed by score against star discs, the figures and each other,
 // computed in a pole-centred frame (canonical opening orientation when clean so the resting chart is identical
 // across idle rotation, panel resizes, reduced motion, stepBack, revert, and Hold U).
-const NAME_COST_MAX = 2.6;     // a name that cannot find clear sky at the naked eye waits for the opera glass
+// Where an agent has painted the figures they are no lines but colour, and a name across one cannot be read: it looks further round, and
+// one that finds no quiet ground waits for the opera glass.
+const ACROSS_MAX = 0.08;     // the part of its letters that may touch a painted figure
 function nameTrack(text, fs, isPole = false) {
   if (text.length > 18) return fs * 0.14;
   if (text.length > 13) return fs * 0.20;
@@ -1938,8 +1940,8 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     const dist = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x);
     const flip = Math.sin(ang) > 0.05, { font, fs } = fontOf(c), text = canonical ? clusterName[c].toUpperCase() : nameText(c);
     const m = arcMeasure(text, font, nameTrack(text, fs, false));
-    const krList = [0.92, 1.12, 1.32, 1.55, 0.78];
-    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27];
+    const krList = [0.92, 1.12, 1.32, 1.55, 0.78, ...(made ? [1.8, 2.1] : [])];
+    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27, ...(made ? [0.36, -0.36] : [])];
     const spanMax = 1.78;
     const searchSlot = (padBox) => {
       let best = null;
@@ -1952,7 +1954,7 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
         if (L.span > spanMax) continue;
         const gbs = arcGlyphBoxes(L, fs, padBox, true);
         if (hitsPlaced(gbs)) continue;
-        let cost = 0;
+        let cost = 0, across = 0;
         for (const [, x, y, rot] of L.out) {
           const gx = x + Math.sin(rot) * fs * 0.35;
           const gy = y - Math.cos(rot) * fs * 0.35;
@@ -1961,8 +1963,10 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
           const eclZ = Math.abs(eqToEcl(w)[2]);
           const eclLim = 0.048;
           if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
-          for (const k of near(w)) { const f = figAt(k, w, canonical); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
+          let on = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
+          if (on > 0.2) across++;
         }
+        if (made && across > L.out.length * ACROSS_MAX) continue;
         cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
         if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
       }
@@ -2263,8 +2267,8 @@ function drawOverlay() {
     const flatK = cam.k < 1e-3 ? 0 : 1;
     const isCleanFlat = flatK === 0 && stereoShown < 1e-3 && !rimInfo && !orderBy && !nameKey() && st.epochShown > (TODAY_EPOCH - 0.95) && B.F[2] > 0.995;
     const key = isCleanFlat
-      ? ['clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
-      : [Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
+      ? [made ? 'painted' : 'clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
+      : [made ? 'painted' : '', Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
     if (isCleanFlat && cleanPlanCache.has(key)) {
       if (!namePlan || namePlan.key !== key) namePlan = { key, ver: orderVersion, plan: cleanPlanCache.get(key) };
     } else {
