@@ -82,9 +82,7 @@ const here = () => state.route && state.route.surface === 'discovery';
 const writingHere = () => {
   const a = document.activeElement;
   return Boolean(
-    document.querySelector('.th-slip:not([hidden])') ||
-    (a && a.matches && a.matches('.th-slip textarea, .ix-find')) ||
-    document.querySelector('.ix-find')?.value,
+    document.querySelector('.th-slip:not([hidden])') || (a && a.matches && a.matches('.th-slip textarea')),
   );
 };
 /* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
@@ -245,7 +243,11 @@ function openAt(arg) {
 export function mount(main, r) {
   comeBack();
   show(main, r);
-  return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => closeMenu(false) };
+  return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => {
+      closeMenu(false);
+      leaveIndex();
+    },
+  };
 }
 function show(main, r) {
   const page = h('div', { class: 'page mind finds even' });
@@ -486,6 +488,22 @@ function none(page) {
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
+let standing = null; // the index on the page: { kind, find, view }
+let kept = null; // what stood in it, for the one drawn in its place in the same moment
+/** An index is drawn again whenever an answer comes back. What you typed into Find, the caret and the row you were on go over. */
+function leaveIndex() {
+  if (!standing) return;
+  const { kind, find, view } = standing,
+    a = document.activeElement;
+  standing = null;
+  kept = {
+    kind,
+    text: find.value,
+    caret: a === find && [find.selectionStart, find.selectionEnd, find.selectionDirection],
+    row: view.contains(a) ? a.dataset.id : null,
+  };
+  queueMicrotask(() => (kept = null));
+}
 function index(page, kind) {
   const all = ofKind(kind);
   let rows = all,
@@ -508,14 +526,24 @@ function index(page, kind) {
     placeholder: 'Find',
     'aria-label': 'Find in ' + KINDS[kind],
     oninput: () => {
-      const q = find.value.trim().toLowerCase();
-      rows = q
-        ? all.filter(d => [d.title, d.thesis, ...d.nodes.map(n => n.quote), ...about.get(d)].join('\n').toLowerCase().includes(q))
-        : all;
+      sift();
       view.scrollTop = 0;
       draw();
     },
   });
+  const sift = () => {
+    const q = find.value.trim().toLowerCase();
+    rows = q
+      ? all.filter(d => [d.title, d.thesis, ...d.nodes.map(n => n.quote), ...about.get(d)].join('\n').toLowerCase().includes(q))
+      : all;
+  };
+  const was = kept?.kind === kind ? kept : null;
+  let back = was?.row; // drawn only once the page is scrolled to where it was
+  if (was) {
+    find.value = was.text;
+    sift();
+  }
+  standing = { kind, find, view };
   const words = (n, side) =>
     h(
       'span',
@@ -536,7 +564,8 @@ function index(page, kind) {
     body.style.height = rows.length * height + 'px';
     const from = Math.max(0, Math.floor(view.scrollTop / height) - 6),
       to = Math.min(rows.length, from + Math.ceil(view.clientHeight / height) + 12);
-    const held = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
+    if (document.activeElement !== document.body) back = null;
+    const held = back || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
     body.replaceChildren(...rows.slice(from, to).map((d, k) => row(d, from + k)));
     if (held) {
       const again = body.querySelector(`[data-id="${CSS.escape(held)}"]`);
@@ -586,6 +615,10 @@ function index(page, kind) {
   });
   page.append(h('div', { class: 'ix' }, find, view), foot(kind));
   measure();
+  if (was?.caret) {
+    find.focus({ preventScroll: true });
+    find.setSelectionRange(...was.caret);
+  }
   onKey(['Escape'], () => go('#discovery'));
   const watch = new ResizeObserver(() => (view.isConnected ? measure() : watch.disconnect()));
   watch.observe(view);
