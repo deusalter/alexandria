@@ -285,9 +285,10 @@ kit.registerTheme({
 
       // Fathom corner glyph (`┌`) in the left gutter beside the chapter heading (above paragraph numbers)
       // clear of the rule: beside the text where there is room, outside the rule where there is not
-      // A chapter without a number has its name there instead: the sign stands at the middle of its first line.
+      // A chapter without a number has its name there instead: the sign stands at the middle of its first line. It stays outside
+      // the column, whose paper would lie over it: the name of a poem begins further in.
       const chap = P.col.querySelector('.chap'), head = chap || P.col.querySelector('.text-title'), at = head?.getBoundingClientRect();
-      const near = (at ? Math.round(at.left - pageR.left) : colL) - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
+      const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
       if (at && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });
         art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
