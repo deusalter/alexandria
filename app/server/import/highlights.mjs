@@ -246,12 +246,16 @@ export function parseReaderDate(raw) {
 
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/, 400).map((line) => stripBom(line).trim());
-  if (!lines.some((line) => /^={8,}$/.test(line))) return false;
-  // Every clipping is the book's name, then "- … | …", then an empty line, and a file of clippings begins with one. A page of
-  // your own with a heading underlined and a line like that further down does not.
-  const first = lines.findIndex((line) => line && !/^={8,}$/.test(line));
-  return first >= 0 && !/^[-–—]/.test(lines[first]) && /^[-–—]\s*.*\|/.test(lines[first + 1] || '') && !lines[first + 2];
+  const lines = text.split(/\r?\n/).map((line) => stripBom(line).trim());
+  // Every clipping is the book's name, then "- … | …" with its place or day in figures, an empty line, the words, and a
+  // line of "=". A file of clippings begins with one, and after that line comes the next one or nothing. A page of your
+  // own with a heading underlined goes on with other words.
+  const next = (from) => { while (from < lines.length && !lines[from]) from++; return from; };
+  const clippingAt = (i) => /^[-–—](?=.*\|)(?=.*\p{Nd})/u.test(lines[i + 1] || '') && lines[i + 2] === '';
+  const first = next(0);
+  if (!clippingAt(first)) return false;
+  const end = lines.findIndex((line, i) => i > first + 2 && /^={8,}$/.test(line));
+  return end > 0 && (next(end + 1) === lines.length || clippingAt(next(end + 1)));
 }
 
 function looksLikeKindleHtmlText(text) {
