@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
+import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
@@ -261,6 +261,7 @@ export async function note(P, at) {
       });
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
+      wroteIn(P.path, saved, text);
       saved = text;
       learn(s.note);
       aside.say(s.note);
@@ -356,6 +357,7 @@ export async function note(P, at) {
     wasIn(P.path);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
+    wroteIn(P.path, given || '', text);
     saved = text;
     untitled = !fileName(title.value);
     sayName(asked);
@@ -404,6 +406,7 @@ export async function note(P, at) {
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       wasIn(to, P.path);
+      lastWroteMoved(P.path, to);
       P.path = to;
       untitled = false;
       sayName(asked);

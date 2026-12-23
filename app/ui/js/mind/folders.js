@@ -124,6 +124,21 @@ export function wasIn(what, before) {
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
 }
+/** Where you last wrote in a note, { path, at }, for the morning page: the end of what you put in. Nothing once you write in a manuscript again
+    (places/studio.js). What you only took out, and a box you ticked, are not writing. */
+export function wroteIn(path, was, text) {
+  let a = 0, b = 0;
+  const most = Math.min(was.length, text.length);
+  while (a < most && was[a] === text[a]) a++;
+  while (b < most - a && was.at(-1 - b) === text.at(-1 - b)) b++;
+  const put = text.slice(a, text.length - b), ticked = /^[xX]$/.test(put) && text[a - 1] === '[' && text[a + 1] === ']';
+  if (/[\p{L}\p{N}]/u.test(put) && !ticked) store.set('last.note', { path, at: text.length - b });
+}
+/** The note you last wrote in has another name, or lies elsewhere. */
+export function lastWroteMoved(from, to) {
+  const last = store.get('last.note', null), path = last && newName(last.path, { from, to });
+  if (path) store.set('last.note', { ...last, path });
+}
 export async function lastNotes() {
   const paths = store.get('lately', []).filter(x => x[0] !== '#');
   if (!paths.length) return [];
@@ -452,6 +467,7 @@ async function move(from, to, isFolder) {
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
   const done = await posted;
+  lastWroteMoved(from, to);
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.

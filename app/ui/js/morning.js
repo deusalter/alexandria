@@ -3,6 +3,8 @@
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
+import { stem, toNote } from './mind/folders.js';
+import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';
 
 export const KINDS = ['writing', 'reading', 'found', 'marked', 'question'];
@@ -22,9 +24,9 @@ export const madeFor = async day => (await api('GET', '/api/morning?day=' + day)
 export async function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
   if (!again) store.set('opened', day);
-  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
+  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
-  const made = plan(now, null, await comingBack(day));
+  const made = plan(now, null, (await Promise.all([comingBack(day), lastNote()]))[0]);
   return !!made && (!made.page.same || !!(await madeFor(day)));
 }
 
@@ -107,7 +109,36 @@ export function near(words, at, most) {
   return { words: em + words.slice(from, to) + clause(rest, (most - count(words.slice(from, to))) / 1.3), at: at == null ? null : at - from + em.length, whole: !from };
 }
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
-function writing() {
+/** Takes out of a text, or puts in place of, what `by` finds, and says where a place in it is then. */
+const without = (text, at, by, put = () => '') => {
+  let out = '', from = 0, to = at;
+  for (const m of text.matchAll(by)) {
+    const words = put(m) || '', end = m.index + m[0].length;
+    if (at >= end) to -= m[0].length - words.length; else if (at > m.index) to = out.length + m.index - from + words.length;
+    out += text.slice(from, m.index) + words; from = end;
+  }
+  return [out + text.slice(from), to];
+};
+/** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
+const MARKUP = [[/\r/g], [/^---\n[\s\S]*?\n---(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+  [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
+const asRead = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
+let noted = null; // the note you last wrote in, as it is now: { path, at, content }
+/** Reads it, once what you wrote there a moment ago is in its file. */
+async function lastNote() {
+  const late = new Promise(done => { setTimeout(done, 2500); });
+  await Promise.race([allKept(), late]);
+  const last = store.get('last.note', null), got = last && await Promise.race([api('GET', '/api/notes/file?path=' + encodeURIComponent(last.path)).catch(() => null), late]);
+  noted = typeof got?.note?.content === 'string' ? { ...last, content: got.note.content } : null;
+}
+function inNote() {
+  const found = noted && brokenAt(...asRead(noted.content, noted.at)); if (!found) return null;
+  const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(asRead(head)[0], name), keys: ['last.note'], mark: `${noted.path} ${hash(found.words)}`, ...found };
+}
+/** What you wrote last: in a note, if you have not written in a manuscript since, or in a manuscript. */
+const writing = () => inNote() || inDraft();
+function inDraft() {
   const [id, nn] = String(store.get('last.studio', '') || '').split('/'), drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => bodyOf(c)));
   const ms = drafts.find(m => m.id === id) || drafts.sort((a, b) => (edited(a) < edited(b) ? 1 : -1))[0];
   if (!ms) return null;
@@ -279,7 +310,7 @@ function plan(now, by = null, back = null) {
   if (quiet) things.push(quiet);
   if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page
   if (!page) {
-    const at = String(store.get('lastPlace', '')), last = at.startsWith('#studio') ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
+    const at = String(store.get('lastPlace', '')), last = /^#(studio|human-memory\/n\/)/.test(at) ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
     page = compose({ day, have: (quiet ? [quiet] : fresh.length ? fresh : things).map(t => t.kind), past, last });
     page.stood = Object.fromEntries(places.map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
     if (marks.length) page.marked = marks.map(t => t.kept);
@@ -324,7 +355,7 @@ export function keepMark(t, change) {
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
-  const made = plan(now, by, await comingBack(dayOf(now)));
+  const made = plan(now, by, (await Promise.all([comingBack(dayOf(now)), lastNote()]))[0]);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
   standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };

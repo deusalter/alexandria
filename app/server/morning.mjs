@@ -53,7 +53,7 @@ const round = (s, at, room) => { const from = at > room ? s.indexOf(' ', at - ro
 const hash = (s) => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
 const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 /** Where you are in your draft and your book: when this changes, a page made earlier may be made again. */
-const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
+const stands = (state) => JSON.stringify([...(state['last.note'] ? [state['last.note']] : []), state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
 
 /** A chapter without your notes to yourself, and without the paragraphs that quote something you keep from agents. What is taken out keeps its place until `closed`. */
 function forAgents(body, open) {
@@ -74,7 +74,9 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const open = (ref) => { const d = ref && all.find((x) => x.id === ref); return d ? (d.nodes || []).every((n) => open(n.ref)) : !!ref && !privacy.isExcluded({ ref }); };
   const items = [], kinds = [];
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
-  if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
+  // What they wrote last may be a note (ui/js/morning.js). It can stand on the page; its words are not sent.
+  if (state['last.note']) { if (asked || !rests(state, 'writing', 'last.note')) kinds.push('writing'); }
+  else if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
     const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
     if (body) kinds.push('writing');
