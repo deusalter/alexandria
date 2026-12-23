@@ -347,19 +347,189 @@ async function run() {
       assert.ok(A.annotations.some((a) => a.id === annotationId && a.workId === work1Id && a.textId === text1Id));
     });
 
-    // 6. Conflict restore assigns -restored-1 id and updates textIds cleanly
-    await check('POST /api/trash/:id/restore resolves id conflict without overwriting', async () => {
+    // 6. Trash + re-import exact same file + restore preserves ALL user details, reading state, chapter text, and merges new additions
+    await check('Trash + re-import same file + restore preserves details, reading state, chapter blocks, and merges additions', async () => {
+      const tinyPng = Buffer.from(
+        '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000e49444154789c63604002300000001e00072a61448e0000000049454e44ae426082',
+        'hex'
+      );
+      const coverRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work1Id)}/cover`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png', 'X-Alexandria-Token': srv.token },
+        body: tinyPng,
+      });
+      assert.equal(coverRes.status, 200);
+
+      const patch = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(work1Id)}`, {
+        title: 'My Own Title',
+        author: 'My Own Author',
+        status: 'finished',
+        kind: 'essay',
+        language: 'French',
+        year: 1851,
+        note: 'Original reading note before trash.',
+        tags: ['Maritime', 'Favorites'],
+        collections: ['Sea Shelf'],
+        series: 'Voyages',
+        quotable: false,
+        spineColor: '#2a4d69',
+      });
+      assert.equal(patch.status, 200);
+
+      // Simulate reading state (progress, timesRead, lastOpened, acquired, motifs) and an OCR-appended chapter block
+      const work1MetaPath = path.join(tmpArchive, 'books', work1Id, 'meta.json');
+      const curMeta = JSON.parse(await fs.readFile(work1MetaPath, 'utf8'));
+      curMeta.progress = 1;
+      curMeta.timesRead = 3;
+      curMeta.lastOpened = '2025-05-05';
+      curMeta.acquired = '2020-01-01';
+      curMeta.motifs = ['storm'];
+      await fs.writeFile(work1MetaPath, JSON.stringify(curMeta, null, 2) + '\n', 'utf8');
+
+      const ch1Path = path.join(tmpArchive, 'books', work1Id, 'text', '001.json');
+      const ch1Before = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      const ocrBlockId = `${ch1Before.id}:99`;
+      ch1Before.blocks.push({ id: ocrBlockId, n: 99, kind: 'p', type: 'para', text: 'Recognised scanned passage kept intact.' });
+      await fs.writeFile(ch1Path, JSON.stringify(ch1Before, null, 2) + '\n', 'utf8');
+
+      // (a) Active copy has empty note after re-import -> restores trashed folder with ALL user fields, reading state, custom cover, and chapter blocks
+      const delEmpty = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
+      assert.equal(delEmpty.status, 200);
+      const reimpEmpty = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
+      assert.equal(reimpEmpty.work.id, work1Id);
+      assert.equal(reimpEmpty.work.title, 'Sea Chart');
+
+      const resEmpty = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(delEmpty.json.id)}/restore`);
+      assert.equal(resEmpty.status, 200);
+      assert.equal(resEmpty.json?.merged, true);
+      assert.equal(resEmpty.json?.work?.id, work1Id);
+      assert.equal(resEmpty.json.work.title, 'My Own Title');
+      assert.equal(resEmpty.json.work.author, 'My Own Author');
+      assert.equal(resEmpty.json.work.status, 'finished');
+      assert.equal(resEmpty.json.work.progress, 1);
+      assert.equal(resEmpty.json.work.timesRead, 3);
+      assert.equal(resEmpty.json.work.lastOpened, '2025-05-05');
+      assert.equal(resEmpty.json.work.acquired, '2020-01-01');
+      assert.equal(resEmpty.json.work.kind, 'essay');
+      assert.equal(resEmpty.json.work.language, 'French');
+      assert.equal(resEmpty.json.work.year, 1851);
+      assert.deepEqual(resEmpty.json.work.motifs, ['storm']);
+      assert.equal(resEmpty.json.work.note, 'Original reading note before trash.');
+      assert.equal(resEmpty.json.work.coverCustom, true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', work1Id, resEmpty.json.work.cover.file)), true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', `${work1Id}-restored-1`)), false);
+      const ch1AfterEmpty = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      assert.ok(ch1AfterEmpty.blocks.some((b) => b.id === ocrBlockId && b.text.includes('Recognised scanned passage')), 'Restored chapter must keep recognised blocks');
+
+      // (b) Active copy also received a new note and tag; verify retry after failed trash/replaced setup does not duplicate notes
       const del = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
       assert.equal(del.status, 200);
+      const sameTrashId = del.json.id;
+
       const reimp = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
       assert.equal(reimp.work.id, work1Id);
+      await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(work1Id)}`, {
+        tags: ['NewTag'],
+        note: 'Second note added after re-import.',
+      });
+
+      // Block trash/replaced with a temporary file, force restore failure, unblock, then retry cleanly
+      const replacedDirPath = path.join(tmpArchive, 'trash', 'replaced');
+      await fs.rm(replacedDirPath, { recursive: true, force: true });
+      await fs.writeFile(replacedDirPath, 'blocker', 'utf8');
+      await assert.rejects(() => restoreWork(tmpArchive, sameTrashId));
+      await fs.unlink(replacedDirPath);
+
+      const res = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(sameTrashId)}/restore`);
+      assert.equal(res.status, 200);
+      assert.equal(res.json?.ok, true);
+      assert.equal(res.json?.merged, true);
+      assert.equal(res.json?.work?.id, work1Id, 'Must merge into the active work instead of creating -restored-1');
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', `${work1Id}-restored-1`)), false);
+      assert.equal(res.json.work.title, 'My Own Title');
+      assert.equal(res.json.work.status, 'finished');
+      assert.deepEqual(res.json.work.tags, ['Maritime', 'Favorites', 'NewTag']);
+      assert.deepEqual(res.json.work.collections, ['Sea Shelf']);
+      assert.equal(res.json.work.series, 'Voyages');
+      assert.equal(res.json.work.quotable, false);
+      assert.equal(res.json.work.spineColor, '#2a4d69');
+      assert.equal(res.json.work.coverCustom, true);
+      assert.equal(res.json.work.note, 'Original reading note before trash.\n\nSecond note added after re-import.');
+
+      // Superseded copy lives in archive trash/replaced/ (not hidden .trash/) and GET /api/trash no longer lists the merged item
+      const replacedEntries = await fs.readdir(replacedDirPath);
+      assert.ok(replacedEntries.some((name) => name.startsWith(`restore-${work1Id}-`)), 'Superseded re-import must be kept in trash/replaced/');
+      const trashAfter = await apiJson(srv.baseUrl, 'GET', '/api/trash');
+      assert.equal(trashAfter.json.items.some((x) => x.id === sameTrashId), false);
+      const A = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: { 'X-Alexandria-Token': srv.token } })).text());
+      assert.equal(A.works.filter((w) => w.id.startsWith(work1Id)).length, 1);
+      assert.ok(A.annotations.some((a) => a.id === annotationId && a.workId === work1Id));
+
+      // (c) Active re-imported copy has strictly more recognised OCR pages (meta.ocr.done) ->
+      //     active copy's recognised chapters and OCR state stay while trashed copy's details are restored
+      const delBeforeOcr = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(work1Id)}`);
+      assert.equal(delBeforeOcr.status, 200);
+      const reimpForOcr = await importEpub(srv.baseUrl, epub1Buf, 'sea-chart.epub');
+      assert.equal(reimpForOcr.work.id, work1Id);
+
+      const activeMetaOcr = JSON.parse(await fs.readFile(work1MetaPath, 'utf8'));
+      activeMetaOcr.ocr = { status: 'done', done: 5, total: 5, lang: 'en' };
+      activeMetaOcr.ocrProgress = { ...activeMetaOcr.ocr };
+      await fs.writeFile(work1MetaPath, JSON.stringify(activeMetaOcr, null, 2) + '\n', 'utf8');
+
+      const activeChOcr = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      const activeOcrBlockId = `${activeChOcr.id}:200`;
+      activeChOcr.blocks.push({ id: activeOcrBlockId, n: 200, kind: 'p', type: 'para', text: 'Newly recognised active OCR text.' });
+      await fs.writeFile(ch1Path, JSON.stringify(activeChOcr, null, 2) + '\n', 'utf8');
+
+      const resKeepActive = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(delBeforeOcr.json.id)}/restore`);
+      assert.equal(resKeepActive.status, 200);
+      assert.equal(resKeepActive.json?.merged, true);
+      assert.equal(resKeepActive.json?.work?.id, work1Id);
+      assert.equal(resKeepActive.json.work.title, 'My Own Title', 'Trashed details must still be restored when keeping active OCR chapters');
+      assert.equal(resKeepActive.json.work.status, 'finished');
+      assert.equal(resKeepActive.json.work.ocr?.done, 5, 'Active OCR progress must be preserved');
+      assert.equal(resKeepActive.json.work.coverCustom, true, 'Trashed custom cover must be carried over');
+      const chAfterKeepActive = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+      assert.ok(
+        chAfterKeepActive.blocks.some((b) => b.id === activeOcrBlockId && b.text.includes('Newly recognised active OCR text.')),
+        'Active copy recognised chapter text must not be discarded when meta.ocr.done is higher'
+      );
+    });
+
+    // 6b. Conflict restore assigns -restored-1 id when a DIFFERENT book occupies originalId
+    await check('POST /api/trash/:id/restore resolves id conflict with different book without overwriting', async () => {
+      const conflictBuf = buildEpub({
+        title: 'Conflict Book',
+        author: 'Jane Writer',
+        bodyParagraph: 'Original text of the book that will be trashed before another occupies its slot.',
+      });
+      const imp = await importEpub(srv.baseUrl, conflictBuf, 'conflict-book.epub');
+      const cid = imp.work.id;
+      const del = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(cid)}`);
+      assert.equal(del.status, 200);
+
+      const occupantDir = path.join(tmpArchive, 'books', cid);
+      await fs.mkdir(path.join(occupantDir, 'text'), { recursive: true });
+      await fs.writeFile(
+        path.join(occupantDir, 'meta.json'),
+        JSON.stringify({
+          id: cid,
+          title: 'Different Occupant Book',
+          author: 'Other Author',
+          sourceHash: '11'.repeat(32),
+          textIds: [`t-${cid.replace(/^w-/, '')}-1`],
+        }) + '\n',
+        'utf8'
+      );
 
       const res = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(del.json.id)}/restore`);
       assert.equal(res.status, 200);
+      assert.equal(res.json?.merged, undefined);
       const restoredId = res.json?.work?.id;
-      assert.equal(restoredId, `${work1Id}-restored-1`);
+      assert.equal(restoredId, `${cid}-restored-1`);
       assert.ok(res.json.work.textIds[0].startsWith(`t-${restoredId.replace(/^w-/, '')}-`));
-      assert.equal(await pathExists(path.join(tmpArchive, 'books', work1Id, 'meta.json')), true);
+      assert.equal(await pathExists(path.join(tmpArchive, 'books', cid, 'meta.json')), true);
       assert.equal(await pathExists(path.join(tmpArchive, 'books', restoredId, 'meta.json')), true);
     });
 
