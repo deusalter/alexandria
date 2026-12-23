@@ -59,7 +59,7 @@ try {
     const pdf = await getDocument({ data: new Uint8Array((await exportManuscriptPdf(dir, manuscript.id)).buffer), verbosity: 0 }).promise, lines = []; let over = 0;
     for (let n = 1; n <= pdf.numPages; n++) {
       const rows = []; for (const i of (await (await pdf.getPage(n)).getTextContent()).items) { const y = Math.round(i.transform[5]), row = rows.at(-1); if (row && Math.abs(row.y - y) < 3) row.s += i.str; else if (i.str) rows.push({ y, s: i.str }); }
-      const said = rows.map((r) => r.s.trim()).filter((s) => s && !/^\d*(?:addresses|part\d+)?\d*$/i.test(s.replace(/\s/g, ''))); if (/[-a-z\d]$/.test(said.at(-1) || '') && !/ /.test(said.at(-1))) over++; lines.push(...said);
+      const said = rows.map((r) => r.s.trim()).filter((s) => s && !/^\d*(?:addresses|part\d+)?\d*$/i.test(s.replace(/\s/g, ''))); const last = (said.at(-1) || '').split(' ').at(-1); if (last.length > 8 && long.includes(last)) over++; lines.push(...said);
     }
     const spoilt = lines.filter((s) => /[-/=&?_.] [a-z\d]/.test(s)); assert.deepEqual(spoilt, [], 'a space in it');
     const kept = lines.join('').replace(/\s/g, '').split('canbereadthere,at').slice(1); assert.equal(kept.length, all);
