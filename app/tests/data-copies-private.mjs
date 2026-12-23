@@ -543,6 +543,38 @@ try {
     assert.equal(await fs.readFile(at('privacy/exclusions.json'), 'utf8'), before);
   });
 
+  await check('a private entry with an id of its own stays private when you copy its file, whichever of the two has the id then', async () => {
+    const text = (name) => `---\nid: h-${name.toLowerCase()}\ndate: 2025-11-01\n---\n\nThe barge of ${name}.\n`;
+    const is = async (...names) => {
+      const ids = await until(names);
+      return Object.fromEntries(await Promise.all(names.map(async (n) => [n, await isExcluded(dir, ids[n])])));
+    };
+    await put(yours('Moor'), text('Moor'));
+    await put(yours('Alder'), text('Alder'));
+    await until(['Moor', 'Alder']);
+    await shut('h-moor');
+    await put(yours('Birch'), text('Moor'));
+    const ids = await until(['Birch']);
+    assert.deepEqual([ids.Birch, ids.Moor === 'h-moor'], ['h-moor', false], 'The copy has its id');
+    assert.deepEqual(await is('Moor', 'Birch', 'Alder'), { Moor: true, Birch: true, Alder: false });
+    // Each is opened by itself, and the other stays private, also when it has its id again.
+    const moor = (await entries()).Moor;
+    await ask('DELETE', '/api/privacy/exclusions?ref=h-moor');
+    assert.deepEqual(await is('Moor', 'Birch'), { Moor: true, Birch: false });
+    await fs.rm(at(yours('Birch')));
+    const end = Date.now() + 6000;
+    while ((await entries()).Moor !== 'h-moor' && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
+    assert.equal((await entries()).Moor, 'h-moor');
+    assert.deepEqual(await is('Moor'), { Moor: true });
+    // The one that has lost its id is opened, and the one that has it stays private.
+    await put(yours('Birch'), text('Moor'));
+    await until(['Birch']);
+    while ((await entries()).Moor === 'h-moor' && Date.now() < end + 6000) await new Promise((r) => setTimeout(r, 40));
+    await shut('h-moor');
+    await ask('DELETE', `/api/privacy/exclusions?ref=${moor}`);
+    assert.deepEqual(await is('Moor', 'Birch'), { Moor: false, Birch: true });
+  });
+
   await check('rules that cannot be read keep nobody from writing', async () => {
     const file = at('privacy/exclusions.json');
     const kept = await fs.readFile(file, 'utf8');

@@ -109,7 +109,7 @@ export function giveIds(entries) {
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
- * date: `{ file, long, undated }`;
+ * date, and the id that is written in it: `{ file, long, undated, says }`;
  * `names`, the names of all the files.
  */
 export async function idsOfEntries(dirAbs) {
@@ -143,7 +143,8 @@ export async function idsOfEntries(dirAbs) {
     shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
-  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
+  // Two files can have one `id` written in them, when you copied one: then only the first is known by it.
+  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) === id ? null : long, undated, says: own(rel) });
   return { carried, besides, given, names: new Set(names) };
 }
 
