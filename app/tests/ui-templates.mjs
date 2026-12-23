@@ -256,7 +256,7 @@ try {
     const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb), box = await ebb.boundingBox();
     await page.mouse.move(box.x + 30, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 32, box.y + box.height / 2 + 1);
+    await page.mouse.move(box.x + 30, box.y + box.height / 2 + 2); // straight down: sideways it may pass half a letter, which selects it
     const held = await y(ebb);
     await page.mouse.up();
     must(held === was && (await y(ebb)) === was, 'the page moved under the pointer: ' + [was, held, await y(ebb)]);
