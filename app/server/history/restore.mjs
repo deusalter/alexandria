@@ -54,6 +54,44 @@ function sha256Buf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * What a draft's manuscript.json says apart from the counts and times that every saved chapter changes;
+ * null for other files.
+ */
+function draftShape(rel, buf) {
+  if (!buf || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(rel)) return null;
+  const kept = (key, value) => (['words', 'rev', 'status', 'lastEdited', 'updated', 'nextN'].includes(key) ? undefined : value);
+  try {
+    return sha256Buf(JSON.stringify(JSON.parse(buf.toString('utf8')), kept));
+  } catch {
+    return null;
+  }
+}
+
+const draftOf = (rel) => /^manuscripts\/([^/]+)\//.exec(rel)?.[1] || null;
+
+/**
+ * Drafts an undo leaves whole. A draft's manuscript.json names the file of every chapter, so the two go
+ * back together: not when you changed the titles or the order since, and not when you wrote in a chapter
+ * whose file the older manuscript.json does not name. Your new words would drop out of the draft.
+ */
+async function draftsToLeaveWhole(base, record, leftFiles) {
+  const whole = new Set();
+  for (const draft of new Set(leftFiles.map(draftOf).filter(Boolean))) {
+    const names = `manuscripts/${draft}/manuscript.json`;
+    const f = record.files.find((x) => x && normalizePosix(x.path) === names);
+    let chapters = [];
+    try {
+      chapters = JSON.parse((await readHistoryObject(base, f.obj, f.sha256)).toString('utf8')).chapters;
+    } catch {
+      // There was no such draft, or it cannot be read: then no chapter of it is named.
+    }
+    const named = new Set((Array.isArray(chapters) ? chapters : []).map((c) => `manuscripts/${draft}/${c?.file}`));
+    if (leftFiles.some((rel) => draftOf(rel) === draft && !named.has(rel))) whole.add(draft);
+  }
+  return whole;
+}
+
 function formatStamp(nowMs = Date.now()) {
   return new Date(nowMs)
     .toISOString()
@@ -200,7 +238,8 @@ async function refreshLiveIndexes(archiveDir) {
  *   stays and the report says which.
  * - The checkpoint made before the restore remembers which files the restore brought back
  *   (`addedByRestore`). Restoring that checkpoint is the undo: it moves those files to `.trash/` again,
- *   also with `keepNewerFiles`, unless they were changed since.
+ *   also with `keepNewerFiles`, unless they were changed since. With `undo` it takes back only what that
+ *   restore did (`changedByRestore`): a file you changed or deleted since stays as it is (`leftFiles`).
  */
 export async function restoreArchiveToDay(
   archiveDir,
@@ -208,12 +247,14 @@ export async function restoreArchiveToDay(
   {
     keepNewerFiles = true,
     createCheckpoint = true,
+    undo = false,
     _faultAfter = null,
     _beforeWrite = null,
   } = {}
 ) {
   const base = path.resolve(archiveDir);
   assertValidSnapshotId(snapshotId);
+  if (undo) keepNewerFiles = true;
 
   return withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
@@ -236,6 +277,11 @@ export async function restoreArchiveToDay(
       if (!record || !Array.isArray(record.files)) {
         throw httpError(404, 'That day snapshot was not found.');
       }
+      if (undo && !Array.isArray(record.changedByRestore)) {
+        throw httpError(409, 'No restore was made from this point, so there is nothing to undo.');
+      }
+      const byThatRestore = new Map((undo ? record.changedByRestore : []).map((x) => [normalizePosix(x?.path), x]));
+      const leftFiles = [];
 
       // 1. Verify every required object blob BEFORE touching any live file.
       //    Only the bytes that differ from the live file are kept in memory.
@@ -272,6 +318,16 @@ export async function restoreArchiveToDay(
           }
           return;
         }
+        const did = byThatRestore.get(rel);
+        if (undo && !did) {
+          const live = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+          if (live && sha256Buf(live) === f.sha256) unchangedFiles += 1;
+          else {
+            const shape = draftShape(rel, live);
+            if (!shape || shape !== draftShape(rel, await readHistoryObject(base, f.obj, f.sha256))) leftFiles.push(rel);
+          }
+          return;
+        }
         const buf = await readHistoryObject(base, f.obj, f.sha256);
         if (!buf) {
           throw httpError(
@@ -282,6 +338,10 @@ export async function restoreArchiveToDay(
         const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
         if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
+          return;
+        }
+        if (undo && did.sha256 !== (curBuf ? sha256Buf(curBuf) : null) && !(did.shape && did.shape === draftShape(rel, curBuf))) {
+          leftFiles.push(rel);
           return;
         }
         toRestore.push({
@@ -320,6 +380,14 @@ export async function restoreArchiveToDay(
           const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
           const beforeSha = curBuf && sha256Buf(curBuf);
           if (curBuf && beforeSha === broughtBack.get(rel)) toRemove.push({ path: rel, beforeSha });
+          else if (undo && curBuf) leftFiles.push(rel);
+        }
+        if (undo) {
+          const wholeDrafts = await draftsToLeaveWhole(base, record, leftFiles);
+          for (const list of [toRestore, toRemove]) {
+            for (const x of list) if (wholeDrafts.has(draftOf(x.path))) leftFiles.push(x.path);
+            list.splice(0, list.length, ...list.filter((x) => !wholeDrafts.has(draftOf(x.path))));
+          }
         }
       } else {
         for (const rel of newerFiles) {
@@ -332,7 +400,8 @@ export async function restoreArchiveToDay(
 
       // Going back to the checkpoint made before a restore also takes back the rules that restore added,
       // for notes that are then gone or as they were. A note you changed since keeps its rule.
-      const newerNow = new Set(newerFiles);
+      leftFiles.sort();
+      const newerNow = new Set([...newerFiles, ...leftFiles]);
       for (const x of toRemove) newerNow.delete(x.path);
       const rulesToForget = (Array.isArray(record.madePrivateByRestore) ? record.madePrivateByRestore : []).filter(
         (rel) => typeof rel === 'string' && !newerNow.has(rel)
@@ -356,6 +425,7 @@ export async function restoreArchiveToDay(
           removedFiles: 0,
           madePrivate: [],
           changedMeanwhile: [],
+          leftFiles,
           booksNotBroughtBack,
           preservedAt: null,
           warnings,
@@ -374,15 +444,22 @@ export async function restoreArchiveToDay(
         });
         checkpointId = cp.id;
         const added = toRestore.filter((x) => !x.existedBefore).map((x) => ({ path: x.path, sha256: x.sha256 }));
-        if (added.length > 0 || madePrivate.length > 0) {
-          const cpPath = safeResolve(daysDir, `${checkpointId}.json`);
-          const cpRecord = await readJsonIfExists(cpPath, null);
-          await atomicWriteJson(cpPath, {
-            ...cpRecord,
-            ...(added.length > 0 ? { addedByRestore: added } : {}),
-            ...(madePrivate.length > 0 ? { madePrivateByRestore: madePrivate } : {}),
-          });
-        }
+        // What the restore leaves in the files that were here: `sha256` is null for one it takes away.
+        const changed = [
+          ...toRestore.filter((x) => x.existedBefore).map((x) => {
+            const shape = draftShape(x.path, x.buf);
+            return { path: x.path, sha256: x.sha256, ...(shape ? { shape } : {}) };
+          }),
+          ...toRemove.map((x) => ({ path: x.path, sha256: null })),
+        ];
+        const cpPath = safeResolve(daysDir, `${checkpointId}.json`);
+        const cpRecord = await readJsonIfExists(cpPath, null);
+        await atomicWriteJson(cpPath, {
+          ...cpRecord,
+          changedByRestore: changed,
+          ...(added.length > 0 ? { addedByRestore: added } : {}),
+          ...(madePrivate.length > 0 ? { madePrivateByRestore: madePrivate } : {}),
+        });
       }
 
       // 4. Stage all target bytes and persist the recovery journal (`phase: 'staging'`).
@@ -545,6 +622,7 @@ export async function restoreArchiveToDay(
         removedFiles,
         madePrivate: madePrivate.filter((rel) => !changedMeanwhile.includes(rel)),
         changedMeanwhile,
+        leftFiles,
         booksNotBroughtBack,
         preservedAt: preservedRel,
         warnings,
@@ -583,11 +661,12 @@ export async function restoreArchiveToDay(
 export async function restoreArchiveToDaySafe(
   archiveDir,
   snapshotId,
-  { keepNewerFiles = true, createCheckpoint = true, _faultAfter = null, _beforeWrite = null } = {}
+  { keepNewerFiles = true, createCheckpoint = true, undo = false, _faultAfter = null, _beforeWrite = null } = {}
 ) {
   return restoreArchiveToDay(archiveDir, snapshotId, {
     keepNewerFiles,
     createCheckpoint,
+    undo,
     _faultAfter,
     _beforeWrite,
   });

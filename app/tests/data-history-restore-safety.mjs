@@ -396,6 +396,123 @@ try {
     assert.match(await read(dir, 'notes/w-tides.jsonl'), /Mine/);
   });
 
+  await check('the undo leaves everything written since the restore, and says so', async () => {
+    const draft = (chapters) => `${JSON.stringify({ id: 'ms-sea', title: 'Sea', chapters })}\n`;
+    const one = { n: 1, title: 'One', file: '01-one.md' };
+    const dir = await archive('undo-keeps', {
+      ...Object.fromEntries(['Same', 'Same 2', 'Back', 'Back 2', 'Gone', 'Gone 2'].map((n) => [note(n), `day ${n}\n`])),
+      'manuscripts/ms-sea/manuscript.json': draft([one]),
+      'manuscripts/ms-sea/01-one.md': 'day one\n',
+      'manuscripts/ms-old/manuscript.json': draft([one]),
+      'manuscripts/ms-old/01-one.md': 'old one\n',
+    });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    for (const n of ['Back', 'Back 2']) await write(dir, note(n), `now ${n}\n`);
+    for (const n of ['Gone', 'Gone 2']) await fs.unlink(abs(dir, note(n)));
+    await fs.rm(abs(dir, 'manuscripts/ms-old'), { recursive: true });
+    await write(dir, 'manuscripts/ms-sea/01-one.md', 'now one\n');
+    await write(dir, 'manuscripts/ms-sea/manuscript.json', draft([{ ...one, title: 'Uno' }]));
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.leftFiles, []);
+
+    for (const n of ['Same', 'Back', 'Gone', 'New']) await write(dir, note(n), `later ${n}\n`);
+    await write(dir, 'manuscripts/ms-sea/01-one.md', 'later one\n');
+    await write(dir, 'manuscripts/ms-sea/manuscript.json', draft([{ ...one, words: 2, lastEdited: '2026-12-22' }]));
+    await write(dir, 'manuscripts/ms-old/01-one.md', 'later old one\n');
+    const back = await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true, keepNewerFiles: false });
+    for (const n of ['Same', 'Back', 'Gone', 'New']) assert.equal(await read(dir, note(n)), `later ${n}\n`);
+    assert.equal(await read(dir, 'manuscripts/ms-sea/01-one.md'), 'later one\n');
+    assert.equal(await read(dir, 'manuscripts/ms-old/01-one.md'), 'later old one\n');
+    assert.ok(await read(dir, 'manuscripts/ms-old/manuscript.json'), 'A chapter that stays keeps its draft');
+    assert.equal(await read(dir, note('Same 2')), 'day Same 2\n');
+    assert.equal(await read(dir, note('Back 2')), 'now Back 2\n');
+    assert.equal(await read(dir, note('Gone 2')), null);
+    assert.match(await read(dir, 'manuscripts/ms-sea/manuscript.json'), /Uno/, 'Saving a chapter does not hold back the draft\'s order');
+    assert.deepEqual(back.leftFiles, [
+      'manuscripts/ms-old/01-one.md', 'manuscripts/ms-old/manuscript.json', 'manuscripts/ms-sea/01-one.md', note('Back'), note('Gone'), note('Same'),
+    ]);
+
+    const again = await restoreArchiveToDaySafe(dir, back.checkpointId, { undo: true });
+    assert.equal(await read(dir, note('Back 2')), 'day Back 2\n', 'The undo can be undone');
+    assert.equal(await read(dir, note('Gone 2')), 'day Gone 2\n');
+    assert.deepEqual(again.leftFiles, []);
+    await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { undo: true }), { statusCode: 409 });
+    await forgetHistoryPaths(dir, { relPath: note('Back 2') });
+    assert.doesNotMatch(await read(dir, `history/days/${there.checkpointId}.json`), /Back 2/);
+  });
+
+  await check('the undo never takes new words out of a draft', async () => {
+    const dir = await archive('undo-draft', {});
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const api = async (method, url, body) => {
+        const base = `http://${srv.host}:${srv.port}`;
+        const headers = { Origin: base, 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+        const res = await fetch(base + url, { method, headers, body: body && JSON.stringify(body) });
+        const json = await res.json();
+        assert.ok(res.ok, `${method} ${url}: ${res.status} ${json.error}`);
+        return json;
+      };
+      const draft = async (id) => (await api('GET', `/api/manuscripts/${id}/draft`));
+      const files = (id) => fs.readdir(abs(dir, `manuscripts/${id}`)).then((l) => l.filter((n) => n.endsWith('.md')).sort());
+      const save = async (id, chapters) => {
+        const key = (c) => String(c.n).padStart(2, '0');
+        const order = chapters.map(({ n, title }) => ({ n, title }));
+        const texts = Object.fromEntries(chapters.map((c) => [key(c), c.text]));
+        const base = Object.fromEntries((await draft(id)).manuscript.chapters.map((c) => [key(c), c.rev]));
+        return api('PUT', `/api/manuscripts/${id}/draft`, { base, order, texts });
+      };
+      for (const [name, after] of Object.entries({
+        words: [{ n: 1, title: 'First', text: 'text\nA whole new page of writing.\n' }, { n: 2, title: 'Two', text: 'two\n' }],
+        titles: [{ n: 1, title: 'First', text: 'text\n' }, { n: 2, title: 'Another', text: 'two\n' }],
+      })) {
+        const { id } = (await api('POST', '/api/manuscripts', { title: name })).manuscript;
+        await save(id, [{ n: 1, title: 'First', text: 'text\n' }, { n: 2, title: 'Two', text: 'two\n' }]);
+        const day = await captureArchiveSnapshot(dir, { ...daysOf, name, auto: false, checkpoint: true });
+        await save(id, [{ n: 1, title: 'Second', text: 'text\n' }, { n: 2, title: 'Two', text: 'two, later\n' }]);
+        const there = await api('POST', `/api/history/days/${day.id}/restore`, {});
+        assert.deepEqual((await draft(id)).manuscript.chapters.map((c) => c.title), ['First', 'Two'], name);
+        await save(id, after);
+        const wanted = await draft(id);
+        const back = await api('POST', `/api/history/days/${there.checkpointId}/restore`, { undo: true });
+        const got = await draft(id);
+        assert.deepEqual(got.manuscript.chapters.map((c) => [c.title, c.words]), wanted.manuscript.chapters.map((c) => [c.title, c.words]), name);
+        assert.ok(back.leftFiles.includes(`manuscripts/${id}/manuscript.json`), name);
+        assert.ok((await files(id)).includes('01-first.md'), name);
+      }
+    } finally {
+      await srv.close();
+    }
+  });
+
+  await check('the undo puts back what the restore took away, unless you deleted or wrote it since', async () => {
+    const dir = await archive('undo-removed', { [note('1')]: 'day 1\n', [note('2')]: 'day 2\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    for (const n of ['New', 'New 2']) await write(dir, note(n), `${n}\n`);
+    await write(dir, note('1'), 'now 1\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id, { keepNewerFiles: false });
+    await write(dir, note('New'), 'another\n');
+    for (const n of ['1', '2']) await fs.unlink(abs(dir, note(n)));
+    const back = await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
+    assert.deepEqual([await read(dir, note('New')), await read(dir, note('New 2'))], ['another\n', 'New 2\n']);
+    assert.deepEqual([await read(dir, note('1')), await read(dir, note('2'))], [null, null]);
+    assert.deepEqual(back.leftFiles, [note('1'), note('2'), note('New')]);
+  });
+
+  await check('a note the restore made private and you wrote on stays private after the undo', async () => {
+    const dir = await archive('undo-private', { [note('Journal')]: JOURNAL });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await setFolderAgentAccess(dir, 'Private', false);
+    await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
+    await write(dir, note('Journal'), 'Shopping: bread and two lemons.\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.madePrivate, [note('Journal')]);
+    await fs.appendFile(abs(dir, note('Journal')), 'More.\n');
+    await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
+    assert.equal(await read(dir, note('Journal')), `${JOURNAL}More.\n`);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
+  });
+
   await check('a note renamed only in upper and lower case is not taken away', async () => {
     const dir = await archive('case', { [note('ideas')]: 'day\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
