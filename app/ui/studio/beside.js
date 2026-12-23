@@ -5,6 +5,7 @@ import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
+import { announce } from '../js/dom.js';
 
 // o: { host, root, ctx (the Reader's), store, get() -> { work } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from) }
 export function makeBeside(o) {
@@ -32,7 +33,7 @@ export function makeBeside(o) {
     field.addEventListener('input', () => { on = 0; draw(); }); field.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); on = Math.max(0, Math.min(rows.length - 1, on + d)); draw(); } else if (e.key === 'Enter' && rows[on]) { e.preventDefault(); take(rows[on]); } });
     on = 0; place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); draw(); if (to) field.focus({ preventScroll: true });
   }
-  function take(w) { o.set({ work: w.id }); read(w.id).then(focus); }
+  function take(w) { announce(`${w.title}, beside the manuscript.`); o.set({ work: w.id }); read(w.id).then(focus); }
 
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; }

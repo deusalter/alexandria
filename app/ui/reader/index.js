@@ -274,7 +274,7 @@ export function mount(host, route, ctx) {
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), ...(aloud && { l: () => aloud.press() }), m: () => markSentence(), n: () => notes.note(notes.current() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](notes.current() || sentence()), w: () => lookUp(notes.current()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d); if (id) go({ textId: id }).then((there) => { if (there && !dead) announce(nameOf(book.chapter(id))); }); };
   // A page turned by a key is seen; this is for who does not see it.
-  function turned(d) { const was = flow.active?.id; return Promise.resolve(flow.turn(d)).then(() => { const p = !dead && flow.place(); if (p) announce([p.textId !== was && nameOf(book.chapter(p.textId)), flow.type.turned ? `Page ${p.sheet} of ${p.sheets}` : `${Math.round(p.book * 100)}%`].filter(Boolean).join('. ')); }); }
+  function turned(d) { const was = flow.active?.id; return Promise.resolve(flow.turn(d)).then(() => { const p = !dead && flow.place(); if (p) announce([p.textId !== was && nameOf(book.chapter(p.textId)), flow.type.turned ? `Page ${p.sheet} of ${p.sheets}` : `${Math.round(p.book * 100)}% of the book`].filter(Boolean).join('. ')); }); }
   // Marked by a key: the sentence at the top of the page, when no words are chosen.
   function markSentence() { if (notes.held) return; const s = notes.current() || sentence(); if (s) Promise.resolve(notes.mark(s)).then((done) => { if (done && !dead) announce('Marked ' + quoted(s.quote)); }); }
   function sentence() { const p = flow.place(), P = flow.active, el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el; if (!el) return null; const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', p.at || 0) + 1 || el._text.length)); return { parts: [{ block: el.dataset.block, el, start: p.block ? p.at : 0, end, quote: el._text.slice(p.block ? p.at : 0, end) }], range: rangeOf(el, p.block ? p.at : 0, end), quote: el._text.slice(p.block ? p.at : 0, end) }; }
@@ -333,10 +333,11 @@ export function mount(host, route, ctx) {
     else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0 };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = kept;
     p ||= { textId: id || book.chapters[0].id };
-    let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
+    const first = !flow.active; let coming = null; if (first) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (now) { at = now; tellPlace(); } if (!there) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
+    if (first && !ctx.quote && !p.flash) announce(nameOf(book.chapter(p.textId)));   // the window has said the book; this is where in it
     if (p.flash && !light(p)) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     aloud?.start(); wake(); return true;
   }

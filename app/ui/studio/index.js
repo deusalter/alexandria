@@ -186,6 +186,7 @@ export function mount(host, route, ctx) {
   function sayTitle() {
     const head = st().selection.main.head, s = section(st(), indexAt(st(), head)), on = view.hasFocus && s && head >= s.name && head <= s.head ? s.kind + s.n : null;
     if (on && on !== titled) announce((essay ? 'Heading' : s.kind === 'part' ? 'Part title' : 'Chapter title') + (s.title.trim() ? '' : ', empty'));
+    else if (!on && titled && view.hasFocus) announce('Text');
     titled = on;
   }
   function update(u) {

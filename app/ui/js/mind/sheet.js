@@ -491,6 +491,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       shut = box.value.startsWith(']]', at) ? 2 : 0;
     hide();
     put(box, found[i].insert + ']]', from, at + shut);
+    announce(`Linked to ${found[i].label}.`);
   }
   /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
   async function takeFirst(box, from, words) {

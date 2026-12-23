@@ -80,12 +80,12 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await press('Control+k', /Search, dialog › Search, combobox/);
   await type('phaedrus', /Phaedrus Plato/, /Phaedrus Plato/);
   await rest();
-  await press('Enter', /Reader · Phaedrus/, /Reader · Phaedrus/);
+  await press('Enter', [/Reader · Phaedrus/, /¶ INTRODUCTION/], /¶ INTRODUCTION/);
   await rest();
   await press('c', /Contents, complementary › .*combobox/);
   await press('ArrowDown', /PHAEDRUS, option/);
   await press('Enter', /PHAEDRUS, article/);
-  await press('Space', /Page \d+ of \d+|\d+%/);
+  await press('Space', /Page \d+ of \d+|\d+% of the book/);
   await press('[', /¶ .*INTRODUCTION/i);
 });
 
@@ -94,7 +94,7 @@ await check('a sentence marked, remarked on and asked about, and a word looked u
   await press('n', /Your note, textbox, On “/);
   await type('Memory and writing.');
   await rest();
-  await press('Escape', /INTRODUCTION.*, article/i);
+  await press('Escape', [/INTRODUCTION.*, article/i, /Note saved/], /Note saved/);
   await press('b', /Bookmarked “/);
   await press('a', /Ask, dialog › Your question, textbox/);
   await type('What does this mean?');
@@ -115,12 +115,12 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
   await press('Enter', [/The manuscript, textbox/, /Heading, empty/], /Heading, empty/);
   await rest();
   await type('Forgetting');
-  await press('Enter');
+  await press('Enter', /¶ Text/);
   await type('Writing is said to weaken memory. ');
   await rest();
   await press('Alt+b', /Title or author, combobox/);
   await type('phaed', /Phaedrus Plato, option/);
-  await press('Enter', /, article/, /, article/);
+  await press('Enter', [/, article/, /Phaedrus, beside the manuscript/], /beside the manuscript/);
   await rest();
   await press('q', [/The manuscript, textbox/, /Quoted from Phaedrus: “/], /Quoted from/);
   await rest();
@@ -128,37 +128,38 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
   await tabTo(/Ask, button/, 3);
   await press('Enter', /Claude Code made 1 suggestion/, /made 1 suggestion/);
   await rest();
-  await press('Alt+n', /Claude Code, 1 of 1: “is said to weaken” would become “weakens”\. Fewer words\./);
-  await press('Alt+t', /Taken\./);
+  await press('Alt+n', /Claude Code, 1 of 1: “is said to weaken” would become “weakens”\. Fewer words\. .+ takes it, .+ leaves it\./);
+  await press('Alt+t', /Taken\. No more suggestions\./);
   await press('Control+z', /Undone\. Claude Code, 1 of 1/);
-  await press('Alt+l', /Left\./);
+  await press('Alt+l', /Left as it was\./);
 });
 
 await check('a note that links to the page, a search, another theme, and the draft as Word', async () => {
   await press('Alt+4', /Notes/);
   await rest();
-  await press('n', /Name of the note, textbox/);
+  if ((await press('n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
   await type('Forgetting and writing');
   await press('Enter', /Your words, textbox/);
   await type('See [[On forgetting]] and [[Writing', /Writing and memory\. 1 of 1\./, /1 of 1/);
-  await press('Enter');
+  await press('Enter', /Linked to Writing and memory\./);
   await rest();
-  await press('Escape', /The note, group/);
+  await press('Escape', /Forgetting and writing, group/);
   await press('Control+k', /Search, dialog › Search, combobox/);
   await type('forgetting', /option/, /option/);
   await press('ArrowDown', /option, chosen/);
   await press('Escape');
-  await press('t', /¶ /, /¶ /);
+  await press('t', /¶ Theme: /, /¶ Theme: /);
   await press('Alt+3', /Studio · On forgetting/, /The manuscript, textbox/);
   await rest();
   await press('Control+e', /Export/, /Export/);
   await rest();
+  await tabTo(/Page, slider, .*page .* of /, 3);
   await tabTo(/Save as, radiogroup › .*radio/);
   await press('ArrowRight', /E-book, radio, chosen/);
   await press('ArrowRight', /Word, radio, chosen/);
   await rest();
   await tabTo(/Save, button/);
-  await press('Enter', /\.docx/, /\.docx/);
+  await press('Enter', /Saved .*\.docx/, /Saved /);
   if (!downloads.some((f) => f.endsWith('.docx'))) throw new Error('no Word file came: ' + downloads.join(', '));
 });
 
@@ -166,8 +167,10 @@ await check('nothing was without a name, nothing was announced twice, and the pa
   if (wrong.length || errors.length) throw new Error([...wrong, ...errors].join('\n'));
 });
 
-if (process.argv.includes('--say')) console.log(heard.join('\n'));
+// Printed when something failed as well, so that a run elsewhere shows what was heard.
 await browser.close();
 await srv.stop(false);
 fs.rmSync(dir, { recursive: true, force: true });
-process.exit(finish() ? 1 : 0);
+const failed = finish();
+if (failed || process.argv.includes('--say')) console.log(heard.slice(failed ? -60 : 0).join('\n'));
+process.exit(failed ? 1 : 0);

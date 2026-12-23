@@ -4,7 +4,7 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
-import { altKey, keyed } from '../js/commands.js';
+import { altKey, keyLabel, keyed } from '../js/commands.js';
 import { h, announce, quoted } from '../js/dom.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { anchor, locate, runs } from './passage.js';
@@ -93,9 +93,9 @@ export function makeSuggesting(room) {
     const what = !x.ok ? 'You have changed these words since.' : x.instead ? `${quoted(x.words)} would become ${quoted(x.instead)}.` : `${quoted(x.words)} would be taken out.`;
     return `${room.agentName(x.agent)}, ${list.indexOf(x) + 1} of ${list.length}: ${what}${x.why ? ' ' + x.why : ''}`;
   }
-  const after = (word) => announce([word, told()].filter(Boolean).join(' '));
+  const after = (word) => announce([word, told() || 'No more suggestions.'].join(' '));
   const see = (x) => { room.to(x.from); };
-  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); announce(told()); return true; }
+  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); const x = current(room.view().state); announce([told(), x?.ok ? `${keyLabel('Alt T')} takes it, ${keyLabel('Alt L')} leaves it.` : ''].filter(Boolean).join(' ')); return true; }
   // On to the one that follows, if there is one further on.
   function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
   function take(ids) {
@@ -103,7 +103,7 @@ export function makeSuggesting(room) {
     view.dispatch({ changes: list.flatMap((x) => x.runs.map((r) => ({ from: x.from + r.from, to: x.from + r.to, insert: r.insert }))), effects: settle.of(new Map(list.map((x) => [x.id, 'taken']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.take' });
     on(at); if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); else after('Taken.'); return true;
   }
-  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); after('Left.'); return true; }
+  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); after('Left as it was.'); return true; }
   const takeAlike = () => { const { state } = room.view(), x = current(state); return !!x && take(alike(state, x).map((y) => y.id)); };
   const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
   const onKey = (e) => {

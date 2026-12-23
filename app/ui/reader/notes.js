@@ -4,7 +4,7 @@ import { h } from './set.js';
 import { SHY } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
-import { quoted } from '../js/dom.js';
+import { announce, quoted } from '../js/dom.js';
 
 const EDIT = '[contenteditable], input, textarea, select', AGAIN = [3000, 8000, 20000, 60000];
 // What the archive said when it refused, in front of what became of the words.
@@ -57,7 +57,7 @@ export function makeNotes(o) {
     });
     words.addEventListener('focus', () => { it.open = true; lit(true); flow().settle(page); });
     words.addEventListener('blur', async () => { it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); words.blur(); page.col.focus({ preventScroll: true }); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); const left = now(); words.blur(); page.col.focus({ preventScroll: true }); if (left.trim()) Promise.resolve(m.chain).then(() => { if (!m.conflict && m.note === left) announce('Note saved.'); }); } });
     m._words = words; return it;
   }
   function items(page) {

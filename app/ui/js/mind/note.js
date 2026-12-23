@@ -145,7 +145,7 @@ export async function note(P, at) {
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
-  const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
+  const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
@@ -176,6 +176,7 @@ export async function note(P, at) {
     },
   });
 
+  body.el.setAttribute('aria-labelledby', 'note-name'); // where you are when you leave the words is the note, by its name
   const names = offer('note', {
     start: !P.path,
     empty: () => !body.text().trim(),

@@ -72,7 +72,8 @@ const ctx = {
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
-let landing = null, booted = false; // where the last drawing was to be scrolled to
+let landing = null, booted = false;
+let named = '';   // the place last said // where the last drawing was to be scrolled to
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -132,10 +133,12 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       // A place that has put you into a part of it that goes by its own name has said where you are.
       let told = false;
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
-      if (!told) announce(placeName(r));
+      const name = placeName(r);
+      if (!told && !(name === named && at && at !== main && main.contains(at))) announce(name);
+      named = name;
       if (!at || at === document.body || !at.isConnected) main.focus({ preventScroll: true });
     } else {
-      booted = true;
+      booted = true; named = placeName(r);
     }
   }
 }
