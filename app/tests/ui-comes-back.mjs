@@ -8,7 +8,7 @@ import { launchBrowser, createRunner, startRealServer, ALL_THEMES } from './ui-h
 import { makeArchive, openWatched } from './helpers/still.mjs';
 
 const runner = createRunner(), ROUNDS = 3;
-const MAY = { nodes: 8, listeners: 0.9, documents: 0.3, kB: 200 }; // left behind by one round, both times it is measured
+const MAY = { nodes: 8, listeners: 0.9, documents: 0.3, kB: 100 }; // left behind by one round, both times it is measured
 const drawn = { rest: 120, moving: true };
 let srv = null, browser = null, dir = null;
 
@@ -56,7 +56,7 @@ try {
     const { blocks } = await get('/api/texts/' + (await get('/api/corpus.json')).works[0].anchorTexts[0]);
     const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
     assert.ok(words.length >= 120, `${words.length} words to search for`);
-    const app = await openWatched(browser, srv);
+    const app = await openWatched(browser, srv, { named: false });
     const left = await leaves(app, 'Forty searches', async (n) => {
       await app.page.keyboard.press('/');
       await app.page.waitForFunction(() => document.activeElement?.matches('input'));
@@ -67,7 +67,7 @@ try {
     await app.context.close();
   });
   await Promise.all(Object.entries(lanes).map(async ([name, places]) => {
-    const app = await openWatched(browser, srv);
+    const app = await openWatched(browser, srv, { named: false });
     await runner.check(`${name}: nothing is left behind`, () => comesBack(app, name, places));
     await runner.check(`${name}: no errors`, async () => assert.deepEqual(app.errors, []));
     await app.context.close();

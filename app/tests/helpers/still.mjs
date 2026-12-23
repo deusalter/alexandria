@@ -20,13 +20,14 @@ export async function makeArchive() {
   return dir;
 }
 
-/** Runs in every frame before its own scripts. */
-function watchFrame() {
+/** Runs in every frame before its own scripts. named: where each timer was set is kept, which takes memory of its own. */
+function watchFrame(named) {
   const P = (window.__still = { last: performance.now(), log: [], armed: new Map() });
   window.__later = window.setTimeout.bind(window); // for the check itself: not counted
   const Stream = window.EventSource;
   if (Stream) window.EventSource = class extends Stream { constructor(...a) { super(...a); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
   const where = () => {
+    if (!named) return '';
     const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
     return line ? line.replace(/^.*?\/(ui|node_modules)\//, '').replace(/\?[^:]*/, '').replace(/\)$/, '') : '';
   };
@@ -66,10 +67,10 @@ function look() {
 const tally = (list) => Object.entries(list.reduce((n, x) => ({ ...n, [x]: (n[x] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).map(([x, n]) => (n > 1 ? `${x} (${n} times)` : x));
 
 /** A window on the app that is watched. */
-export async function openWatched(browser, srv, { address = '#library', viewport = { width: 1280, height: 800 }, theme = 'mordant' } = {}) {
+export async function openWatched(browser, srv, { address = '#library', viewport = { width: 1280, height: 800 }, theme = 'mordant', named = true } = {}) {
   const context = await browser.newContext({ viewport });
   await authenticateContext(context, srv);
-  await context.addInitScript(watchFrame);
+  await context.addInitScript(watchFrame, named);
   const page = await context.newPage(), sent = [], errors = [];
   let asked = performance.now(), cdp = null;
   const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
