@@ -288,7 +288,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   let was = new Map();
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
-    gone = await findGone(base, { files: all, unread, known: gone, settled, since: before.checkedAt, inCloud, now });
+    gone = await findGone(base, { files: all, unread, known: gone, settled, wasRead: (rel) => rel in before.files, since: before.checkedAt, inCloud, now });
     // A program that saves by moving files about may be in the middle of it.
     if (Object.keys(gone).length && retryMs > 0 && !doubtful.length) await new Promise((done) => setTimeout(done, retryMs));
     for (const rel of Object.keys(gone)) if (await statOrNull(path.join(base, rel))) delete gone[rel];

@@ -308,6 +308,8 @@ export async function resolveCheck(archiveDir, body) {
       if (rules.length) await (await import('../history/restore-privacy.mjs')).forgetRestoreRules(a.dir, rules);
       if (stuck.length) a.undo.set(body.undo, stuck);
       else a.undo.delete(body.undo);
+      // Undo put these into the trash, not you: they are still gone.
+      for (const was of done) if (was.known) state.gone = { ...state.gone, [was.item.file]: { ...was.known, after: Date.now() + 1 } };
       state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
       await writeState(a.dir, state);
       await tell(a, done);
@@ -332,7 +334,7 @@ export async function resolveCheck(archiveDir, body) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
         const did = await act(a, item);
-        if (did) done.push(madePrivate.has(item.file) ? { ...did, madePrivate: true } : did);
+        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[item.file] } : {}) });
       } catch (err) {
         failure = err;
       }
