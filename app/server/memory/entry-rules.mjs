@@ -5,10 +5,17 @@ import { slugify } from '../fs-atomic.mjs';
 const names = (rule, file) => Boolean(file && rule.files?.includes(file));
 const stem = (file) => file.replace(/\.md$/i, '');
 
-/** What a rule read from the disk says about its files: `{ files, was }`, or {}. */
+/** What a rule read from the disk says about its files: `{ files, was, id }`, or {}. */
 export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
-  return files.length ? { files, ...(typeof rule.was === 'string' && rule.was ? { was: rule.was } : {}) } : {};
+  const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
+  return files.length ? { files, ...Object.fromEntries(said.map((key) => [key, rule[key]])) } : {};
+}
+
+/** The mark with the `id` that is written in its file: then it also holds when that file has another name and other words. */
+export function withIdOfFile(rule, ids) {
+  const id = rule.files?.map((f) => ids.wrote.get(f)).find(Boolean);
+  return id && id !== rule.id ? { ...rule, id } : rule;
 }
 
 /**
@@ -32,7 +39,7 @@ export function rulesOfOthers(rules, ref, ids, { strip = true, wait = false } = 
     (x.ref === ref ? moving : out).push(strip && files ? { ...x, files } : x);
   }
   while (moving.length) {
-    const { was = null, ...rule } = moving.pop();
+    const { was = null, ...rule } = withIdOfFile(moving.pop(), ids);
     const file = rule.files.find((f) => idOf.has(f));
     if (!file && !wait) continue;
     const away = wait && rule.files.some((f) => !ids.names.has(f)) ? was || rule.ref : null;
@@ -64,7 +71,7 @@ export function rulesOfOthers(rules, ref, ids, { strip = true, wait = false } = 
  * those of a rule that names its files, because it may be about an entry that has another id by now.
  */
 export function idsTaken(rules, ids) {
-  return new Set([...ids.carried, ...ids.given.keys(), ...[...rules.items, ...rules.allow].filter((x) => x.files).flatMap((x) => [x.ref, x.was || x.ref])]);
+  return new Set([...ids.carried, ...ids.given.keys(), ...[...rules.items, ...rules.allow].filter((x) => x.files).flatMap((x) => [x.ref, x.was || x.ref, x.id || x.ref])]);
 }
 
 /**
@@ -86,7 +93,7 @@ export function filesFor(rules, ref, ids) {
 export function ruleOfTwin(items, ref, ids) {
   const { file, says } = ids.given.get(ref) || {};
   if (!says) return null;
-  return items.find((x) => (says !== ref && x.ref === says) || x.was === says || x.files?.some((f) => f !== file && ids.wrote.get(f) === says)) || null;
+  return items.find((x) => (says !== ref && x.ref === says) || x.was === says || x.id === says || x.files?.some((f) => f !== file && ids.wrote.get(f) === says)) || null;
 }
 
 /** Whether a rule still holds for the entry `ref` after its own was taken away: then only an opening opens it. */
@@ -109,7 +116,7 @@ export function learnFiles({ items, allow }, ids) {
   const idOf = new Map([...ids.given].map(([id, { file }]) => [file, id]));
   const learn = (rule) => {
     if (rule.was && idOf.has(rule.files[0])) {
-      const { was, ...back } = rule;
+      const { was, ...back } = withIdOfFile(rule, ids);
       const id = idOf.get(rule.files[0]);
       news = true;
       return items.some((x) => x.ref === id) ? back : { ...back, ref: id };
@@ -127,10 +134,16 @@ export function learnFiles({ items, allow }, ids) {
     return id ? [{ ...rule, ref: id }] : [];
   };
   const next = { items: items.map(learn), allow: allow.flatMap(open) };
-  for (const { ref, files } of next.allow) {
-    const file = files?.find((f) => f === ids.given.get(ref)?.file);
-    if (!file || next.items.some((x) => names(x, file)) || !next.items.some((x) => x.ref === ref && x.files)) continue;
+  for (const rule of [...next.allow]) {
+    const { ref } = rule;
+    const file = rule.files?.find((f) => f === ids.given.get(ref)?.file);
+    if (!file || next.items.some((x) => names(x, file)) || !next.items.some((x) => x.ref === ref)) continue;
     news = true;
+    // Two computers can say so: a mark that names no file is about the one that has the id.
+    if (next.items.some((x) => x.ref === ref && !x.files)) {
+      next.allow = next.allow.filter((x) => x !== rule);
+      continue;
+    }
     next.items = rulesOfOthers(next.items, ref, ids, { strip: false, wait: true });
   }
   const said = new Set(next.items.map((x) => x.ref));

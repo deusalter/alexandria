@@ -620,6 +620,42 @@ try {
     await it.are({ A: true, Z: true, C: false }, 'Copied once more');
   });
 
+  await check('a private entry stays private beside an opened copy when it gets other words and another name at once', async () => {
+    const it = family('Tarn');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied');
+    await it.open('B');
+    await it.are({ M: true, B: false }, 'The copy opened');
+    await it.edit('M');
+    await it.rename('M', 'Z');
+    await it.are({ Z: true, B: false }, 'Written in and renamed');
+    await it.rm('B');
+    await it.rename('Z', 'Y');
+    await it.are({ Y: true }, 'Renamed as the copy went');
+  });
+
+  await check('Settings and agents agree on an entry that is marked, copied and opened again and again', async () => {
+    const it = family('Holm');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    for (const time of ['once', 'twice']) {
+      await it.mark('M');
+      await it.put('B');
+      await it.are({ M: true, B: true }, `Copied ${time}`);
+      await it.open('M');
+      await it.are({ M: false, B: true }, `Opened ${time}`);
+      await it.rm('B');
+      await it.are({ M: false }, `The copy gone ${time}`);
+    }
+    await it.put('B');
+    await it.are({ M: false, B: true }, 'The copy back');
+    await it.rename('B', 'Z');
+    await it.are({ M: false, Z: true }, 'The copy renamed');
+  });
+
   await check('an entry that was marked before it had an id stays marked beside a copy of it that you open', async () => {
     const it = family('Weir');
     await it.put('M', false);

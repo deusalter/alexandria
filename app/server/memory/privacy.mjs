@@ -12,7 +12,7 @@ import {
 import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
-import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers } from './entry-rules.mjs';
+import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -393,16 +393,17 @@ async function rulesBeside(archiveDir, current, ref, marking) {
     // on each has a rule that names its file.
     const shut = (rules, id) => matchExclusion({ items: rules.filter((x) => x.ref.startsWith('h-')), allow: current.allow }, id, { kind: 'memory' }, { entries: ids });
     for (const [id, { file, says }] of ids.given) {
-      if (says !== written || id === ref || !shut(current.items, id) || items.some((x) => x.files?.includes(file))) continue;
+      if (says !== written || id === ref || !shut(current.items, id)) continue;
       const its = items.find((x) => x.ref === id);
+      if (its ? its.files?.includes(file) : items.some((x) => x.files?.includes(file))) continue;
       items = items.filter((x) => x !== its);
       items.push({ ref: id, kind: 'memory', label: file.replace(/\.md$/i, ''), added: todayIso(), ...its, files: [...(its?.files || []), file] });
     }
   }
   return {
-    items,
+    items: items.map((x) => withIdOfFile(x, ids)),
     allow: rulesOfOthers(current.allow, ref, ids),
-    its: (rules) => filesFor(rules, ref, ids),
+    its: (rules, mark = false) => (mark ? withIdOfFile(filesFor(rules, ref, ids), ids) : filesFor(rules, ref, ids)),
     // The mark of another entry may still hold for this one. All your days private is no such mark.
     held: !items.some((x) => x.ref === 'all:memory') && (heldByOthers(items, current.items, ref, ids) || ruleOfTwin(items, ref, ids)) && { files: [ids.given.get(ref).file] },
   };
@@ -530,7 +531,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
         kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
         label: typeof label === 'string' ? label.trim() : '',
         added: todayIso(),
-        ...beside.its(current.items),
+        ...beside.its(current.items, true),
       });
     }
     items.sort((a, b) => a.ref.localeCompare(b.ref));
