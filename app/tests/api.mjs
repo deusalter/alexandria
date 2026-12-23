@@ -483,6 +483,7 @@ async function run() {
         date: '2026-12-20',
         title: 'Winter Tide',
         body: memoryBody,
+        links: ['t-one: "two"', 'w-three'],
       });
       assert.ok(status === 200 || status === 201, `Expected 200/201, got ${status}: ${text}`);
       assert.ok(json?.entry?.id?.startsWith('h-2026-12-20'), 'Unexpected memory entry id');
@@ -494,6 +495,7 @@ async function run() {
       assert.ok(await fileExists(memPath), 'Memory .md file missing on disk');
       const diskText = await fs.readFile(memPath, 'utf8');
       assert.ok(diskText.includes(memoryBody), 'Memory body not stored verbatim on disk');
+      assert.ok(diskText.includes('\nlinks: ["t-one: \\"two\\"","w-three"]\n'), 'What it links to is not in its file');
     });
 
     // 12. PUT /api/state and GET /api/state

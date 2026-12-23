@@ -673,11 +673,13 @@ export async function fillTableCell(archiveDir, projectId, input) {
   let end = Number.isInteger(input.end) ? input.end : null;
   let page = input.page != null && String(input.page).trim() ? String(input.page).trim() : '';
 
-  if (textId && blockId) {
+  if (blockId) {
     const loaded = await loadBookBlock(archiveDir, { workId, textId, blockId });
     if (!loaded || !loaded.exists) {
-      throw httpError(404, `Passage block "${blockId}" not found in "${textId}".`);
+      throw httpError(404, `Passage block "${blockId}" not found in "${textId || row.rowKey}".`);
     }
+    textId = loaded.textId;
+    blockId = loaded.blockId;
     const located = locateVerbatimQuote(loaded.text, quote, start, end);
     if (!located) {
       throw httpError(400, 'The quoted passage does not appear verbatim in that block.');
@@ -689,9 +691,9 @@ export async function fillTableCell(archiveDir, projectId, input) {
   } else if (!quote) {
     throw httpError(400, 'Provide a verbatim quote (or textId, blockId, start, and end).');
   } else if (workId && row.readable) {
-    const found = await locateQuoteInBook(archiveDir, workId, quote);
+    const found = await locateQuoteInBook(archiveDir, workId, quote, textId);
     if (!found) {
-      throw httpError(400, 'The quoted passage does not appear verbatim in this book.');
+      throw httpError(400, `The quoted passage does not appear verbatim in ${textId ? 'that chapter' : 'this book'}.`);
     }
     textId = found.textId;
     blockId = found.blockId;
@@ -816,7 +818,8 @@ async function loadBookBlock(archiveDir, { workId, textId, blockId }) {
   return { ...base, block };
 }
 
-async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
+/** Where a quotation stands in a book, or in one chapter of it: in the text first, and only then in a footnote. */
+async function locateQuoteInBook(archiveDir, workId, candidateQuote, onlyTextId = null) {
   const textDir = safeResolve(archiveDir, 'books', workId, 'text');
   let entries = [];
   try {
@@ -828,11 +831,13 @@ async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
     return null;
   }
   const slugPart = workId.replace(/^w-/, '');
+  let inFootnote = null;
   for (let fi = 0; fi < entries.length; fi++) {
     const ch = await readJsonIfExists(safeResolve(textDir, entries[fi]), null);
     if (!ch || !Array.isArray(ch.blocks)) continue;
     const chNum = ch.n != null ? ch.n : fi + 1;
     const textId = ch.id || `t-${slugPart}-${chNum}`;
+    if (onlyTextId && textId !== onlyTextId) continue;
     for (let bi = 0; bi < ch.blocks.length; bi++) {
       const b = ch.blocks[bi];
       if (!b) continue;
@@ -852,8 +857,25 @@ async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
         };
       }
     }
+    const footnotes = !inFootnote && Array.isArray(ch.footnotes) ? ch.footnotes : [];
+    for (let ni = 0; ni < footnotes.length && !inFootnote; ni++) {
+      const note = footnotes[ni];
+      if (!note) continue;
+      const text = Array.isArray(note.paragraphs) ? note.paragraphs.map(String).join('\n\n') : String(note.text || '');
+      const located = locateVerbatimQuote(text, candidateQuote);
+      if (located) {
+        inFootnote = {
+          textId,
+          blockId: note.id || `${textId}:fn${ni + 1}`,
+          quote: located.quote,
+          start: located.start,
+          end: located.end,
+          page: pageLabelOfBlock(note, located.start),
+        };
+      }
+    }
   }
-  return null;
+  return inFootnote;
 }
 
 async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { bookTitle = '', exclusions = null, archiveMap = null } = {}) {
