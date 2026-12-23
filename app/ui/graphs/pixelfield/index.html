@@ -11,7 +11,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
 body { font: 11px/1.5 "Departure Mono", monospace; -webkit-font-smoothing: none; }
-#gl { position: fixed; inset: 0; display: block; cursor: crosshair; }
+#gl { position: fixed; inset: 0; display: block; touch-action: none; cursor: crosshair; }
 #ov { position: fixed; left: 0; top: 0; image-rendering: pixelated; pointer-events: none; }
 .mono, #mast .sub, #colophon, #tools button, #backSheet, #hud, .kick, .meta, .src, .rel, #search, #legend, #flash, #loading { font-family: "Departure Mono", monospace; font-size: 11px; letter-spacing: 0; text-transform: uppercase; }
 .crisp { filter: url(#crisp1); }

@@ -20,9 +20,11 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
 import {
@@ -32,20 +34,23 @@ import {
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
+import { wrote } from '../writers.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
-const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
+const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
 
-// In-process registry of currently streaming runs so stopConversation(threadId) can abort cleanly.
-const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
+// The answers being written now, so that they can be stopped. While you change to another archive two are open here,
+// and both have an s-01.
+export const activeRuns = new Map(); // runKey -> { runId, controller, turnId, agent }
+export const runKey = (archiveDir, id) => `${path.resolve(archiveDir)}::${String(id).trim().toLowerCase()}`;
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -53,7 +58,7 @@ function httpError(statusCode, message) {
   return err;
 }
 
-function normalizeSurface(place) {
+export function normalizeSurface(place) {
   if (typeof place !== 'string' || !place.trim()) return 'reader';
   const cleaned = place.trim().toLowerCase().replace(/^#/, '').split(/[/?:#\s]/)[0];
   if (VALID_SURFACES.has(cleaned)) return cleaned;
@@ -76,7 +81,7 @@ function extractBlockText(block) {
   return text.trim();
 }
 
-function normalizeAnchorInput(rawAnchor) {
+export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
@@ -105,7 +110,7 @@ function splitParagraphs(text) {
   return parts.length > 0 ? parts : [cleaned];
 }
 
-function makeGloss(paragraphs) {
+export function makeGloss(paragraphs) {
   const firstPara = (paragraphs[0] || '').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim();
   if (!firstPara) return '';
   const sentMatch = firstPara.match(/^(.+?[.!?])(?:\s|$)/);
@@ -114,7 +119,7 @@ function makeGloss(paragraphs) {
   return words.length <= 40 ? words.join(' ') : words.slice(0, 39).join(' ') + '…';
 }
 
-async function loadAnchorContextBlocks(archiveDir, anchor) {
+export async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
 
@@ -170,13 +175,10 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
           const fullBlockId = blockSpec.includes(':') ? blockSpec : `${textId}:${blockSpec}`;
           const numMatch = blockSpec.match(/(\d+)$/);
           const blockNum = numMatch ? Number(numMatch[1]) : NaN;
-          idx = blocks.findIndex((b, i) => {
-            if (!b) return false;
-            if (b.id === blockSpec || b.id === fullBlockId) return true;
-            if (b.n !== undefined && String(b.n) === blockSpec) return true;
-            if (!Number.isNaN(blockNum) && (b.n === blockNum || i + 1 === blockNum)) return true;
-            return false;
-          });
+          // Its own address first: a count is only a guess, and where paragraphs are counted from 0 it finds the one before.
+          idx = blocks.findIndex((b) => b && (b.id === blockSpec || b.id === fullBlockId));
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks[blockNum - 1] ? blockNum - 1 : -1;
         }
         if (idx < 0 && quote) {
           const needle = quote.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -222,7 +224,7 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-async function nextThreadId(archiveDir) {
+export async function nextThreadId(archiveDir) {
   const summonsDir = safeResolve(archiveDir, 'summons');
   await ensureDir(summonsDir);
   const counterPath = safeResolve(summonsDir, '.counters.json');
@@ -252,15 +254,23 @@ async function nextThreadId(archiveDir) {
   return `s-${String(next).padStart(2, '0')}`;
 }
 
-async function saveThreadRecord(archiveDir, thread) {
+export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
   await atomicWriteJson(dest, thread);
   return thread;
 }
 
-function hydrateThread(raw) {
+/** An answer that nobody is writing was broken off: the app ended before it could say so. Where two answer, one run writes both. */
+function brokenOff(archiveDir, { id, two }, turn) {
+  if (turn.status !== 'streaming') return false;
+  const run = activeRuns.get(runKey(archiveDir, id));
+  return Array.isArray(two) ? !run : !(turn.id && run?.turnId === turn.id);
+}
+
+function hydrateThread(archiveDir, raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const turns = Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [];
+  const turns = (Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [])
+    .map((t) => (brokenOff(archiveDir, raw, t) ? { ...t, status: 'stopped' } : t));
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());
@@ -287,7 +297,7 @@ export async function getConversation(archiveDir, id) {
   const cleanId = id.trim().toLowerCase();
   const filePath = safeResolve(archiveDir, 'summons', `${cleanId}.json`);
   const raw = await readJsonIfExists(filePath, null);
-  return hydrateThread(raw);
+  return hydrateThread(archiveDir, raw);
 }
 
 export async function listConversations(archiveDir, { anchorRef = null, limit = 50 } = {}) {
@@ -296,7 +306,7 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   const out = [];
   for (const f of files.filter((x) => /^s-\d+\.json$/.test(x))) {
     const raw = await readJsonIfExists(safeResolve(summonsDir, f), null);
-    const thread = hydrateThread(raw);
+    const thread = hydrateThread(archiveDir, raw);
     if (!thread) continue;
     if (anchorRef) {
       const aRef = thread.anchor?.ref || '';
@@ -311,8 +321,8 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   return out.slice(0, cap);
 }
 
-export function isConversationRunning(threadId) {
-  return typeof threadId === 'string' && activeRuns.has(threadId);
+export function isConversationRunning(archiveDir, threadId) {
+  return typeof threadId === 'string' && activeRuns.has(runKey(archiveDir, threadId));
 }
 
 /**
@@ -324,13 +334,13 @@ export async function deleteConversation(archiveDir, id) {
   if (!/^s-\d+$/.test(cleanId)) {
     throw httpError(404, `Conversation "${id}" not found.`);
   }
-  if (isConversationRunning(cleanId)) {
+  if (isConversationRunning(archiveDir, cleanId)) {
     throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
-    if (isConversationRunning(cleanId)) {
+    if (isConversationRunning(archiveDir, cleanId)) {
       throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
     }
     const filePath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
@@ -345,6 +355,7 @@ export async function deleteConversation(archiveDir, id) {
       id: cleanId,
       conversation: raw,
     });
+    wrote(filePath);
     await fs.unlink(filePath);
     return { ok: true, id: cleanId, trashPath };
   });
@@ -364,7 +375,7 @@ export async function restoreConversation(archiveDir, id) {
     const destPath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
     const existing = await readJsonIfExists(destPath, null);
     if (existing) {
-      return hydrateThread(existing);
+      return hydrateThread(archiveDir, existing);
     }
 
     const trashDir = safeResolve(resolvedArchiveDir, 'trash', 'summons');
@@ -378,7 +389,7 @@ export async function restoreConversation(archiveDir, id) {
       const record = { ...snap.conversation, id: cleanId };
       await atomicWriteJson(destPath, record);
       await fs.unlink(snapPath).catch(() => {});
-      return hydrateThread(record);
+      return hydrateThread(archiveDir, record);
     }
 
     throw httpError(404, `Conversation "${cleanId}" not found in archive or trash.`);
@@ -388,8 +399,8 @@ export async function restoreConversation(archiveDir, id) {
 /**
  * Stop an in-flight conversation stream cleanly. Kills the CLI process tree.
  */
-export function stopConversation(threadId) {
-  const active = activeRuns.get(threadId);
+export function stopConversation(archiveDir, threadId) {
+  const active = activeRuns.get(runKey(archiveDir, threadId));
   if (!active) return { stopped: false };
   active.controller.abort();
   return { stopped: true, threadId, turnId: active.turnId, runId: active.runId };
@@ -436,7 +447,7 @@ function findExcludedRefInText(text, exclusions, archiveMap) {
   for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
     const ref = m[0].replace(/[.,;:!?)]+$/, '');
     if (!ref) continue;
-    const hit = matchExclusion(exclusions, ref, {}, archiveMap);
+    const hit = matchKept(exclusions, ref, {}, archiveMap);
     if (hit) return { ref, hit };
   }
   return null;
@@ -447,7 +458,7 @@ function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
-      const hit = matchExclusion(exclusions, trimmed, {}, archiveMap);
+      const hit = matchKept(exclusions, trimmed, {}, archiveMap);
       if (hit) return { ref: trimmed, hit };
     }
     return null;
@@ -535,7 +546,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
         if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
       }
@@ -666,18 +677,17 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!targetId) scannedAllMemories = true;
     const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
     const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [file, id]));
     for (const fname of files) {
       if (remaining.size === 0) return true;
       const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
       if (!raw) continue;
       const idMatch = /^id:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(raw);
-      const memId = idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, '');
-      if (targetId && memId !== targetId && !fname.includes(targetId)) continue;
+      const memId = idOf.get(fname) || (idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, ''));
       const hit = matchExclusion(exclusions, memId, { kind: 'memory' }, archiveMap);
-      if (!hit) continue;
+      if (!hit || (targetId && hit.ref !== targetId)) continue;
       const body = stripFrontMatter(raw);
-      if (body && testRawChunks(memId, hit || ex, body.split(/\n+/))) return true;
-      if (targetId) return remaining.size === 0;
+      if (body && testRawChunks(memId, hit, body.split(/\n+/))) return true;
     }
     return remaining.size === 0;
   };
@@ -811,7 +821,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
  * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
  * and crux comparisons never re-send material that was marked private after those turns ran.
  */
-async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
+export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
@@ -842,7 +852,7 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }
@@ -996,6 +1006,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const resolvedArchiveDir = path.resolve(archiveDir);
   const thread = await getConversation(resolvedArchiveDir, threadId);
   if (!thread) throw httpError(404, `Conversation "${threadId}" not found.`);
+  if (Array.isArray(thread.two)) throw httpError(409, TWO_ANSWER);
 
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   let lastHumanIdx = -1;
@@ -1035,6 +1046,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     prompt: question,
     place: thread.place || 'reader',
     anchor: thread.anchor || null,
+    keptAnchor: true,
   });
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
@@ -1056,7 +1068,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  await recordOutbound(resolvedArchiveDir, {
+  const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
     threadId: thread.id,
@@ -1082,6 +1094,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     agent: judgeAgent,
     prompt: cruxPrompt,
     archiveDir: resolvedArchiveDir,
+    outboundId: sent.id,
     signal,
     useMcp: false,
     timeoutMs: 30_000,
@@ -1136,6 +1149,7 @@ export async function previewConversationOutbound(
     prompt,
     place,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existing),
     contextItems: ctx.blocks,
     memoryEntries,
   });
@@ -1248,6 +1262,9 @@ async function saveUnifiedArrangement(archiveDir, { agent, place, graph, scope, 
  * enforces privacy exclusions, records outbound disclosure, updates own memory when emitted,
  * and persists the thread atomically as a plain JSON file under <archive>/summons/.
  */
+/** Its turns have claims and a word on each of them: only two.mjs writes them. */
+const TWO_ANSWER = 'Two agents answer in this conversation. Reply to both.';
+
 export async function runConversationTurn(
   archiveDir,
   {
@@ -1278,21 +1295,23 @@ export async function runConversationTurn(
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
-  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
+  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim().toLowerCase() : null;
 
   // Reserve the active-run slot synchronously BEFORE any await so two simultaneous
   // follow-ups on the same thread cannot race and run side by side.
   const controller = new AbortController();
   let reservedThreadId = null;
   if (cleanThreadId) {
-    if (activeRuns.has(cleanThreadId)) {
+    if (activeRuns.has(runKey(resolvedArchiveDir, cleanThreadId))) {
       throw httpError(409, 'This conversation already has an answer in progress. Stop it first.');
     }
     reservedThreadId = cleanThreadId;
-    activeRuns.set(cleanThreadId, { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
+    activeRuns.set(runKey(resolvedArchiveDir, cleanThreadId), { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
   }
 
-  let onExternalAbort = null;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (externalSignal?.aborted) controller.abort();
   try {
   await ensureDir(resolvedArchiveDir);
 
@@ -1302,6 +1321,7 @@ export async function runConversationTurn(
     if (!existingThread) {
       throw httpError(404, `Conversation "${cleanThreadId}" not found.`);
     }
+    if (Array.isArray(existingThread.two)) throw httpError(409, TWO_ANSWER);
   }
 
   // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).
@@ -1354,6 +1374,7 @@ export async function runConversationTurn(
     prompt: effectivePrompt,
     place: resolvedPlace,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existingThread),
     contextItems: ctx.blocks,
     memoryEntries: relevantMemory,
   });
@@ -1404,6 +1425,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
     });
+    if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
 
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
@@ -1448,7 +1470,7 @@ export async function runConversationTurn(
       };
       priorTurnsForPrompt = [];
       reservedThreadId = id;
-      activeRuns.set(id, { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
+      activeRuns.set(runKey(resolvedArchiveDir, id), { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
       await saveThreadRecord(resolvedArchiveDir, thread);
       return;
     }
@@ -1550,90 +1572,88 @@ export async function runConversationTurn(
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
+    activeRuns.set(runKey(resolvedArchiveDir, thread.id), { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
-  // Re-check earlier turns against current privacy exclusions so material marked private
-  // after those turns ran is never sent again in follow-ups.
-  const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-  priorTurnsForPrompt = priorPrivacy.allowed;
-
-  // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
-  const ledgerItems = [...preview.willSend];
-  if (archiveContext) {
-    ledgerItems.push({
-      ref: 'archive-context',
-      kind: 'archive-context',
-      title: 'Archive index & passage snippets',
-      text: archiveContext,
-    });
-  }
-  for (const pt of priorTurnsForPrompt || []) {
-    if (pt && pt.text && pt.status !== 'failed') {
-      ledgerItems.push({
-        ref: `${thread.id}:${pt.id}`,
-        kind: 'conversation-turn',
-        title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
-        text: pt.text,
-      });
-    }
-  }
-  const outboundRecord = await recordOutbound(resolvedArchiveDir, {
-    agent,
-    purpose: 'conversation',
-    threadId: thread.id,
-    place: resolvedPlace,
-    items: ledgerItems,
-    excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
-    promptChars: effectivePrompt.length,
-  });
-
-  if (typeof onEvent === 'function') {
-    onEvent('started', {
-      threadId: thread.id,
-      turnId: agentTurn.id,
-      agent,
-      outboundId: outboundRecord.id,
-    });
-  }
-
-  const fullPrompt = buildConversationPrompt({
-    agent,
-    prompt: effectivePrompt,
-    place: resolvedPlace,
-    graph: resolvedGraph,
-    anchor: anchorForPreview,
-    contextBlocks: safeContextBlocks,
-    relevantMemory: safeMemory,
-    priorTurns: priorTurnsForPrompt,
-    replyToTurn,
-    askForCrux,
-    allowRearrange,
-    state: safeState,
-    archiveContext,
-    useMcp,
-  });
-
-  const runId = `${thread.id}:${agentTurn.id}:${Date.now()}`;
-  onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-  reservedThreadId = thread.id;
-  activeRuns.set(thread.id, { runId, controller, turnId: agentTurn.id, agent });
-
+  let outboundRecord = null;
   const startedAt = Date.now();
   const splitter = createActionStreamSplitter((proseDelta) => {
     if (typeof onDelta === 'function') onDelta(proseDelta);
   });
 
   try {
+    // Re-check earlier turns against current privacy exclusions so material marked private
+    // after those turns ran is never sent again in follow-ups.
+    const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
+    priorTurnsForPrompt = priorPrivacy.allowed;
+
+    // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
+    const ledgerItems = [...preview.willSend];
+    if (archiveContext) {
+      ledgerItems.push({
+        ref: 'archive-context',
+        kind: 'archive-context',
+        title: 'Archive index & passage snippets',
+        text: archiveContext,
+      });
+    }
+    for (const pt of priorTurnsForPrompt || []) {
+      if (pt && pt.text && pt.status !== 'failed') {
+        ledgerItems.push({
+          ref: `${thread.id}:${pt.id}`,
+          kind: 'conversation-turn',
+          title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+          text: pt.text,
+        });
+      }
+    }
+    // Stopped before anything went out: your question is kept, and no agent gets it.
+    if (controller.signal.aborted) {
+      throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
+    }
+    outboundRecord = await recordOutbound(resolvedArchiveDir, {
+      agent,
+      purpose: 'conversation',
+      threadId: thread.id,
+      place: resolvedPlace,
+      items: ledgerItems,
+      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
+      promptChars: effectivePrompt.length,
+    });
+
+    if (typeof onEvent === 'function') {
+      onEvent('started', {
+        threadId: thread.id,
+        turnId: agentTurn.id,
+        agent,
+        outboundId: outboundRecord.id,
+      });
+    }
+
+    const fullPrompt = buildConversationPrompt({
+      agent,
+      prompt: effectivePrompt,
+      place: resolvedPlace,
+      graph: resolvedGraph,
+      anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks,
+      relevantMemory: safeMemory,
+      priorTurns: priorTurnsForPrompt,
+      replyToTurn,
+      askForCrux,
+      allowRearrange,
+      state: safeState,
+      archiveContext,
+      useMcp,
+    });
+
     await streamAgentReply({
       agent,
       prompt: fullPrompt,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
+      outboundId: outboundRecord.id,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
       useMcp,
@@ -1821,7 +1841,7 @@ export async function runConversationTurn(
         status: isStopped ? 'stopped' : 'failed',
         error: errorMessage,
         errorCode,
-        outboundId: outboundRecord.id,
+        outboundId: outboundRecord?.id,
       };
       if (idx !== -1) latest.turns[idx] = failedTurn;
       else latest.turns.push(failedTurn);
@@ -1839,7 +1859,7 @@ export async function runConversationTurn(
     throw outErr;
   }
   } finally {
-    if (reservedThreadId) activeRuns.delete(reservedThreadId);
-    if (externalSignal && onExternalAbort) externalSignal.removeEventListener('abort', onExternalAbort);
+    if (reservedThreadId) activeRuns.delete(runKey(resolvedArchiveDir, reservedThreadId));
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
