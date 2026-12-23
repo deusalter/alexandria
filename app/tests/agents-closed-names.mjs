@@ -103,6 +103,22 @@ await check('what is left of a link in a text cut short says no closed name eith
   assert.equal(await hideClosedNames(dir, asked, { typed: 'ledger' }), 'The question: ledger\n\nSee [[…]] first.');
 });
 
+await check('a title with a colon is a title, and a cut link keeps no words that say the name', async () => {
+  await ensureDir(path.join(dir, 'manuscripts', 'ms-ashes'));
+  await atomicWriteJson(path.join(dir, 'manuscripts', 'ms-ashes', 'manuscript.json'), { id: 'ms-ashes', title: 'Ashes: a memoir' });
+  await setExclusion(dir, 'ms-ashes', true, { label: 'Ashes: a memoir' });
+  assert.equal(await hideClosedNames(dir, 'Compare [[Ashes: a memoir]] with [x](https://example.org/quiet/page).'),
+    'Compare [[…]] with [x](https://example.org/quiet/page).');
+  const link = 'Over it in [Marigold ledger](../quiet/Marigold%20ledger.md) again.';
+  for (let i = 0; i <= link.length; i++) {
+    for (const cut of [link.slice(0, i), `${link.slice(0, i)}…`, `…${link.slice(i)}`, link.slice(i)]) {
+      const sent = await hideClosedNames(dir, cut);
+      // Four letters or more of the name, in the words or the address.
+      assert.ok(!/\[Mari|[Ll]edger\]\(|quiet\/Mari|%20ledger\.md/.test(sent), JSON.stringify([cut, sent]));
+    }
+  }
+});
+
 await check('a prompt is sent without the closed names', async () => {
   let got = '';
   await streamAgentReply({

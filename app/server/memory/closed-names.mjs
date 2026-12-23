@@ -26,9 +26,13 @@ const STOP = String.raw`(?=\\n|\n|…|\.\.\.|"|<|$)`;
 const CUT_END = new RegExp(String.raw`\[\[(?![^[\]\n]{0,600}\]\])(${CUT}[^[\]\n"<]){1,600})`, 'g');
 /** `me]]` with its beginning cut off. */
 const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(?=\]\])`, 'g');
+/** `[Na` cut inside the words of a link. */
+const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]?\(?<?[./]*)${STOP}`, 'g');
+/** The words of a link whose address was hidden, with their `[` or cut off before it. */
+const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\(…)`, 'g');
 /** `](path/Na` and `th/Name.md)`. */
-const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})${STOP}`, 'g');
-const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?)(${CUT}[^()[\]\n"<>\s]){1,600})(?=\))`, 'g');
+const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
+const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
 
 /** A link's target as a name: no heading, no %20, no ./ before it. */
 function targetName(target) {
@@ -61,9 +65,12 @@ export function hiddenLink(raw) {
 /** The text with every link to a closed name hidden. `names` is what `closedNames` answered. */
 function hideIn(text, names) {
   const closed = (target) => {
+    // A web address is no name of yours, whatever its path says. "Ashes: a memoir" is a title, not an address.
+    if (/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(target)) return false;
+    // As it stands first: a title may hold a #.
+    if (names.has(fold(target))) return true;
     const t = targetName(target);
-    if (!t || /^[a-z][a-z0-9+.-]+:/.test(t)) return false;
-    return names.has(t) || names.has(bare(t));
+    return Boolean(t) && (names.has(t) || names.has(bare(t)));
   };
   const address = (url) => closed(url.replace(/^<|>$/g, ''));
   /** Whether what is left of a target could be a closed name: its beginning, or its end. */
@@ -78,6 +85,15 @@ function hideIn(text, names) {
   const insideLink = (all, at) => {
     const open = all.lastIndexOf('[[', at);
     return open >= 0 && open > all.lastIndexOf(']]', at) && open > all.lastIndexOf('\n', at);
+  };
+  /** Whether words left beside a hidden or cut link still say a closed name. */
+  const says = (words) => {
+    const w = fold(words).replace(/^\.\.\.|\.\.\.$/g, '').trim();
+    if (!w) return false;
+    return closed(w) || names.some((name) => {
+      const file = bare(name.replace(/\/$/, '').split('/').pop());
+      return file.length >= 4 && w.includes(file);
+    });
   };
   return text
     .replace(WIKI, (raw, bang, inner) => {
@@ -99,10 +115,14 @@ function hideIn(text, names) {
     .replace(CUT_START, (raw, edge, inner, at, all) => {
       if (insideLink(all, at + edge.length)) return raw;
       const bar = inner.search(/\\?\|/);
-      return ends(bar < 0 ? inner : inner.slice(0, bar)) ? `${edge}…` : raw;
+      const target = bar < 0 ? inner : inner.slice(0, bar);
+      return ends(target) || says(bar < 0 || target.trim() ? target : inner.slice(bar).replace(/^\\?\|/, '')) ? `${edge}…` : raw;
     })
     .replace(CUT_ADDRESS_END, (raw, url) => (begins(url) ? '](…' : raw))
-    .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw));
+    .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw))
+    .replace(CUT_WORDS, (raw, words, rest) => ((rest ? says(words) : begins(words)) ? '[…' : raw))
+    // Where the address was hidden, your words for it stay only if they do not say the name.
+    .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
 }
 
 /** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
@@ -186,7 +206,7 @@ export async function closedNames(archiveDir) {
  * typed it, since you chose to say it.
  */
 export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
-  if (typeof text !== 'string' || !/\[\[|\]\]|\]\(|\]:|\.md\)/i.test(text)) return text;
+  if (typeof text !== 'string' || !/\[|\]|\.md\b/i.test(text)) return text;
   const names = await closedNames(archiveDir);
   if (!names) return text;
   // Your question as you typed it, not the same words found inside a link.
