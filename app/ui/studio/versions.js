@@ -78,5 +78,5 @@ export function makeVersions(o) {
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); rows = []; on = -1; list = []; box.replaceChildren(); foot.hidden = true; resize(); load(); box.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; clearTimeout(wait); el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { clearTimeout(wait); el.remove(); then.remove(); } };
 }

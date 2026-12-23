@@ -2,6 +2,7 @@
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
+import { Transaction } from '../vendor/codemirror/state.js';
 import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit } from '../reader/type.js';
@@ -119,7 +120,9 @@ export function mount(host, route, ctx) {
   const leftRoom = () => { const g = geo, col = (g.W - g.measure) / 2; return Math.round(col > 228 * g.scale ? Math.min(380 * g.scale, col - 18 * g.scale) : 320 * g.scale); }; let contents = null, find = null, versions = null, days = null; const panelWidth = () => { contents?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); };
   const line = makeTypeLine({ host: root, get: () => type, choices: [['curl', 'Curly quotes'], ['held', 'Hold the line'], ...(ctx.near ? [['near', 'While you write']] : [])], set: (t) => { const c = t.curl !== type.curl; type = { ...type, ...t }; store.set('type.studio', type); if (c) ed.setCurl(type.curl); desk?.near.retune(); dress(); if (type.held) requestAnimationFrame(hold); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
   const shut = (but) => { if (but !== contents) contents?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
-  const onPage = (fn) => { days?.close(); versions?.close(); fn(); };      // what writes in the page writes where you can see it
+  const uncover = () => { days?.close(); if (versions?.covers) versions.close(); }, onPage = (fn) => { uncover(); fn(); };
+  // Whatever changes the words, or goes to a place in them, does it where you can see it. Not the words of a note you had just written, nor what comes from the archive.
+  const seen = (t) => (t.docChanged || t.selection || t.isUserEvent('suggestion')) && t.annotation(Transaction.addToHistory) !== false && !['input.note', 'delete.note', 'structure.kept'].some((x) => t.isUserEvent(x));
   function toggle(what, by, more) { if (!view) return; const x = { contents, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return; if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true); }
 
   // ---- a book beside it ----
@@ -155,6 +158,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   function update(u) {
+    if ((days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     draft.changed(u); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) wrote(); }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());

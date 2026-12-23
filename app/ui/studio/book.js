@@ -27,10 +27,10 @@ export function bind(data) {
   lay(before, -1, 'before');
   days.forEach((d, i) => {
     a -= (number(d.day) - last - 1) * gap; last = number(d.day); const name = several ? d.day.slice(0, 4) : d.day.slice(0, 7);
-    if (name !== named) { named = name; out.marks.push({ name, text: several ? name : new Date(d.day + 'T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' }), a, size: 0 }); }
+    if (name !== named) { named = name; const say = (month) => new Date(d.day + 'T00:00:00Z').toLocaleDateString('en-GB', { month, timeZone: 'UTC' }); out.marks.push({ name, text: several ? name : say('long'), short: several ? name : say('short'), a, size: 0 }); }
     const start = a, h = all[i]; lay(h.hand, i, 'hand'); lay(h.came, i, 'came'); lay(h.out, i, 'cut', HALF); out.days.push({ day: d.day, from: start, to: a, at: (start + a) / 2 }); out.marks.at(-1).size += weigh(h);
   });
-  for (const m of out.marks) if (out.marks.some((x) => x !== m && x.text === m.text)) m.twice = true; for (const m of out.marks) { if (m.twice) m.text += ' ' + m.name.slice(0, 4); delete m.twice; delete m.name; }
+  for (const m of out.marks) if (out.marks.some((x) => x !== m && x.text === m.text)) m.twice = true; for (const m of out.marks) { if (m.twice) for (const x of ['text', 'short']) m[x] += ' ' + m.name.slice(0, 4); delete m.twice; delete m.name; }
   return out;
 }
 
