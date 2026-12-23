@@ -10,17 +10,19 @@ const t = await openStudio(), { check } = t.runner;
 async function open(a, hash, wait, theme = 'mordant') { const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector(wait); return p; }
 
 await Promise.all([
-  () => check('a name all in capitals is never set in black letter, and any other name stands in the face of the theme', async () => {
-    const a = await t.archive(null), p = await open(a, '#library', '.page'), got = await p.evaluate(async () => {
-      const [{ wear, themeOrder }, { setOpening, setBlock }, { inHand }] = await Promise.all(['/ui/js/themes.js', '/ui/reader/set.js', '/ui/js/places/library.js'].map((x) => import(x))), out = [], box = document.body.appendChild(document.createElement('div')); box.className = 'book';
-      for (const theme of themeOrder) for (const name of ['INFERNO', 'THE AMERICAN SCHOLAR, 1837', 'Inferno: Canto II']) {
+  () => check('a name in capitals is never set in black letter, and any other name stands in the face of the theme, or of its agent', async () => {
+    const a = await t.archive(null), p = await open(a, '#library', '.page'), { got, kept, wrong } = await p.evaluate(async () => {
+      const [{ wear, themeOrder }, { setOpening, setBlock }, { inHand }, { capitals }] = await Promise.all(['/ui/js/themes.js', '/ui/reader/set.js', '/ui/js/places/library.js', '/ui/js/script.js'].map((x) => import(x))), got = [], box = document.body.appendChild(document.createElement('div')); box.className = 'book';
+      for (const theme of themeOrder) for (const name of ['INFERNO', 'THE AMERICAN SCHOLAR, 1837', 'I', 'GEOGRAPHICAL DISTRIBUTION—continued', 'Inferno: Canto XVIII']) {
         wear(theme, 'day'); box.replaceChildren(setOpening({ title: name }), setBlock({ kind: 'h', text: name }), inHand({ id: 'w-x', title: name, author: '', chapters: [] }, () => {})[0]);
-        for (const at of ['.text-title', '.blk-h', '.lib-title']) { const e = box.querySelector(at); out.push({ theme, name, at, words: e.textContent, black: /Jacquard/.test(getComputedStyle(e).fontFamily) }); }
+        for (const at of ['.text-title', '.blk-h', '.lib-title']) { const e = box.querySelector(at); got.push({ theme, name, at, words: e.textContent, black: /Jacquard/.test(getComputedStyle(e).fontFamily) }); }
       }
-      return out;
+      wear('selvedge', 'day'); box.innerHTML = '<h2 class="fi-title voice" data-agent="codex">ONE</h2><h2 class="fi-title voice" data-agent="codex" data-capitals>TWO</h2>'; const [one, two] = [...box.children].map((e) => getComputedStyle(e).fontFamily);
+      return { got, kept: one === two, wrong: ['AI في الأدب', 'NASA と月', 'A Tale', '1984', ''].filter((n) => capitals(n)['data-capitals'] !== null) };
     });
-    equal(got.filter((x) => x.words !== x.name), [], 'the letters themselves are as they were'); equal(got.filter((x) => x.black && x.name === x.name.toUpperCase()).map((x) => x.theme + ' ' + x.at), [], 'capitals in black letter');
+    equal(got.filter((x) => x.words !== x.name), [], 'the letters themselves are as they were'); equal(got.filter((x) => x.black && !x.name.startsWith('Inferno')).map((x) => [x.theme, x.at, x.name].join(' ')), [], 'capitals in black letter');
     equal(got.filter((x) => x.black).map((x) => x.theme + ' ' + x.at), ['selvedge .text-title', 'selvedge .blk-h', 'selvedge .lib-title'], 'where black letter stands');
+    ok(kept, 'what an agent names keeps the face of the agent'); equal(wrong, [], 'taken for capitals');
   }),
   () => check('the language of a paragraph is that of most of its letters, and the one it is said to be in stands when they agree', () => {
     for (const [text, known, lang] of [[WORDS.ar, null, 'ar'], [WORDS.fa, null, 'fa'], ['کیا یہ گھر ہے', null, 'ur'], [WORDS.he, null, 'he'], [WORDS.hi, null, 'hi'], [WORDS.ja, null, 'ja'], [WORDS.zh, null, 'zh-Hans'], [WORDS['zh-Hant'], null, 'zh-Hant'], ['山水', null, 'zh'], ['山水', 'ja', 'ja'], ['吾輩は猫である', 'zh', 'ja'], [WORDS.ko, null, 'ko'], [WORDS.ru, null, 'ru'], [WORDS.ru, 'bg', 'bg'], [WORDS.uk, null, 'uk'], [WORDS.el, 'grc', 'grc'], [WORDS.th, null, 'th'], [WORDS.en, null, null], ['The word λόγος, said of speech and of reason.', null, null], ['', 'ja', null], ['1234', 'ar', null]]) equal(languageOf(text, known), lang, JSON.stringify(text) + (known ? ', said to be ' + known : ''));
