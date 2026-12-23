@@ -221,6 +221,12 @@ const checks = [
     }
     await within(() => (a.files()['01'].match(/y/g) || []).length >= 6, 'kept'); const file = a.files()['01']; ok(file.includes(mark) && (file.match(/<!--/g) || []).length === 1 && !file.includes('[^'), file); const b = await spot(['.read-foot button', 'Contents']); await p.touchscreen.tap(...b); await p.waitForSelector('.desk-panel:not([hidden])'); await p.close();
   }),
+  () => check('a double tap that a slow computer hears late presses nothing either, and the next tap does', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch: true }); await here(p); const cdp = await p.context().newCDPSession(p), at = await p.evaluate(() => { const r = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent.trim() === 'Contents').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const tap = async (when) => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at], timestamp: when }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: when + .03 }); }, clicks = (n) => p.waitForFunction((n) => window.__clicks >= n, n);
+    await put(p, 'before light'); await p.keyboard.type(' x'); await p.evaluate(() => { window.__clicks = 0; addEventListener('click', () => { window.__clicks++; }, true); }); await p.waitForFunction(() => document.querySelector('.desk-host.away')); const when = Date.now() / 1000; await tap(when); await clicks(1); await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); await tap(when + .15); await clicks(2);
+    equal(await p.evaluate(() => [/cm-content/.test(document.activeElement.className), !!document.querySelector('.desk-panel:not([hidden])')]), [true, false], 'you are still in your text'); await tap(Date.now() / 1000); await p.waitForSelector('.desk-panel:not([hidden])'); await p.close();
+  }),
   () => check('what stands beside the words leaves while you write, and a hand brings it back: a mouse that moves, or a finger that taps', async () => {
     const lies = (p) => p.evaluate(() => { const b = document.querySelector('.read-foot button'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
     for (const hasTouch of [false, true]) {
