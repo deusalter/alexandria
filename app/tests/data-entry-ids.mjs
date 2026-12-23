@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { withArchiveIndex } from '../server/index-db.mjs';
+import { ArchiveIndex, withArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-entry-ids-'));
@@ -110,6 +110,30 @@ try {
     const now = await when((all) => !all.Fern);
     assert.equal(now.Gorse, 'h-2025-04-08');
     assert.deepEqual(await rows(), now);
+  });
+  await check('closing in the middle of a look at the files ends it quietly', async () => {
+    await srv.close();
+    srv = null;
+    for (const [look, asked] of [
+      ['all the files', { force: true }],
+      ['one file', { dirtyPaths: new Set(['memory/yours/Gorse.md']) }],
+    ]) {
+      const idx = new ArchiveIndex(dir);
+      await idx.sync();
+      const read = idx._syncSingleMemoryFile.bind(idx);
+      let closed = false;
+      idx._syncSingleMemoryFile = async (...args) => {
+        const stats = await read(...args);
+        // The last entry was read: here the app closes.
+        if (!closed && (args[0] === 'Gorse.md' || String(args[0]).endsWith('/Gorse.md'))) {
+          closed = true;
+          idx.close();
+        }
+        return stats;
+      };
+      await assert.doesNotReject(idx.sync(asked), look);
+      assert.ok(closed, look);
+    }
   });
 } finally {
   if (srv) await srv.close();
