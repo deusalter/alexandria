@@ -68,9 +68,11 @@ const events = async res =>
     .filter(Boolean)
     .map(f => [/event: (.*)/.exec(f)[1], JSON.parse(/data: (.*)/.exec(f)[1])]);
 let given = null,
-  answer = '';
+  answer = '',
+  waits = null;
 setConversationRunner(async o => {
   given = o;
+  await waits;
   for (let i = 0; i < answer.length; i += 40) o.onDelta(answer.slice(i, i + 40));
 });
 const look = over => call('POST', '/api/compositions/ask', { agent: 'claude', graph: 'planet', picture: JPEG.toString('base64'), ...over });
@@ -120,6 +122,7 @@ try {
     assert.deepEqual(
       said.slice(0, -1).map(([kind, d]) => [kind, d.name || d.title]),
       [
+        ['asked', undefined],
         ['title', 'Harbour in Fog'],
         ['colour', 'fog'],
         ['colour', 'lamp'],
@@ -165,8 +168,21 @@ try {
       [{ agent: 'nobody' }, 400],
       [{ graph: 'constructor' }, 400],
       [{ composition: { ...MADE, sea: 'blue' } }, 400],
+      [{ composition: { ...MADE, graph: 'murmuration', land: undefined, bird: { colour: 'fog' } } }, 400],
     ])
       assert.equal((await look(over)).status, status, JSON.stringify(over).slice(0, 60));
+  });
+
+  await test('an agent makes one at a time, however its name is written, and you hear at once that it was asked', async () => {
+    let go;
+    waits = new Promise(done => (go = done));
+    answer = JSON.stringify(MADE);
+    const res = await look(); // comes back with its first line, while the agent has said nothing yet
+    assert.equal(res.status, 200);
+    for (const agent of ['claude', 'Claude', 'claude-code']) assert.equal((await look({ agent })).status, 409, agent);
+    go();
+    waits = null;
+    assert.equal((await events(res)).at(-1)[0], 'done');
   });
 
   await test('an answer nested without end, or longer than anybody could use, is refused in words', async () => {
@@ -237,6 +253,7 @@ try {
     await fs.writeFile(path.join(dir, 'compositions', 'broken.json'), '{ "graph": "planet", ');
     const { compositions } = await (await call('GET', '/api/compositions')).json();
     assert.deepEqual(compositions.map(c => c.id).sort(), [one.id, two.id], 'a broken one is not offered');
+    assert.equal((await call('GET', '/api/compositions/broken/file')).status, 422);
     const handed = await (await call('GET', `/api/compositions/${one.id}/file`)).json();
     assert.deepEqual(Object.keys(handed).sort(), ['agent', 'colours', 'graph', 'land', 'names', 'title']);
     assert.equal((await call('DELETE', `/api/compositions/${one.id}`)).status, 200);

@@ -122,7 +122,8 @@ export async function removeComposition(archiveDir, id) {
     what you asked for, and which of your books has which number stay with you. */
 export async function compositionToHandOn(archiveDir, id) {
   await known(archiveDir, id);
-  const kept = await readJsonIfExists(placeOf(archiveDir, id, 'json'));
+  const kept = await readJsonIfExists(placeOf(archiveDir, id, 'json')).catch(() => null);
+  if (!kept) throw refusal(422, 'Its file cannot be read any more.');
   const { groups: _groups, reason: _reason, ...made } = readComposition(kept);
   return { agent: normalizeAgentId(kept.agent), ...made };
 }
@@ -188,11 +189,13 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (!Object.hasOwn(PARTS, body.graph)) throw refusal(400, `Graph must be one of ${Object.keys(PARTS).join(', ')}.`);
   const picture = readPicture(body.picture),
     before = body.composition ? readComposition(body.composition) : null,
-    refused = words(body.refused, 600),
+    refused = words(body.refused, 600), // why the app could not draw the one before
     attempt = refused && body.attempt && lengthOf(body.attempt) <= LONGEST ? body.attempt : before, // its own words, back to it
     wish = words(body.wish, 400),
     rounds = Math.min(4, Math.max(1, Number(body.rounds) || 2)),
     round = Math.min(rounds, Math.max(1, Number(body.round) || 1));
+  if (before && before.graph !== body.graph)
+    throw refusal(400, `That composition is for the ${before.graph}, and not for the ${body.graph}.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
   if (body.from) await known(archiveDir, String(body.from));
@@ -232,6 +235,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     promptChars: prompt.length,
   });
 
+  tell('asked', {});
   let said = '',
     title = '';
   const mixed = new Set(),
