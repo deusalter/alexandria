@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { patient } from './ui-harness.mjs';
+import { wholeWords } from '../ui/reader/offsets.js';
 
 const B = (n, b = 2) => `t-moby-dick-${n}:${b}`;
 const until = async (fn, what) => { for (const end = Date.now() + patient(6000); Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error('never: ' + what); };
@@ -203,6 +204,16 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const p = await open(7); await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`).scrollIntoView({ block: 'center' }), B(7)); const at = await p.evaluate((id) => { const P = AX.state.page, r = document.querySelector(`[data-block="${id}"]`).getClientRects()[0], m = P.right.getBoundingClientRect(); return [m.left + m.width / 2, r.top + 12]; }, B(7));
     await p.mouse.click(...at); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.press('Escape'); await until(async () => await p.locator('.book[data-text="t-moby-dick-7"] .note').count() === 0, 'withdrawn'); equal([kept(7).length, await p.locator('.book[data-text="t-moby-dick-7"] mark').count()], [0, 0], 'nothing left');
     await p.mouse.click(...at); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('On the sentence.'); await until(() => kept(7).length === 1, 'kept'); const s = await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`)._text, B(7)); ok(s.includes(kept(7)[0].quote) && /[.!?”]$/.test(kept(7)[0].quote), 'a whole sentence: ' + kept(7)[0].quote);
+  }),
+  () => check('words chosen with the mouse are whole ones, without the paragraph’s number; a press in the margin only lets go of them', async () => {
+    const t1 = 'He didn’t go to the far-off harbour', cut = (a, b) => { const [x, y] = wholeWords(t1, t1.indexOf(a) + 2, t1.indexOf(b) + b.length - 1); return t1.slice(x, y); };
+    equal([cut('didn', 'harbour'), wholeWords(t1, 4, 6), wholeWords('船は港に 入った。', 1, 6), wholeWords(t1, 5, 11)], ['didn’t go to the far-off harbour', [4, 6], [1, 6], [3, 12]], 'the nearer end of each word');
+    const p = await open(7), id = B(7), spot = (n, side) => p.evaluate(async ([id, n, side]) => { const { rangeOf } = await import('/ui/reader/offsets.js'), el = document.querySelector(`[data-block="${id}"]`); if (n === 0) el.scrollIntoView({ block: 'center' }); const w = [...el._text.matchAll(/[\p{L}]{5,}/gu)][n], r = rangeOf(el, w.index, w.index + w[0].length).getClientRects()[0]; return [side < 0 ? r.left + r.width * .2 : r.right - r.width * .2, r.top + r.height / 2, w.index, w.index + w[0].length]; }, [id, n, side]);
+    const a = await spot(0, -1), b = await spot(3, 1), whole = await p.evaluate(([id, a, b]) => document.querySelector(`[data-block="${id}"]`)._text.slice(a, b), [id, a[2], b[3]]), chosen = () => p.evaluate(() => getSelection().toString().replaceAll('\u00ad', ''));
+    for (const [x, y] of [[a, b], [b, a]]) { await p.mouse.move(x[0], x[1]); await p.mouse.down(); await p.mouse.move((x[0] + y[0]) / 2, y[1]); await p.mouse.move(y[0], y[1]); await p.mouse.up(); await p.waitForFunction((w) => getSelection().toString().replaceAll('\u00ad', '').replace(/\s+/g, ' ') === w.replace(/\s+/g, ' '), whole).catch(async () => { throw new Error(`chosen: ${await chosen()} instead of ${whole}`); }); await p.waitForSelector('.selbar:not([hidden])'); if (y === b) { await p.keyboard.press('Escape'); await p.evaluate(() => getSelection().removeAllRanges()); } }
+    const beside = await p.evaluate((id) => { const P = AX.state.page, r = document.querySelector(`[data-block="${id}"]`).getClientRects()[0], m = P.right.getBoundingClientRect(); return [m.left + m.width / 2, r.top + 12]; }, id); await p.mouse.click(...beside); await p.waitForFunction(() => getSelection().isCollapsed && document.querySelector('.selbar').hidden); equal(await p.locator('.book[data-text="t-moby-dick-7"] .note').count(), 0, 'lets go, and nothing else');
+    await p.mouse.click(...beside); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.press('Escape'); await until(async () => await p.locator('.book[data-text="t-moby-dick-7"] .note').count() === 0, 'withdrawn');
+    equal(await p.evaluate(() => getComputedStyle(document.querySelector('.book .pn')).userSelect), 'none', 'its number is not among them'); await p.close();
   }),
   () => check('emptying a note keeps the mark; Remove takes both', async () => {
     const p = await open(8); await words(p, 8); await p.keyboard.press('n'); await p.keyboard.type('Soon gone'); await until(() => kept(8)[0]?.note === 'Soon gone', 'kept');
