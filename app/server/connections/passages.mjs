@@ -1,0 +1,433 @@
+// What an archive holds, as passages that can be found and shown: book paragraphs, Reader notes, memories
+// and linked notes. Rows of the full-text index in, passages out, and a passage with a quote as an item.
+//
+// - Every quote is an exact slice of the source (`sourceText.slice(start, end) === quote`).
+// - Privacy is the caller's: `privacyEntryFor` gives what `checkRefsPrivacy` needs to know.
+
+import path from 'node:path';
+import fsp from 'node:fs/promises';
+import { safeResolve } from '../fs-atomic.mjs';
+import { normalizeNotePath } from '../notes/privacy.mjs';
+import { getLinkedNoteBodyOffset, parseLinkedNoteContent } from './linked-notes.mjs';
+import { isBoilerplateBlock, isBoilerplateChapter, locateVerbatimQuote, normalizeText } from './text-utils.mjs';
+import { isEditorialFootnote } from './units.mjs';
+
+const CHAPTER_LRU_LIMIT = 256;
+const NOTE_LRU_LIMIT = 512;
+const MAX_MATCHES = 4_000;
+
+const AGENT_TURN_IDS = new Set(['claude', 'codex', 'antigravity', 'claude-code']);
+const HUMAN_TURN_OWNERS = new Set(['owner', 'you', 'human', 'me', 'self', 'user']);
+
+export function lruGet(map, key) {
+  if (!map.has(key)) return undefined;
+  const val = map.get(key);
+  map.delete(key);
+  map.set(key, val);
+  return val;
+}
+
+export function lruSet(map, key, val, limit) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  if (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+export function getIndexCache(idx) {
+  const rev = idx.getRevision();
+  const prev = idx._passagesCache;
+  if (prev && prev.db === idx.db && prev.revision === rev) return prev;
+
+  const worksById = new Map();
+  for (const w of idx.db.prepare('SELECT id, title, short, author, year FROM works').all()) {
+    if (worksById.has(w.id)) continue;
+    worksById.set(w.id, {
+      id: w.id,
+      title: w.title,
+      short: w.short || w.title,
+      author: w.author || 'Unknown',
+      year: typeof w.year === 'number' && Number.isFinite(w.year) ? w.year : null,
+    });
+  }
+  const textsById = new Map();
+  for (const t of idx.db.prepare('SELECT id, work_id, dir_name, file_name, title, short, form, author FROM texts ORDER BY dir_name ASC, seq ASC').all()) {
+    if (textsById.has(t.id)) continue;
+    textsById.set(t.id, {
+      id: t.id,
+      workId: t.work_id,
+      dirName: t.dir_name,
+      fileName: t.file_name,
+      title: t.title,
+      short: t.short || t.title,
+      form: t.form || 'prose',
+      author: t.author || '',
+    });
+  }
+  const docs = new Map();
+  for (const d of idx.db.prepare("SELECT doc_id, ref_key, kind, entity_id, work_id, text_id FROM search_docs WHERE kind IN ('book', 'note', 'memory', 'note-doc')").all()) {
+    if (d.kind !== 'book' || d.text_id) docs.set(d.doc_id, d);
+  }
+  const cache = {
+    db: idx.db,
+    revision: rev,
+    worksById,
+    textsById,
+    docs,
+    chapterLru: new Map(),
+    noteLru: new Map(),
+  };
+  idx._passagesCache = cache;
+  return cache;
+}
+
+function ftsTermFor(word, stem) {
+  const cleanWord = normalizeText(word).replace(/[^a-z0-9]/g, '');
+  if (cleanWord.length < 3) return null;
+  const cleanStem = normalizeText(stem).replace(/[^a-z0-9]/g, '');
+  if (cleanStem.length >= 5 && cleanWord.startsWith(cleanStem)) return `"${cleanStem}"*`;
+  return `"${cleanWord}"`;
+}
+
+export function ftsAnyOf(tok, max = 28) {
+  const terms = new Set();
+  for (let i = 0; i < tok.tokens.length && terms.size < max; i++) {
+    const t = ftsTermFor(tok.tokens[i], tok.stems[i]);
+    if (t) terms.add(t);
+  }
+  return [...terms].join(' OR ');
+}
+
+export const isBookDoc = (d) => d.kind === 'book';
+export const isOwnDoc = (d) => d.kind !== 'book';
+
+/** Every readable document that matches, best first. The join is done here: the table's rows hold whole chapters. */
+export function searchDocs(idx, cache, matchExpr) {
+  if (!matchExpr) return [];
+  try {
+    return idx.db
+      .prepare(
+        `SELECT rowid AS id FROM search_fts WHERE search_fts MATCH ?
+         ORDER BY bm25(search_fts, 1.0, 0.5, 1.0) ASC, rowid ASC LIMIT ?`
+      )
+      .all(matchExpr, MAX_MATCHES)
+      .map((r) => cache.docs.get(r.id))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export const firstOf = (rows, test, max) => {
+  const out = [];
+  for (const r of rows) {
+    if (test(r) && out.push(r) >= max) break;
+  }
+  return out;
+};
+
+function blockPlainText(b) {
+  if (!b || typeof b !== 'object') return '';
+  if (Array.isArray(b.lines) && b.lines.length > 0) {
+    return b.lines.map((l) => (typeof l === 'string' ? l : String(l?.text || ''))).join('\n');
+  }
+  return typeof b.text === 'string' ? b.text : '';
+}
+
+async function readChapterCached(archiveDir, cache, textMeta) {
+  const cached = lruGet(cache.chapterLru, textMeta.id);
+  if (cached !== undefined) return cached;
+  const filePath = path.join(archiveDir, 'books', textMeta.dirName, 'text', textMeta.fileName);
+  try {
+    const ch = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+    const rawBlocks = Array.isArray(ch?.blocks) ? ch.blocks : [];
+    const blocks = rawBlocks.map((b, bi) => {
+      const n = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+      const id = typeof b?.id === 'string' && b.id ? b.id : `${textMeta.id}:${n}`;
+      return {
+        id,
+        kind: b?.kind || 'p',
+        type: b?.type || 'para',
+        text: blockPlainText(b),
+      };
+    });
+    const rawFns = Array.isArray(ch?.footnotes) ? ch.footnotes : [];
+    const footnotes = rawFns.map((fn, fi) => {
+      const id = typeof fn?.id === 'string' && fn.id ? fn.id : `${textMeta.id}:fn${fi + 1}`;
+      const text = Array.isArray(fn?.paragraphs)
+        ? fn.paragraphs.join('\n\n')
+        : (typeof fn?.text === 'string' ? fn.text : '');
+      return { id, mark: fn?.mark || String(fi + 1), text };
+    });
+    const parsed = {
+      id: textMeta.id,
+      title: textMeta.title,
+      short: textMeta.short,
+      form: textMeta.form,
+      words: typeof ch?.words === 'number' ? ch.words : undefined,
+      blocks,
+      footnotes,
+    };
+    lruSet(cache.chapterLru, textMeta.id, parsed, CHAPTER_LRU_LIMIT);
+    return parsed;
+  } catch {
+    lruSet(cache.chapterLru, textMeta.id, null, CHAPTER_LRU_LIMIT);
+    return null;
+  }
+}
+
+async function readLinkedNoteCached(archiveDir, cache, relPath) {
+  const key = relPath.toLowerCase();
+  const cached = lruGet(cache.noteLru, key);
+  if (cached !== undefined) return cached;
+  try {
+    const normRel = normalizeNotePath(relPath);
+    const abs = safeResolve(archiveDir, 'memory', 'notes', normRel);
+    const st = await fsp.stat(abs);
+    if (!st.isFile() || st.size > 4 * 1024 * 1024) {
+      lruSet(cache.noteLru, key, null, NOTE_LRU_LIMIT);
+      return null;
+    }
+    const raw = await fsp.readFile(abs, 'utf8');
+    const parsed = parseLinkedNoteContent(raw, normRel, {
+      mtimeMs: st.mtimeMs,
+      maxParas: 48,
+      minWords: 6,
+    });
+    const result = { ...parsed, raw, relPath: normRel };
+    lruSet(cache.noteLru, key, result, NOTE_LRU_LIMIT);
+    return result;
+  } catch {
+    lruSet(cache.noteLru, key, null, NOTE_LRU_LIMIT);
+    return null;
+  }
+}
+
+function buildOpenRouteForCandidate(item) {
+  if (item.kind === 'book') {
+    return item.textId ? `#reader/${item.textId}${item.blockId ? `?at=${item.blockId}` : ''}` : '#library';
+  }
+  if (item.kind === 'note') {
+    if (item.textId) return `#reader/${item.textId}?at=${item.ref}`;
+    return item.workId ? `#human-memory/notes/${item.workId}` : '#human-memory/notes';
+  }
+  if (item.kind === 'linked-note') {
+    const encoded = String(item.relPath || '').split('/').map(encodeURIComponent).join('/');
+    return `#human-memory/n/${encoded}`;
+  }
+  if (item.kind === 'memory') {
+    return `#human-memory/${item.ref}`;
+  }
+  return '#library';
+}
+
+/** Every readable passage in the given index rows: book paragraphs, Reader notes, memories, linked notes. */
+export async function loadPassages(archiveDir, idx, cache, docRows, maybeYield) {
+  const chapters = await Promise.all(docRows.filter((r) => r.kind === 'book').map(async (r) => {
+    const tMeta = cache.textsById.get(r.text_id);
+    const ch = tMeta ? await readChapterCached(archiveDir, cache, tMeta) : null;
+    return ch ? { tMeta, ch } : null;
+  }));
+  const linked = await Promise.all(docRows
+    .filter((r) => r.kind === 'note-doc' && String(r.entity_id).startsWith('note:'))
+    .map((r) => readLinkedNoteCached(archiveDir, cache, r.entity_id.slice('note:'.length))));
+
+  const out = [];
+  for (const entry of chapters) {
+    if (!entry) continue;
+    await maybeYield();
+    const { tMeta, ch } = entry;
+    if (!ch.passages) {
+      const work = cache.worksById.get(tMeta.workId);
+      const author = work?.author || tMeta.author || 'Unknown';
+      const place = tMeta.short || tMeta.title || '';
+      const base = {
+        kind: 'book',
+        provenance: 'book',
+        workId: tMeta.workId,
+        textId: tMeta.id,
+        title: work?.short || work?.title || tMeta.workId,
+        author,
+        year: work?.year ?? null,
+        charOffset: 0,
+      };
+      ch.passages = [];
+      if (!isBoilerplateChapter(ch, author)) {
+        for (const b of ch.blocks) {
+          if (!b.text || isBoilerplateBlock(b.text, { kind: b.kind || 'p', isHuman: false })) continue;
+          ch.passages.push({ ...base, ref: b.id, blockId: b.id, blockType: 'block', place, text: b.text, rawText: b.text });
+        }
+        for (const fn of ch.footnotes) {
+          if (!fn.text || isBoilerplateBlock(fn.text, { kind: 'p', isHuman: false }) || isEditorialFootnote(fn.text, author)) continue;
+          ch.passages.push({ ...base, ref: fn.id, blockId: fn.id, blockType: 'footnote', place: `${place} (note ${fn.mark})`.trim(), text: fn.text, rawText: fn.text });
+        }
+      }
+    }
+    for (const p of ch.passages) out.push(p);
+  }
+
+  for (const parsed of linked) {
+    if (!parsed) continue;
+    parsed.passages ??= (Array.isArray(parsed.paras) ? parsed.paras : []).filter((p) => p.text).map((p) => ({
+      ref: `note:${parsed.relPath}`,
+      kind: 'linked-note',
+      blockType: 'linked-note',
+      provenance: 'human',
+      workId: `note-doc:${parsed.relPath.toLowerCase()}`,
+      title: parsed.title || path.posix.basename(parsed.relPath),
+      author: 'You',
+      year: parsed.year ?? null,
+      date: parsed.year ? `${parsed.year}-01-01` : null,
+      place: parsed.folder || 'Notes',
+      relPath: parsed.relPath,
+      folder: parsed.folder,
+      text: p.text,
+      rawText: parsed.raw,
+      charOffset: p.start,
+    }));
+    for (const p of parsed.passages) out.push(p);
+  }
+
+  for (const r of docRows) {
+    if (r.kind === 'note') out.push(...readerNotePassages(idx, cache, r));
+    else if (r.kind === 'memory') out.push(...memoryPassages(idx, r));
+  }
+  return out;
+}
+
+const yearOf = (date) => (typeof date === 'string' ? (parseInt(date.slice(0, 4), 10) || null) : null);
+
+// Only what the person wrote themselves: a bare highlight is the book's text, not theirs.
+function readerNotePassages(idx, cache, row) {
+  let a = null;
+  const loc = /^note-row:(.*):(\d+)$/.exec(String(row.ref_key || ''));
+  const columns = 'SELECT id, work_id, text_id, target, date, note FROM annotations';
+  if (loc) a = idx.db.prepare(`${columns} WHERE file_name = ? AND seq = ? LIMIT 1`).get(loc[1], Number(loc[2]));
+  if (!a) a = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
+  const rawText = typeof a?.note === 'string' ? a.note : '';
+  const text = rawText.trim();
+  if (!text || isBoilerplateBlock(text, { isHuman: true })) return [];
+  const work = cache.worksById.get(a.work_id);
+  return [{
+    ref: a.id || row.entity_id,
+    kind: 'note',
+    blockType: 'annotation',
+    provenance: 'human',
+    workId: `notes:${a.work_id || 'archive'}`,
+    sourceWorkId: a.work_id || null,
+    targetRef: a.target || null,
+    textId: a.text_id || null,
+    blockId: a.target || null,
+    title: work ? `Your note on ${work.short}` : 'Your note',
+    author: 'You',
+    year: yearOf(a.date),
+    date: a.date || null,
+    place: work ? work.short : 'Notes',
+    text,
+    rawText,
+    charOffset: rawText.length - rawText.trimStart().length,
+  }];
+}
+
+// Letters keep their writer's name, and what an agent said in a conversation is left out.
+function memoryPassages(idx, row) {
+  const columns = 'SELECT id, data_json FROM memories';
+  let rec = null;
+  if (String(row.ref_key || '').startsWith('mem-file:')) {
+    rec = idx.db.prepare(`${columns} WHERE rel_path = ? LIMIT 1`).get(row.ref_key.slice('mem-file:'.length));
+  }
+  if (!rec) rec = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
+  if (!rec) return [];
+  let m;
+  try { m = JSON.parse(rec.data_json); } catch { return []; }
+
+  const fromOther = m.voice === 'correspondent';
+  const other = m.with || 'Correspondent';
+  const segments = (Array.isArray(m.text) ? m.text : []).map((p) => ({ raw: String(p || ''), by: fromOther ? other : 'You' }));
+  for (const t of Array.isArray(m.turns) ? m.turns : []) {
+    const who = String(t?.who || '').trim();
+    const low = who.toLowerCase();
+    const by = AGENT_TURN_IDS.has(low) ? null
+      : HUMAN_TURN_OWNERS.has(low) ? 'You'
+        : who || (fromOther ? other : 'You');
+    segments.push({ raw: String(t?.text || ''), by });
+  }
+
+  const rawText = segments.map((s) => s.raw).join('\n\n');
+  const out = [];
+  let cursor = 0;
+  for (const seg of segments) {
+    const offset = cursor;
+    cursor += seg.raw.length + 2;
+    const text = seg.raw.trim();
+    if (!seg.by || !text || isBoilerplateBlock(text, { isHuman: true })) continue;
+    const mine = seg.by === 'You';
+    out.push({
+      ref: rec.id,
+      kind: 'memory',
+      blockType: 'memory',
+      provenance: mine ? 'human' : 'correspondent',
+      workId: `memory:${rec.id}`,
+      textId: rec.id,
+      title: mine ? (m.title || 'Your memory') : (m.title ? `${seg.by}: ${m.title}` : `Letter from ${seg.by}`),
+      author: seg.by,
+      year: yearOf(m.date),
+      date: m.date || null,
+      place: m.date || 'Your memory',
+      text,
+      rawText,
+      charOffset: offset + seg.raw.length - seg.raw.trimStart().length,
+    });
+  }
+  return out;
+}
+
+/** The passage as the person will see it, or null if the quote isn't exactly what the source says. */
+export function toItem(passage, quote, relation, extra = {}) {
+  const hit = locateVerbatimQuote(passage.text, quote, { wholeWords: true });
+  if (!hit) return null;
+  let start = passage.charOffset + hit.start;
+  let end = passage.charOffset + hit.end;
+  if (passage.rawText.slice(start, end) !== hit.quote) {
+    // A linked note's paragraph can have had a comment cut out of it: find the words in the file itself.
+    const from = passage.kind === 'linked-note' ? getLinkedNoteBodyOffset(passage.rawText, passage.relPath || '') : 0;
+    const again = locateVerbatimQuote(passage.rawText.slice(from), hit.quote, { wholeWords: true });
+    if (!again) return null;
+    start = from + again.start;
+    end = from + again.end;
+  }
+  return {
+    ref: passage.ref,
+    kind: passage.kind,
+    provenance: passage.provenance,
+    quote: passage.rawText.slice(start, end),
+    start,
+    end,
+    title: passage.title,
+    author: passage.author,
+    year: passage.year ?? null,
+    place: passage.place || '',
+    workId: passage.workId || null,
+    textId: passage.textId || null,
+    blockId: passage.blockId || null,
+    ...(passage.relPath ? { relPath: passage.relPath } : {}),
+    ...(passage.folder !== undefined ? { folder: passage.folder } : {}),
+    open: buildOpenRouteForCandidate(passage),
+    relation,
+    judged: false,
+    agent: null,
+    ...extra,
+  };
+}
+
+export const privacyEntryFor = (p) => ({
+  ref: p.ref,
+  type: p.blockType || p.kind,
+  workId: p.workId || null,
+  sourceWorkId: p.sourceWorkId || null,
+  textId: p.textId || null,
+  targetRef: p.targetRef || null,
+  workTitle: p.title || p.ref,
+});

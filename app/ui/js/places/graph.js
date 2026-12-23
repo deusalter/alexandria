@@ -87,8 +87,8 @@ function load(gid) {
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', src: g.url(), title: g.name, tabindex: '0' });
-    rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now() };
+    const f = h('iframe', { class: 'graph-frame', src: g.url(), title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f));
   }
@@ -127,7 +127,15 @@ window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
     const gid = G.gidOf(ev.source);
-    if (gid) markReady(gid);
+    if (gid) {
+      if (Array.isArray(m.index)) G.frames[gid].index = m.index;
+      markReady(gid);
+    }
+    return;
+  }
+  if (m.type === 'graph.index') {
+    const gid = G.gidOf(ev.source);
+    if (gid && Array.isArray(m.nodes)) G.frames[gid].index = m.nodes;
     return;
   }
   if (!G.shown || !card || ev.source !== G.win()) return;
@@ -250,6 +258,13 @@ function forwardKeys(win) {
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) && card) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      card.stepKey(e.key);
+      return;
+    }
   }, true);
   win.addEventListener('keyup', e => { if ((e.key === 'u' || e.key === 'U') && hand.holding) { e.stopImmediatePropagation(); hand.untouched(false); } }, true);
 }
@@ -261,14 +276,14 @@ G.show = function (gid) {
     host.dataset.state = 'loading';
     dress(gid).then(() => { if (G.frame === rec.frame) host.dataset.state = 'ready'; });
   }
-  G.shown = true; host.classList.add('on'); host.removeAttribute('aria-hidden');
+  G.shown = true; host.classList.add('on');
   requestAnimationFrame(place); place();
 };
 G.hide = function () {
   if (!host || !G.shown) return;
-  G.shown = false; host.classList.remove('on'); host.setAttribute('aria-hidden', 'true');
+  G.shown = false; host.classList.remove('on');
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
-  if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.body.focus(); }
+  if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
   if (old) drop();
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
@@ -336,16 +351,39 @@ export function mount(main) {
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
   const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
-    stage = h('div', { class: 'graph-stage' }, foot);
-  main.append(h('div', { class: 'page mind graph' }, stage));
-  card = graphCard(stage, tell);
+    stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
+  main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
+  card = graphCard(stage, tell, {
+    index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
+    onCloseFocus: () => which.focus({ preventScroll: true }),
+  });
   find = graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());
   onKey(['p', 'P'], () => go(PICTURES));
   G.show(gid);
-  if (G.ready) room();
+  if (G.ready) {
+    room();
+    if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
+  }
+  const slash = slashTo(() => find);
+  const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
-    key: slashTo(() => find),
+    focus: () => which,
+    key(e) {
+      if (slash(e)) return true;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
+      if (e.key === '+' || e.key === '=') { tell({ op: 'nearer' }); return true; }
+      if (e.key === '-') { tell({ op: 'further' }); return true; }
+      if (e.key === '0') { tell({ op: 'whole' }); return true; }
+      if (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key)) {
+        if (t && t.closest?.('#head')) return false;
+        return card.stepKey(e.key);
+      }
+      return false;
+    },
     destroy() {
       tell({ op: 'clear' });
       card = find = null;
