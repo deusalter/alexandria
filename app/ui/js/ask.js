@@ -10,7 +10,7 @@ import { dialogue, exchanges } from './mind/dialogue.js';
 import { apart, beside, twoOf } from './mind/open-out.js';
 import { travel } from './mind/travel.js';
 import { agentGloss } from './page.js';
-import { announce, toast } from './pieces.js';
+import { announce, inOneBreath, toast } from './pieces.js';
 import { go, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -225,7 +225,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     too: agent => ask(o, { agent, blind: true }),
-    lay: t => lay(o, t),
+    lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: () => (o.out ? o.back() : closeAsk()),
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
@@ -311,7 +311,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   draw(o);
   if (open === o) { o.view.wait(); announce(agentName(agent) + ' is answering.'); }
 
-  const ended = (status, error) => {
+  const ended = (status, error, lays = false) => {
     if (o.run !== run) return;
     o.run = null;
     Object.assign(turn, { status, error });
@@ -319,16 +319,14 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     draw(o);
     if (attended) o.view.focus();
     // Once, when it is all there: never word by word.
-    if (open === o) {
-      const words = o.view.aloud(turn);
-      announce(status === 'stopped' ? 'Stopped.' : words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`, { also: true });
-    }
+    if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) return;
     if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
+  const heard = () => { const words = o.view.aloud(turn); return words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`; };
   run.stop = () => { ctrl.abort(); o.letGoBy = performance.now() + 10000; ended('stopped'); };
   const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
@@ -346,8 +344,9 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
         if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
-        ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.');
-        if (asked.length && open === o) lay(o, turn); // else it waits in the answer until you press it
+        const lays = asked.length > 0 && open === o; // else it waits in the answer until you press it
+        ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.', lays);
+        if (lays) inOneBreath(heard(), () => lay(o, turn));
         return true;
       }
       const text = typeof data === 'string' ? data : data && (data.text || data.delta);

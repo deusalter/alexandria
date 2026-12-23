@@ -550,8 +550,9 @@ try {
     await page.route('**/api/summon', async r => {
       const q = r.request().postDataJSON();
       sent.push(q);
+      const may = !/Change/.test(q.prompt);
       const make = [
-        {
+        !may ? { verb: 'text.edit', target: {}, params: {}, reason: 'You asked for another word.' } : {
           verb: 'passages.gather',
           target: {},
           params: { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] },
@@ -563,7 +564,7 @@ try {
         {
           id: 'turn-2',
           by: 'claude',
-          text: 'Aldridge does, and the sea ignores him. They are side by side.',
+          text: may ? 'Aldridge does, and the sea ignores him. They are side by side.' : 'Debt could be loan.',
           status: 'done',
           directives: make,
         },
@@ -598,9 +599,29 @@ try {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     await page.keyboard.press('@');
+    // What a screen reader is given: the answer, the page it opened and what was arranged there, together and once.
+    const hear = () =>
+      page.evaluate(() => {
+        const say = document.getElementById('say');
+        window.said = [];
+        window.hearing?.disconnect();
+        window.hearing = new MutationObserver(() => say.textContent && window.said.push(say.textContent));
+        window.hearing.observe(say, { childList: true, characterData: true, subtree: true });
+      });
+    const heard = async (...parts) => {
+      await page.waitForFunction(part => window.said.some(s => s.includes(part)), parts[0]);
+      await page.waitForTimeout(150); // anything said after it would cut it off
+      const said = await page.evaluate(() => window.said);
+      must(
+        parts.every(part => said.at(-1).split(part).length === 2) && said.filter(s => s.includes(parts[0])).length === 1,
+        `what is said: ${JSON.stringify(said)}`,
+      );
+    };
+    await hear();
     await page.fill('.dl-line', 'Who else counts?');
     await page.press('.dl-line', 'Enter');
     await is('#gathered');
+    await heard('Claude Code: Aldridge does, and the sea ignores him. They are side by side.', 'Claude Code arranged the page: ');
     must(
       sent[0].allowRearrange === true && sent[0].state.supportedVerbs.includes('passages.gather'),
       'the agent was not told what it may do',
@@ -610,6 +631,39 @@ try {
     await page.locator('.margin.left .gloss button').click();
     await page.locator('.dl-lay button').click();
     await is('#gathered');
+    // The same when what came with it is refused, which the dialogue shows as well.
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('@');
+    await hear();
+    await page.fill('.dl-line', 'Change a word?');
+    await page.press('.dl-line', 'Enter');
+    await page.waitForSelector('.dl-notice:not([hidden])');
+    await heard('Claude Code: Debt could be loan.', 'Refused: ', await page.textContent('.dl-notice'));
+  });
+
+  await runner.check('a long message is as wide as its words, and leaves the foot of a place free', async () => {
+    for (const [place, foot] of [['graph', '.gfoot'], ['human-memory', '.nc-foot']]) {
+      await at(place);
+      await page.waitForSelector(foot);
+      for (const width of [1280, 700]) {
+        await page.setViewportSize({ width, height: 800 });
+        const [free, spare] = await page.evaluate(async foot => {
+          (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const box = document.getElementById('toast'), words = document.createRange(), pad = getComputedStyle(box);
+          words.selectNodeContents(box);
+          const [t, w, f] = [box, words, document.querySelector(foot)].map(x => x.getBoundingClientRect());
+          return [
+            t.bottom <= f.top || t.left >= f.right || t.right <= f.left,
+            t.width - w.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+          ];
+        }, foot);
+        must(free, `${place} at ${width}: the message lies over the foot`);
+        must(spare < 4, `${place} at ${width}: ${spare} px of nothing beside the words`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {

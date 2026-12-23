@@ -7,15 +7,12 @@ import { PLACES, hrefFor } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null, saidAt = -Infinity;
-/** Speaks once, politely, to screen readers through the always-mounted status region.
-    also: two of these in the same moment are said together, an answer and what was rearranged with it. Alone, only the second would be heard. */
-export function announce(msg, { also = false } = {}) {
-  const el = document.getElementById('say'), at = performance.now(), had = also && at - saidAt < 400 ? el?.textContent : '';
-  let text = String(msg || '').replace(/\s+/g, ' ').trim();
+let toastTimer = null, sayTimer = null, breath = null;
+/** Speaks once, politely, to screen readers through the always-mounted status region. */
+export function announce(msg) {
+  const el = document.getElementById('say'), text = String(msg || '').replace(/\s+/g, ' ').trim();
   if (!el || !text) return;
-  if (had && !had.includes(text)) text = had + ' ' + text;
-  saidAt = also ? at : -Infinity;
+  if (breath) { if (!breath.some(said => said === text || said.endsWith(': ' + text))) breath.push(text); return; }
   clearTimeout(sayTimer);
   if (el.textContent === text) {
     el.textContent = '';
@@ -24,12 +21,33 @@ export function announce(msg, { also = false } = {}) {
     el.textContent = text;
   }
 }
+/** Says first, and everything that is said until work is done, together and once it is: an answer, the page it opened,
+    and what was arranged there. One after the other, only the last would be heard. Work that takes long is not waited for. */
+export async function inOneBreath(first, work) {
+  const mine = breath ||= [];
+  announce(first);
+  const end = () => {
+    clearTimeout(late);
+    if (breath !== mine) return;
+    breath = null;
+    announce(mine.map(said => (/\p{P}$/u.test(said) ? said : said + '.')).join(' '));
+  }, late = setTimeout(end, 2000);
+  try { return await work(); } finally { end(); }
+}
 
+/** As wide as its words: a box whose words break keeps the width at which they broke. */
+function snug(t) {
+  t.style.width = '';
+  const words = document.createRange(), { paddingLeft, paddingRight } = getComputedStyle(t);
+  words.selectNodeContents(t);
+  const wide = words.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight) + 1;
+  if (wide < t.clientWidth - 2) t.style.width = Math.ceil(wide + t.offsetWidth - t.clientWidth) + 'px';
+}
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
   const acts = [].concat(action || []);
-  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false;
+  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false; snug(t);
   announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);
   const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.matches(':hover, :focus-within') ? wait() : hide()), ms); };
   wait();

@@ -131,10 +131,8 @@ try {
     ok(/^Refused:/i.test(refusedSaid), 'Refused directive was not announced, got: ' + refusedSaid);
 
     const both = await page.evaluate(async () => {
-      const { announce } = await import('/ui/js/pieces.js'), say = document.getElementById('say');
-      announce('Settings'); // something you did, so nothing before it is said again
-      announce('Claude Code: By noon.', { also: true });
-      window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'title' }, reason: 'By title.' }]);
+      const { announce, inOneBreath } = await import('/ui/js/pieces.js'), say = document.getElementById('say');
+      await inOneBreath('Claude Code: By noon.', () => window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'title' }, reason: 'By title.' }]));
       const together = say.textContent;
       announce('Library');
       return [together, say.textContent];
