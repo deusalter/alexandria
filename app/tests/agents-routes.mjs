@@ -467,8 +467,22 @@ async function main() {
         const convFile = path.join(archiveDir, 'summons', 's-01.json'), asKept = await fs.readFile(convFile, 'utf8'), broken = JSON.parse(asKept);
         broken.turns.at(-1).status = 'streaming';
         await fs.writeFile(convFile, JSON.stringify(broken));
-        const brokenConv = (await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation;
-        assert.equal(brokenConv.turns.at(-1).status, 'stopped');
+        const read = async () => (await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation, listed = async () => (await (await fetch(`${base}/api/conversations`)).json()).conversations.find((x) => x.id === 's-01');
+        assert.equal((await read()).turns.at(-1).status, 'stopped');
+        assert.equal((await listed()).turns.at(-1).status, 'stopped');
+        // You go on with it: while the next answer comes, and after it, only that one is said to be coming
+        let goOn, begun;
+        const held = new Promise((resolve) => { goOn = resolve; }), began = new Promise((resolve) => { begun = resolve; });
+        setConversationRunner(async ({ onDelta }) => { begun(); await held; onDelta('And here it goes on.'); });
+        const next = fetch(`${base}/api/conversations/s-01/turns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', prompt: 'Go on.' }) });
+        await began;
+        const at = broken.turns.length - 1, statuses = (x) => x.turns.slice(at).map((t) => t.status);
+        assert.deepEqual(statuses(await read()), ['stopped', 'done', 'streaming']);
+        assert.deepEqual(statuses(await listed()), ['stopped', 'done', 'streaming']);
+        goOn();
+        const wentOn = parseSseEvents(await (await next).text()).find((e) => e.event === 'done').data.thread;
+        assert.deepEqual(statuses(wentOn), ['stopped', 'done', 'done']);
+        assert.deepEqual(statuses(JSON.parse(await fs.readFile(convFile, 'utf8'))), ['stopped', 'done', 'done']);
         await fs.writeFile(convFile, asKept);
 
         // Stop on idle conversation returns stopped: false cleanly

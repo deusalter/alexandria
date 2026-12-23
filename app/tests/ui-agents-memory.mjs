@@ -159,6 +159,7 @@ try {
   });
 
   await runner.check('where it has something from is a link only if that is in your archive', async () => {
+    const { note: kept } = await sent('POST', '/api/notes/file', { title: 'A note you have', content: 'Kept.' });
     await page.route(/\/api\/agent-memory(\?|$)/, async r => {
       if (r.request().method() !== 'GET') return r.continue();
       const res = await r.fetch(),
@@ -168,17 +169,18 @@ try {
           x.sources = [
             { title: 'A pilot nobody has', year: 1801, ref: 't-a-pilot-nobody-has-1:2' },
             { title: 'Yours', ref: first.ref },
+            { title: 'A note you threw away', ref: 'note:Gone/A note you threw away.md' },
+            { title: 'A note you have', ref: 'note:' + kept.path },
           ];
       await r.fulfill({ response: res, json: list });
     });
     await at('agent-memory/codex/' + found);
-    await until(
-      () =>
-        document.querySelectorAll('.cm-from').length === 2 &&
-        document.querySelector('.cm-from a')?.getAttribute('href').startsWith('#reader/'),
-    );
+    await until(() => document.querySelectorAll('.cm-from').length === 4 && document.querySelectorAll('.cm-from a').length === 2);
+    await page.waitForLoadState('networkidle');
     const said = await page.locator('.cm-from').evaluateAll(all => all.map(p => [p.textContent, p.querySelectorAll('a').length]));
-    must(said[0][0] === 'A pilot nobody has, 1801' && said[0][1] === 0 && said[1][1] === 1, JSON.stringify(said));
+    must(said[0][0] === 'A pilot nobody has, 1801' && said.map(x => x[1]).join() === '0,1,0,1', JSON.stringify(said));
+    const leads = await page.locator('.cm-from a').evaluateAll(all => all.map(a => a.getAttribute('href')));
+    must(leads[0].startsWith('#reader/') && leads[1].startsWith('#human-memory/n/'), leads.join());
     await page.unroute(/\/api\/agent-memory(\?|$)/);
     await at('agent-memory');
     await page.click(`.cl[data-id=${sure}] .cl-say`);

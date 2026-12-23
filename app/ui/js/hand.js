@@ -581,7 +581,7 @@ hand.revertAll = function (show = now) {
 };
 
 /** The light you chose over the one an agent asked for: a kept view keeps it beside what the agents did. */
-const yourLight = act => { const light = act.findLast(x => x.d.verb === 'theme.switch')?.light; return light ? { light } : {}; };
+const yourLight = act => { const light = act.findLast(x => x.d.verb === 'theme.switch' && (x.light || x.d.params.light))?.light; return light ? { light } : {}; };
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
 hand.keep = function () {
   const act = effectiveActive(), last = act.at(-1);

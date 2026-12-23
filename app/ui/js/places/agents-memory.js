@@ -254,12 +254,18 @@ function from(s) {
   const p = h('p', { class: 'cm-from' }),
     words = [s.title, s.author, s.year].filter(Boolean).join(', ') || s.ref || '',
     chapter = s.ref && (isChapter(s.ref) ? s.ref : chapterOf(s.ref)),
-    href = s.ref && !/^t-/.test(s.ref) && hrefFor(s.ref);
+    note = s.ref && s.ref.startsWith('note:') && s.ref.slice(5),
+    href = s.ref && !note && !/^t-/.test(s.ref) && hrefFor(s.ref);
   if (s.ref && (A.get(s.ref) || (chapter && A.get(chapter)))) p.append(linkTo(s.ref));
   else p.append(href ? h('a', { href }, words) : words);
   if (chapter && !A.get(chapter))
     openChapter(chapter).then(
       () => p.replaceChildren(linkTo(s.ref)), // it is there, and nothing was known of it yet
+      () => {},
+    );
+  if (note)
+    api('GET', '/api/notes/file?path=' + encodeURIComponent(note)).then(
+      () => p.replaceChildren(h('a', { href: hrefFor(s.ref) }, words)), // you may have moved it, or thrown it away
       () => {},
     );
   return p;

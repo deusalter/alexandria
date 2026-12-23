@@ -398,6 +398,17 @@ try {
     must(reads > 1, 'it is not looked at again');
     must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
     await page.click('.dlg .dl-close');
+    // Nor when you have been somewhere else, and the margin has only what the archive says of it.
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.click('#places a[href="#reader"]');
+    reads = 0;
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must((await page.locator('.dl-again').count()) === 1, 'come back to, an answer you stopped is said to be coming');
+    must(/It begins once more/.test(await page.locator('.dl-said').innerText()), 'the words that had come are gone');
+    await page.click('.dlg .dl-close');
 
     // 4. One that was asked for in another window comes while you look.
     turns = [...c.turns, { id: 'turn-90', by: 'you', text: 'Asked elsewhere?', status: 'done' }, { id: 'turn-91', by: 'codex', text: '', status: 'streaming' }];

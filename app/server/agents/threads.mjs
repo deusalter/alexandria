@@ -282,12 +282,23 @@ function hydrateThread(raw) {
   };
 }
 
+/**
+ * Reads a conversation. An answer nobody writes any more was broken off (the app was closed while it came):
+ * it is read as stopped, here and nowhere else, so that nothing waits for it and the next save keeps it so.
+ */
+async function readThread(archiveDir, id) {
+  const before = activeRuns.get(id)?.turnId;
+  const thread = hydrateThread(await readJsonIfExists(safeResolve(archiveDir, 'summons', `${id}.json`), null));
+  const now = activeRuns.get(id)?.turnId; // one may have begun, or ended, while the file was read
+  for (const t of thread?.turns || []) {
+    if (t.status === 'streaming' && t.id !== before && t.id !== now) t.status = 'stopped';
+  }
+  return thread;
+}
+
 export async function getConversation(archiveDir, id) {
   if (typeof id !== 'string' || !/^s-\d+$/i.test(id.trim())) return null;
-  const cleanId = id.trim().toLowerCase();
-  const filePath = safeResolve(archiveDir, 'summons', `${cleanId}.json`);
-  const raw = await readJsonIfExists(filePath, null);
-  return hydrateThread(raw);
+  return readThread(archiveDir, id.trim().toLowerCase());
 }
 
 export async function listConversations(archiveDir, { anchorRef = null, limit = 50 } = {}) {
@@ -295,8 +306,7 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   const files = await fs.readdir(summonsDir).catch(() => []);
   const out = [];
   for (const f of files.filter((x) => /^s-\d+\.json$/.test(x))) {
-    const raw = await readJsonIfExists(safeResolve(summonsDir, f), null);
-    const thread = hydrateThread(raw);
+    const thread = await readThread(archiveDir, f.slice(0, -5));
     if (!thread) continue;
     if (anchorRef) {
       const aRef = thread.anchor?.ref || '';
@@ -1550,6 +1560,8 @@ export async function runConversationTurn(
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
+    // Before it is written down: this is the one answer of the conversation that is being written.
+    activeRuns.set(thread.id, { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 

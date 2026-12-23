@@ -299,6 +299,7 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
 
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
+const letGo = new Map(); // conversation → the answer you stopped in it last, its place, and until when that may be so
 const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
@@ -336,7 +337,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
-  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; ended('stopped'); };
+  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { turn, at: o.turns.indexOf(turn), by: letGoBy }); ended('stopped'); };
   const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
   const known = !!(retry && o.id); // the archive has the question already
@@ -430,13 +431,14 @@ async function whole(o) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
-    // An answer you have just stopped may still be ending there: it stays stopped. One asked for in another window comes by and by.
-    const ending = isComing(c) && c.turns.every((t, i) => t.status !== 'streaming' || o.turns[i]?.status === 'stopped');
-    if (seen(c) !== had && !ending) { // else it stands as you left it, and its buttons are about these very turns
+    // An answer you have just stopped may still be ending there: it is stopped, with the words you saw. One asked for in another window comes by and by.
+    const again = isComing(c), mine = letGo.get(c.id);
+    if (mine && performance.now() < mine.by && c.turns[mine.at]?.status === 'streaming') c.turns[mine.at] = { ...c.turns[mine.at], text: mine.turn.text, status: 'stopped' };
+    if (seen(c) !== had) { // else it stands as you left it, and its buttons are about these very turns
       o.turns = c.turns; o.crux = c.crux;
       if (open === o) draw(o);
     }
-    if (isComing(c)) setTimeout(() => { if (open === o && !o.run) whole(o); }, 700);
+    if (again) setTimeout(() => { if (open === o && !o.run) whole(o); }, 700);
   } catch (e) { console.error(e); } // what the list had of it is there
 }
 
