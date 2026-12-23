@@ -1129,6 +1129,8 @@ await check('title case leaves vs., etc. and et al. small, and knows letters who
   assert.equal(set('the u.s.’s part in it, cf. vol. two', 'title'), 'The U.S.’s Part in It, cf. Vol. Two');
   assert.equal(set('the e\u0301.u. at work', 'title'), 'The E\u0301.U. at Work');
   assert.equal(set('Walks A\u0300 Paris', 'sentence'), 'Walks a\u0300 paris');
+  assert.equal(set('Letters etc. The later years', 'title'), 'Letters etc. The Later Years');
+  assert.equal(set('Letters etc. The later years', 'sentence'), 'Letters etc. The later years');
 });
 
 await check('a short title that begins with the author does not name the author twice', () => {

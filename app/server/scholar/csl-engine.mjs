@@ -489,7 +489,9 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const beforeText = s.slice(0, start);
     const isFirst = isStart && ti === 0;
     const isLast = isEnd && ti === tokens.length - 1;
-    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText) && !AFTER_ABBREV_RE.test(beforeText) && !/(?:\p{L}\p{M}*\.){2,}\s*$/u.test(beforeText);
+    // A word the title itself begins with a capital may begin a sentence, even after "etc."
+    const afterAbbrev = !/^\p{Lu}/u.test(word) && (AFTER_ABBREV_RE.test(beforeText) || /(?:\p{L}\p{M}*\.){2,}\s*$/u.test(beforeText));
+    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText) && !afterAbbrev;
     const lower = word.toLowerCase();
 
     const nextTok = tokens[ti + 1]?.[0] || '';
@@ -525,7 +527,7 @@ function sentenceCasePlain(str) {
 
     const beforeText = s.slice(0, start);
     const isFirst = ti === 0;
-    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText) && !AFTER_ABBREV_RE.test(beforeText);
+    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText) && !(AFTER_ABBREV_RE.test(beforeText) && !/^\p{Lu}/u.test(word));
     if (isFirst || afterStopPunct) {
       out += hasInternalOrAllCaps(word) ? word : (word[0].toUpperCase() + word.slice(1).toLowerCase());
     } else if (hasInternalOrAllCaps(word)) {

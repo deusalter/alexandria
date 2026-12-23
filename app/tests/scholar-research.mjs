@@ -218,6 +218,16 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
       const changed = await verifyQuotations(archiveDir, { markdown: md.replace('will not forget', 'will forget') });
       assert.deepEqual([changed.ok, changed.changed], [false, 1], `Changed: ${md}`);
     }
+    // Words that are not in the book, above the copied ones or after their closing mark, stand in the quotation too
+    for (const md of [
+      `> It is not true that\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n>\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n> ${words} [@k, 3] ${innerCopy.marker}`,
+      `> Before it.\n> ${bare} nor ever will ${innerCopy.marker}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [false, 1], `Words added: ${md}`);
+    }
     // A sentence that ends in a quoted word, on one line: the whole of it is read, and a changed one is not excused by its last word
     const ends = await copyQuotationFromReader(archiveDir, { workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:3', start: 0, end: words.indexOf('”') + 1 });
     if (words.indexOf('”') < 0) throw new Error('the block has no inner quotation');

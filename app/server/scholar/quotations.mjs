@@ -371,7 +371,7 @@ export function parseQuotationMarkers(markdown) {
     const beforeOnLine = text.slice(lineStart, start);
 
     let extractedQuote = null;
-    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, its last line, or the words between quotation marks
+    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, or the words between quotation marks it ends with
     let placement = 'standalone';
 
     if (beforeOnLine.trimStart().startsWith('>')) {
@@ -405,8 +405,9 @@ export function parseQuotationMarkers(markdown) {
           .trim();
       }
       const whole = bqLines.join('\n').replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim();
-      otherReadings = [...new Set([whole, withoutTrailingCite, extractLastQuotedSpan(bqLines.join('\n'))])]
-        .filter((x) => x && x !== extractedQuote);
+      // Never its last line alone: what was written above the copied words stands in the quotation too.
+      const between = /[”»"][.,;:!?]?$/.test(withoutTrailingCite) ? extractLastQuotedSpan(bqLines.join('\n')) : null;
+      otherReadings = [...new Set([whole, between])].filter((x) => x && x !== extractedQuote);
     } else if (beforeOnLine.trim()) {
       // Inline marker after text on the same line (may wrap across lines within the same paragraph)
       placement = 'inline';
