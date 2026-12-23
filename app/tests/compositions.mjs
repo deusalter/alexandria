@@ -151,12 +151,11 @@ try {
     answer = 'I would rather not.';
     assert.match((await events(await look())).at(-1)[1].refused, /JSON/);
     answer = '{"done": true}';
-    const [[, last]] = (await events(await look({ composition: MADE, round: 2, rounds: 2, notes: ['Moby-Dick is hard to read.'] }))).slice(
-      -1,
-    );
+    const [[, last]] = (await events(await look({ composition: MADE, round: 2, rounds: 2 }))).slice(-1);
     assert.deepEqual(last, { done: true });
     assert.match(given.prompt, /This is look 2 of 2/);
-    assert.match(given.prompt, /Moby-Dick is hard to read/);
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.match(JSON.stringify(items[0]), /What it had made.*burns like a lamp/, 'Sent says that this went too');
     for (const [over, status] of [
       [{ picture: 'aGVsbG8=' }, 400],
       [{ agent: 'nobody' }, 400],
@@ -164,6 +163,17 @@ try {
       [{ composition: { ...MADE, sea: 'blue' } }, 400],
     ])
       assert.equal((await look(over)).status, status, JSON.stringify(over).slice(0, 60));
+  });
+
+  await test('an answer nested without end, or longer than anybody could use, is refused in words', async () => {
+    answer = `{"land":${'{"a":'.repeat(50_000)}1${'}'.repeat(50_000)}}`;
+    let [[kind, said]] = (await events(await look())).slice(-1);
+    assert.deepEqual([kind, typeof said.refused, said.attempt ?? null], ['done', 'string', null]);
+    answer = `{ "colours": { ${Array.from({ length: 20_000 }, (_, i) => `"c${i}": "#8d99a3"`).join(', ')} } }`;
+    const from = Date.now();
+    [[kind, said]] = (await events(await look())).slice(-1);
+    assert.match(said.refused, /longer than/);
+    assert.ok(Date.now() - from < 5000, `it took ${Date.now() - from} ms`);
   });
 
   await test('what is private is neither told, nor shown, nor listed', async () => {
@@ -183,8 +193,27 @@ try {
       assert.match(given.prompt, /WHAT YOU HAVE MADE\n\{"graph":"planet"/);
       assert.ok(!/letters/i.test(given.prompt.split('WHAT YOU HAVE MADE')[1]), 'looking at it again tells nothing more');
     }
-    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
-    assert.ok(!/Nobody May See/.test(JSON.stringify(items[0])));
+    // Made before it was private: what it said of your things, and its own names for them, stay here.
+    const early = {
+      ...MADE,
+      title: 'After Letters',
+      reason: 'Letters burns brightest.',
+      colours: { letters: '#8d99a3', lamp: '#ffb54a' },
+      names: { lettersNear: '1 - age' },
+      land: { colour: 'mix(letters, lamp, lettersNear) + #facade' },
+    };
+    for (const over of [
+      { composition: early },
+      { attempt: { ...early, extra: 'Letters' }, refused: 'names.lettersNear: letters is a colour.' },
+    ]) {
+      await events(await look({ nameless: true, round: 1, rounds: 2, ...over }));
+      const told = given.prompt.split('WHAT YOU HAVE MADE')[1];
+      assert.ok(!/letters/i.test(told), told.slice(0, 400));
+      assert.match(told, /"land":\{"colour":"mix\(c1, c2, n1\) \+ #facade"\}/);
+      const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+      assert.ok(!/letters/i.test(JSON.stringify(items[0].items)) && !/Nobody May See/.test(JSON.stringify(items[0])));
+      assert.match(JSON.stringify(items[0]), /What it had made/);
+    }
   });
 
   await test('one is kept as two plain files, listed, handed on without your things, and thrown away into the trash', async () => {
@@ -216,6 +245,21 @@ try {
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
   });
 
+  await test('five kept at the same moment under one title are five', async () => {
+    const all = await Promise.all(
+      ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
+        call('POST', '/api/compositions', {
+          composition: { ...MADE, title: 'Same Name', colours: { ...MADE.colours, fog } },
+          agent: 'claude',
+          picture: JPEG.toString('base64'),
+        }).then(r => r.json()),
+      ),
+    );
+    assert.equal(new Set(all.map(a => a.composition.id)).size, 5);
+    const { compositions } = await (await call('GET', '/api/compositions')).json();
+    assert.equal(new Set(compositions.filter(c => c.title === 'Same Name').map(c => c.colours.fog)).size, 5);
+  });
+
   await test('each agent is given the picture its own way, and Antigravity may open that file and no other', async () => {
     const work = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-guard-')),
       picture = { path: path.join(work, 'graph.jpg'), data: JPEG },
@@ -235,10 +279,12 @@ try {
           }).stdout,
         ).decision;
       assert.equal(guard('read_file', { Path: picture.path }), 'allow');
-      assert.equal(guard('view_file', { AbsolutePath: 'graph.jpg' }), 'allow');
+      assert.equal(guard('view_file', { AbsolutePath: 'graph.jpg', StartLine: 1, IsSkillFile: false, toolSummary: 'Looks' }), 'allow');
       for (const [name, args] of [
         ['read_file', { Path: path.join(dir, 'state.json') }],
         ['read_file', { Path: path.join(work, '..', 'graph.jpg') }],
+        ['view_file', { Path: picture.path, AbsolutePath: path.join(dir, 'state.json') }],
+        ['view_file', { AbsolutePath: picture.path, Paths: [path.join(dir, 'state.json')] }],
         ['read_file', {}],
         ['write_file', { Path: picture.path }],
         ['run_command', { Path: picture.path }],
