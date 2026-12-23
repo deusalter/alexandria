@@ -265,7 +265,6 @@ body { --hand-w: 380px; } body.hand-slim { --hand-w: 272px; }
 .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .he .hw { color: var(--accent); margin-top: 3px; }
 .he.st-stepped-back, .he.st-superseded { color: var(--ink-soft); border-left-style: dotted; }
-.empty { padding: 6px 0; }
 .hand-ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .hand-ctl button, .view { font-size: 13px; padding: 6px 10px; border: 1px solid var(--ink); }
 .hand-ctl button:disabled { opacity: .45; cursor: default; }
@@ -397,7 +396,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
   .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
-  ::highlight(page-find), ::highlight(page-line) { background-color: Mark; color: MarkText; }
+  ::highlight(page-find), ::highlight(page-line), ::highlight(page-came) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
   .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
