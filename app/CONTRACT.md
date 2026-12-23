@@ -382,9 +382,11 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 ### Calibre library import
 
-- `POST /api/import/calibre/dry-run` (`{ folder }`) copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns `{ folder, libraryName, totalBooks, readyCount, alreadyInArchiveCount, unsupportedCount, missingFileCount, series, tags, formats, books }`, where each book has `{ id, title, author, series, seriesIndex, tags, format, cover, state: 'ready' | 'here' | 'unsupported' | 'missing', workId }`.
-- `GET /api/import/calibre/cover?folder=...&id=...` serves a book's cover image read-only from strictly inside the validated Calibre folder for dry-run previews.
-- `POST /api/import/calibre/run` (`{ folder, bookIds?, collection?, skipAlreadyHere? }`) enqueues selected books into the archive's import queue with Calibre details (`series`, `seriesIndex`, `tags`, `publisher`, `isbn`, `year`, `language`, `description`) and covers (`cover.jpg`), returning `202 { folder, libraryName, enqueued, skipped, items }`.
+- **`POST /api/import/calibre/dry-run`** (`{ folder }`) — Copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns counts and per-book states (`ready | here | unsupported | missing`). Example answer:
+  `{ "folder": "/path/to/Calibre Library", "libraryName": "Calibre Library", "totalBooks": 2, "readyCount": 1, "alreadyInArchiveCount": 1, "unsupportedCount": 0, "missingFileCount": 0, "series": [{ "name": "Sea Tales", "count": 1 }], "tags": [{ "name": "fiction", "count": 2 }], "formats": [{ "name": "EPUB", "count": 2 }], "books": [{ "id": 1, "title": "Moby-Dick", "author": "Herman Melville", "series": "Sea Tales", "seriesIndex": 1, "tags": ["fiction"], "format": "EPUB", "cover": true, "state": "ready", "workId": null }, { "id": 2, "title": "Walden", "author": "Henry David Thoreau", "series": null, "seriesIndex": null, "tags": ["fiction"], "format": "EPUB", "cover": false, "state": "here", "workId": "w-walden" }] }`
+- **`GET /api/import/calibre/cover?folder=...&id=...`** — Serves a book's `cover.jpg` read-only from strictly inside the validated Calibre folder (`200 image/jpeg`, or `404 { "error": "Cover not found." }`).
+- **`POST /api/import/calibre/run`** (`{ folder, bookIds?, collection?, skipAlreadyHere? }`) — Enqueues selected books into the archive's import queue with Calibre details (`series`, `seriesIndex`, `tags`, `publisher`, `isbn`, `year`, `language`, `description`) and covers (`cover.jpg`). Example `202` answer:
+  `{ "folder": "/path/to/Calibre Library", "libraryName": "Calibre Library", "enqueued": 1, "skipped": 1, "items": [{ "id": "imp-1734880000000-1-a1b2", "filename": "Moby-Dick.epub", "state": "waiting" }] }`
 
 ### Imported highlights from other readers
 
@@ -410,3 +412,12 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
   `{ "workId": "w-parish-register", "status": "running", "engine": "windows-ocr", "language": "en-US", "done": 0, "total": 12, "completedPages": [], "error": null }`
 - **`POST /api/works/:id/ocr/stop`** — Stops an active recognition run cleanly, terminates its OS helper process, and saves progress so a later `start` resumes where it stopped. Example answer:
   `{ "workId": "w-parish-register", "status": "paused", "engine": "windows-ocr", "language": "en-US", "done": 4, "total": 12, "completedPages": [1, 2, 3, 4], "error": null }`
+
+### Web pages as reading
+
+- **`POST /api/import/url`** (`{ url, collections? }`) — Validates an `http:` or `https:` address (blocking local/private networks, credentials, scripts, cookies, and oversized pages) and queues a single fetch through the import queue. Example `202` answer:
+  `{ "item": { "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "waiting", "sourceUrl": "https://example.org/essays/memory" }, "items": [{ "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "waiting", "sourceUrl": "https://example.org/essays/memory" }] }`
+- Completed queue item (`GET /api/import` or SSE `item` event):
+  `{ "id": "imp-1734880000000-1-a1b2", "filename": "example.org/essays/memory", "state": "done", "sourceUrl": "https://example.org/essays/memory", "work": { "id": "w-on-memory", "title": "On Memory", "author": "Clara Lin", "year": 2025, "sourceFormat": "web", "sourceUrl": "https://example.org/essays/memory", "siteName": "Example Review", "published": "2025-04-12" } }`
+- When the same page is fetched again and has changed, the existing book and its marks stay untouched and the item pauses in `state: "same"` so the person chooses `replace`, `keep-both`, or `dismiss` via `POST /api/import/:id`:
+  `{ "id": "imp-1734880000000-2-c3d4", "filename": "example.org/essays/memory", "state": "same", "sourceUrl": "https://example.org/essays/memory", "same": "w-on-memory", "sameReason": "changed" }`
