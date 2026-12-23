@@ -402,9 +402,15 @@ function findIgnoredRanges(markdown) {
 /**
  * Find existing Markdown footnote definitions (`[^label]: ...`, including indented multi-paragraph
  * continuations), existing labels, and first body reference offset for each label so citations inside
- * user footnotes are processed in reading order rather than definition order.
+ * user footnotes are processed in reading order rather than definition order. What stands in a comment, in code
+ * or in an address is no footnote and refers to none.
  */
-function scanUserFootnotes(markdown) {
+function scanUserFootnotes(markdown, ignored = findIgnoredRanges(markdown)) {
+  let k = 0;
+  const from = (offset) => { // asked with growing offsets
+    while (k < ignored.length && ignored[k][1] <= offset) k += 1;
+    return k < ignored.length && ignored[k][0] <= offset;
+  };
   const existingLabels = new Set();
   const defRanges = []; // { label, start, end }
   const firstRefOffset = new Map();
@@ -417,7 +423,7 @@ function scanUserFootnotes(markdown) {
     const nextPos = lineEnd === -1 ? len : lineEnd + 1;
     const line = markdown.slice(pos, lineEnd === -1 ? len : lineEnd);
     const defMatch = /^\s{0,3}\[\^([^\s\]]+)\]:/.exec(line);
-    if (defMatch) {
+    if (defMatch && !from(pos)) {
       const label = defMatch[1];
       existingLabels.add(label);
       let endPos = nextPos;
@@ -470,12 +476,14 @@ function scanUserFootnotes(markdown) {
   // Find all [^label] references outside definition headers
   const refRe = /\[\^([^\s\]\r\n]+)\]/g;
   let m;
+  k = 0;
   while ((m = refRe.exec(markdown)) !== null) {
     const label = m[1];
-    existingLabels.add(label);
+    existingLabels.add(label); // a new footnote never takes a name that is written anywhere
+    if (from(m.index)) continue;
     const afterChar = markdown[m.index + m[0].length];
     const lineStart = markdown.lastIndexOf('\n', m.index - 1) + 1;
-    const isDefHeader = afterChar === ':' && /^\s{0,3}$/.test(markdown.slice(lineStart, m.index));
+    const isDefHeader = afterChar === ':' && /^(?:\s{0,3}>[ \t]?|\s*(?:[-*+]|\d{1,9}[.)])[ \t]+)*\s{0,3}$/.test(markdown.slice(lineStart, m.index));
     if (!isDefHeader && !firstRefOffset.has(label)) {
       firstRefOffset.set(label, m.index);
     }

@@ -204,6 +204,37 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     assert.equal(okInner.ok, true);
     assert.equal(okInner.exact, 1);
 
+    // Inside a blockquote of one line or several, as a quotation of its own or as the whole of it
+    const bare = innerCopy.markdown.replace(innerCopy.marker, '').trim(), words = innerCopy.quotation.quote;
+    const inBlock = [
+      `> Before it.\n> ${bare} ${innerCopy.marker}`,
+      `> ${bare} ${innerCopy.marker}`,
+      `> ${words} ${innerCopy.marker}`,
+      `> Before it.\n>\n> And then: ${bare} ${innerCopy.marker}\n> After it.`,
+    ];
+    for (const md of inBlock) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `As it was copied: ${md}`);
+      const changed = await verifyQuotations(archiveDir, { markdown: md.replace('will not forget', 'will forget') });
+      assert.deepEqual([changed.ok, changed.changed], [false, 1], `Changed: ${md}`);
+    }
+    // Words that are not in the book, above the copied ones or after their closing mark, stand in the quotation too
+    for (const md of [
+      `> It is not true that\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n>\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n> ${words} [@k, 3] ${innerCopy.marker}`,
+      `> Before it.\n> ${bare} nor ever will ${innerCopy.marker}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [false, 1], `Words added: ${md}`);
+    }
+    // A sentence that ends in a quoted word, on one line: the whole of it is read, and a changed one is not excused by its last word
+    const ends = await copyQuotationFromReader(archiveDir, { workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:3', start: 0, end: words.indexOf('”') + 1 });
+    if (words.indexOf('”') < 0) throw new Error('the block has no inner quotation');
+    const line = `> ${ends.quotation.quote} ${ends.marker}`;
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line })).ok, true);
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line.replace('He said', 'She said') })).changed, 1);
+
     const tamperCases = [
       // Tampered whole block with inner quotes
       innerCopy.markdown.replace('will not forget', 'will forget'),
