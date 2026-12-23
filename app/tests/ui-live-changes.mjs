@@ -405,6 +405,17 @@ try {
     await page.keyboard.type(' more'); await waitForCondition(async () => /wet and black\.\n\nTwo more stones\./.test(Object.values(await texts())[0].text), 'Your words where the caret was');
   });
 
+  await check('what another editor writes right after your save is followed, though the server takes it for yours', async () => {
+    await page.route('**/api/events*', r => r.abort()); try {
+      await start('#studio'); const id = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); return (await api('POST', '/api/manuscripts', { title: 'Holm', kind: 'novel' })).manuscript.id; });
+      await start('#studio/' + id); await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); }); await page.keyboard.type('One stone.');
+      const dir = path.join(srv.archiveDir, 'manuscripts', id), file = () => fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f)).find(f => f.endsWith('.md') && fs.readFileSync(f, 'utf8').includes('One stone.')); await waitForCondition(file, 'Saved');
+      const told = () => page.evaluate(async id => (await import('/ui/js/bus.js')).emit('elsewhere', { own: true, changes: [{ kind: 'manuscript', id }] }), id);
+      fs.writeFileSync(file(), 'One stone. Theirs.'); await told(); await page.waitForFunction(() => window.AX.state.page.view.state.doc.toString().includes('One stone. Theirs.'));
+      await page.keyboard.type(' Mine.'); await waitForCondition(() => /Mine/.test(fs.readFileSync(file(), 'utf8')), 'Yours'); equal(fs.readFileSync(file(), 'utf8').includes('Theirs.'), true, 'Theirs too');
+    } finally { await page.unroute('**/api/events*'); }
+  });
+
   await check('a note you write in takes in what another editor wrote, wherever your block goes, and never writes over it', async () => {
     const dir = path.join(srv.archiveDir, 'memory', 'notes', 'Tides'), box = page.locator('.sheet textarea.md-edit'); fs.mkdirSync(dir, { recursive: true });
     const text = f => fs.readFileSync(path.join(dir, f), 'utf8'), write = (f, t) => fs.writeFileSync(path.join(dir, f), t), has = (f, t, what) => waitForCondition(() => text(f) === t, what);

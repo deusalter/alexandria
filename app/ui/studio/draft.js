@@ -134,8 +134,10 @@ async function load(id, o, free) {
     meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta);
   }
 
-  /** Told that it changed elsewhere. While words are on their way it is looked at after them. */
-  const follow = () => { if (busy) elsewhere = true; else check(true); };
+  /** Told that it changed. While words are on their way it is looked at after them. own: the server took the change for
+      this window's own save. Another program may have written right after it, so it is looked at too, once you pause. */
+  let after = 0;
+  const follow = (own) => { clearTimeout(after); if (own) after = setTimeout(follow, PAUSE); else if (busy) elsewhere = true; else check(true); };
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
   const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
@@ -153,6 +155,6 @@ async function load(id, o, free) {
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
     // done: whether the words were saved, when that has just been tried.
-    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
+    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(after); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }
