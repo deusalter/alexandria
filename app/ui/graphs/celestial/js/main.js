@@ -95,20 +95,22 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  const c = composition && composeFor('celestial', composition, { star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' } }), look = c ? letter(c.parts) : null;
+  const on = (star) => composeFor('celestial', composition, { star: { colour: star }, sky: { colour: '#161b28' } });
+  let c = composition && on('#e8e2d2'), look = c ? letter(c.parts) : null;
+  if (look && !look.letters.dark) look = letter((c = on('#2a2218')).parts);   // on a light sky the stars it says nothing about are dark
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }
 /** Names that can be read on this sky, now and whenever it changes, and the other lines, which keep to its light. */
 function letter(parts) {
-  const sky = parts.sky, grounds = moments(sky, reduceMotion).flatMap((time) => spots(80, 1).filter(([x, y]) => Math.hypot(x, y) < 0.88).map(([x, y]) => {   // where names stand
+  const sky = parts.sky, under = (from, to) => moments(sky, reduceMotion).flatMap((time) => spots(120, 1.2).filter(([x, y]) => Math.hypot(x, y) >= from && Math.hypot(x, y) < to).map(([x, y], k) => {
      const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
-    return sky.value('colour', { x, y, time, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); }));
-  const l = lettering(grounds), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
+    return sky.value('colour', { x, y, time, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: +(k % 4 === 3) }); }));
+  const l = lettering(under(0, 0.88)), rim = lettering(under(0.89, 1.1)), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
   const col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
   const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
   const ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(parts.ties, { strength, agent }, 0.8))));
-  return { parts, letters: l, col, chart: line(parts.chart, {}, 0.4), ties };
+  return { parts, letters: l, col, rim: { ink: rgb(rim.soft) + '1)', halo: rgb(rim.halo) + (rim.firm ? '1)' : '0.88)') }, chart: line(parts.chart, {}, 0.4), ties };
 }
 const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
@@ -1641,9 +1643,10 @@ function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
   charSpriteCache.set(key, sp);
   return sp;
 }
+const RIM = 6;   // so wide is the halo of the hours, which stand on the ground outside the chart and have their own
 function drawLabelSprite(txt, x, y, font, fs, fgFull, haloFull, alpha, haloW = 3.2) {
   if (alpha < 0.015) return;
-  if (haloFull && made?.letters.firm) { haloW += 2.5; haloFull = made.col.halo + '1)'; }
+  if (haloFull && haloW < RIM && made?.letters.firm) { haloW += 2.5; haloFull = made.col.halo + '1)'; }
   const key = `${font}|${fgFull}|${haloFull || ''}|${haloW}|${txt}`;
   let sp = labelSpriteCache.get(key);
   if (!sp) {
@@ -2115,7 +2118,7 @@ function drawOverlay() {
   // ---- rim: hour numerals, in the sky's own direction
   if (plateA > 0.01 && poleness > 0.01) {
     const isVellum = st.theme === 1 && arrNow().ink && arrNow().ink.tint === 'vellum';
-    const fgRim = st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
+    const fgRim = made ? made.rim.ink : st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
     const rimAl = plateA * poleness * grow;
     const rFs = Math.round(13 * us);
     const font = `${rFs}px "Old Standard TT"`;
@@ -2125,7 +2128,7 @@ function drawOverlay() {
       const R = plateR + 34 * us, x = cx0 + dx * R, y = cy0 + dy * R;
       const s = ROMAN[h];
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx) + (dy > 0.2 ? -Math.PI / 2 : Math.PI / 2));
-      drawLabelSprite(s, -measure(font, s) / 2, 4, font, rFs, fgRim, null, rimAl, 0);
+      drawLabelSprite(s, -measure(font, s) / 2, 4, font, rFs, fgRim, made && made.rim.halo, rimAl, made ? RIM : 0);
       ctx.restore();
     }
   }
@@ -2651,7 +2654,7 @@ function drawOverlay() {
   if (yearLabs.length && !arrNow().order && orderBy === null) {
     const yFs = Math.round(12 * us), fY = `italic ${yFs}px "Old Standard TT"`;
     const yAl = 0.85 * grow * (1 - 0.6 * wNear);
-    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', null, yAl, 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
+    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', made && cl.halo + '0.88)', yAl, made ? 3.2 : 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
   }
   const gridA = (0.55 + 0.3 * wFar) * grow * (1 - 0.6 * wNear);
   if (gridA > 0.02) {
@@ -2664,7 +2667,7 @@ function drawOverlay() {
       const w = measure(fDecl, s);
       if (!occFree(p.x + 1, p.y - 13, p.x + w + 5, p.y)) continue;
       occClaim(p.x + 1, p.y - 13, p.x + w + 5, p.y);
-      drawLabelSprite(s, p.x + 3, p.y - 3, fDecl, dFs, cl.grid + '1)', null, 0.82 * gridA, 0);
+      drawLabelSprite(s, p.x + 3, p.y - 3, fDecl, dFs, cl.grid + '1)', made && cl.halo + '0.88)', 0.82 * gridA, made ? 3.2 : 0);
     }
   }
   if (bundleCounts.length) {
