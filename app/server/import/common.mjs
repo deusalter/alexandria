@@ -1334,6 +1334,8 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  // `acquired` is only a day: this keeps the order in which the books of one day came.
+  if (!existedBefore) workMeta.addedAt = new Date().toISOString();
 
   const metaPath = safeResolve(bookDir, 'meta.json');
   let existingMeta = null;
@@ -1426,9 +1428,6 @@ export async function writeImportedWork(archiveDir, {
       finalMeta.cover = existingMeta.cover;
       if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
     }
-
-    // `acquired` is only a day: this keeps the order in which the books of one day came.
-    if (!existingMeta) finalMeta.addedAt = new Date().toISOString();
 
     checkAbort();
     await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
