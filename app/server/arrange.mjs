@@ -32,6 +32,7 @@ import {
   recordOutbound,
 } from './memory/index.mjs';
 import { untilGone } from './http.mjs';
+import { morningBrief } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -47,6 +48,7 @@ const SHELL_VERBS = new Set([
   'thread.follow',
   'page.fold',
   'desk.set',
+  'morning.compose',
   'graph.direct',
   'view.keep',
   'view.revert',
@@ -299,6 +301,7 @@ const ARCHIVE_REF_VERBS = new Set([
   'page.fold',
   'library.group',
   'desk.set',
+  'morning.compose',
 ]);
 
 const ARCHIVE_VERB_CLAUSES = {
@@ -307,6 +310,7 @@ const ARCHIVE_VERB_CLAUSES = {
   'page.fold': 'fold a chapter to key paragraphs',
   'library.group': 'group Library works by an idea',
   'desk.set': 'set reference material beside a chapter',
+  'morning.compose': 'compose the morning page',
 };
 
 function filterShellVocabForClient(vocab, state) {
@@ -489,6 +493,7 @@ export function buildArrangePrompt({
   shellVocab = null,
   retryError = null,
   useMcp = false,
+  morning = null, // the brief of the morning page, when that is what is asked about
 }) {
   const canonicalAgent = canonicalizeAgent(agent, shellVocab || vocab) || 'claude';
   const persona = AGENT_PERSONAS[canonicalAgent] || AGENT_PERSONAS.claude;
@@ -520,6 +525,7 @@ export function buildArrangePrompt({
   if (hasVerb('passages.gather')) shellHints.push('compare passages or contradicting notes side by side -> passages.gather');
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
+  if (hasVerb('morning.compose')) shellHints.push('what the morning page begins with and holds -> morning.compose');
   shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
@@ -566,6 +572,7 @@ export function buildArrangePrompt({
     }
   }
   sections.push(locationLines.join('\n'));
+  if (morning) sections.push(`--- The morning page (morning.compose) ---\n${morning}`);
 
   if (isGraphPlace) {
     const graphVocabBlock = [`--- Graph Vocabulary (${resolvedGraph}) ---`];
@@ -920,7 +927,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const place = typeof payload.place === 'string' && payload.place.trim() ? payload.place.trim() : 'reader';
   const graph = typeof payload.graph === 'string' && payload.graph.trim() ? payload.graph.trim().toLowerCase() : null;
-  const state = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null;
+  // What stands on the morning page goes through the brief (morning.mjs), which knows what is kept from agents, and never into the prompt as it came.
+  const given = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null, { morningPage = null, ...told } = given || {};
+  const state = given && told;
 
   const injectedRunner = typeof opts?.runner === 'function' ? opts.runner : customAgentRunner;
   let agentBin = null;
@@ -983,6 +992,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     }
   }
 
+  const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir, { standing: morningPage }) : null;
+
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
 
   const firstPrompt = buildArrangePrompt({
@@ -991,6 +1002,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     place,
     graph,
     state: promptState,
+    morning: morning?.text,
     vocab: isGraphPlace ? graphVocab : shellVocab,
     shellVocab,
     retryError: null,
@@ -1025,6 +1037,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       text: promptState.archiveContext,
     });
   }
+  if (morning) ledgerItems.push(...morning.items);
   if (signal.aborted) return;
   await recordOutbound(resolvedArchiveDir, {
     agent,
@@ -1084,6 +1097,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           place,
           graph,
           state: promptState,
+          morning: morning?.text,
           vocab: isGraphPlace ? graphVocab : shellVocab,
           shellVocab,
           retryError,

@@ -2,7 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, stem, toNote } from './folders.js';
+import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
 import { blocksOf, draw } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -10,12 +10,18 @@ const PDF = /\.pdf$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PAGE_RE = /^page=(\d+)$/i;
+const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
-const clearCache = () => noteCache.clear();
-on('notes:changed', clearCache);
-on('archive:changed', clearCache);
+/** What is shown of another note is read again, on the page too. (canvas.js: its cards that are notes) */
+function again() {
+  noteCache.clear();
+  for (const el of document.querySelectorAll('.md-embed, .cv-node')) el.again?.();
+}
+on('notes:changed', again);
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
@@ -42,15 +48,20 @@ function normalizeHeading(s) {
     .toLowerCase();
 }
 
-/** Extract the slice of Markdown belonging to a heading path (`Section` or `Parent#Child`). */
-export function extractHeadingSlice(src, headingQuery) {
-  const parts = String(headingQuery || '')
+/** Obsidian leaves the # of a heading's own name out of a link to it: "C#" is linked as "C", "Issue #4" as "Issue 4". */
+const withoutHash = s => normalizeHeading(String(s || '').replace(/#/g, ' '));
+
+/** Which block is the heading of a path (`Section` or `Parent#Child`), and how deep it is. A # may also be part of its name. */
+function headingAt(src, blocks, query) {
+  const parts = String(query || '')
     .split('#')
     .map(normalizeHeading)
     .filter(Boolean);
   if (!parts.length) return null;
+  return headingAlong(src, blocks, [normalizeHeading(query)]) || headingAlong(src, blocks, parts) || headingAlong(src, blocks, [withoutHash(query)], withoutHash);
+}
 
-  const blocks = blocksOf(src);
+function headingAlong(src, blocks, parts, named = normalizeHeading) {
   let startIdx = -1;
   let startLevel = 0;
   let depth = 0;
@@ -62,7 +73,7 @@ export function extractHeadingSlice(src, headingQuery) {
     const m = HEAD_RE.exec(text);
     if (!m) continue;
     const level = m[1].length;
-    const title = normalizeHeading(m[2]);
+    const title = named(m[2]);
 
     if (parts.length === 1) {
       if (title === parts[0]) {
@@ -83,7 +94,15 @@ export function extractHeadingSlice(src, headingQuery) {
     if (depth === 1 && !startLevel) startLevel = level;
   }
 
-  if (startIdx < 0) return null;
+  return startIdx < 0 ? null : { startIdx, startLevel };
+}
+
+/** Extract the slice of Markdown belonging to a heading path. */
+export function extractHeadingSlice(src, headingQuery) {
+  const blocks = blocksOf(src);
+  const found = headingAt(src, blocks, headingQuery);
+  if (!found) return null;
+  const { startIdx, startLevel } = found;
 
   let endIdx = blocks.length;
   for (let i = startIdx + 1; i < blocks.length; i++) {
@@ -103,13 +122,39 @@ export function extractHeadingSlice(src, headingQuery) {
   return src.slice(bodyBlocks[0].start, bodyBlocks.at(-1).end);
 }
 
-/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
-export function extractBlockSlice(src, blockId) {
+/** What tells a line that ends with `^id`, and one that is nothing else. */
+function idMarks(blockId) {
   const target = String(blockId || '').replace(/^\^/, '').trim();
   if (!target) return null;
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tailRe = new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`);
-  const standaloneRe = new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`);
+  return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
+}
+
+/** Where `Section`, `Parent#Child` or `^id` stands in a note that is drawn: its heading, its block, or the item of a list. */
+export function placeIn(el, src, at) {
+  const blocks = blocksOf(src);
+  if (!at.startsWith('^')) {
+    const found = headingAt(src, blocks, at);
+    if (found) return el.children[found.startIdx];
+    const drawn = [...el.querySelectorAll('[id^="h-"]')].filter(x => !x.closest('.md-embed')); // one in a callout, a quotation or a list
+    return drawn.find(x => normalizeHeading(x.textContent) === normalizeHeading(at)) || drawn.find(x => withoutHash(x.textContent) === withoutHash(at.split('#').pop() || at)) || null;
+  }
+  const marks = idMarks(at);
+  for (let i = 0; marks && i < blocks.length; i++) {
+    const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
+      k = lines.findIndex(l => marks.tailRe.test(l));
+    if (k < 0) continue;
+    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    return el.children[lines.length === 1 && i && marks.standaloneRe.test(lines[0]) ? i - 1 : i];
+  }
+  return null;
+}
+
+/** Extract the exact block (or single list item) carrying Obsidian block ID `^id`. */
+export function extractBlockSlice(src, blockId) {
+  const marks = idMarks(blockId);
+  if (!marks) return null;
+  const { tailRe, standaloneRe } = marks;
 
   const blocks = blocksOf(src);
   for (let i = 0; i < blocks.length; i++) {
@@ -182,6 +227,12 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
   return img;
 }
 
+/** A box in what is only shown here cannot be ticked, and says so. */
+export function onlyShown(els) {
+  for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
+  return els;
+}
+
 /** Render a block list read-only inside an embed container. */
 function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
@@ -217,12 +268,12 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           'a',
           {
             class: 'wl',
-            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : ''),
+            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : ''),
           },
           shown,
         );
       }
-      return h('span', { class: 'wl new' }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
     },
     embed: (raw, alt) =>
       renderEmbed(raw, alt, {
@@ -235,7 +286,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
       }),
   };
 
-  return blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx));
+  return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
@@ -332,8 +383,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       body,
     );
 
-    fetchEmbeddedNote(resolvedPath).then(targetNote => {
-      if (!wrap.isConnected) return;
+    let shown = null;
+    const show = targetNote => {
+      if (!wrap.isConnected || (shown !== null && targetNote?.content === shown)) return;
+      shown = targetNote?.content ?? null;
+      wrap.dataset.kind = kind;
+      if (!body.isConnected) wrap.append(body);
       if (!targetNote || typeof targetNote.content !== 'string') {
         wrap.dataset.kind = 'missing';
         body.remove();
@@ -364,7 +419,13 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
           import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
         }
       } else body.remove();
-    });
+    };
+    let asked = null; // an older answer may come after a newer one
+    wrap.again = () => {
+      const now = (asked = fetchEmbeddedNote(resolvedPath));
+      now.then(note => now === asked && show(note));
+    };
+    wrap.again();
 
     return wrap;
   }
