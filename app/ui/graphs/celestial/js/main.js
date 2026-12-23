@@ -1931,7 +1931,8 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     }
     return false;
   };
-  const byRho = Array.from({ length: C }, (_, c) => c).filter((c) => c !== sky.pole).sort((a, b) => sky.rho[b] - sky.rho[a]);
+  const own = (c) => made && /^c-(memory|manuscripts|notes)$/.test(g.clusters[c].id);   // some names have to wait there: yours come first
+  const byRho = Array.from({ length: C }, (_, c) => c).filter((c) => c !== sky.pole).sort((a, b) => own(b) - own(a) || sky.rho[b] - sky.rho[a]);
   for (const c of byRho) {
     const cc = centres[c], p = projP(cc[0], cc[1], cc[2]);
     if (p.th > tm) continue;
