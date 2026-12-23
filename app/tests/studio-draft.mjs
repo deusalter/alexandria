@@ -110,7 +110,7 @@ await Promise.all([
     const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); await shut(p, q);
     await p.evaluate(() => { draft.tell(1, { summary: 'My own summary.' }); v.dispatch(M.rename(v.state, M.sectionOf(v.state, 'chapter', 2).i, 'The Toll House')); }); await p.waitForFunction(() => said.length); await q.evaluate(() => type(3, 'Of the one that stays. ')); await q.waitForFunction(() => said.length); await p.close();
     await q.evaluate(() => letGo()); await until(() => q.evaluate(async () => { const { sendLeft } = await import('/ui/studio/unsent.js'); for (const k of Object.keys(localStorage).filter((x) => x.startsWith('alexandria.unsaved.'))) if ((await sendLeft(k, { api, local: localStorage })).how === 'sent') return true; }), 'what the closed one left is sent, as the bar does');
-    await q.evaluate(() => draft.save()); await saved(q); const m = a.meta(), at = (n) => m.chapters.find((x) => x.n === n); equal([at(1).summary, at(2).title, a.files()['03'].slice(0, 23)], ['My own summary.', 'The Toll House', 'Of the one that stays. '], 'in the archive');
+    await q.evaluate(() => draft.save()); await saved(q); await q.evaluate(() => draft.check(true)); const m = a.meta(), at = (n) => m.chapters.find((x) => x.n === n); equal([at(1).summary, at(2).title, a.files()['03'].slice(0, 23)], ['My own summary.', 'The Toll House', 'Of the one that stays. '], 'in the archive');
     equal(await q.evaluate(() => [draft.more.get(1).summary, M.sectionOf(v.state, 'chapter', 2).title, other.length]), ['My own summary.', 'The Toll House', 0], 'and here');
   }),
   t.runner.check('two open windows change names, order and purposes: all of it stands, and of two names for one the other is in a version', async () => {
@@ -126,6 +126,17 @@ await Promise.all([
     const a = await t.archive(), c = await t.context(), p = await open(a, c), q = await open(a, c); await shut(q); await q.evaluate(() => draft.tell(2, { summary: 'Of the second.' })); await q.waitForFunction(() => said.length); await p.evaluate(() => draft.tell(2, { summary: 'Of the first, saved.' })); await saved(p); await q.close(); await p.close();
     let full = true; await c.route('**/api/manuscripts/**', (r) => full && r.request().method() !== 'GET' ? r.fulfill({ status: 507, json: { error: 'Disk is full.' } }) : r.continue()); const r = await open(a, c); await r.waitForFunction(() => said.length); full = false; await r.evaluate(() => draft.save()); await saved(r);
     equal(a.meta().chapters.find((x) => x.n === 2).summary, 'Of the second.', 'yours'); const all = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere'); equal(all.length, 1, 'a version'); equal((await a.api('GET', `/api/manuscripts/${t.MS}/versions/${all[0].id}`)).order.find((x) => x.n === 2).summary, 'Of the first, saved.', 'with the other');
+  }),
+  t.runner.check('the Studio left before what another window changed has met it: a name, a chapter and words there stay', async () => {
+    const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => { v.dispatch(M.rename(v.state, M.sectionOf(v.state, 'chapter', 2).i, 'The Toll House')); v.dispatch(M.add(v.state, M.sectionOf(v.state, 'chapter', 3).i, 'chapter', draft.newN(), 'Harbour')); type(4, 'Boats. '); type(1, 'First window. '); type(3, 'Theirs. '); }); await saved(p);
+    // As the page leaves: the words are on their way, and the editor is gone at once.
+    const ok = await q.evaluate(async () => { type(3, 'Yours. '); const left = draft.close(); ed.destroy(); return left; }), m = a.meta(); equal([ok, m.chapters.map((x) => x.n + ' ' + x.title)], [true, ['1 The Weighbridge', '2 The Toll House', '3 Sea', '4 Harbour']], 'the names');
+    equal(['01', '03', '04'].map((k) => a.files()[k].slice(0, 7)), ['First w', 'Yours. ', 'Boats. '], 'the words'); const all = (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere'); equal(all.length, 1, 'of two texts for one chapter the other is a version');
+    equal(await q.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('alexandria.unsaved.') && !JSON.parse(localStorage[k]).clean)), [], 'nothing is left behind');
+  }),
+  t.runner.check('the Studio left while it looks for changes: they are not taken back when you come again', async () => {
+    const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => { v.dispatch(M.rename(v.state, M.sectionOf(v.state, 'chapter', 2).i, 'The Toll House')); }); await saved(p);
+    await q.evaluate(async () => { const looks = draft.check(true), left = draft.close(); ed.destroy(); await looks; await left; }); const r = await open(a, q.context()); await r.evaluate(() => type(1, 'Again. ')); await saved(r); equal(a.meta().chapters[1].title, 'The Toll House', 'the name');
   }),
   t.runner.check('two windows: what one writes reaches the other', async () => {
     const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => type(1, 'First window. ')); await saved(p); await q.evaluate(() => draft.check(true)); ok((await q.evaluate(() => texts()[1])).startsWith('First window. '), 'there');

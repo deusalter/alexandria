@@ -114,7 +114,12 @@ async function load(id, o, KEY, free, both) {
   }
 
   // ---- what changed elsewhere ----
-  const apply = (spec) => { if (spec && !dead) o.apply({ ...spec, annotations: [].concat(spec.annotations || [], Transaction.addToHistory.of(false)), scrollIntoView: false }); };
+  // The editor of a page that was left takes a change and tells nobody. What is still being saved then must have it too:
+  // without it the names and words of another would count as taken away here.
+  function apply(spec) {
+    if (!spec || dead) return; const it = { ...spec, annotations: [].concat(spec.annotations || [], Transaction.addToHistory.of(false)), scrollIntoView: false }, was = st;
+    o.apply(it); if (st === was) { const tr = was.update(it); changed({ state: tr.state, docChanged: tr.docChanged, changes: tr.changes }); }
+  }
   // changed: { nn: { text, rev } }. Chapters you had not touched here simply take the other text; for the rest both are kept.
   async function outside(changed) {
     const both = [], fresh = [];
