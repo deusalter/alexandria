@@ -1,0 +1,72 @@
+name: look
+# Pictures of the app as a pushed branch has it, taken on a machine at GitHub, so that nobody has to open a browser on the
+# computer the branch is written on. Started by app/scripts/look-on-github.mjs. The app is the branch's; what takes the
+# pictures is this branch's (master), so a branch need not have it. The books are the public-domain ones, added here.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch to look at
+        required: true
+      what:
+        description: Places, themes, day, night, sizes, as look-on-github.mjs takes them
+        required: true
+      machines:
+        description: How many machines share the pictures
+        type: choice
+        options: ['1', '2']
+        default: '1'
+      mark:
+        description: By which the script finds its own run again
+        default: ''
+run-name: ${{ inputs.branch }}, ${{ inputs.what }} ${{ inputs.mark }}
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ inputs.machines == '2' && fromJSON('[1, 2]') || fromJSON('[1]') }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.branch }} # a branch of this repository, never somebody else's
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            .githooks
+      - uses: actions/checkout@v4
+        with:
+          path: looking
+          persist-credentials: false
+          sparse-checkout: app/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - run: npx playwright-core install chromium-headless-shell
+      - name: Pictures
+        run: |
+          read -ra words <<< "$WHAT"
+          node ../looking/app/scripts/look.mjs "${words[@]}" "part=$PART" out=../pictures
+        env:
+          WHAT: ${{ inputs.what }}
+          PART: ${{ matrix.part }}/${{ inputs.machines }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.part }}
+          path: pictures
+          retention-days: 1
+          compression-level: 0 # a PNG does not get smaller
+          if-no-files-found: warn

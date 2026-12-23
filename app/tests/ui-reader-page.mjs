@@ -20,6 +20,24 @@ await t.together([
   () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
     const p = await t.page(M + '42'); await press(p, 'f'); await p.keyboard.type('whale'); await press(p, 'Alt+]'); await active(p, 't-moby-dick-43'); await p.close();
   }),
+  () => check('a book opens also when the archive is read again while its chapters are on their way', async () => {
+    for (const [asked, part, before] of [['w-phaedrus', '/api/works/w-phaedrus/texts', 0], ['w-phaedrus', '/api/works/w-phaedrus/texts', 1], ['t-phaedrus-1', '/api/texts/t-phaedrus-1', 1], ['t-phaedrus-1', '/api/works/w-phaedrus/texts', 0]]) {
+      const p = await t.page('#library', { ready: '.page.library' }), again = () => p.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); });
+      for (let i = 0; i < before; i++) await again();
+      let letGo, came; const held = new Promise((r) => { letGo = r; }), waiting = new Promise((r) => { came = r; }); let first = true;
+      await p.route((u) => u.pathname === part, async (r) => { if (first) { first = false; came(); await held; } await r.continue(); });
+      await p.evaluate((x) => AX.go('#reader/' + x), asked); await waiting; await again(); letGo();
+      const what = `${asked}, ${part} held, read again ${before} times before`;
+      await p.waitForSelector('.book[data-text="t-phaedrus-1"] .blk', { timeout: 8000 }).catch(async () => { throw new Error(what + ': ' + (await p.innerText('.page.reader').catch(() => 'nothing')).slice(0, 90)); });
+      equal(await p.evaluate(() => { const ids = ALEXANDRIA.texts.filter((x) => x.workId === 'w-phaedrus').map((x) => x.id); return [ALEXANDRIA.isWorkTextsLoaded('w-phaedrus'), ALEXANDRIA.isTextLoaded('t-phaedrus-1'), ids.length - new Set(ids).size]; }), [true, true, 0], what);
+      await p.close();
+    }
+  }),
+  () => check('a chapter that is drawn is here, with its book, also when the archive was read again just before', async () => {
+    const p = await t.page('#library', { ready: '.page.library' });
+    await p.evaluate(async () => { const a = await import('/ui/js/archive.js'); await a.openChapter('t-phaedrus-1'); await a.refresh(); if (ALEXANDRIA.isTextLoaded('t-phaedrus-1')) throw new Error('still here'); a.keepChapter('t-phaedrus-1'); });
+    await p.waitForFunction(() => ALEXANDRIA.isTextLoaded('t-phaedrus-1') && ALEXANDRIA.isWorkTextsLoaded('w-phaedrus')); await p.close();
+  }),
   () => check('after a restart, a chapter not yet here says what to do', async () => {
     const p = await t.page(M + '42'), said = 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.';
     await p.route('**/api/texts/t-moby-dick-120', (r) => r.fulfill({ status: 403, json: { error: said, code: 'invalid_token' } })); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-120'; }); await p.waitForSelector(`.saying .read-status >> text=${said}`);
