@@ -187,7 +187,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
 /* everything you marked: the words lead, your note stands in from them, and what can be done stands in the space between two */
-.marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-from) { margin-top: var(--s-5); }
+.marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-from) { margin-top: var(--s-4); }
 .marks .db-from { display: block; margin-bottom: var(--s-2); } .marks .db-quote { margin: 0; } .marks .db-quote q { color: var(--ink); } .marks .db-quote:hover q { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 .marks .db-note > .mk-you { margin-top: var(--s-1); padding-inline-start: var(--s-4); }
 /* its fore-edge */

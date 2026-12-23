@@ -415,7 +415,7 @@ function asRead(days) {
   days.forEach((x, i) => first.has(of(x)) || first.set(of(x), i));
   days.sort((x, y) => {
     const [p, q] = [at(x), at(y)];
-    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || p[1] - q[1] || p[2] - q[2];
+    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || p[1] - q[1] || p[2] - q[2] || (x.id < y.id ? -1 : 1);
   });
 }
 /** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
