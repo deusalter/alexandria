@@ -41,7 +41,7 @@ const FORMAT_PRIORITY = [
 const FORMAT_RANK = new Map(FORMAT_PRIORITY.map((fmt, idx) => [fmt, idx]));
 
 // Map Calibre's ISO 639-2/3 language codes to ISO 639-1 codes understood by LANG_MAP
-const ISO3_TO_ISO1 = {
+export const ISO3_TO_ISO1 = {
   eng: 'en', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', ita: 'it',
   spa: 'es', por: 'pt', lat: 'la', ell: 'el', gre: 'el', grc: 'grc',
   rus: 'ru', nld: 'nl', dut: 'nl', ara: 'ar', heb: 'he', fas: 'fa',

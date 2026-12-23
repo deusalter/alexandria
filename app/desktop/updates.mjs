@@ -391,7 +391,7 @@ export async function downloadAndVerifyUpdate({
   expectedSha256 = null,
   feedUrl = null,
   destDir,
-  currentVersion = '0.1.0',
+  currentVersion = '0.0.0',
   fetchImpl = fetch,
   onProgress = null,
   maxBytes = MAX_DOWNLOAD_BYTES,
