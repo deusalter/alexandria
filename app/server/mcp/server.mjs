@@ -15,6 +15,8 @@ import {
   retractMemoryEntry,
   getExclusions,
   entriesForRules,
+  entriesNow,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -30,7 +32,8 @@ import {
 import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
-import { hideClosedNames } from '../memory/closed-names.mjs';
+import { closedNames, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
@@ -51,6 +54,10 @@ function blockPlainText(block) {
   }
   return '';
 }
+
+/** A chapter of a draft as an agent is sent it: your notes to yourself stay with you. */
+const draftForAgents = (text) => closed(struck(text, NOTES));
+const chapterText = (ch) => ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
 
 function escapeMaterialTag(str) {
   return String(str || '')
@@ -234,6 +241,8 @@ function toolResult(payload, { isError = false } = {}) {
   };
 }
 
+const LEARN_AGAIN_MS = 5_000; // how long a door waits before it tries to learn once more
+
 /**
  * Create an in-process MCP JSON-RPC 2.0 dispatcher bound to a single archive and agent identity.
  */
@@ -287,8 +296,31 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     };
   }
 
+  /**
+   * The rules about your entries, told first of what became of the files. The app does this while it runs; an agent
+   * outside may ask while it is closed. Says whether they know: when they could not be told, they are told again at a
+   * later question, but a lock that cannot be had is not waited for each time.
+   */
+  let learnt = { from: null, done: true, again: 0 };
+  async function learnFirst() {
+    const from = await entriesNow(resolvedArchiveDir);
+    if (from === null) return true;
+    if (from !== learnt.from || Date.now() >= learnt.again) {
+      const now = { from, again: Infinity };
+      now.done = learnEntryRules(resolvedArchiveDir).then(() => true, () => {
+        now.again = Date.now() + LEARN_AGAIN_MS;
+        return false;
+      });
+      learnt = now;
+    }
+    return learnt.done;
+  }
+
   async function loadPrivacyContext({ needFootnotes = false } = {}) {
+    const known = await learnFirst();
     const exclusions = await getExclusions(resolvedArchiveDir);
+    // Nobody can say which entries are private: then all are, for now.
+    if (!known) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:memory', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('h-')) });
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
     }
@@ -366,6 +398,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     const { exclusions, archiveMap } = await loadPrivacyContext();
 
+    const names = await closedNames(resolvedArchiveDir);
+
     const hits = [];
     const excludedRecords = [];
     const seenRefs = new Set();
@@ -415,7 +449,17 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         }
         return false;
       };
-      const found = await findPassages(resolvedArchiveDir, { q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead });
+      // Paragraphs you closed in a book that is open.
+      const shutParts = new Map(exclusions.items.filter((x) => !/^(?:w-|ms-|h-|a-|note:|note-folder:|all:)/.test(x.ref)).map((x) => [x.ref, x]));
+      const keptBack = (ref) => {
+        const ex = shutParts.get(ref);
+        if (ex) excludedRecords.push({ ref, matchedExclusion: ex.ref, reason: ex.reason || `Marked never to be sent (${ex.label || ex.ref}).` });
+      };
+      const found = await findPassages(resolvedArchiveDir, {
+        q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, keptBack,
+        isPrivate: shutParts.size > 0 ? (id) => shutParts.has(id) : null,
+        asSent: (text) => withoutNames(names, text),
+      });
       for (const f of found) {
         if (hits.length >= limit) break;
         const title = [f.title, f.subtitle].filter(Boolean).join(' · ') || f.ref;
@@ -439,6 +483,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if ((kindFilter === 'all' || kindFilter === 'note' || kindFilter === 'linked-note' || kindFilter === 'memory') && !workFilter) {
       const asked = askedFor(query);
       const linkedRes = await searchAllowedLinkedNotes(resolvedArchiveDir, asked.query || query, exclusions, archiveMap, {
+        words: asked.words,
+        closed: names,
         scoreText: asked.score,
         makeSnippet: (text) => asked.excerpt(text),
         limit,
@@ -707,7 +753,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
-        const body = ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
+        const body = draftForAgents(chapterText(ch));
         await recordOutbound(resolvedArchiveDir, {
           agent: canonicalAgent,
           purpose: 'mcp:read_passage',
@@ -873,6 +919,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     // Verify target exists and quote (if given) is an exact substring of non-excluded text.
     let targetText = null;
+    let sentText = null; // where an agent is sent less than stands there
     let resolvedWorkId = null;
     let resolvedTextId = null;
 
@@ -893,7 +940,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           if (msEx) {
             return toolResult('Cannot propose a note on an item marked private.', { isError: true });
           }
-          targetText = ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
+          targetText = chapterText(ch);
+          sentText = draftForAgents(targetText);
           resolvedTextId = ch.id;
           break;
         }
@@ -942,7 +990,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (resolvedEx) {
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
     }
-    const quoted = typeof args?.quote === 'string' && args.quote.trim() ? realQuote(targetText, args.quote.trim()) : '';
+    const quote = typeof args?.quote === 'string' ? args.quote.trim() : '';
+    // First as the agent was sent it: a guess at what was hidden from it is no quotation, right or wrong.
+    const asSent = quote && withoutNames(await closedNames(resolvedArchiveDir), sentText ?? targetText);
+    const quoted = !quote ? '' : realQuote(asSent, quote) === null ? null : realQuote(targetText, quote);
     if (quoted === null) {
       return toolResult(`Quote is not an exact substring of "${target}".`, { isError: true });
     }

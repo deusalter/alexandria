@@ -20,6 +20,8 @@ page.on('pageerror', (e) => pageErrors.push(e.message));
 const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
 const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const seen = () => page.locator('.fi-see').innerText();
+/** What was found: not the row that offers a note of that name when nothing was. */
+const found = async (text) => { const got = await type(text); return await page.locator('.fi-none').count() ? [] : got; };
 
 try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
@@ -45,19 +47,37 @@ try {
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
-    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await type('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
+    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await found('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
     await page.locator('.sheet .md-block').last().click(); await page.waitForSelector('.md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' Isobaric.'); await page.waitForTimeout(740); await page.keyboard.press('Escape');
     await open('isobaric'); await waitForCondition(async () => /King tides/.test((await rows())[0] || ''), 'words just written are not found'); await back();
     await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
     await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
   });
-  await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
-    ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
+  await runner.check('a note written elsewhere while you search comes in, and what was found stands until it does', async () => {
+    await post('/api/notes/file', { path: 'Coast/Breakwater.md', content: 'Rubble and halyard.\n' });
+    ok(/Breakwater/.test((await type('halyard'))[0] || ''), 'it is not found'); await page.waitForTimeout(600);
+    await page.evaluate(() => { const l = document.querySelector('#finder .fi-list'); window.gone = 0; window.watching = new MutationObserver(() => { if (!l.querySelector('.fi-hit')) window.gone++; }); watching.observe(l, { childList: true }); });
+    await page.route('**/api/notes/list?*', async (r) => { await new Promise((s) => setTimeout(s, 300)); await r.continue().catch(() => {}); });
+    await post('/api/notes/file', { path: 'Coast/Jetty.md', content: 'A halyard on a post.\n' });
+    await waitForCondition(async () => (await rows()).some((x) => /Jetty/.test(x)), 'the new one does not come');
+    ok((await page.evaluate(() => { watching.disconnect(); return window.gone; })) === 0, 'the list went empty in between'); ok((await rows()).some((x) => /Breakwater/.test(x)), 'the first one went away');
+    await page.unroute('**/api/notes/list?*'); await page.keyboard.press('Escape');
   });
-  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); ok((await type('zzzz')).length === 0 && /Nothing found/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said'); ok(!pageErrors.length, pageErrors.join()); });
+  await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
+    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await found('lanter ')).length === 0, 'finished');
+  });
+  await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
 
   await runner.check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
     ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
+  });
+  await runner.check('a name in Arabic or Hebrew stands before its date, and the date in its order', async () => {
+    for (const [title, word] of [['صباح على الرصيف', 'mizzenmast'], ['בוקר על הרציף', 'foresail'], ['Pier صباح', 'jibsheet']]) {
+      await post('/api/memory', { title, body: `The ${word} came down.` }); await page.evaluate(async () => { const { refresh } = await import('/ui/js/archive.js'); await refresh(); });
+      ok((await type(word))[0]?.includes(title), 'it is not found: ' + (await rows())[0]);
+      const order = await page.locator('.fi-hit .fi-under').first().evaluate((el) => { const n = el.firstChild, all = [...n.data.matchAll(/[\p{Script=Arabic}\p{Script=Hebrew} ]*[\p{Script=Arabic}\p{Script=Hebrew}]|[\p{Script=Latin}\d]+/gu)]; return all.map((m) => { const at = document.createRange(); at.setStart(n, m.index); at.setEnd(n, m.index + m[0].length); return [m[0], Math.round(at.getBoundingClientRect().left)]; }); });
+      ok(order.length > 3 && order.every((x, i) => !i || x[1] > order[i - 1][1]), title + ' is out of order: ' + JSON.stringify(order));
+    }
   });
   await runner.check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
     await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
@@ -130,16 +150,24 @@ try {
     }
     await page.keyboard.press('Escape');
   });
-  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
+  await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
+    await lean.waitForTimeout(400); // the book you were in is first, and its words are not asked for yet
     ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
+  });
+  await runner.check('the books do not wait for the notes, and Enter waits for both', async () => {
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list*q=lantern*', async (r) => { await held; await r.continue(); });
+    if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('lantern on');
+    await page.waitForSelector('.fi-list[aria-busy=true] .fi-hit .fi-line'); ok((await rows()).some((r) => /lantern on the quay/.test(r)), 'the passages are there while the notes are not');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(150); ok(await page.locator('#finder').isVisible(), 'nothing is opened before all has come');
+    go(); await page.waitForFunction(() => document.getElementById('finder').hidden); ok(/^#reader\//.test(await page.evaluate(() => location.hash)), 'then the first is opened'); await page.unroute('**/api/notes/list*q=lantern*');
   });
   await runner.check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
@@ -192,7 +220,7 @@ try {
           delayedOnce = true;
           await new Promise((r) => setTimeout(r, 250));
         }
-        await route.continue();
+        await route.continue().catch(() => {}); // it may be let go by then: the refresh cancels it
       };
       await page.route('**/api/search?*', delayRoute);
       try {
@@ -216,7 +244,7 @@ try {
     await page.evaluate((id) => { location.hash = '#studio/' + id; }, msId);
     await page.waitForSelector('.cm-content');
     await page.click('.cm-content');
-    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
+    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table --> The harbour<!-- first --> <!-- second -->was dark.');
     // Open Search immediately without leaving Studio (and without waiting for a reload).
     const hitRows = await type('glacier creaked');
     ok(hitRows.some((r) => /The glacier creaked under starlight\./.test(r)), `new Studio words missing or glued: ${hitRows.join(' / ')}`);
@@ -232,6 +260,8 @@ try {
     // Searching a phrase immediately after an inline note finds it cleanly.
     const afterNote = await type('creaked under');
     ok(afterNote.some((r) => /The glacier creaked under starlight\./.test(r)), `phrase after inline note missing: ${afterNote.join(' / ')}`);
+    // Two comments with only a space between them leave that space.
+    const between = await type('harbour was dark'); ok(between.some((r) => /The harbour was dark\./.test(r)), `two notes glued their words: ${between.join(' / ')}`);
     // Pressing Enter on the already-open chapter restores focus to the editor.
     await type('starlight');
     await page.locator('#finder input').focus();
@@ -275,7 +305,82 @@ try {
     await type('locksmith');
     ok((await under()).some((r) => r.startsWith('Marked | Ask the locksmith. Your note, The Cordwainers, Awls')), 'your note in the margin is not found: ' + (await under()).join(' / '));
     await waitForCondition(async () => /Ask the locksmith\.\s+The tumblers of the lock were filed by hand/.test(await seen()), 'your note does not stand over the words: ' + (await seen()));
+  });
+  await runner.check('a name that finds nothing becomes a note with Enter', async () => {
+    await type('Kelp: drying/racks');
+    await page.keyboard.press('Enter'); await page.waitForSelector('.ns-title');
+    await waitForCondition(async () => (await page.locator('.ns-title').inputValue()) === 'Kelp drying racks', 'it is not open');
+    ok((await page.evaluate(() => location.hash)) === '#human-memory/n/Kelp%20drying%20racks.md', await page.evaluate(() => location.hash));
+    ok((await type('kelp drying'))[0].startsWith('Kelp drying racks'), 'it is not found: ' + (await rows()).join(' / '));
+    ok((await type('Tern ledger.md')).some((r) => /^Tern ledger$/m.test(r.trim())), 'the name would end .md.md: ' + (await rows()).join(' / '));
     await page.keyboard.press('Escape');
+  });
+  await runner.check('a book found by its title stands once, not chapter by chapter', async () => {
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Quernstones', author: 'Ida Mill', chapters: Array.from({ length: 12 }, (_, i) => ({ title: i ? 'Part ' + (i + 1) : 'QUERNSTONES', body: [i === 3 ? 'A quernstones story is told here.' : 'Grain and water.'] })) }), 'quern.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload(); // the same address: ask again for the books
+    await page.waitForSelector('.page.library');
+    const got = await type('quernstones');
+    ok(got.filter((r) => /Quernstones/.test(r)).length === 2 && /^Quernstones Ida Mill/.test(got[0]), 'not the book and the one passage that says it: ' + got.join(' / '));
+    ok(got.some((r) => /story is told/.test(r)), 'the passage that says it is gone: ' + got.join(' / '));
+    ok(await page.locator('.fi-hit:has(.fi-line) .fi-under mark').count() === 0 && await page.locator('.fi-hit .fi-line mark').count() > 0, 'the book’s name lights up under its passage');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('a title with a common word in it does not bring the book’s chapters', async () => {
+    const chapters = [{ title: 'Out of the Tide', body: ['Some of the water.'] }, { title: 'Brine', body: ['Some of it, and the rest.'] }, { title: 'Ebb', body: ['The salt is heavier.'] }, { title: 'Spring', body: ['What a weight it was.'] }];
+    const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Weight of Salt', author: 'Ida Mill', chapters }), 'salt.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload(); // the same address: ask again for the books
+    await page.waitForSelector('.page.library');
+    const got = await type('the weight of salt');
+    ok(got[0].startsWith('The Weight of Salt') && ['salt is heavier', 'What a weight'].every((w) => got.some((r) => r.includes(w))), 'not the book and the passages that say a word of its name: ' + got.join(' / '));
+    ok(!got.some((r) => /Out of the Tide|Some of/.test(r)), 'chapters came for a common word: ' + got.join(' / '));
+    // The words need not stand together, nor in order, and within the one book its name hides nothing.
+    ok((await type('salt weight')).some((r) => r.includes('salt is heavier')), 'the passage is gone without its common word: ' + (await rows()).join(' / '));
+    const within = await (await fetch(srv.baseUrl + '/api/search?kind=passage&q=of&workId=' + work.id, { headers: srv.headers })).json();
+    ok(within.hits.some((h) => h.subtitle === 'Out of the Tide'), 'a search kept to one book lost a chapter: ' + JSON.stringify(within.hits.map((h) => h.subtitle)));
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('the notes you were in last are offered before you type and after [[, and a slip still finds them', async () => {
+    await post('/api/notes/file', { path: 'Last/Low water.md', content: 'The slip is bare.\n' });
+    await post('/api/notes/file', { path: 'Last/Kedging.md', content: 'An anchor laid out ahead.\n' });
+    const open = async (name) => { await page.evaluate((n) => { location.hash = '#human-memory/n/Last/' + n + '.md'; }, encodeURIComponent(name)); await waitForCondition(async () => (await page.locator('.ns-title').inputValue().catch(() => '')) === name, name + ' does not open'); };
+    await page.evaluate(() => { location.hash = '#studio/' + ALEXANDRIA.manuscripts.find((m) => m.title === 'Field Notes on Ice').id; }); await page.waitForSelector('.cm-content');
+    await open('Low water');
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.texts[0]); await page.waitForSelector('.book');
+    await open('Kedging');
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
+    ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
+    ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
+    // Another day, in another window: nothing is behind you, and they are still offered.
+    const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
+    await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
+    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Low water'));
+    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 4).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered[2] === 'Low water Last' && /Field Notes on Ice$/.test(offered[3]), 'not the note, the book, the note and your chapter as you left them: ' + offered.join(' / '));
+    await later.close();
+    await page.keyboard.press('Escape');
+    await open('Kedging');
+    await page.locator('.ns .sheet > *').last().click(); await page.locator('.ns textarea:not(.ns-title)').press('End'); await page.keyboard.type(' [[');
+    await page.waitForSelector('.sheet-links button');
+    ok((await page.locator('.sheet-links button').first().innerText()).startsWith('Low water'), 'the note you were in is not first after [[: ' + (await page.locator('.sheet-links').innerText()));
+    await page.keyboard.press('Escape'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    // An address typed by hand that cannot be decoded leaves Search working.
+    await page.evaluate(() => { location.hash = '#human-memory/n/100%.md'; }); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    ok((await type('kedging')).some((r) => /^Kedging/.test(r)), 'Search is dead after a bare %: ' + (await rows()).join(' / '));
+    await page.keyboard.press('Escape');
+    // However many notes came after, the last book and chapter keep their places.
+    for (let i = 1; i <= 10; i++) await post('/api/notes/file', { path: `Last/Post ${i}.md`, content: 'Read.\n' });
+    await page.evaluate(async () => { const { wasIn } = await import('/ui/js/mind/folders.js'); for (let i = 1; i <= 10; i++) wasIn(`Last/Post ${i}.md`); });
+    const after = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(after.context(), srv); after.on('pageerror', (e) => pageErrors.push(e.message));
+    await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
+    await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));
+    const still = await after.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.filter((r) => /^Post \d+ Last$/.test(r)).length === 6, 'the book or the chapter was pushed out: ' + still.join(' / '));
+    await after.close();
+    // A book's own address is not a chapter's: its words are not asked for under that name.
+    const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.work.id); await page.waitForSelector('.book'); await page.waitForTimeout(500);
+    ok(!missed.length, 'asked for a chapter by a book’s name: ' + missed.join(' '));
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }

@@ -248,6 +248,23 @@ try {
     must(fs.readFileSync(hostileMathFile, 'utf8') === before, 'hostile formulas modified file on disk');
   });
 
+  await runner.check('a chart over several years says which year, and one that names its own dates keeps them', async () => {
+    const chart = (...lines) => ['```mermaid', 'gantt', '  dateFormat YYYY-MM-DD', ...lines.map(l => '  ' + l), '```', ''].join('\n');
+    fs.writeFileSync(path.join(root, 'Years.md'), [chart('Survey :a1, 2026-03-10, 700d'), chart('Count :a1, 2026-12-10, 40d'), chart('axisFormat %Y-%m-%d', 'Count :a1, 2026-12-10, 40d'), chart('Plan :a1, 2026-12-07, 210d'), chart('Count :a1, 2026-12-01, 2027-01-01'), chart('Short :a1, 2026-12-28, 8d'), chart('Late :a1, 2026-02-10, 2027-01-05'), chart('Later :a1, 2026-04-20, 2027-01-02'), chart('Whole :a1, 2026-01-02, 2026-12-31')].join('\n'));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Years.md`);
+    await page.waitForFunction(() => document.querySelectorAll('pre.md-mermaid .md-mermaid-svg svg').length === 9);
+    const [long, winter, own, plan, one, short, late, later, whole] = await page.locator('.mermaid-gantt').evaluateAll(all => all.map(svg => [...svg.querySelectorAll('g.tick text')].map(t => t.textContent)));
+    const say = JSON.stringify([long, winter, own, plan, one, short, late, later, whole]);
+    const years = list => list.filter(l => /\b20\d\d$/.test(l)).map(l => l.slice(-4)).join();
+    must(long.length > 2 && years(long) === '2026,2027' && long.every(l => /^[A-Z][a-z]{2}( 20\d\d)?$/.test(l)), 'months in several years: ' + say);
+    must(years(winter) === '2026,2027' && winter.every(l => /^\d{1,2} (Dec|Jan)( 20\d\d)?$/.test(l)), 'days in two years: ' + say);
+    must(plan.length > 2 && years(plan) === '2027' && plan[0].endsWith('2027'), 'it begins in another year than its first date: ' + say);
+    must(one.length > 1 && years(one) === '2026', 'its last date is in the next year: ' + say);
+    must(short.length >= 3 && years(short) === '2026,2027', 'a few days over New Year: ' + say);
+    must(years(late).startsWith('2026') && years(later).startsWith('2026') && years(whole) === '', 'a few days into the next year, and a whole one: ' + say);
+    must(own.length && own.every(t => /^202[67]-\d\d-\d\d$/.test(t)), 'its own: ' + say);
+  });
+
   await runner.check('full Mermaid suite renders sanitized SVGs, redraws on theme/light change, and click opens raw editor', async () => {
     const before = fs.readFileSync(mermaidFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Diagrams.md`);

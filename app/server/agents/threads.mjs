@@ -20,6 +20,7 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
@@ -33,12 +34,12 @@ import {
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
-const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
+const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'graph.direct', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
@@ -259,7 +260,7 @@ async function saveThreadRecord(archiveDir, thread) {
 
 function hydrateThread(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const turns = Array.isArray(raw.turns) ? raw.turns : [];
+  const turns = Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [];
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());
@@ -600,7 +601,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         let row;
         try { row = JSON.parse(line); } catch { continue; }
         if (!row || typeof row !== 'object') continue;
-        if (targetAnnotationId && row.id !== targetAnnotationId) continue;
+        if (targetAnnotationId && row.id !== targetAnnotationId && !noteIdsBefore(String(row.id)).includes(targetAnnotationId)) continue;
         const rowTextId = row.textId || (typeof row.target === 'string' && row.target.startsWith('t-') ? row.target.split(':')[0] : null);
         if (targetTextId && rowTextId !== targetTextId) continue;
         const workId = row.workId || fallbackWorkId;
@@ -609,7 +610,6 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
-        if (targetAnnotationId) return remaining.size === 0;
       }
     }
     return remaining.size === 0;
