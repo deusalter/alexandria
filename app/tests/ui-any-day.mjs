@@ -46,6 +46,7 @@ try {
     await shows('Seven');
     must((await page.locator('.eg-row').count()) === 3, 'lines: ' + await page.locator('.eg-row').count());
     must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'Nine|Seven|Box 14.', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+    const on = await page.locator('#places [aria-current]').allTextContents(); must(on.join() === 'Notes', 'marked in the bar: ' + on);
   });
   await runner.check('Down goes to the day before, and the address keeps it', async () => {
     must(await page.evaluate(() => document.activeElement.classList.contains('eg-list')), 'the edge does not have the focus');
@@ -105,6 +106,7 @@ try {
   await runner.check('a day of the daybook has earlier days too, without what stands above it in its file', async () => {
     await goTo('#human-memory');
     await page.locator('.db-day[data-id="h-2026-12-10"] .db-then').press('Enter');
+    await page.getByRole('menuitem', { name: 'Earlier days' }).press('Enter');
     await page.waitForSelector('.tw-fork');
     must((await page.textContent('.tw-head h1')) === '10 December 2026', await page.textContent('.tw-head h1'));
     must((await page.locator('.tw-side').allTextContents()).join('|') === 'Nine boats went out.|Seven boats went out.', (await page.locator('.tw-side').allTextContents()).join('|'));

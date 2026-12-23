@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -7,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { readJsonBody, readRawBody } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
@@ -230,6 +232,15 @@ async function run() {
 
   try {
     srv = await bootServer(tmpArchive);
+
+    await check('--help prints the options and starts nothing', async () => {
+      for (const flag of ['--help', '-h']) {
+        // Were a server to start, this would not come back before the time runs out.
+        const { stdout } = await promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', flag], { timeout: 20000 });
+        assert.match(stdout, /--port[\s\S]*--archive/);
+        assert.doesNotMatch(stdout, /listening/);
+      }
+    });
 
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
