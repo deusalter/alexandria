@@ -605,7 +605,9 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const annRef = row.id || workId;
         const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
         if (!hit) continue;
-        const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
+        // The words you marked are the book's: they are held back with the book, or with this very mark, not with your notes.
+        const bookHit = targetAnnotationId || matchExclusion(exclusions, rowTextId || workId, { workId, textId: rowTextId, kind: 'text' }, archiveMap);
+        const parts = [row.note, bookHit ? row.quote : null].filter((s) => typeof s === 'string' && s.trim());
         if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
       }
     }

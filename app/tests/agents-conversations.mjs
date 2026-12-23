@@ -982,6 +982,20 @@ async function main() {
           assert.ok(!afterAnnPrompt.includes(marginLine), `${annScope} must hold back turns quoting margin note`);
           await setExclusion(deepDir, annScope, false);
         }
+        // The words you marked are the book's own: with your notes closed and the book open, they can be asked about again.
+        const bookLine = createdAnn.annotation.quote;
+        for (const [scope, open] of [['all:notes', true], [createdAnn.annotation.id, false], ['w-sea-log', false]]) {
+          const sBook = await runConversationTurn(deepDir, {
+            agent: 'claude', prompt: `What does he mean by "${bookLine}"?`, place: 'library',
+            runner: async ({ onDelta }) => { onDelta('The weather, first of all.'); },
+          });
+          await setExclusion(deepDir, scope, true, { label: scope });
+          let asked = '';
+          const again = runConversationTurn(deepDir, { threadId: sBook.thread.id, agent: 'codex', prompt: '', blind: true, place: 'library', runner: async ({ prompt, onDelta }) => { asked = prompt; onDelta('The harbor.'); } });
+          if (open) { await again; assert.ok(asked.includes(bookLine) && !asked.includes(marginLine), `${scope}: the sentence of an open book is not sent`); }
+          else { await assert.rejects(() => again, (err) => err && err.statusCode === 403); assert.equal(asked, '', scope); }
+          await setExclusion(deepDir, scope, false);
+        }
       } finally {
         await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
       }
