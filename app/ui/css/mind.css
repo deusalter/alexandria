@@ -100,11 +100,16 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 1199px) {
   .nts { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) calc(192 * var(--u)); gap: 0 var(--s-5); }
 }
+/* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
+@media (min-width: 1200px) and (max-width: 1799px) {
+  body.hand-open .nts { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
+  body.hand-open .nt-side { display: none; }
+}
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }
 .nc-top .mbt:last-child { margin-right: calc(-1 * var(--s-3)); }
-.nc-top:focus-within { border-color: var(--accent); }
+.nc-top:focus-within { border-color: var(--focus, var(--accent)); }
 .nc-find { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1 var(--f-label); padding: 0; height: 100%; }
 .nc-top .nc-find:focus { outline: none; }
 .nc-find::placeholder { color: var(--ground-soft); opacity: 1; }
@@ -115,7 +120,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list a { margin-left: 0; }
 .nc-list a { display: block; position: relative; text-decoration: none; color: inherit; }
 .nc-list a:hover { background: var(--wash-1); }
-.nc-list a:focus-visible { outline-offset: -2px; }
+.nc-list :is(a, button):focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
 .nc-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-3) 0 var(--s-3) var(--s-3); }
 .nc-list a.on::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 2px; background: var(--accent); }
 .nc-day, .nc-dir, .nc-note { font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0 var(--s-2) var(--s-3); }
@@ -140,7 +145,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .nc-here { font: var(--t-3)/1.35 var(--f-label); margin: 0 0 var(--s-2) var(--s-3); }
 .nc-more { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: var(--s-2); }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
-.nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 1px solid var(--accent); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
+.nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
 .nc-name:focus { outline: none; }
 .nc-foot { padding: var(--s-3) 0; margin-left: calc(-1 * var(--s-3)); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
@@ -160,7 +165,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db:has(> .mind-empty) { padding: 0; }
 .mind .db-month { margin: var(--s-6) 0 var(--s-4) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .mind .db-month:first-child { margin-top: var(--s-5); }
-.db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); }
+.db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); overflow-clip-margin: 6px; /* the ring of what has the keyboard */ }
 .db-date { text-align: right; padding-right: var(--s-4); }
 .db-date b { display: block; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; }
 .db-date span { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
@@ -179,15 +184,16 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
-.nts .db-do { display: flex; align-items: center; gap: var(--s-3); }
+.nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: center; gap: var(--s-3); }
 .nts .db-do button { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); background: none; border: 0; padding: 0; min-height: 28px; opacity: 0; }
 .mind .db-who { font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 .db-turn + .db-turn { margin-top: var(--s-3); }
 .nts .db-note:is(:hover, :focus-within) .db-do button { opacity: 1; }
+@media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
 /* its fore-edge */
-.fe { position: absolute; inset: calc(28 * var(--u)) 0 0 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; cursor: pointer; touch-action: none; }
+.fe { position: absolute; inset: calc(28 * var(--u)) 0 0 0; overflow: clip; overflow-clip-margin: 6px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; cursor: pointer; touch-action: none; }
 .fe i { height: 1px; flex: none; background: var(--ground-soft); opacity: .5; transition: opacity var(--m-1); }
 .fe i.first { margin-top: 5px; }
 .fe i.on { background: var(--accent); opacity: 1; }
@@ -199,12 +205,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* a page you write on */
 .sheet:focus { outline: none; }
 .mind .sheet > * + * { margin-top: var(--s-4); }
-.sheet > .md-block { content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
+.sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
 .db-text .sheet > .md-block { content-visibility: visible; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
-.md-edit:focus { outline: none; } .md-edit.both { unicode-bidi: plaintext; text-align: start; } /* each paragraph in it runs its own way */
+.md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
 .md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
 .mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); }
@@ -220,6 +226,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet li::marker { color: var(--ink-soft); }
 .md-task { list-style: none; margin-inline-start: -1.4em !important; }
 .md-box { display: inline-block; width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-inline-end: .5em; }
+.md-box:disabled { cursor: default; }
 .md-task.done > .md-box { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--leaf); }
 .md-task.done > span { color: var(--ink-soft); }
 .md-task.cancelled > span { color: var(--ink-soft); text-decoration: line-through; }
@@ -269,6 +276,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet [data-fade="both"] { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .sheet hr { border: 0; border-top: 1px solid var(--rule); padding: 4px 0; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
+.sheet .arrived { --lit: color-mix(in srgb, var(--p-you) 24%, transparent); background-color: var(--lit); box-shadow: 0 0 0 .3em var(--lit); animation: sheet-arrived 1.4s ease-out forwards; } @keyframes sheet-arrived { 0%, 30% { background-color: var(--lit); box-shadow: 0 0 0 .3em var(--lit); } 100% { background-color: transparent; box-shadow: 0 0 0 .3em transparent; } } /* without motion it is there, and then it is not */
 .sheet img { max-width: 100%; height: auto; display: block; }
 .md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"], .md-embed[data-kind="pdf"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
 .sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
@@ -349,7 +357,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-edge-label { font: var(--t-2)/1 var(--f-label); fill: var(--ink-soft); }
 .cv-node { position: absolute; box-sizing: border-box; background: var(--leaf); border: 1px solid color-mix(in srgb, var(--ink) 34%, var(--leaf)); padding: var(--s-3) var(--s-4); overflow: hidden; display: flex; flex-direction: column; gap: var(--s-2); cursor: move; }
 .cv-node[data-color] { border-color: var(--cv); box-shadow: inset 0 calc(3 * var(--u)) 0 var(--cv); }
-.cv-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cv-node:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
 .cv-node.is-dragging { z-index: 5; }
 .cv-node.cv-group { box-shadow: none; background: color-mix(in srgb, var(--cv, var(--ink)) 5%, var(--leaf)); border-style: dashed; border-color: color-mix(in srgb, var(--cv, var(--ink)) 34%, var(--leaf)); overflow: visible; }
 .cv-group-label { position: absolute; left: 0; top: -1.5em; font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); color: var(--cv, var(--ink-soft)); white-space: nowrap; }
@@ -357,7 +365,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node-head a { text-decoration: none; }
 .cv-node-head a:hover { text-decoration: underline; text-decoration-color: var(--accent); }
 .cv-node-head + .cv-body > :is(h1, h2):first-child { display: none; } /* it only repeats the name above it */
-.cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; }
+.cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; } .cv-node.is-read .cv-body { cursor: text; }
 .mind .cv-body :is(h1, h2, h3) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
 .cv-body > :first-child { margin-top: 0; }
 .cv-body > :last-child { margin-bottom: 0; }
@@ -392,7 +400,7 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }
 .mind .fp .ns-title { margin: 0 0 var(--s-5) calc(116 * var(--u)); }
-.fp-row { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); padding: var(--s-3) 0; text-decoration: none; color: inherit; content-visibility: auto; contain-intrinsic-size: auto calc(84 * var(--u)); }
+.fp-row { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); padding: var(--s-3) 0; text-decoration: none; color: inherit; content-visibility: auto; contain-intrinsic-size: auto calc(84 * var(--u)); overflow-clip-margin: 6px; }
 .fp-late b { color: var(--ink-soft); }
 /* templates: their names lie under an empty page, in your own hand; on their page they are rows like notes */
 .tp-names { display: flex; flex-direction: column; align-items: flex-start; margin-top: 1lh; }
@@ -431,7 +439,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mv-head { padding: var(--s-5) 0 var(--s-4); }
 .mind .mv-head h1, .mind .mv-report h1 { font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
 .mv-where { width: var(--dialog-w); max-width: 100%; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); height: var(--action-h); text-align: center; }
-.mind .mv-where:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; border-color: var(--accent); }
+.mind .mv-where:is(:focus, :focus-visible) { outline: none !important; border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mv-where::placeholder { color: var(--ground-soft); opacity: 1; }
 .mind .mv-error { font: var(--t-3)/1.4 var(--f-label); color: var(--ground-ink); max-width: 60ch; }
 .mv-wait { font: var(--t-3)/var(--action-h) var(--f-label); }
@@ -523,7 +531,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mind .th-working { font: var(--t-4)/1.4 var(--f-label); margin-bottom: var(--s-4); text-wrap: balance; }
 .ix { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
 .ix-find { justify-self: center; width: var(--list-w); text-align: center; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-display); font-style: var(--title-style); height: var(--action-h); margin: var(--s-3) 0; }
-.ix-find:focus { outline: none; border-color: var(--accent); }
+.ix-find:focus { outline: none; border-color: var(--focus, var(--accent)); }
 .ix-find::placeholder { color: var(--ground-soft); opacity: 1; }
 .ix-view { overflow-y: auto; overflow-x: hidden; }
 .ix-body { position: relative; }
@@ -568,7 +576,7 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 .gfoot-find { width: calc(88 * var(--u)); border: 0; background: none; color: inherit; padding: 0 var(--s-3); font: var(--t-2)/1 var(--f-label); transition: width var(--m-2); }
 .gfoot-find::placeholder { color: inherit; opacity: 1; }
 .gfoot-find:hover { background: var(--wash-1); }
-.gfoot .gfoot-find:is(:focus, :focus-visible, :not(:placeholder-shown)) { width: calc(320 * var(--u)); outline: none; box-shadow: inset 0 -2px 0 var(--accent); }
+.gfoot .gfoot-find:is(:focus, :focus-visible, :not(:placeholder-shown)) { width: calc(320 * var(--u)); outline: none; box-shadow: inset 0 -2px 0 var(--focus, var(--accent)); }
 .gfoot-find::-webkit-search-cancel-button { display: none; }
 .gfoot-hits { position: absolute; left: 0; bottom: 100%; margin: 0; padding: var(--s-1) 0; list-style: none; width: calc(420 * var(--u)); background: var(--leaf); border-bottom: 1px solid var(--rule); }
 .gfoot-hits[hidden] { display: none; }
@@ -639,7 +647,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .dl-again .mbt { border: 1px solid currentColor; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
-.dl-form:focus-within { border-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+.dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 .dl-line { resize: none; overflow: hidden; border: 0; background: none; padding: var(--s-1) 0; min-height: var(--control-h); box-sizing: border-box; }
 html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .dl-line::placeholder { color: var(--ink-soft); opacity: 1; }
