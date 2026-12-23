@@ -432,7 +432,7 @@ async function run() {
       const base = `http://127.0.0.1:${srv.port}`;
       let { note } = (await apiJson(base, 'POST', '/api/notes/file', { folder: '', title: 'Race', content: 'Start.\n' })).json, crossed = 0;
       for (let i = 0; i < 12; i++) {
-        const mine = `Mine ${i}.\n`, theirs = `Theirs ${i}.\n`;
+        const mine = `---\ntags: [mine]\n---\nMine ${i}, [[Pond ${i}]].\n`, theirs = `Theirs ${i}, and [[Shore]], and more words than those.\n`;
         const saving = apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: mine, expectedRev: note.rev });
         let answered = false; saving.then(() => { answered = true; });
         while (read() !== mine && !answered) await new Promise((r) => setImmediate(r));
@@ -440,6 +440,7 @@ async function run() {
         fs.writeFileSync(file, theirs);
         const saved = (await saving).json.note;
         assert.equal(saved.content, mine, 'The answer is about what was sent');
+        assert.deepEqual([saved.outgoingLinks.map((l) => l.target), saved.tags, saved.size, saved.opening.includes('Theirs')], [[`Pond ${i}`], ['mine'], Buffer.byteLength(mine), false], 'and so are its links, its tags and its size');
         const next = await apiJson(base, 'PUT', '/api/notes/file', { path: 'Race.md', content: 'Mine again.\n', expectedRev: saved.rev });
         assert.equal(next.status, 409, 'The other text is a conflict');
         assert.equal(read(), theirs, 'The other text stands');
