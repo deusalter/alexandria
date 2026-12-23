@@ -80,8 +80,9 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
-/* An agent's folded note keeps its name and its first words. */
-.book .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
+/* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
+.book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
