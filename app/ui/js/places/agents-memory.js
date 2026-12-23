@@ -248,6 +248,7 @@ function bring(agent) {
 /** The three agents, each saying what it takes you to be. */
 function voices(page, front) {
   const none = !known.items.length;
+  page.append(h('h1', { class: 'sr-only' }, 'Agents’ memory'));
   page.classList.add('scroller', 'voices');
   if (none) page.classList.add('none');
   if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
@@ -257,7 +258,7 @@ function voices(page, front) {
     page.append(
       h(
         'section',
-        { class: 'vc', 'data-agent': agent },
+        { class: 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
         h(
           'h2',
           { class: 'voice', 'data-agent': agent },
