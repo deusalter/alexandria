@@ -74,7 +74,7 @@ export function mount(host, route, ctx) {
     if (telling) return; telling = setTimeout(() => {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const m = draft.meta, t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [];
       if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } if (m.dayTarget) bits.push(`${num(Math.max(0, today()))} of ${num(m.dayTarget)} today`); else today();
-      place.replaceChildren(h('span', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
+      place.replaceChildren(h('bdi', { class: 'read-name' }, nameOf(s)), h('span', { class: 'read-n' }, bits.join('  ·  '))); paint();
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
@@ -106,7 +106,10 @@ export function mount(host, route, ctx) {
   const busy = () => contents?.open || find?.open || versions?.open || desk?.sources.open || line.open || desk?.open || foot.classList.contains('saying') || foot.contains(document.activeElement);
   function wake() { away(false); clearTimeout(resting); clearTimeout(typing); typing = 0; }
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
-  let px = 0, py = 0; const onMove = (e) => { if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
+  let px = 0, py = 0; const onMove = (e) => { if (e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
+  // A finger comes down without having moved. What it brings back can be pressed a moment later: the tap itself, and the second of a double one, belong to the page. Where there is no text under it, the caret stays.
+  const hidden = () => root.classList.contains('away') || root.classList.contains('waking'), onDown = (e) => { if (hidden() && view?.hasFocus && !e.target.closest?.('.cm-content')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
+  let waking = 0; const onTap = () => { if (!root.classList.contains('away')) return; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
 
   // ---- contents, find, type ----
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
@@ -179,6 +182,6 @@ export function mount(host, route, ctx) {
     ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at')) landing({ ...r, fresh: true }); } return true; },
     again() { if (!view) return; contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); return draft.last(); },
-    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
+    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
   };
 }
