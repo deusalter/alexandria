@@ -105,6 +105,8 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
+/* It reaches a little to the left, or it would cut off the numbers that stand there. */
+.book.turned .margin.right.brim { position: relative; left: calc(-16px * var(--ax-scale, 1)); margin-right: calc(-16px * var(--ax-scale, 1)); } .book.turned .margin.right.brim > * { left: 16px; }
 .book.turned .text-head { padding-top: calc(var(--line) * 3); }
 .book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; }   /* a hanging quotation mark would be cut at the edge */
 .book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
