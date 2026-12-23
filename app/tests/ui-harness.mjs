@@ -206,7 +206,7 @@ export async function authenticateContext(ctx, srv) {
 
 const serverTokensByBaseUrl = new Map();
 
-export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
+export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
@@ -215,6 +215,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let chosenPort = port;
   const proc = spawn(process.execPath, [SERVER_ENTRY, '--archive', dir, '--port', String(chosenPort)], {
     cwd: REPO_ROOT,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -265,7 +266,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive });
+          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
