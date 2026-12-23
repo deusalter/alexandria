@@ -51,6 +51,7 @@ function settle(doc, a, b, { body, end }, more, notes, came) {
     let { from, to } = n; if (from === lead) { while (text[to] === '\n') to++; lead = to; } else while (text[from - 1] === '\n') from--; more.push({ from: a + from, to: a + to });
   }
   for (const m of text.matchAll(REF)) if (as.has(m[1]) && as.get(m[1]) !== m[1] && !its.notes.some((n) => m.index >= n.from && m.index < n.to)) more.push({ from: a + m.index + 2, to: a + m.index + 2 + m[1].length, insert: as.get(m[1]) });
+  const z = its.notes.at(-1), left = z && text.slice(z.to), lack = z && !come.includes(z) && !left.trim() && slice(doc, b, doc.lineAt(b).to).trim() ? 3 - left.split('\n').length : 0; if (lack > 0) more.push({ from: a + z.to, insert: '\n'.repeat(lack) });   // it stays where it came, and what follows is no part of it
   for (const n of its.notes) came.add(as.get(n.id) || n.id); return new Set([...around.shown, ...[...its.shown].map((id) => as.get(id) || id)]);
 }
 
