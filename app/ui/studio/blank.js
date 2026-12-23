@@ -83,5 +83,5 @@ export function blank(meta) {
     update: (was, tr) => tr.docChanged || tr.selection ? rooms(tr.state, was.seen.map((at) => tr.changes.mapPos(at, -1))) : was,
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });
-  return [begun, Prec.highest(named), Prec.high(keymap.of([{ key: 'Enter', run: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
+  return [begun, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
 }

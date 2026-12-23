@@ -260,7 +260,8 @@ try {
     await until(() => chapter('04').replaceAll('\r', '') === 'Where: Pier\n\n', 'the name you wrote on the page is not in its chapter: ' + JSON.stringify(chapter('04')));
     await page.keyboard.press('Enter');
     await page.keyboard.type('YY');
-    await until(() => chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
+    await until(() => chapter('04').includes('YY'), 'Enter went to another chapter');
+    must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
     await heading.click();
     await page.keyboard.press('End');
     await page.keyboard.type('s');
