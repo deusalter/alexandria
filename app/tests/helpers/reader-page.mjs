@@ -318,11 +318,11 @@ await t.together(half([
   () => check('copying gives the words of the book, whole', async () => {
     const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
-  () => check('the sign of Legenda stands beside the head of a chapter, also when that has a name and no number, or stands over verse', async () => {
-    for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false], ['#reader/t-divine-comedy-longfellow-s-translation-complete-2', false]]) {
-      const p = await t.page(to); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && document.querySelector('.lg-art-mark')); await p.evaluate(() => document.fonts.ready); await settle(p);
-      const [chap, off, gap] = await p.evaluate(() => { const c = AX.state.page.col, r = (e) => e.getBoundingClientRect(), chap = c.querySelector('.chap'), head = r(chap || c.querySelector('.text-title')), foot = r(c.querySelector('.text-title')), s = r(AX.state.page.furniture.querySelector('.lg-art-mark')), mid = s.top + s.height / 2; return [!!chap, mid < head.top ? mid - head.top : Math.max(0, mid - foot.bottom), r(c).left - s.right]; });
-      equal([chap, off], [numbered, 0], to + ': beside its head'); ok(gap > 0 && gap < 40, to + ': ' + gap + ' px before the text'); await p.close();
+  () => check('the sign of Legenda stands beside the number of a chapter, and a chapter with only a name has none', async () => {
+    for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {
+      const p = await t.page(to); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.furniture.querySelector('.lg-rule-v')); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const [chap, sign] = await p.evaluate(() => ['.chap', '.lg-art-mark'].map((x) => { const r = AX.state.page.page.querySelector(x)?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, mid: r.top + r.height / 2 } : null; }));
+      equal([!!chap, !!sign], [numbered, numbered], to + ': a number, a sign'); if (sign) { ok(chap.left - sign.right > 0 && chap.left - sign.right < 40, 'it stands before the number: ' + (chap.left - sign.right)); ok(Math.abs(chap.mid - sign.mid) < 24, 'at its height: ' + (chap.mid - sign.mid)); } await p.close();
     }
   }),
 ]));

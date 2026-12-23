@@ -283,16 +283,15 @@ kit.registerTheme({
         });
       }
 
-      // Fathom corner glyph (`┌`) in the left gutter beside the chapter heading (above paragraph numbers)
+      // Fathom corner glyph (`┌`) in the left gutter beside the chapter's number (above paragraph numbers). A chapter without
+      // one has none: beside a large name it looks like a letter gone astray.
       // clear of the rule: beside the text where there is room, outside the rule where there is not
-      // A chapter without a number has its name there instead: the sign stands at the middle of its first line. It stays outside
-      // the column, whose paper would lie over it: the name of a poem begins further in.
-      const chap = P.col.querySelector('.chap'), head = chap || P.col.querySelector('.text-title'), at = head?.getBoundingClientRect();
+      const chap = P.col.querySelector('.chap')?.getBoundingClientRect();
       const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
-      if (at && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
+      if (chap && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });
         art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
-        Object.assign(art.style, { left: artX + 'px', top: Math.round(at.top - pageR.top + (chap ? -6 : (parseFloat(getComputedStyle(head).lineHeight) - 38) / 2) * z) + 'px' });
+        Object.assign(art.style, { left: artX + 'px', top: Math.round(chap.top - pageR.top - 6 * z) + 'px' });
         el.append(art);
       }
 
