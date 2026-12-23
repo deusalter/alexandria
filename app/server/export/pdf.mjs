@@ -1410,6 +1410,9 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
             body.removeChild(peek);
             syncPageFootnotes(sheet, fnMap, sheetFnState);
             if (needsMove && body.children.length > 1) {
+              if (balanceSpreads && versoSpreadShortfall > 0 && sheet.dataset.side === 'recto') {
+                appliedVersoBalance = true;
+              }
               body.removeChild(node);
               syncPageFootnotes(sheet, fnMap, sheetFnState);
               queue.unshift(node);
@@ -1546,6 +1549,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         const allowGiantListItem = isFirstAfterHeader && (node.tagName === 'UL' || node.tagName === 'OL') &&
           Boolean(node.firstElementChild) && node.firstElementChild.getBoundingClientRect().height > bounds.height * 0.85;
         let targetLimit = pageTargetBottomFor(sheet);
+        if (targetLimit < allowedBottomFor(sheet) - 1) appliedVersoBalance = true;
         let activeNode = node;
         let split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
         syncPageFootnotes(sheet, fnMap, sheetFnState);

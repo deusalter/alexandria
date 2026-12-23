@@ -391,6 +391,33 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     });
     assert.equal(seedStats.overflowSheets, 0);
     assert.ok(seedStats.bodyPages <= 5, `Facing-page balance added an extra trailing page (got ${seedStats.bodyPages} pages, expected <= 5)`);
+
+    // 3. Long-paragraph variant (seed = 17) where the overflowing block exceeds both limits must also avoid a sparse extra 8th page
+    let seed2 = 17 * 101 + 7;
+    const rnd2 = (n) => { seed2 = (seed2 * 48271) % 2147483647; return seed2 % n; };
+    const sent2 = (n) => Array.from({ length: n }, () => V[rnd2(V.length)]).join(' ') + '.';
+    const para2 = () => sent2(6 + rnd2(90));
+    const block2 = () => {
+      const t = rnd2(10);
+      if (t === 0) return '> ' + para2();
+      if (t === 1) return '> ' + para2() + '\n>\n> ' + para2() + '\n>\n> ' + para2();
+      if (t === 3) return Array.from({ length: 2 + rnd2(8) }, () => '- ' + sent2(3 + rnd2(60))).join('\n');
+      if (t === 4) return '## ' + sent2(3);
+      return para2();
+    };
+    const seed2Md = Array.from({ length: 6 + rnd2(26) }, block2).join('\n\n');
+    const seed2Ms = await makeMs('ms-spread-no-tail-17', 'No Sparse Tail 17', seed2Md);
+    const seed2Built = await buildBook(archiveDir, seed2Ms, {
+      trimSize: '5x8',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+    const seed2Stats = await withPage(seed2Built.html, async () => {
+      await document.fonts.ready;
+      return window.__ALEX_PAGINATE__();
+    });
+    assert.equal(seed2Stats.overflowSheets, 0);
+    assert.ok(seed2Stats.bodyPages <= 7, `Facing-page balance added a sparse 8th page on seed 17 (got ${seed2Stats.bodyPages} pages, expected <= 7)`);
   });
 
   await check('Single-line quoted paragraph is not orphaned at the foot of a page, and justified splits avoid stretched last lines', async () => {
