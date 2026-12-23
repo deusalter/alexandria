@@ -2,8 +2,8 @@
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
-import { on } from './bus.js';
-import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
+import { emit, on } from './bus.js';
+import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
@@ -16,8 +16,9 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
 
-/* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out }. about is what it asks about
-   (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for. */
+/* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
+   (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
+   from where the keyboard was. */
 let open = null;
 let draft = ''; // words you wrote and did not send
 
@@ -175,14 +176,22 @@ export function closeAsk() {
   if (!open) return;
   const o = open; open = null;
   draft = o.view.words.trim();
+  const here = o.view.el.contains(document.activeElement);
   leave(o);
+  if (!here) return;
+  giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
 }
+/** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
+export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
 let drawing = 0; // which drawing of a place this is
-/** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
-export function askOnRedraw() {
+/** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was.
+    stays: it drew itself again where it stands, and the dialogue in its margin with it. */
+export function askOnRedraw(stays) {
   arrangeOnRedraw();
+  if (stays) return;
   const mine = ++drawing;
   if (!open) return;
+  if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
   open = null;
   document.body.classList.remove('asking');
@@ -212,8 +221,11 @@ export function askOnRedraw() {
 const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
+/** What lies over the margin goes: a question is never asked out of sight. */
+const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
 function begin(about, { id = null, turns = [], crux = null } = {}) {
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
+  uncover(about);
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     send: words => send(o, words),
     stop: () => stop(o),
@@ -221,7 +233,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     too: agent => ask(o, { agent, blind: true }),
     lay: t => lay(o, t),
     out: () => openOut(o),
-    close: () => (o.out ? o.back() : closeAsk()),
+    close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
     typed: () => draw(o, ''),
   });
@@ -253,7 +265,7 @@ async function findWho(o) {
 export function openAsk() {
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
-  if (open && !chosen) { open.view.focus(); return; }
+  if (open && !chosen) { uncover(open.about); open.view.focus(); return; }
   closeAsk();
   const o = begin(about);
   findWho(o);
@@ -399,6 +411,7 @@ function openThread(s, el) {
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
   const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   o.view.focus(draft);
   if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
