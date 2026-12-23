@@ -1343,7 +1343,7 @@ export async function putState(archiveDir, body) {
       // It is never too late for these: each counts unless something later was done to the same thing.
       if (body.key in nextState && !Array.isArray(nextState[body.key])) throw httpError(400, 'This is not a list.');
       const now = laid(nextState[body.key], last, body.did);
-      if (jsonValueEqual(now.last, last)) return { state: Object.fromEntries(Object.entries(nextState)), seq: prevSeq };
+      if (jsonValueEqual(now.last, last) && jsonValueEqual(now.list, nextState[body.key] || [])) return { state: Object.fromEntries(Object.entries(nextState)), seq: prevSeq };
       value = now.list; last = now.last;
       clientSeq = Math.max(prevSeq + 1, ...body.did.map((d) => d.s));
     }

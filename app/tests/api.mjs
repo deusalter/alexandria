@@ -551,6 +551,7 @@ async function run() {
       assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
       assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
       assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      assert.equal(await did({ s: 5, put: { at: 'd' } }), 'bcad', 'One that waited for months is not lost');
       for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
       assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
       assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');

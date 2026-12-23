@@ -1,7 +1,7 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api, WINDOW } from './archive.js';
-import { areDeeds, between, laid } from './laid.js';
+import { areDeeds, between, laid, latest } from './laid.js';
 
 const META = window.ALEXANDRIA_STATE_META || {};
 const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
@@ -163,6 +163,7 @@ if (!FRESH) {
     }
   } catch {}
   for (const k of Object.keys(deeds)) {
+    deeds[k] = latest(deeds[k]);
     memory[k] = laid(memory[k], META.lists?.[k], deeds[k]).list; // what the server has already changes nothing
     for (const d of deeds[k]) if (d.s > seqFloor) seqFloor = d.s;
     sending = sending.then(() => tell(k)).catch(() => {});
@@ -200,7 +201,7 @@ export const store = {
   change(key, change) {
     if (FORBIDDEN.has(key)) return Promise.resolve();
     const old = Array.isArray(memory[key]) ? memory[key] : [], now = change(old);
-    (deeds[key] ||= []).push(...between(old, now, nextSeq));
+    deeds[key] = latest([...(deeds[key] || []), ...between(old, now, nextSeq)]);
     memory[key] = now; // at once: for the screen, and for a window that closes now
     keySeq[key] = seqFloor;
     keepDeeds(key);

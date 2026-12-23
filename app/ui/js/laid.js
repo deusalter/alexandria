@@ -16,7 +16,9 @@ export function laid(list, last, did) {
 export function between(old, now, time) {
   const a = new Set(old.map(as)), b = new Set(now.map(as)); return [...old.filter((x) => !b.has(as(x))).map((x) => ({ s: time(), out: x })), ...now.filter((x) => !a.has(as(x))).map((x) => ({ s: time(), put: x }))];
 }
-/** What was done to a list, as far as it is remembered. */
-export const done = (list, last) => { const here = new Set(list.map(as)); return Object.entries(last || {}).map(([k, s]) => (here.has(k) ? { s, put: JSON.parse(k) } : { s, out: JSON.parse(k) })); };
+/** Of several things done to the same x only the latest: the others no longer count. */
+export const latest = (did) => { const by = new Map(); for (const d of did) { const k = as('put' in d ? d.put : d.out); if (!(by.get(k)?.s >= d.s)) by.set(k, d); } return [...by.values()]; };
+/** What was done to a list, as far as it is remembered. What stands in it without a time was put in long ago. */
+export const done = (list, last) => { const at = new Map(Object.entries(last || {})), out = list.map((x) => { const k = as(x), s = at.get(k) || 1; at.delete(k); return { s, put: x }; }); for (const [k, s] of at) try { out.push({ s, out: JSON.parse(k) }); } catch {} return out; };
 /** Whether this is a list of things done, as laid takes it. */
 export const areDeeds = (did) => Array.isArray(did) && did.length > 0 && did.every((d) => d && typeof d === 'object' && Number.isSafeInteger(d.s) && d.s > 0 && ('put' in d) !== ('out' in d) && (d.put ?? d.out) != null);

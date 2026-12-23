@@ -113,6 +113,9 @@ try {
     for (const [how, first, second, want] of [['taken out, reloaded, put in', [null, 'e'], ['e'], 'efghijk'], ['put in, reloaded, taken out', ['x'], [null, 'x'], 'efghijk']]) {
       await refuse(d, true); await change(d, ...first); await again(d); await change(d, ...second); await again(d); await refuse(d, false); await again(d); await change(e, 'z'); await change(e, null, 'z'); await then(want, how);
     }
+    await refuse(d, true); for (let i = 0; i < 4; i++) { await change(d, 'q'); await change(d, null, 'q'); await again(d); }
+    const kept = await d.evaluate(() => Object.entries(localStorage).filter(([k]) => /state-pending.*bookmarks/.test(k)).map(([, v]) => JSON.parse(v).did.length)); if (Math.max(...kept) > 1) throw new Error('The same thing is kept again and again: ' + kept);
+    await refuse(d, false); await again(d); await change(d, 'z'); await change(d, null, 'z'); await then('efghijk', 'set and taken away four times over reloads');
     await d.evaluate(() => { const real = Storage.prototype.removeItem; Storage.prototype.removeItem = function (k) { if (!k.includes('"') && !/bookmarks/.test(k)) real.call(this, k); }; });
     await change(d, 'y'); await then('efghijky', 'saved, and the browser’s copy left behind'); await change(e, 'z'); await change(e, null, 'y'); await change(e, null, 'z'); await then('efghijk', 'taken out in another window'); await d.close(); const f = await open(); await change(f, 'z'); await change(f, null, 'z'); await then('efghijk', 'and it does not come back');
     await refuse(b, true); await change(b, 'w'); await (await open()).close(); await then('efghijkw', 'saved by another window while this one is open'); await refuse(b, false); if ((await change(b, null, 'w')).includes('w')) throw new Error('It stands there again'); await then('efghijk', 'and taken out here');
