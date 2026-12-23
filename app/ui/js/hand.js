@@ -809,7 +809,8 @@ function draw() {
       e.status === 'refused' && !(e.graphRefused || []).length ? h('div', { class: 'hw label' }, 'Refused: ' + e.why) : e.status !== 'applied' && e.status !== 'refused' ? h('div', { class: 'hw label' }, e.statusNote || STATUS[e.status] || e.status) : null));
   });
   const idle = !hand.anyActive();
-  el.append(h('div', { class: 'label lh' }, 'What was done'), log,
+  if (!hand.log.length) el.append(h('p', { class: 'hand-none' }, 'Nothing yet'));
+  else el.append(h('div', { class: 'label lh' }, 'What was done'), log,
     h('div', { class: 'hand-ctl' },
       h('button', { type: 'button', disabled: idle, onclick: () => hand.stepBack(travel) }, 'Step back one'),
       h('button', { type: 'button', disabled: idle, onclick: () => hand.revertAll(travel) }, 'Revert all'),
@@ -818,7 +819,7 @@ function draw() {
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
     h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
 }
-hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
+hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else dispatchEvent(new Event('resize')); };
 let handFrom = null;
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
@@ -829,7 +830,7 @@ hand.toggle = function (show) {
   }
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
   if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
-  if (graphHost.shown) dispatchEvent(new Event('resize'));
+  dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
   if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
   else if (el.contains(document.activeElement) || document.activeElement === document.body) {
     const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
