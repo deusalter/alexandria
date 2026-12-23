@@ -514,7 +514,11 @@ function extractLeadingTextHeader(bodyText) {
 
   // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...") — keep body text intact
   const firstLines = blocks[0].lines.map((l) => collapseProseWhitespace(l));
-  if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
+  // A second title or author, here or at the head of what follows, makes this a list of books, and none is this file's.
+  // (Two authors under one title are two authors of one book.)
+  const named = (key) => firstLines.filter((l) => l.toLowerCase().startsWith(key + ':')).length;
+  const listed = named('title') > 1 || (named('author') > 1 && !named('title')) || /^\s*(?:title|author):/i.test(blocks[1].lines[0]);
+  if (!listed && firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
     const meta = {};
     for (const l of firstLines) {
       const m = /^(title|author|translator|language):\s*(.+)$/i.exec(l);
@@ -615,7 +619,9 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
     title: finalTitle,
     author: headerMeta.author || 'Unknown',
     translator: headerMeta.translator || null,
-    rawLang: headerMeta.language || '',
+    // "Language:" may head any note. A sentence is no language; a word ("français"), or a few that begin with a capital
+    // ("Greek, Ancient (to 1453)"), may be one.
+    rawLang: /^(?:\S+|(?=(?:\S+ ){1,3}\S+$)[\p{Lu}\p{Lo}][^!?:]*[^.!?:])$/u.test(headerMeta.language || '') ? headerMeta.language : '',
     edition: 'Plain Text',
     sourceFormat: 'txt',
     sourceExt: '.txt',

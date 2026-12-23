@@ -23,7 +23,8 @@ export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof 
 // Its words, or those of its cells and its caption: they say which way it runs and what language it is in.
 export const wordsOf = (b) => textOf(b).trim() ? textOf(b) : [b.headers, b.rows, b.caption].flat(3).filter(Boolean).join('\n');
 
-// Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
+// Styled runs of text[from, to). `spans` are { s, e, tag, cls, data, as }, `points` are { at, el } put between letters.
+// as: what is drawn in place of those words. They stay behind it without any width, and are counted, so every mark keeps its place.
 // readings are [from, to, reading]: small letters over those words, which are not the book's own and never counted.
 function runsInto(parent, text, from, to, spans, points, soften, readings = []) {
   readings = readings.filter(([s, e]) => s >= from && e <= to && e > s); for (const [s, e] of readings) spans = [...spans, { s, e }];
@@ -42,7 +43,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
     let node = document.createTextNode(on.some((x) => x.cls === 'sc') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
     for (const x of on) {
-      node = h(x.tag, { class: x.cls, ...x.data }, node);
+      node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     (over?.el || parent).append(node); if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
@@ -51,9 +52,12 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
 
 const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
 
-function spansFor(b, marks, textLen = 0) {
+function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
-  for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) out.push({ s, e, tag, cls, rank });
+  for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) {
+    const was = keys && key === 'strong' ? textOf(b).slice(s, e) : '', as = was && keys(was);
+    out.push(as !== was ? { s, e, tag, cls: 'key', rank, as } : { s, e, tag, cls, rank });
+  }
   // Words the machine was unsure of get a faint dotted line and point back to that part of the printed page.
   const ocr = b.ocr;
   if (ocr && ocr.reason !== 'no-text-recognised') {
@@ -86,11 +90,12 @@ function spansFor(b, marks, textLen = 0) {
   return out;
 }
 
-// b: a block. o: { marks, soften, asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
+// b: a block. o: { marks, soften, asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
+//   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
-  const spans = spansFor(b, marks, text.length);
+  const spans = spansFor(b, marks, text.length, o.keys);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
@@ -125,7 +130,11 @@ export function setBlock(b, o = {}) {
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
     const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
-    el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
+    // It has its room before it has come: a picture above the place you go to does not push you away from it.
+    // A photograph taken upright may lie on its side in the file: its real shape is known once it is there.
+    pic.addEventListener('load', () => { const { naturalWidth: w, naturalHeight: t } = pic; if (room && w && t && Math.abs(w / t / (b.width / b.height) - 1) > .02) { el.style.setProperty('--pic-w', w + 'px'); el.style.setProperty('--pic-form', (w / t).toFixed(4)); } }, { once: true });
+    const room = b.width > 0 && b.height > 0 ? `--pic-w:${b.width}px;--pic-form:${(b.width / b.height).toFixed(4)}` : null;
+    el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
