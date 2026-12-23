@@ -25,7 +25,7 @@ const hash = (what) => crypto.createHash('sha256').update(what).digest('hex');
 const same = (a, b) => a.size === b.size && a.hash === b.hash;
 
 /** Every file and folder among the notes. Agents can be given any of them by its name, not only those the index knows. */
-async function filesOf(archiveDir) {
+export async function filesOf(archiveDir) {
   const names = [];
   const folders = [];
   const walk = async (dir, rel) => {
