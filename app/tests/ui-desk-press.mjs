@@ -51,7 +51,7 @@ const checks = [
     const { p } = await open(); await ready(p, 'pdf'); for (const name of ['Size', 'Face']) {
       const word = p.locator(`.press-ask:has-text("${name}") button`); ok((await word.boundingBox()).height >= 28, name + ' is tall enough to press'); await word.click();
       const x = await p.evaluate(() => { const s = document.querySelector('.press-side'), l = s.querySelector('[role=menu]').getBoundingClientRect(), r = s.getBoundingClientRect(); return { slid: s.scrollLeft, wide: s.scrollWidth - s.clientWidth, over: Math.max(l.right - r.right, r.left - l.left) }; }); equal([x.slid, x.wide], [0, 0], name + ' keeps the column still'); ok(x.over <= 0, name + ' is whole');
-      await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.getAttribute('aria-label') || '')).startsWith(name), name + ' has the focus again');
+      await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.textContent)).startsWith(name), name + ' has the focus again');
     }
   }),
   () => check('close up, the arrows read the left page, then the right, then turn', async () => {
