@@ -1908,6 +1908,7 @@ export async function finalizeDocumentWork(archiveDir, {
   rights = 'personal copy',
   cover = null,
   assets = [],
+  extraMeta = null,
   sections = [],
   options = {},
 }) {
@@ -2270,6 +2271,7 @@ export async function finalizeDocumentWork(archiveDir, {
     startTextId,
     toc: tocTree,
     textIds,
+    ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {}),
   };
 
   return writeImportedWork(archiveDir, {
