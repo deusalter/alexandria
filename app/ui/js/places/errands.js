@@ -1,7 +1,8 @@
 /* Errands: what agents were sent to read while you went on.
      #errands            all of them: running, waiting, back
      #errands/new        a question, and the books to read for it
-     #errands/<id>       one: how far it is, then what it brought, each claim beside its passage */
+     #errands/<id>       one: how far it is, then what it brought, each claim beside its passage;
+                         ?claim=<id> opens it at that claim, ?note=<id> at the one a note in a margin was taken from */
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
@@ -27,7 +28,7 @@ export function mount(main, r) {
   main.append(page);
   leave = [];
   if (r.arg === 'new') compose(page);
-  else if (r.arg) one(page, r.arg, r.query.get('claim'));
+  else if (r.arg) one(page, r.arg, r.query.get('claim'), r.query.get('note'));
   else all(page);
   return {
     destroy() {
@@ -116,13 +117,13 @@ function all(page) {
 }
 
 // ---------- one ----------
-function one(page, id, chosenId) {
+function one(page, id, chosenId, note) {
   let e = null,
     items = [],
     chosen = null,
     passage = 0,
     more = /^f/.test(chosenId || ''),
-    follows = !chosenId, // while it reads, the page shows what came last until you choose
+    follows = !chosenId && !note, // while it reads, the page shows what came last until you choose
     book = null; // the leaf on the right
   const ask = newest('errand');
   const canvas = threads(),
@@ -139,10 +140,11 @@ function one(page, id, chosenId) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
+  const bringBack = () => api('POST', '/api/errands/restore', { id }).then(() => (loadErrands(), fetchIt()), sorry);
   /** The newest first while it reads; then the claims, and below them, if you ask, what else it noted. */
   function inOrder() {
     if (!e.answer) return busy(e) ? [...e.findings].reverse() : e.findings;
@@ -157,6 +159,8 @@ function one(page, id, chosenId) {
   };
   function take(next) {
     e = next;
+    if (!chosenId && note) follows = !(chosenId = e.answer?.claims.find(x => x.proposalId === note)?.id);
+    note = null;
     items = inOrder();
     const had = chosen && items.find(x => x.id === chosen.id);
     chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || items.find(x => x.evidence.length) || items[0] || null;
@@ -166,7 +170,10 @@ function one(page, id, chosenId) {
       keepSettled(spread, settle);
       draw();
       if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
-    } else draw();
+    } else {
+      draw();
+      if (chosen !== had && !busy(e)) left.querySelector('.ec.on')?.scrollIntoView({ block: 'nearest' }); // the answer came while you were further down
+    }
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
 
@@ -248,7 +255,7 @@ function one(page, id, chosenId) {
         ? h(
             'div',
             { class: 'eo-on' },
-            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => ask('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r), loadErrands()), sorry), 'main'),
+            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => ask('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), (left.scrollTop = 0), take(r), loadErrands()), sorry), 'main'),
             h('span', null, `${count(calls, 'more call')} to ${agentName(e.agent)}`),
           )
         : null,
@@ -380,8 +387,9 @@ function compose(page) {
   const q = h('textarea', { class: 'en-q mk-you', rows: 1, maxlength: 2000, placeholder: 'Your question', 'aria-label': 'Your question' });
   q.value = carried.question;
   const grow = () => {
+    q.classList.toggle('long', q.value.length > 110);
     q.style.height = 'auto';
-    q.style.height = q.scrollHeight + 'px';
+    q.style.height = q.scrollHeight + 1 + 'px'; // and the line under it
   };
   q.addEventListener('input', () => {
     carried.question = q.value;

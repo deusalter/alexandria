@@ -890,6 +890,9 @@ export async function seenErrand(archiveDir, id) {
   return getErrand(archiveDir, id);
 }
 
+/** An errand you removed lies in the trash and can be brought back. */
+export const isRemoved = async (archiveDir, id) => ID_RE.test(id) && (await readJsonIfExists(safeResolve(archiveDir, 'trash', 'errands', `${id}.json`), null))?.id === id;
+
 /** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched.
     disputed: { agent, note } is what another agent holds against it. */
 export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, disputed = null) {

@@ -69,6 +69,8 @@ try {
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   // Letters pressed within 0.7 s of each other count as writing, not as keys of the page.
   const key = async k => { await page.waitForTimeout(720); await page.keyboard.press(k); };
+  /** null when all of it is in sight, else where it lies and what is shown. */
+  const outOfSight = (sel, within) => page.evaluate(([a, b]) => { const x = document.querySelector(a).getBoundingClientRect(), r = b ? document.querySelector(b).getBoundingClientRect() : { top: 0, bottom: innerHeight }; return x.top >= r.top && x.bottom <= r.bottom ? null : [x.top, x.bottom, r.top, r.bottom].map(Math.round); }, [sel, within]);
   let id = null;
 
   await check('beside a question it says what it would read and what that means, and nothing has gone yet', async () => {
@@ -164,8 +166,9 @@ try {
     await page.evaluate(() => { location.hash = '#reader/t-harbour-2'; });
     const note = page.locator('.gloss[data-taken]');
     await note.waitFor();
-    equal([await note.locator('.mk-name').innerText(), await note.locator('.gx').innerText(), await note.locator('.gf a').getAttribute('href')], ['Claude Code', 'The keeper put the lamp out on night 2.', '#errands/' + id], 'The note');
-    await page.evaluate(x => { location.hash = `#errands/${x}?claim=c2`; }, id);
+    equal([await note.locator('.mk-name').innerText(), await note.locator('.gx').innerText(), await note.locator('.gf a').getAttribute('href')], ['Claude Code', 'The keeper put the lamp out on night 2.', `#errands/${id}?note=${(await listProposedNotes(dir, {}))[0].id}`], 'The note');
+    await note.locator('.gf a').click();
+    await page.locator('.ec.on', { hasText: 'on night 2.' }).waitFor(); // the claim it was taken from, not the first
     await page.locator('.ec.on').getByRole('button', { name: 'Undo' }).click();
     await page.locator('.ec.on').getByRole('button', { name: 'Take' }).waitFor();
     equal((await listProposedNotes(dir, {})).length, 0, 'After Undo');
@@ -205,6 +208,28 @@ try {
     equal(await text('.eo-on:has(.main)'), 'Read the rest 3 more calls to Claude Code', 'What the rest costs');
   });
 
+  await check('however long the question, what sending it means and Send off stay in sight, and the question can be read to its end', async () => {
+    const back = await page.evaluate(() => location.hash);
+    try {
+      await open('#errands/new');
+      await page.locator('.pick button', { hasText: 'The Harbour' }).click();
+      for (const [n, height] of [[500, 800], [2000, 600]]) {
+        await page.setViewportSize({ width: 1280, height });
+        await page.locator('.en-q').fill('Who put the lamp out, and what did the keeper write of it? '.repeat(40).slice(0, n - 4) + 'Why?');
+        await page.locator('.et-most').waitFor();
+        for (const sel of ['.en-q', '.terms', '.en-acts .main']) equal(await outOfSight(sel), null, `${sel} with ${n} letters at ${height}`);
+      }
+      const q = page.locator('.en-q');
+      await q.evaluate(x => { x.scrollTop = 0; });
+      await q.hover();
+      await page.mouse.wheel(0, 4000);
+      await waitForCondition(() => q.evaluate(x => x.scrollTop > 0 && x.scrollTop + x.clientHeight >= x.scrollHeight - 2), 'the wheel does not reach its end');
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await open(back);
+    }
+  });
+
   await check('you take the passage in view, the keyboard goes on from there, and reading the rest changes nothing you decided', async () => {
     const at = () => page.evaluate(() => document.activeElement.textContent);
     await page.locator('.ec-say').first().click();
@@ -217,8 +242,12 @@ try {
     await key('x');
     await page.locator('.ec.on .th-verdict', { hasText: 'Left' }).waitFor();
     const before = await said();
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await page.locator('.ec-say').last().click(); // the last claim is chosen, and the foot of the list in sight
     await page.getByRole('button', { name: 'Read the rest' }).press('Enter');
     await waitForCondition(async () => (await said()).length > before.length && (await page.locator('.eo-by .mbt').count()) === 0, 'it did not read the rest');
+    equal(await outOfSight('.ec.on', '.eo-said'), null, 'Where the chosen claim stands when the answer has come');
+    await page.setViewportSize({ width: 1280, height: 800 });
     equal(await page.locator('.ec').evaluateAll(all => all.map(x => x.dataset.state).filter(x => x !== 'open')), ['taken', 'left'], 'What you decided');
     const each = await page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent + (x.querySelector('[id^=on-]')?.textContent.split('. ')[0] || '')));
     equal(each.filter((x, i) => each.indexOf(x) !== i), [], 'Claims that stand twice');
@@ -287,11 +316,30 @@ try {
     await waitForCondition(async () => (await page.locator('.ea-row').count()) === 2, 'it still stands in the list');
     await page.locator('#toast').getByRole('button', { name: 'Undo' }).click();
     await waitForCondition(async () => (await page.locator('.ea-row').count()) === 3, 'it did not come back');
+    // The way back from the margin of a book leads to it, though it was removed.
+    const [{ id: gone, question }] = await errandsNow();
+    await fetch(srv.baseUrl + '/api/errands/' + gone, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
+    await open('#errands/' + gone);
+    await page.locator('.mind-empty', { hasText: 'You removed this errand.' }).getByRole('button', { name: 'Bring it back' }).click();
+    await page.locator('.eo-q', { hasText: question }).waitFor();
+    equal((await errandsNow()).length, 3, 'Errands after it was brought back');
     await open('#errands/e-999');
     await page.locator('.mind-empty', { hasText: 'That errand is not here.' }).waitFor();
     await page.route('**/api/errands', r => r.fulfill({ json: { errands: [] } }));
     await open('#errands');
     await page.getByRole('link', { name: 'Send an agent off' }).waitFor();
+  });
+
+  await check('its looks lie in the same order when they come at the second try', async () => {
+    let refused = 0;
+    await page.route('**/css/errands.css', r => (refused++ ? r.continue() : r.abort()));
+    await open('#errands/' + id).catch(() => {});
+    await page.locator('#main .err').waitFor();
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.locator('#main .page').waitFor();
+    await page.evaluate(x => { location.hash = '#errands/' + x; }, id);
+    await page.locator('.eo-q').waitFor();
+    equal(await page.locator('link[rel=stylesheet]').evaluateAll(all => all.map(x => x.getAttribute('href')).filter(x => /css.(errands|two|search|mind).css/.test(x))), ['css/mind.css', 'css/errands.css', 'css/two.css', 'css/search.css'], 'Their order');
   });
 
   await check('nothing failed on the page', () => equal(errors, [], 'Errors'));
