@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { isNoteAllowedForAgents } from '../server/notes/privacy.mjs';
 
 let failed = 0;
@@ -29,7 +30,15 @@ const put = async (rel, what) => {
 };
 const move = async (from, to) => {
   await fs.mkdir(path.dirname(at(to)), { recursive: true });
-  await fs.rename(at(from), at(to));
+  // Windows refuses it while somebody reads a file in there; whoever moves it tries again.
+  for (let n = 0; ; n += 1) {
+    try {
+      return await fs.rename(at(from), at(to));
+    } catch (err) {
+      if (n > 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
 };
 let srv = null;
 const open = async () => { srv = await startServer({ archiveDir: dir, port: 0 }); };
@@ -222,8 +231,51 @@ try {
     await open();
     await are({ 'Quick/Idea.md': true, 'Quick/Free.md': false }, 'Both at once');
   });
+  await check('renamed in the middle of a look, and a new name that cannot be read at first', async () => {
+    await srv.close();
+    const { stat } = fs;
+    /** What happens to a note at the moment it is looked at. */
+    const when = (rel, run) => {
+      let done = false;
+      fs.stat = async (file, ...rest) => {
+        if (!done && path.resolve(String(file)) === path.resolve(at(rel))) {
+          done = true;
+          await run();
+        }
+        return stat(file, ...rest);
+      };
+      return () => assert.ok(done, `${rel} was looked at`);
+    };
+    try {
+      await put('Mid/Kept.md', 'the middle');
+      await put('Mid/Shut/In.md', 'the inner one');
+      const rules = path.join(dir, 'privacy', 'exclusions.json');
+      const doc = JSON.parse(await fs.readFile(rules, 'utf8'));
+      doc.items.push({ ref: 'note:Mid/Kept.md' }, { ref: 'note-folder:Mid/Shut' });
+      await fs.writeFile(rules, JSON.stringify(doc));
+      assert.equal(await learnNoteRules(dir), true);
+      for (const [from, to] of [['Mid/Kept.md', 'Mid/Other place.md'], ['Mid/Shut/In.md', 'Mid/Out.md']]) {
+        const looked = when(from, () => move(from, to));
+        await learnNoteRules(dir);
+        looked();
+        fs.stat = stat;
+        await learnNoteRules(dir);
+        assert.equal(await isNoteAllowedForAgents(dir, to), false, to);
+      }
+      await move('Mid/Out.md', 'Far.md');
+      const looked = when('Far.md', () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }); });
+      assert.equal(await learnNoteRules(dir), false, 'It says that one could not be read');
+      looked();
+      fs.stat = stat;
+      assert.equal(await learnNoteRules(dir), true);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Far.md'), false, 'Read the next time');
+    } finally {
+      fs.stat = stat;
+    }
+  });
 } finally {
   await srv?.close().catch(() => {});
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+console.log(`failed: ${failed}`);
 if (failed) process.exitCode = 1;
