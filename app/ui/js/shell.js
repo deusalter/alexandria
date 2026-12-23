@@ -67,25 +67,31 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
-/** Another theme or light: the place is drawn again, but not under a field you are writing in. It waits until you have left that. */
-function dress() {
-  clearTimeout(undressed);
-  if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } // Settings shows a theme by wearing it
+/** A field of yours has the keyboard, or you are pressing something. A question stands beside the place, and is seen to in ask.js. */
+const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
+const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg'); };
+let waiting = 0;
+/** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
+    The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
+function drawAgain({ keepScroll = true } = {}) {
   const was = document.activeElement;
-  if (!state.place?.again && was?.matches('#main :is(textarea, input:not([type=search]), [contenteditable])')) { drawOrnament(); fitHead(); undressed = setTimeout(dress, 1000); return; }
-  render({ keepScroll: true });
+  render({ keepScroll, waits: true });
   if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
 }
-let undressed = 0;
-function render({ restore = null, keepScroll = false } = {}) {
-  clearTimeout(undressed);
+function render({ restore = null, keepScroll = false, waits = false } = {}) {
+  const waited = !!waiting; clearTimeout(waiting); waiting = 0;
   const r = state.route, main = document.getElementById('main');
+  // A page of words draws itself again where it stands, and the keyboard stays in it.
+  const stays = keepScroll && Boolean(state.place?.again?.());
+  if (!stays && waits && atWork()) {
+    waiting = setTimeout(drawAgain, 400, { keepScroll });
+    if (!waited) { drawOrnament(); fitHead(); hand.applyLayout(); }
+    return;
+  }
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
-  askOnRedraw();
-  // A page of words draws itself again where it stands. Taken off the page and put back, it would lose the caret, and what you go on typing.
-  const stays = keepScroll && Boolean(state.place?.again?.());
   if (!stays) {
+    askOnRedraw();
     if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
     state.place = null;
     state.about = null;
@@ -181,11 +187,11 @@ export function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  on('route', render);
+  on('route', o => (o.waits ? drawAgain(o) : render(o)));
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', dress);
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first: opensHere() ? '#morning' : null });
   startUnsent();
   goOnAdding();

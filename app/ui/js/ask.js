@@ -183,6 +183,7 @@ export function askOnRedraw() {
   arrangeOnRedraw();
   const mine = ++drawing;
   if (!open) return;
+  if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place, not in it
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
   open = null;
   document.body.classList.remove('asking');

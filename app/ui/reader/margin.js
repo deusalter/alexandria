@@ -86,5 +86,7 @@ export function move(into, el, before = null) {
   try { into.moveBefore(el, before); } catch { into.insertBefore(el, before); }
   if (!on) return;
   if (document.activeElement !== on) on.focus({ preventScroll: true });
+  // The browser forgets at a move that what has the keyboard is in here (:focus-within), so it is written down until you leave.
+  if (!el.classList.contains('held')) { el.classList.add('held'); const left = (e) => { if (el.contains(e.relatedTarget)) return; el.classList.remove('held'); el.removeEventListener('focusout', left); }; el.addEventListener('focusout', left); }
   if (caret) sel.setBaseAndExtent(...caret);
 }

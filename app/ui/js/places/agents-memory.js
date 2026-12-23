@@ -168,7 +168,7 @@ function read(agent) {
   const end = line => {
     reading.delete(agent);
     if (line) toast(line, 6000);
-    if (here()) redraw();
+    if (here()) redraw({ waits: true });
   };
   reading.set(agent, it);
   redraw();
