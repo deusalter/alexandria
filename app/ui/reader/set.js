@@ -81,16 +81,19 @@ function spansFor(b, marks, textLen = 0) {
   return out;
 }
 
+// Who speaks, when a paragraph of a dialogue begins with it in capitals: SOCRATES: My dear Phaedrus.
+const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
+
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
-  const spans = spansFor(b, marks, text.length);
+  const spans = spansFor(b, marks, text.length), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' caps' : '') }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -140,13 +143,16 @@ export function setBlock(b, o = {}) {
   return el;
 }
 
+// Words set wholly in capitals, as old books name their chapters: they are given room between the letters, and a smaller size (.caps).
+export const capitals = (text) => /\p{Lu}[^\p{L}]*\p{Lu}/u.test(text) && !/[\p{Ll}\p{Lo}]/u.test(text);
+
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
 export function setOpening({ label, title, lang }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' }, title || label || ''));
+    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' caps' : '') }, title || label || ''));
 }
 
 // The first line stands in small capitals, and there some faces draw a hyphen wherever a word may be broken: its words are left whole.

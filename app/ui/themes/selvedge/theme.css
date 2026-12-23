@@ -316,6 +316,8 @@ html[data-theme=selvedge] .text-title {
   letter-spacing: 0;
   color: var(--ink);
 }
+/* Black letter was never set in capitals alone: a name that is, takes the roman of the text. */
+html[data-theme=selvedge] .book :is(.text-title, .blk-h).caps { font-family: var(--f-text); }
 html[data-theme=selvedge] .pn {
   font-family: var(--f-label);
   font-size: 11px;

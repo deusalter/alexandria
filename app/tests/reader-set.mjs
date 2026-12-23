@@ -55,6 +55,23 @@ await t.runner.check('of the marks in real books, set straight and then drawn ag
   ok(all > 200 && wrong / all < .005, `${wrong} of ${all} are wrong`);
 });
 
+await check('a name wholly in capitals is smaller, with room between its letters; every other name is left as it is', async () => {
+  const { capitals, setOpening, setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); document.documentElement.dataset.theme = 'none'; book.className = 'book'; document.body.append(book);
+  const how = (title) => { const o = setOpening({ title }); book.append(o); const c = getComputedStyle(o.lastElementChild); return [parseFloat(c.fontSize), parseFloat(c.letterSpacing) > 0, o.textContent]; }, a = how('SELF-RELIANCE'), b = how('Self-Reliance'), h3 = setBlock({ id: 'h', kind: 'h', level: 3, text: 'BOOK II' }); book.remove(); delete document.documentElement.dataset.theme;
+  return [['INFERNO', 'XIV', 'ON THE ORIGIN, 1859', 'A', 'I', 'O. Henry', 'McTEAGUE', 'NHK 日本', '2666', 'السيرة', 'ΑΡΧΗ ΤΟΥ ΛΟΓΟΥ'].map(capitals), a[0] < b[0], a[1], b[1], a[2], h3.className];
+}, [[true, true, true, false, false, false, false, false, false, false, true], true, true, false, 'SELF-RELIANCE', 'blk blk-h caps']);
+
+await check('who speaks stands in small capitals, no word is changed, and it adds nothing to the height of its line', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), book = document.createElement('div'); book.className = 'book'; document.body.append(book); const P = (text) => { const el = setBlock({ id: 's', kind: 'p', text }, { soften: (t) => t }); book.append(el); return el; };
+  const said = P('SOCRATES: My dear Phaedrus, whence come you, and whither are you going?'), others = ['NASA said so: no', 'Socrates: My dear', 'I: he', 'II: the second', 'ON THE ORIGIN OF SPECIES'].map(P), n = said.querySelector('.says'), c = getComputedStyle(n), out = [n.textContent, c.fontVariantCaps, c.lineHeight, said.textContent === said._text, others.map((x) => !!x.querySelector('.says'))]; book.remove(); return out;
+}, ['SOCRATES', 'all-small-caps', '0px', true, [false, false, false, false, false]]);
+
+await check('in Glossa the name over verse stands in the middle of the page', async () => {
+  const { setOpening } = await import('/ui/reader/set.js'), css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/themes/glossa/theme.css' }), page = document.createElement('section'), col = document.createElement('article'); await new Promise((r) => { css.onload = r; document.head.append(css); });
+  document.documentElement.dataset.theme = 'glossa'; page.className = 'page reading reader book verse'; page.style.setProperty('--verse', '90px'); col.className = 'column'; col.style.width = '600px'; col.append(setOpening({ title: 'INFERNO' })); page.append(col); document.body.append(page);
+  const g = document.createRange(); g.selectNodeContents(col.querySelector('.text-title')); const r = g.getBoundingClientRect(), c = col.getBoundingClientRect(), off = Math.abs((r.left + r.right) / 2 - (c.left + c.right) / 2); page.remove(); css.remove(); delete document.documentElement.dataset.theme; return off < 3 || off;
+}, true);
+
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {
   const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
   return [f("don't", 'I don’t'), f('cafe', 'the Café'), f('mast-head', 'the mast–head'), f('a b', 'a\nb'), f('c++ (x)', 'in C++ (x)'), pattern('   ')];

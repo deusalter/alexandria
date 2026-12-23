@@ -1,6 +1,6 @@
 // The contents of the book, your bookmarks and notes in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
-import { h } from './set.js';
+import { capitals, h } from './set.js';
 import { printed } from './printed.js';
 
 // o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), highlight(q), onClose() }
@@ -12,7 +12,7 @@ export function makePanel(o) {
   const NAMES = { contents: 'Contents', bookmarks: 'Bookmarks', notes: 'Notes' };
 
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t', style: c.depth ? `padding-inline-start:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)));
+  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' caps' : ''), style: c.depth ? `padding-inline-start:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)));
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {
