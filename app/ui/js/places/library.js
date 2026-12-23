@@ -26,14 +26,16 @@ const last = (w, known) => (isManuscript(w) ? 2 : known ? 0 : 1); // those witho
 const came = w => String(w.acquired || w.started || '');
 /** When you last had it open: its place is written down as you read and write. */
 const opened = w => Math.max(store.when('place.' + w.id), store.when('last.' + w.id));
+/** You have not been in it, as far as anything here tells: a book can come with its progress and without a day. */
+const fresh = w => !opened(w) && !w.lastOpened && !w.progress && !w.timesRead && !/read/i.test(String(w.status || '').replace('unread', ''));
 function lately(w) {
   const at = opened(w), today = new Date().setHours(0, 0, 0, 0), days = Math.ceil((today - at) / 864e5);
-  return !at ? 'Not opened yet' : days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier';
+  return fresh(w) ? 'Not opened yet' : days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier';
 }
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
-  opened: ['last opened first', (a, b) => opened(b) - opened(a) || came(b).localeCompare(came(a)) || byTitle(a, b), lately],
+  opened: ['last opened first', (a, b) => opened(b) - opened(a) || fresh(a) - fresh(b) || came(b).localeCompare(came(a)) || byTitle(a, b), lately],
   acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
   title: ['by title', byTitle, w => letter(filed(w))],
@@ -48,7 +50,7 @@ function narrowings() {
     ['all', 'All books', () => true],
     ['reading', 'Being read', w => /reading/i.test(w.status || '')],
     ['marked', 'Marked', w => w.annotationCount > 0],
-    ['unread', 'Not opened yet', w => !isManuscript(w) && !w.lastOpened && !opened(w) && !/read/i.test(String(w.status || '').replace('unread', ''))],
+    ['unread', 'Not opened yet', w => !isManuscript(w) && fresh(w)],
     ['mine', 'Manuscripts', isManuscript],
     ...named.map(name => ['in:' + name, name, w => (w.collections || []).includes(name)]),
   ].filter(([id, , has], i) => i === 0 || (A.works.length && everything().some(has) && !everything().every(has)));

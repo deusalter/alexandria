@@ -55,10 +55,10 @@ try {
     const day = (n) => (Date.now() - n * 864e5) * 1000, place = { textId: 't', block: null, at: 0, book: 0 }, order = (p) => p.locator('.lib-lead h1 button').last().innerText();
     let p = await open(5, [1280, 800], {}); ok(/by date added/.test(await order(p)), 'nothing opened yet: ' + await order(p)); await p.close();
     const read = { 'place.w1': place, 'place.w3': place, 'place.w0': place, libSel: 'w2' }, keys = { 'place.w1': day(3), 'place.w3': day(0), 'place.w0': day(90), libSel: day(2) };
-    p = await open(5, [1280, 800], read, '', keys); ok(/last opened first/.test(await order(p)), await order(p)); const shelf = await onShelf(p); ok(/^w3 w1 w0 /.test(shelf), shelf);
+    p = await open(5, [1280, 800], read, '', keys); ok(/last opened first/.test(await order(p)), await order(p)); const shelf = await onShelf(p); ok(/^w3 w1 w0 w2 /.test(shelf), shelf + ': one you have read, on a day nobody knows, stands before those you have not');
     ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'what you opened since you chose is in hand');
     ok(/Today[^]*This week[^]*Earlier[^]*Not opened yet/.test(await p.locator('.shelf').innerText()), await p.locator('.shelf').innerText());
-    await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[013]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
+    await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[0-3]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
     p = await open(5, [1280, 800], { ...read, libSort: 'title' }, '', keys); ok(/by title/.test(await order(p)), 'what you chose stays'); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w2', 'and so does the book in hand'); await p.close();
   });
 
@@ -101,7 +101,7 @@ try {
       A.manuscripts.push(ms('ms-a', 'Alpha'), ms('ms-z', 'Zebra')); A.get = (id) => A.manuscripts.find((m) => m.id === id) || get(id); Object.assign(A.works[1], { title: 'Middle', author: '', authorSort: '' }); redraw(); return [...document.querySelectorAll('.shelf [role=option]')].map((e) => e.id); });
     await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5); const ids = await p.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((e) => e.id));
     ok(ids.slice(-3).join() === 'book-w0,book-ms-a,book-ms-z', ids.join() + said); await p.close();
-    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null })); (await import('./js/router.js')).redraw(); });
+    const q = await open(3, [1280, 800]); await q.evaluate(async () => { ALEXANDRIA.works.forEach((w) => Object.assign(w, { annotationCount: 0, collections: [], status: '', lastOpened: null, progress: 0, timesRead: 0 })); (await import('./js/router.js')).redraw(); });
     ok(await q.getByRole('button', { name: /^Which books/ }).count() === 0 && /^All books/.test(await q.locator('.lib-lead h1').innerText()), 'a menu of one'); await q.close();
   });
 
