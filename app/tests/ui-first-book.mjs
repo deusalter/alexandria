@@ -33,7 +33,7 @@ try {
     runner.check('it is there when the ten are answered after it, under a menu that is open', async () => {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
       await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]');
-      const done = page.waitForRequest((r) => /\/api\/import\/imp-/.test(r.url())); told.free(); await done; await page.waitForFunction(() => ALEXANDRIA.works.some((w) => !w.guide));
+      const done = page.waitForRequest((r) => /\/api\/import\/imp-/.test(r.url())); await page.evaluate(() => { window.was = ALEXANDRIA.works; }); told.free(); await done; await page.waitForFunction(() => ALEXANDRIA.works !== window.was); await page.waitForTimeout(400); // what adds it has read the archive again, and waits for the menu
       const answered = page.waitForResponse((r) => r.url().endsWith('/api/starters')); ten.free(); await (await answered).finished(); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); await page.keyboard.press('Escape'); await onShelf(page, 'Northern Soundings');
     }),
