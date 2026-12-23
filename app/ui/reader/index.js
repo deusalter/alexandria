@@ -148,7 +148,7 @@ export function mount(host, route, ctx) {
   // Over the line you read the words that stand there, and a press goes to them.
   const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
   function tellLine() {
-    if (over == null || dead) return; const c = chapterAt(over), p = wordsAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
+    if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
     // They end with a whole word.
     if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + ' …'; }
     const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(root.clientWidth - w - 8, over - w / 2)) + 'px';

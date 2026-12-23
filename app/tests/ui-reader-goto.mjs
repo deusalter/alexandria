@@ -24,6 +24,11 @@ await check('a share of a book is the words that stand there; near its name it i
   equal([at(0), at(.2), at(.3), at(.52), at(.65), at(1), at(.11), at(.11, .2)], ['t0 top First of a1', 't0 a1 Second of a1', 't0 a2 First of a2', 't2 top First of c1', 't2 c1 Second of c1', 't2 c2 Second of c2', 't0 a1 Second of a1', 't0 top First of a1'], 'places'); equal(b.page('1'), [], 'a book without printed pages');
   const bare = await book([[{ id: 'pic', kind: 'fig' }]]); await bare.words(); equal(bare.share(.7), { textId: 't0', quote: '' }, 'a book of pictures');
 });
+await check('a printed page is found by its number and by its name; one that begins with a chapter is the chapter', async () => {
+  const b = await book([[{ id: 'h', kind: 'h', text: 'Chapter 0', duplicateTitle: true, page: 3 }, { id: 'a1', kind: 'p', text: 'The first words.', page: 3 }, { id: 'a2', kind: 'fig', page: 4 }, { id: 'a3', kind: 'p', text: 'After a picture.', page: 4 }, { id: 'a4', kind: 'p', text: 'One page ends here. Another begins.', page: 4, pageBreaks: [{ page: 5, offset: 20 }] }],
+    [{ id: 'b1', kind: 'p', text: 'Before any page.' }, { id: 'b2', kind: 'p', text: 'An e-book says only the name.', pageLabel: '[16]' }, { id: 'b3', kind: 'p', text: 'Still there.' }]]); await b.words();
+  equal([3, 4, 5, '16', '[16]', 17].map((n) => b.page(n)), [[{ textId: 't0', quote: 'The first words.' }], [{ textId: 't0', block: 'a2', at: 0, quote: 'After a picture.' }], [{ textId: 't0', block: 'a4', at: 20, quote: 'Another begins.' }], ...Array(2).fill([{ textId: 't1', block: 'b2', at: 0, quote: 'An e-book says only the name.' }]), []], 'pages');
+});
 await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
   const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20 && shown.endsWith(' …'), shown);
@@ -37,8 +42,13 @@ await check('Find knows "37%" and "page 214", and says when a book has no such p
   const p = await t.page('#reader/t-moby-dick-44'), find = async (q) => { await p.keyboard.press('f'); await p.fill('.pp-find', q); await p.keyboard.press('Enter'); }, shut = () => p.waitForFunction(() => document.querySelector('.page-panel').hidden), place = () => p.evaluate(() => { const x = AX.state.page.flow.place(), b = AX.state.page.flow.active.blocks.get(x.block)?.b; return { book: x.book, at: x.at, label: b?.pageLabel }; });
   // Enter at once, before the list has caught up with what was typed, and the first time before the book's words are here.
   await find('37%'); await p.waitForFunction(() => Math.abs(AX.state.page.flow.place().book - .37) < .01); await shut();
+  await p.keyboard.press('f'); await p.fill('.pp-find', 'pi'); await p.waitForFunction(() => +document.querySelector('.pp-count').textContent > 9 && document.querySelector('.pp-row .pp-line')); await p.keyboard.press('Escape');   // the letters, not page i
   for (const [q, label] of [['page 214', '214'], ['p. 90', '90'], ['iii', 'iii']]) { await find(q); await p.waitForFunction((l) => { const f = AX.state.page.flow, x = f.place(); return f.active.blocks.get(x.block)?.b.pageLabel === l; }, label); const now = await place(); equal([now.label, now.at], [label, 0], q); await shut(); }
   await p.keyboard.press('f'); await p.fill('.pp-find', 'page 214'); await p.waitForFunction(() => document.querySelector('.pp-row .pp-q')?.textContent.length > 20 && document.querySelector('.pp-head').textContent);
   await find('page 99999'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === 'Not in this book'); await p.keyboard.press('Escape'); await p.close();
+});
+await check('Enter at once goes to page 9, though a chapter 9 is found sooner', async () => {
+  const p = await t.page('#reader/t-moby-dick-44'); await p.keyboard.press('f'); await p.fill('.pp-find', '9'); await p.keyboard.press('Enter');
+  await p.waitForFunction(() => { const f = AX.state.page.flow; return document.querySelector('.page-panel').hidden && f.active.blocks.get(f.place().block)?.b.pageLabel === '9'; }); await p.close();
 });
 await t.finish();

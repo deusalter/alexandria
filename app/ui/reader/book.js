@@ -106,26 +106,30 @@ export function openBook(ctx, id) {
 
   // ---- a place by its share of the book, and by its printed page ----
   const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + ' …' : t; };
+  // The words from there on. A picture has none: then it is its caption, or the words after it.
+  function wordsFrom(blocks, i, at = 0) { for (; i < blocks.length; i++, at = 0) { const t = some(linesOf(blocks[i]), at) || (blocks[i].caption && some(blocks[i].caption, 0)); if (t) return t; } return ''; }
+  /** The beginning of a chapter, with its first words: its name is not one of them. */
+  function opening(tid) { const blocks = whole.get(tid) || [], i = blocks.findIndex((b) => b.kind !== 'h' && !b.duplicateTitle); return { textId: tid, quote: wordsFrom(blocks, Math.max(0, i)) }; }
 
   // The words that stand a share of the way through the book, from the beginning of their sentence. A place nearer than
   // `near` to where a chapter begins is the chapter itself. Null while the words are on their way.
   function share(f, near = 0) {
     if (!whole) return null;
     const all = chapters.reduce((n, c) => n + c.chars, 0); let into = Math.max(0, Math.min(1, f)) * all, i = 0; while (i < chapters.length - 1 && into >= chapters[i].chars) into -= chapters[i++].chars;
-    const c = chapters[i], said = (whole.get(c.id) || []).map((b) => ({ b, text: linesOf(b) })).filter((x) => x.text.trim()), sum = said.reduce((n, x) => n + x.text.length, 0);
-    const top = () => { const x = said.find((x) => x.b.kind !== 'h') || said[0]; return { textId: c.id, quote: x ? some(x.text, 0) : '' }; };
-    if (!sum || into < Math.min(near * all, c.chars / 4)) return top();
+    const c = chapters[i], said = (whole.get(c.id) || []).filter((b, i) => i || !(b.duplicateTitle || b.kind === 'h')).map((b) => ({ b, text: linesOf(b) })).filter((x) => x.text.trim()), sum = said.reduce((n, x) => n + x.text.length, 0);
+    if (!sum || into < Math.min(near * all, c.chars / 4)) return opening(c.id);
     let n = Math.min(into / c.chars, 1) * sum, k = 0; while (k < said.length - 1 && n >= said[k].text.length) n -= said[k++].text.length;
-    const at = sentence(said[k].text, n); return k || at ? { textId: c.id, block: said[k].b.id, at, quote: some(said[k].text, at) } : top();
+    const at = sentence(said[k].text, n); return k || at ? { textId: c.id, block: said[k].b.id, at, quote: some(said[k].text, at) } : opening(c.id);
   }
 
-  // Where a printed page of that name begins: more than one place when a book counts its pages twice.
+  // Where a printed page of that name begins: more than one place when a book counts its pages twice. An e-book says
+  // only the name, as it was printed ("[6]"). A page that begins with a chapter is the beginning of the chapter.
   function page(name) {
-    if (!whole) return null; const want = String(name).toLowerCase(), out = []; let leaf = null;
-    for (const t of texts) for (const b of whole.get(t.id) || []) for (const x of [{ page: b.page, pageLabel: b.pageLabel, offset: 0 }, ...(b.pageBreaks || [])]) {
-      if (!x.page || x.page === leaf) continue; leaf = x.page;
-      if (String(x.pageLabel || x.page).toLowerCase() === want) out.push({ textId: t.id, block: b.id, at: x.offset || 0, quote: some(linesOf(b), x.offset || 0) });
-    }
+    if (!whole) return null; const bare = (x) => String(x).replace(/^[[(\s]+|[\])\s]+$/g, '').toLowerCase(), want = bare(name), out = []; let leaf = null;
+    for (const t of texts) { const blocks = whole.get(t.id) || []; blocks.forEach((b, i) => { for (const x of [{ page: b.page, pageLabel: b.pageLabel, offset: 0 }, ...(b.pageBreaks || [])]) {
+      const its = x.page || x.pageLabel, at = x.offset || 0; if (!its || its === leaf) continue; leaf = its;
+      if (bare(x.pageLabel || x.page) === want) out.push(i || at ? { textId: t.id, block: b.id, at, quote: wordsFrom(blocks, i, at) } : opening(t.id));
+    } }); }
     return out;
   }
   return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
