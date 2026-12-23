@@ -3,6 +3,7 @@ import { makeQuestions } from '../../desk/questions.js';
 import { A, AGENTS, agentName, api, openChapter } from '../archive.js';
 import { toast } from '../pieces.js';
 import { bookName } from '../router.js';
+import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
@@ -15,5 +16,7 @@ export function mount(main, route, ctx) {
   let page = null, dead = false; makeQuestions({ host: main, api, ...(ms?.title ? { ms } : { projectId }), bookOf: bookName, draftTitle: (id) => A.get(id)?.title || null, store, works: A.works || [], agentName, agents: AGENTS, hear: askServer, go: ctx.go,
     chapter: async (id) => { await openChapter(id); return { blocks: A.get(id)?.blocks || [] }; }, toast: (text, undo) => toast(text, undo ? 6000 : 4000, undo ? { label: 'Undo', run: undo } : null) }).then((p) => { page = p; if (dead) p.destroy(); });
   ctx.onKey(['Escape'], () => ctx.back());
-  return { focus: () => page?.focus(), destroy() { dead = true; page?.destroy(); } };
+  /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
+  const again = () => !!page && state.route.surface === 'questions' && state.route.arg === route.arg;
+  return { focus: () => page?.focus(), again, destroy() { dead = true; page?.destroy(); } };
 }
