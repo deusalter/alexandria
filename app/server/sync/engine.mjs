@@ -1465,7 +1465,7 @@ export async function stopSyncMonitor(archiveDir) {
   }
   syncMonitors.delete(key);
   archiveFileCheckCaches.delete(key);
-  await state.saying;
+  await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 
