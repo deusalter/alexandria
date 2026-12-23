@@ -284,7 +284,7 @@ try {
     const file = notesOnDisk().find((f) => f.includes(said.last)); ok(file, 'the paragraph it ends in is in the file'); ok(new RegExp(`start: ${said.from}\\b`).test(file) && new RegExp(`end: ${said.to}\\b`).test(file), file);
     const lit = () => p.waitForFunction(() => { const all = [...(CSS.highlights.get('page-came') || [])].map((r) => r.toString().replaceAll('\u00ad', '')); return all.length && all; }).then((x) => x.jsonValue()), back = async () => { await p.waitForFunction(() => location.hash.startsWith('#questions')); await p.waitForSelector('.ask-supports .ask-foot a'); await p.click('.ask-supports .ask-foot a'); };
     await p.click('.read-status button:has-text("Questions")'); await back(); equal(await lit(), said.words, 'the words you laid'); equal(await p.locator('.flash').count(), 0, 'and not the whole paragraph'); await p.waitForFunction(() => !CSS.highlights.get('page-came').size && !document.querySelector('.came'));
-    await p.goBack(); await p.waitForSelector('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-side :text("Writing weakens memory.")'); await back(); equal(await lit(), [WORDS], 'one that stands within a paragraph too');
+    await p.evaluate(() => { location.hash = '#questions/ms-essay'; }); await p.waitForSelector('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-q:has-text("Did they fear writing?")'); await p.click('.ask-side :text("Writing weakens memory.")'); await back(); equal(await lit(), [WORDS], 'one that stands within a paragraph too');
   });
 
   await check('with no draft in the archive, laid evidence opens in Questions from the confirmation and Ctrl+K, and links back to the Reader', async () => {
