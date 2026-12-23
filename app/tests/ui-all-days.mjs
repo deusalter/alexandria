@@ -89,6 +89,11 @@ try {
     await page.locator('#toast button').click(); await said('As it was, except a draft and 2 pages you have changed since.');
     await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'Cannot restore day "x": historical content for "y" is missing or damaged.' });
     await button('Bring this day back').press('Enter'); await said('A page of that day is damaged, so the day cannot be brought back. Everything is as it was.');
+    // Where it is not known that all is as it was, that is not said.
+    const fails = async (how, words) => { await page.waitForSelector('.page.all:not([aria-busy])'); await how(); await button('Bring this day back').press('Enter'); await said(words); must(!/as it was/.test(await page.textContent('#toast')), 'said that all is as it was'); };
+    await fails(() => answer(500, { error: 'Going back stopped halfway, and this could not be put back yet: memory/notes/a.md. Alexandria tries again when it next starts.' }), 'It stopped halfway, and some pages are not back yet. Close Alexandria and open it again.');
+    await fails(() => answer(409, { error: 'An earlier whole-archive restore was interrupted. Recover it before starting another.' }), 'An earlier day has not finished coming back. Close Alexandria and open it again.');
+    await fails(() => page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }), 'Alexandria did not answer. Some pages may have come back.');
   });
   await runner.check('a draft is named once, by its chapters', async () => {
     const of = path => ({ path, domain: 'manuscript', title: path, status: 'changed', openRoute: '#studio/ms-a' });
