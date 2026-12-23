@@ -234,9 +234,11 @@ try {
     await at('/n/Garden/Path.md');
     const to = page.locator('.mg-to:not([hidden])', { hasText: 'Seen' }), name = to.locator('.mg-title'), box = page.locator('.md-edit');
     await name.waitFor();
+    /** Where its name is, once it has its place: what is beside a note is drawn anew when the note is saved. */
+    const where = async () => (await page.waitForFunction(() => { const a = [...document.querySelectorAll('.mg-to:not([hidden])')].find(x => x.style.top && /Seen/.test(x.textContent)), r = a?.querySelector('.mg-title').getBoundingClientRect(); return r && { x: r.x, y: r.y, height: r.height }; })).jsonValue();
     /** How far its name is from the line the link is on: drawn, or in the words under your hands. */
     const off = async () => {
-      const [r, line] = [await name.boundingBox(), await page.evaluate(() => {
+      const [r, line] = [await where(), await page.evaluate(() => {
         const field = document.querySelector('.md-edit'), a = document.querySelector('.sheet .wl').getClientRects()[0], all = field?.getBoundingClientRect();
         return field?.value.includes('Garden/Seen') ? all.top + all.height * 0.75 : a.top + a.height / 2;
       })];
@@ -253,10 +255,10 @@ try {
     await page.keyboard.type('One\nand two\n');
     await page.waitForFunction(() => { const b = document.querySelector('.md-edit').getBoundingClientRect(), t = document.querySelector('.mg-to:not([hidden]) .mg-title')?.getBoundingClientRect(); return t && t.top > b.top + b.height * 0.7; });
     await box.evaluate(b => { const to = b.value.indexOf('what was') + 4; b.setSelectionRange(to, to); });
-    for (const letter of ' then') { await page.keyboard.type(letter); must((await to.count()) === 1, 'it went while its link was written in'); }
+    for (const letter of ' then') { await page.keyboard.type(letter); await where(); must((await to.count()) === 1, 'it went while its link was written in'); }
     await waitForCondition(() => /what then was seen/.test(read('Garden/Path.md')), 'it was not kept');
     // The words are drawn when you press beside them, and the lines move. What you pressed opens all the same.
-    const r = await name.boundingBox();
+    const r = await where();
     await page.mouse.move(r.x + 6, r.y + r.height / 2);
     await page.mouse.down();
     await page.waitForFunction(() => !document.querySelector('.md-edit'));
