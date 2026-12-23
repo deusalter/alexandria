@@ -401,6 +401,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 let downAt = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   userInput(); S.fly = null; S.spin = null; setHover({}); S.hoverDirty = false;
   downAt = [e.clientX, e.clientY, performance.now()];
   const d = C.toGround(e.clientX, e.clientY, true);
@@ -409,6 +410,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   userInput(e); S.mx = e.clientX; S.my = e.clientY;
+  if (S.drag && !e.buttons) letGo();   // it was let go of where nobody could tell us
   if (!S.drag) { S.hoverDirty = true; return; }
   const g = S.drag; const dt = Math.max(1 / 240, S.frameDt || 1 / 60);
   let d1 = g.d ? C.toGround(e.clientX, e.clientY, true) : null;
@@ -428,6 +430,7 @@ canvas.addEventListener('pointermove', (e) => {
   g.w = g.w * 0.65 + (a / dt) * 0.35; g.axis = axis; g.lastT = performance.now(); dirty = true;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   const g = S.drag; S.drag = null; canvas.classList.remove('grab');
   if (g && performance.now() - (g.lastT || 0) < 80 && Math.abs(g.w) > 1e-3) S.spin = { axis: g.axis, w: Math.max(-6, Math.min(6, g.w)) };
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }

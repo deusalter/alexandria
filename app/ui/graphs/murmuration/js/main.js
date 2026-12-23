@@ -1862,6 +1862,7 @@ function select(i, fly = false) {
 }
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   if (ui.ambient) { stopAmbient(); }
   if (ui.page >= 0) return;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
@@ -1874,6 +1875,7 @@ let lastDt = 1 / 60, pointer = { x: -1, y: -1, in: false, t: 0 };
 canvas.addEventListener('pointermove', (e) => {
   pointer = { x: e.clientX, y: e.clientY, in: true, t: performance.now() };
   if (ui.ambient && performance.now() - ambStartedAt > 800) stopAmbient();
+  if (down && !e.buttons) letGo();   // it was let go of where nobody could tell us
   if (!cam.dragging || !down) return;
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
   if (!down.moved) return;
@@ -1887,6 +1889,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerleave', () => { pointer.in = false; });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false;
   if (down && !down.moved) {
     const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
