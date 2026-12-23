@@ -1622,8 +1622,8 @@ $('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) t
   writeKey(g, {
     name: 'Pixelfield',
     things: [[sign('tone'), 'more things, denser'], [sign('station'), 'discoveries in a book']],
-    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 21),
-    hand: (p) => sign('g0_' + PROVS.indexOf(p), 21),
+    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
+    hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
     ties: [[sign('current'), 'many ties together'], [sign('trace'), 'discoveries between books'], [sign('solid'), 'yours or a book’s'], [sign('inf'), 'supposed by an agent'], [sign('bridge'), 'one discovery']],
   });
 }
