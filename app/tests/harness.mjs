@@ -44,6 +44,10 @@ await check('a suite that stops early, or leaves a named check out, does not pas
   ].join('\n');
   assert.deepEqual(checksNamedIn(source), ['the first', "it's the second"]);
   assert.deepEqual(leftUndone(source, "PASS the first\nPASS: it's the second\nfailed: 0"), []);
+  for (const last of ['passed: 2, failed: 0', 'all passed', 'ALL PASSED', 'All 2 checks passed.', '2 passed, 0 failed']) {
+    assert.deepEqual(leftUndone('', `PASS the first\n${last}`), [], last);
+  }
+  assert.equal(leftUndone('', 'PASS all that failed: 2 times is passed on').length, 1, 'a check\'s own line closes nothing');
   assert.deepEqual(leftUndone(source, 'PASS the first'), ['the line that ends a suite, "failed: N"']);
   assert.deepEqual(leftUndone(source, 'PASS the first\nfailed: 0'), ["it's the second"]);
   assert.deepEqual(leftUndone(source, 'PASS the first\nSKIP the second, no window here\nfailed: 0'), []);

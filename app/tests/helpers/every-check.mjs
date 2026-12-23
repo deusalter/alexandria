@@ -3,7 +3,7 @@
 // every check written out by name says how it went, unless the suite says what it skips ("SKIP ...").
 
 // "failed: N", "3 failed", "all passed", in a line that is not one check's own.
-const CLOSING = /^(?!PASS|FAIL|ok ).*(\bfailed: \d+|\b\d+ failed\b|\ball\b.*\bpassed\b)/im;
+const CLOSING = /^(?!PASS|FAIL|ok ).*(\bfailed: \d+|\b\d+ failed\b|\b(?:all|All|ALL)\b.*\b(?:passed|PASSED)\b)/m;
 
 // check('name', ... . Not one that is only there to report an error: check('name', () => { throw e; }).
 const CHECK = /(?<![\w$])check\(\s*(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$\n]|\\.)*)`)\s*,(?!\s*\(\)\s*=>\s*\{\s*throw\b)/g;
