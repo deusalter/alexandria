@@ -132,6 +132,13 @@ try {
     await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
     ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
     ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
+    // Another day, in another window: nothing is behind you, and they are still offered.
+    const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
+    await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
+    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-group')].some((g) => g.textContent === 'Notes'));
+    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 2).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(offered[0] === 'Kedging Last' && offered[1] === 'Low water Last', 'in a new window: ' + offered.join(' / '));
+    await later.close();
     await page.keyboard.press('Escape'); await open('Kedging');
     await page.locator('.ns .sheet > *').last().click(); await page.locator('.ns textarea:not(.ns-title)').press('End'); await page.keyboard.type(' [[');
     await page.waitForSelector('.sheet-links button');
