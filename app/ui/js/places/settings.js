@@ -1,5 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
+import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
@@ -12,7 +13,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows } from './agents-own.js';
-import { mayRead, sent, writing } from './agents-see.js';
+import { discoveries, mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -57,7 +58,7 @@ function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
-  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
+  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words.split('\n').map(l => h('span', null, l))))); }).catch(e => console.error(e));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
@@ -81,6 +82,7 @@ function agents(host) {
     list.append(at); return { id, said, at };
   });
   wide('While you write', writing);
+  wide('Discoveries', discoveries);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
@@ -205,7 +207,7 @@ function keys(host) {
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
     group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], whileTyping()]),
-    PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
 
@@ -259,7 +261,9 @@ function newVersions(desktop) {
 
 function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(version ? line('Version', version) : null, news && news.row), builtWith());
+  const guide = line('The guide', word('Read', () => openGuide()));
+  api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
   return news && news.stop;
 }
 
@@ -276,7 +280,7 @@ export function mount(main, route, ctx) {
   const stop = draw(host);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
-  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
   return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };

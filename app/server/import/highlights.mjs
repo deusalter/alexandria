@@ -248,14 +248,18 @@ export function parseReaderDate(raw) {
 
 // ---------- Format Detection ----------
 
-/** It begins with the name of a book and, under it, "- Your Highlight on page 3 | Added on …"; a line of = ends each. */
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/).map((l) => stripBom(l).trim());
-  const own = lines.slice(lines.findIndex((l) => l && !/^={8,}$/.test(l)));
-  const [title, meta] = own.filter((l) => l); // the two stand together, with no line drawn between them
-  const isMeta = (l) => /^[-–—]\s*.*\|/.test(l || '') && /\d/.test(l);
-  return Boolean(title) && !isMeta(title) && isMeta(meta);
+  const lines = text.split(/\r?\n/).map((line) => stripBom(line).trim());
+  // Every clipping is the book's name, then "- … | …" with the year and the time it was made, an empty line, the words,
+  // and a line of "=". A file of clippings begins with one, and after that line comes the next one or nothing. In every
+  // language the Kindle writes the year and the time in figures; a page of your own with dashes and bars seldom has both.
+  const next = (from) => { while (from < lines.length && !lines[from]) from++; return from; };
+  const clippingAt = (i) => !!lines[i] && !/^={8,}$/.test(lines[i]) && /^[-–—](?=.*\|)(?=.*(?:19|20)\d\d)(?=.*\d[:.h]\d\d)/.test(lines[i + 1] || '') && lines[i + 2] === '';
+  const first = next(0);
+  if (!clippingAt(first)) return false;
+  const end = lines.findIndex((line, i) => i > first + 2 && /^={8,}$/.test(line));
+  return end > 0 && (next(end + 1) === lines.length || clippingAt(next(end + 1)));
 }
 
 function looksLikeKindleHtmlText(text) {

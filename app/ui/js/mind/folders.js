@@ -8,7 +8,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
 import { announce, toast } from '../pieces.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
@@ -65,8 +65,10 @@ async function afresh() {
   }
   drawing = false;
 }
+/** A change of a note, or of another file among them (a canvas). */
+export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
-  const notes = changes && changes.filter(c => c.kind === 'note-doc');
+  const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
   if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
@@ -208,10 +210,11 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
+        moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
         up.length
           ? h(
               'div',
@@ -231,7 +234,7 @@ export function column(P) {
                 : h(
                     'button',
                     { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
-                    '▾',
+                    arrow(),
                   ),
             )
           : null,
@@ -404,7 +407,7 @@ async function folderMenu(P, button) {
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
-  (P.col.querySelector('.nc-here') || P.col.querySelector('.nc-day')).after(box);
+  (P.col.querySelector('.nc-here') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
   // Taking the box away takes the focus from it, so leaving is the one way out.
