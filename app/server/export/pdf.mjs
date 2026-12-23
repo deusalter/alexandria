@@ -519,10 +519,14 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
    * Split a paragraph <p> currently mounted inside container so the first part fits <= maxBottom,
    * respecting orphans and widows. Returns { action: 'moveAll' } or { action: 'split', restEl, snapshotHtml }.
    */
+  // A line reaches lower than its letters, by half the leading, and that has to be on the page too.
+  const below = (pEl, lines) => Math.max(0, pEl.getBoundingClientRect().bottom - lines[lines.length - 1].bottom);
+
   function splitParagraphToFit(pEl, maxBottom, minOrphans = 2, minWidows = 2, contClass = 'flow-block body-para cont-para') {
     const lines = getLineRects(pEl);
     const totalLines = lines.length;
     if (totalLines < minOrphans + minWidows) return { action: 'moveAll' };
+    maxBottom -= below(pEl, lines);
 
     let fittingLines = 0;
     for (const ln of lines) {
@@ -1296,9 +1300,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           syncPageFootnotes(sheet, fnMap, sheetFnState);
           let needsMove = isOverflowing(sheet);
           if (needsMove && peek.tagName === 'P' && peek.classList.contains('body-para')) {
-            const maxB = allowedBottomFor(sheet);
-            const fitLines = getLineRects(peek).filter((ln) => ln.bottom <= maxB + 0.5).length;
-            if (fitLines >= 2) needsMove = false;
+            // As the paragraph will be parted: two lines here at least, and two on the next page.
+            const lines = getLineRects(peek);
+            const maxB = lines.length ? allowedBottomFor(sheet) - below(peek, lines) : 0;
+            const fitLines = lines.filter((ln) => ln.bottom <= maxB + 0.5).length;
+            if (fitLines >= 2 && lines.length >= 4) needsMove = false;
           }
           body.removeChild(peek);
           syncPageFootnotes(sheet, fnMap, sheetFnState);
