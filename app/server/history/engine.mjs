@@ -793,9 +793,11 @@ function countChangedPages(files, dayStr, manifests) {
   return changed + then.size;
 }
 
+/** Every day and checkpoint, the newest first, without the pages that were forgotten since (`withoutForgotten`). */
 export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
+  const forgetting = forgettingOf(await readForgotten(archiveDir));
   const manifests = [];
   const unreadable = [];
   for (const e of entries) {
@@ -809,7 +811,7 @@ export async function readAllSnapshotManifests(archiveDir) {
       continue;
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
-      rec.files = rec.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string');
+      rec = withoutForgotten(rec, forgetting);
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {
@@ -864,7 +866,11 @@ async function pagesInUnreadableDays(archiveDir, names) {
 
 const foldCase = process.platform === 'win32' || process.platform === 'darwin';
 const pageKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
-const pagePrint = (p) => sha256Buf(Buffer.from(pageKey(p), 'utf8'));
+// How a forgotten page is written down: the hash of its name, or `any:` and that of its name in small letters where capitals
+// make no difference. A record goes from one system to another, so it is the record that says which.
+const printOf = { exact: (p) => sha256Buf(Buffer.from(normalizePosix(p), 'utf8')), any: (p) => `any:${sha256Buf(Buffer.from(normalizePosix(p).toLowerCase(), 'utf8'))}` };
+const pagePrint = (p) => (foldCase ? printOf.any(p) : printOf.exact(p));
+const pagePrints = (p) => [printOf.exact(p), printOf.any(p)];
 
 /** A day without some pages: { day, objs, entries }, or null when it has none of them. */
 function withoutPages(m, isGone) {
@@ -893,13 +899,14 @@ function withoutPages(m, isGone) {
 const forgottenDir = (archiveDir) => safeResolve(archiveDir, 'history', 'forgotten');
 async function readForgotten(archiveDir) {
   const out = [];
-  for (const e of await safeReadDir(forgottenDir(archiveDir))) {
-    if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
+  const names = (await safeReadDir(forgottenDir(archiveDir))).filter((e) => e.isFile() && e.name.endsWith('.json') && !e.name.startsWith('.'));
+  await eachAtOnce(names, async (e) => {
     // One that has not arrived whole is read another time.
     const rec = await readJsonIfExists(safeResolve(forgottenDir(archiveDir), e.name), null).catch(() => null);
     const list = (key, ok) => (Array.isArray(rec?.[key]) ? rec[key] : []).filter((x) => typeof x === 'string' && ok(x));
-    const pages = list('pages', Boolean);
-    if (!pages.length) continue;
+    // A record that lists days is from before it said whether capitals count: they did as they do on this computer.
+    const pages = list('pages', Boolean).map((p) => (Array.isArray(rec.days) && foldCase && p !== SHARED ? `any:${p}` : p));
+    if (!pages.length) return;
     out.push({
       name: e.name,
       at: String(rec.at || ''),
@@ -907,8 +914,39 @@ async function readForgotten(archiveDir) {
       files: list('files', (x) => /^(?:history\/objects\/[^/\\]+|\.trash)\/[^/\\]+$/.test(x) && !hasPathTraversal(x)),
       written: JSON.stringify(rec),
     });
-  }
-  return out;
+  });
+  return out.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/** `(day, path)` gives the records that take this page out of this day: it was forgotten then or later. */
+function forgettingOf(records) {
+  const byPrint = new Map(); // the print of a page -> the records that forget it
+  for (const r of records) for (const p of r.pages) byPrint.set(p, [...(byPrint.get(p) || []), r]);
+  const known = new Map();
+  return (m, p) => {
+    if (!byPrint.size) return [];
+    if (!known.has(p)) known.set(p, pagePrints(p).flatMap((print) => byPrint.get(print) || []));
+    return known.get(p).filter((r) => String(m.at) <= r.at);
+  };
+}
+
+/**
+ * A day without the pages that were forgotten since. It may have come only after that, from another computer, and is changed
+ * on the disk later (`finishForgetting`): until then `_whole` is the day as it is there.
+ */
+function withoutForgotten(rec, forgetting) {
+  rec.files = rec.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string');
+  const left = withoutPages(rec, (p) => forgetting(rec, p).length > 0);
+  if (!left) return rec;
+  Object.defineProperty(left.day, '_whole', { value: rec, enumerable: false, configurable: true });
+  return left.day;
+}
+
+/** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
+export async function readDay(archiveDir, snapshotId) {
+  const rec = await readJsonIfExists(safeResolve(historyDaysDir(archiveDir), `${snapshotId}.json`), null);
+  if (!rec || !Array.isArray(rec.files)) return null;
+  return withoutForgotten(rec, forgettingOf(await readForgotten(archiveDir)));
 }
 const SHARED = 'shared'; // instead of names that other pages had too: no day can tell from them whose words it has
 async function writeForgotten(archiveDir, r) {
@@ -926,19 +964,14 @@ async function writeForgotten(archiveDir, r) {
 async function finishForgetting(archiveDir, records, manifests, unreadable = []) {
   const done = { removedObjects: 0, removedCopies: 0, freedBytes: 0, stuck: [] };
   if (!records.length) return done;
-  const goneFrom = new Map(); // the print of a page -> the records that forget it
-  for (const r of records) for (const p of r.pages) goneFrom.set(p, [...(goneFrom.get(p) || []), r]);
-  const prints = new Map();
-  const recordsOf = (m, p) => {
-    if (!prints.has(p)) prints.set(p, goneFrom.get(pagePrint(p)) || []);
-    return prints.get(p).filter((r) => String(m.at) <= r.at);
-  };
+  const forgetting = forgettingOf(records);
   for (const m of manifests) {
-    const left = withoutPages(m, (p) => recordsOf(m, p).length > 0);
+    const day = m._whole || m;
+    const left = withoutPages(day, (p) => forgetting(m, p).length > 0);
     if (!left) continue;
     const told = new Set();
-    for (const f of m.files) {
-      for (const r of f.obj ? recordsOf(m, f.path) : []) {
+    for (const f of day.files) {
+      for (const r of f.obj ? forgetting(m, f.path) : []) {
         r.files = [...new Set([...r.files, `history/objects/${f.obj}`])];
         told.add(r);
       }
@@ -948,8 +981,9 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
       await atomicWriteJson(safeResolve(historyDaysDir(archiveDir), m._fileName || `${m.id}.json`), left.day);
       m.files = left.day.files;
     } catch {
-      // Open in another program: it keeps what it names, and gives it up the next time.
+      m.files = day.files; // Open in another program: it keeps what it names, and gives it up the next time.
     }
+    delete m._whole;
   }
 
   const named = new Set(manifests.flatMap((m) => m.files.map((f) => f.obj)));
@@ -962,7 +996,7 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
       const copy = file.startsWith('.trash/');
       const obj = file.slice('history/objects/'.length);
       if (!copy && named.has(obj)) continue;
-      if (!copy && [...(doubtful.pages.get(obj) || [])].some((page) => page === null || !owners.get(file).has(pagePrint(page)))) {
+      if (!copy && [...(doubtful.pages.get(obj) || [])].some((page) => page === null || !pagePrints(page).some((p) => owners.get(file).has(p)))) {
         left.push(file);
         continue;
       }
@@ -1264,6 +1298,8 @@ async function pruneHistoryUnlocked(
   const base = path.resolve(archiveDir);
   const daysDir = historyDaysDir(base);
   const manifests = await readAllSnapshotManifests(base); // newest first
+  // What was forgotten and is there still, or again, goes first: a day that is thinned out below cannot say what it had.
+  let { removedObjects } = await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
   if (manifests.length === 0) {
     return { kept: 0, prunedSnapshots: 0, removedObjects: 0, objectBytes: 0 };
   }
@@ -1372,7 +1408,6 @@ async function pruneHistoryUnlocked(
   // The records go first and what they name after them. A record that cannot be changed just now (open in
   // another program) keeps everything it names, or that day could never be brought back.
   let prunedSnapshots = 0;
-  const there = kept.map(({ m }) => m); // the days that are on the disk after this
   for (const m of toDelete) {
     for (const f of m.files) {
       if (f && f.obj) droppedObjRefs.add(f.obj);
@@ -1383,7 +1418,6 @@ async function pruneHistoryUnlocked(
       prunedSnapshots += 1;
     } catch (err) {
       if (err.code === 'ENOENT') continue;
-      there.push(m);
       for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
     }
   }
@@ -1396,9 +1430,6 @@ async function pruneHistoryUnlocked(
       for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
     }
   }
-
-  // What was forgotten and could not be removed then goes now.
-  let { removedObjects } = await finishForgetting(base, await readForgotten(base), there, manifests._unreadable);
 
   // If any day manifest in `history/days/` was unreadable (e.g. half-synced or damaged), skip
   // object garbage collection so we never delete objects that manifest still references.
@@ -1454,6 +1485,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const targetList = [...targets];
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
+    await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
 
     // A chapter goes under every name it had, and never a file beside it, like a sync copy.
     const pages = [];
@@ -1501,6 +1533,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     for (const e of earlier) {
       if (!e.pages.every((p) => rec.pages.includes(p))) continue;
       rec.files = [...new Set([...rec.files, ...e.files])]; // the same page once more: one record is enough
+      if (e.at > rec.at) rec.at = e.at; // by the clock of another computer
       e.files = [];
       e.pages = [SHARED];
     }
@@ -1574,8 +1607,8 @@ export async function listHistoryDays(archiveDir, { maxBytes = DEFAULT_MAX_HISTO
 export async function getHistoryDay(archiveDir, snapshotId, { q = null, domain = null } = {}) {
   const base = path.resolve(archiveDir);
   assertValidSnapshotId(snapshotId);
-  const record = await readJsonIfExists(safeResolve(historyDaysDir(base), `${snapshotId}.json`), null);
-  if (!record || !Array.isArray(record.files)) {
+  const record = await readDay(base, snapshotId);
+  if (!record) {
     throw httpError(404, 'That day snapshot was not found.');
   }
 
@@ -1690,8 +1723,8 @@ export async function getHistoryDayFile(archiveDir, snapshotId, rawRelPath) {
     throw httpError(400, 'path is required.');
   }
 
-  const record = await readJsonIfExists(safeResolve(historyDaysDir(base), `${snapshotId}.json`), null);
-  if (!record || !Array.isArray(record.files)) {
+  const record = await readDay(base, snapshotId);
+  if (!record) {
     throw httpError(404, 'That day snapshot was not found.');
   }
   const entry = record.files.find((f) => normalizePosix(f.path) === relPath);
@@ -2041,8 +2074,8 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
   if (versionId.startsWith('snap:')) {
     const snapId = versionId.slice(5);
     assertValidSnapshotId(snapId);
-    const rec = await readJsonIfExists(safeResolve(historyDaysDir(base), `${snapId}.json`), null);
-    if (!rec || !Array.isArray(rec.files)) throw httpError(404, 'Snapshot not found.');
+    const rec = await readDay(base, snapId);
+    if (!rec) throw httpError(404, 'Snapshot not found.');
     const entry = await entryOnDay(base, rec, page);
     if (!entry || !entry.obj) throw httpError(404, 'Page not found in that snapshot.');
     const buf = await readHistoryObject(base, entry.obj, entry.sha256);
@@ -2373,6 +2406,16 @@ async function restorePageVersionUnlocked(
   };
 }
 
+/** Days that have arrived since today's was made give up on the disk too what was forgotten. */
+export async function finishForgettingNow(archiveDir) {
+  const base = path.resolve(archiveDir);
+  if (!(await readForgotten(base)).length) return;
+  await withHistoryLock(base, async () => {
+    const manifests = await readAllSnapshotManifests(base);
+    if (manifests.some((m) => m._whole)) await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
+  });
+}
+
 /**
  * Start a gentle, idle-aware, unref'd daily snapshot scheduler for `archiveDir`.
  * Never runs during cold indexing or within 10 s of a save.
@@ -2404,7 +2447,10 @@ export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
       const today = todayIso();
       const tag = await getMachineHistoryTag(base);
       const todayManifest = safeResolve(historyDaysDir(base), `${today}-${tag}.json`);
-      if (await safeStat(todayManifest)) return;
+      if (await safeStat(todayManifest)) {
+        await finishForgettingNow(base);
+        return;
+      }
       const tracked = await collectTrackedArchiveFiles(base);
       if (tracked.length === 0) return;
       await captureArchiveSnapshot(base, { auto: true, day: today, machineTag: tag, prune: true });

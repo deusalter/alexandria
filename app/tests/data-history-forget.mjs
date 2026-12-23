@@ -1,11 +1,15 @@
 // Forgetting a page while something is in the way: a day that cannot be read, a file that is locked. What another page has
 // stays, and what was to go is gone as soon as it can be.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getHistoryDayFile, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, findSoundVersions, forgetHistoryPaths, getHistoryDay, getHistoryDayFile, getPageVersionDetail, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
+import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { closeAllArchiveIndexes } from '../server/index-db.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -88,6 +92,25 @@ async function waiting(a) {
   }
   return out;
 }
+
+/** A day of another computer with both pages, and `arrive`, which brings it and its words back after they were taken away. */
+async function fromElsewhere(a, id = '2026-12-01', at = '2026-12-01T12:00:00Z') {
+  await a.write(OTHER, 'Of another page.\n');
+  await a.write(NOTE, 'Words to forget.\n');
+  const theirs = await captureArchiveSnapshot(a.dir, { auto: true, day: id, now: Date.parse(at), machineTag: 'm-two', prune: false });
+  const day = await fs.readFile(a.record(theirs.id), 'utf8');
+  const obj = path.join(a.dir, 'history', 'objects', ...JSON.parse(day).files.find((f) => f.path === NOTE).obj.split('/'));
+  await fs.unlink(a.record(theirs.id));
+  return {
+    id: theirs.id,
+    async arrive() {
+      await fs.writeFile(a.record(theirs.id), day);
+      await fs.mkdir(path.dirname(obj), { recursive: true });
+      await fs.writeFile(obj, 'Words to forget.\n');
+    },
+  };
+}
+const NOT_FOUND = (err) => err.status === 404 || err.statusCode === 404;
 
 try {
   await check('another page had the same words, and only a day that cannot be read says so: they stay for it', async () => {
@@ -185,6 +208,79 @@ try {
       assert.equal((await getHistoryDayFile(a.dir, theirs.id, OTHER)).text, 'Of another page.\n');
       assert.ok(!(await fs.readFile(a.record(theirs.id), 'utf8')).includes('Gone.md'), 'nor is its name there');
     }
+  });
+
+  await check('a day that has just arrived shows nothing of the page, and going back to it does not bring the page back', async () => {
+    const a = await archive('just-arrived');
+    const theirs = await fromElsewhere(a);
+    await a.day(2);
+    await a.remove(NOTE);
+    await a.forget(NOTE);
+    await theirs.arrive();
+    assert.deepEqual((await listPageHistory(a.dir, { relPath: NOTE })).versions, []);
+    assert.deepEqual((await getHistoryDay(a.dir, theirs.id)).files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/')), [OTHER]);
+    await assert.rejects(getHistoryDayFile(a.dir, theirs.id, NOTE), NOT_FOUND);
+    await assert.rejects(getPageVersionDetail(a.dir, { relPath: NOTE, versionId: `snap:${theirs.id}` }), NOT_FOUND);
+    assert.equal((await findSoundVersions(a.dir, [NOTE], { sound: () => true, here: async () => true })).size, 0);
+    await a.write(OTHER, 'Changed since.\n');
+    assert.equal((await restoreArchiveToDaySafe(a.dir, theirs.id, { keepNewerFiles: true })).ok, true);
+    assert.equal(await fs.readFile(path.join(a.dir, ...OTHER.split('/')), 'utf8'), 'Of another page.\n', 'the other page is as on that day');
+    await assert.rejects(fs.access(path.join(a.dir, ...NOTE.split('/'))), 'and the forgotten one is not there');
+  });
+
+  await check('what was forgotten on another system is the same page here, and one whose name differs in capitals is not', async () => {
+    const print = (name) => crypto.createHash('sha256').update(name, 'utf8').digest('hex');
+    for (const [system, page] of [['Linux', print(NOTE)], ['Windows', `any:${print(NOTE.toLowerCase())}`]]) {
+      const a = await archive('from-' + system);
+      const theirs = await fromElsewhere(a);
+      await a.remove(NOTE);
+      await a.day(2);
+      await fs.mkdir(path.join(a.dir, 'history', 'forgotten'), { recursive: true });
+      await fs.writeFile(path.join(a.dir, 'history', 'forgotten', '20261202T120000000Z-aaaa1111.json'), JSON.stringify({ at: '2026-12-02T12:00:00.000Z', pages: [page], files: [] }));
+      await theirs.arrive();
+      // Only Linux can have both.
+      const day = JSON.parse(await fs.readFile(a.record(theirs.id), 'utf8'));
+      const other = day.files.find((f) => f.path === OTHER);
+      day.files.push({ ...other, path: 'memory/notes/gone.md' });
+      await fs.writeFile(a.record(theirs.id), JSON.stringify(day));
+      await a.day(3);
+      const left = JSON.parse(await fs.readFile(a.record(theirs.id), 'utf8')).files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/'));
+      assert.deepEqual(left.sort(), system === 'Linux' ? [OTHER, 'memory/notes/gone.md'] : [OTHER], system);
+      assert.ok(!(await a.held()).includes('Words to forget.\n'), system);
+    }
+  });
+
+  await check('forgotten once more by a clock that is behind: the later of the two times counts', async () => {
+    const a = await archive('clocks');
+    const soon = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+    const theirs = await fromElsewhere(a, soon(2).slice(0, 10), soon(2));
+    await a.day(1);
+    await a.forget(NOTE);
+    const dir = path.join(a.dir, 'history', 'forgotten');
+    const [name] = await fs.readdir(dir);
+    const rec = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'));
+    await fs.writeFile(path.join(dir, name), JSON.stringify({ ...rec, at: soon(5) }));
+    await a.forget(NOTE);
+    await theirs.arrive();
+    assert.deepEqual((await listPageHistory(a.dir, { relPath: NOTE })).versions, []);
+  });
+
+  await check('a day that arrives and is thinned out at once takes the words along, also beside one that cannot be read', async () => {
+    const a = await archive('thinned');
+    const theirs = await fromElsewhere(a);
+    await a.remove(NOTE);
+    await a.day(2);
+    await a.forget(NOTE);
+    await a.day(3);
+    await a.day(4);
+    await theirs.arrive();
+    const half = a.record('2026-12-05-m-two');
+    await fs.writeFile(half, '{"id":"2026-12-05-m-two","files":[');
+    await pruneHistory(a.dir, { keepDaily: 1, keepWeekly: 1, keepMonthly: 1 });
+    await assert.rejects(fs.access(a.record(theirs.id)), 'it is thinned out');
+    await fs.unlink(half);
+    await pruneHistory(a.dir, { keepDaily: 1, keepWeekly: 1, keepMonthly: 1 });
+    assert.ok(!(await a.held()).includes('Words to forget.\n'));
   });
 
   await check('the page written again since stays in the days kept since, also in one that could not be read then', async () => {
@@ -293,6 +389,8 @@ try {
     assert.equal((await getHistoryDayFile(a.dir, now.id, OTHER)).text, 'Words to forget.\n');
   });
 } finally {
+  closeAllArchiveIndexes();
+  closeAllNoteIndexes();
   await fs.rm(root, { recursive: true, force: true });
 }
 console.log(`failed: ${failed}`);
