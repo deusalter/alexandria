@@ -25,4 +25,9 @@
 .src-q-copy { min-height: calc(28 * var(--u)); padding: 0 var(--s-2); font: 400 var(--t-2)/1 var(--f-label); color: inherit; } .src-q-copy:hover { background: var(--wash-1); }
 .src.working .pp-t { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 40% 1px no-repeat; animation: src-run 1.4s linear infinite; } @keyframes src-run { from { background-position: -60% 100%; } to { background-position: 160% 100%; } }
 @media (max-width: 1099px) { .page.sources { grid-template-columns: calc(280 * var(--u)) minmax(0, 1fr); } .sources .src { grid-template-columns: calc(142 * var(--u)) calc(60 * var(--u)) minmax(0, 1fr); } }
+/* In a small window who and when stand over the title. */
+@media (max-width: 859px) {
+  .page.sources { grid-template-columns: calc(196 * var(--u)) minmax(0, 1fr); } .src-side { padding-right: var(--s-3); } .src-side h1 { font-size: var(--t-5); }
+  .sources .src { grid-template-columns: minmax(0, 1fr) auto; padding-left: var(--s-4); } .src-what, .src-gaps, .src-from { grid-column: 1 / -1; }
+}
 @media (prefers-reduced-motion: reduce) { .src.working .pp-t { animation: none; background-size: 100% 1px; } }

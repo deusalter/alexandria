@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
@@ -61,6 +62,17 @@ try {
       ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('in the smallest window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+    await open(page, '#settings/look'); await page.setViewportSize({ width: 600, height: 800 }); const wrong = [];
+    for (const t of themes) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
+      const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
+      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t}: ${w}`));
+    }
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {

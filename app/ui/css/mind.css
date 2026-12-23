@@ -100,6 +100,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 1199px) {
   .nts { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) calc(192 * var(--u)); gap: 0 var(--s-5); }
 }
+/* In a small window the page has the room: what stands beside it waits for a wider one. */
+@media (max-width: 859px) {
+  .nts { grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-4); } .nts > .nt-side { display: none; }
+  .nts .db { padding-right: var(--s-4); } .nts .db-day { grid-template-columns: calc(80 * var(--u)) minmax(0, 1fr); } .nts .db-date { padding-right: var(--s-3); } .mind .nts .db-month { margin-left: calc(80 * var(--u)); }
+  .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
+}
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }

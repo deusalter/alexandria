@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-src-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
 const y = (n) => ({ 'date-parts': [[n]] }), PLATO = { id: 'plato-phaedrus', type: 'book', title: 'Phaedrus', author: [{ literal: 'Plato' }], publisher: 'Clarendon Press', 'publisher-place': 'Oxford', issued: y(1892) }, YATES = { id: 'yates-1966', type: 'book', title: 'The Art of Memory', author: [{ family: 'Yates', given: 'Frances A.' }], issued: y(1966) };
@@ -26,6 +27,9 @@ const checks = [
   }),
   () => check('the name, the field and the words under it start on one line', async () => {
     const { p } = await open([YATES]); await p.waitForSelector('.src-lacking:not([hidden])'); const at = await p.evaluate(() => ['h1', '.pp-find', '.src-lacking', '.pp-foot button'].map((s) => { const e = document.querySelector('.src-side ' + s); return Math.round(e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)); })); equal(at, at.map(() => at[0]), 'from the left');
+  }),
+  () => check('in the smallest window a source can be read, open and closed', async () => {
+    const { p } = await open(); await p.setViewportSize({ width: 600, height: 800 }); equal(await brokenWords(p, '.page.sources'), [], 'closed'); await p.click('.src.one'); await p.waitForSelector('.src.open'); equal(await brokenWords(p, '.page.sources'), [], 'open');
   }),
   () => check('what cannot be kept stays written, and can be kept again', async () => {
     const { p, kept, until } = await open([YATES], '#sources/yates-1966'); await p.waitForFunction(() => document.activeElement.dataset.field === 'publisher-place'); await p.route('**/api/scholar/sources/*', (r) => r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }) : r.continue());

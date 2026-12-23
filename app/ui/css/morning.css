@@ -65,3 +65,13 @@
 .mn-plate > .page.library { box-sizing: border-box; padding: 0 var(--s-2); } /* a theme that blends its drawing into its paper needs paper past the edge of the shelf */
 /* Its name stands beside it here, so the theme's own is left out where the picture can do without. */
 .mn-plate [role=option]:has(> [data-picture]) > :not([data-picture]), .mn-rest .mn-plate [data-name] { visibility: hidden; }
+
+/* In a small window what leads comes first, and the rest stands in two columns under it; a book has the width to itself. */
+@media (max-width: 859px) {
+  .mn-day { order: -2; } .mn-lead { order: -1; }
+  [data-lead=writing][data-side=r]:not([data-rest="0"]) .mn-sheet { grid-template-rows: auto minmax(calc(250 * var(--u)), 1fr) auto; }
+  [data-lead=writing][data-side=r] .mn-rest { margin-top: 0; padding: var(--s-4) 0 0; } [data-lead=writing][data-side=r] .mn-rest::before { top: 0; bottom: auto; }
+  .mn-rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); } .mn-rest .mn-reading { grid-column: 1 / -1; }
+  .mn-rest[data-count="1"], [data-lead=reading] .mn-rest, [data-lead=reading] .mn-rest[data-count="3"] { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+  [data-lead=reading] .mn-rest[data-count="3"] :is(.mn-it, .mn-found) { grid-area: auto; }
+}

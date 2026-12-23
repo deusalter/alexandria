@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
+import { brokenWords } from './narrow.mjs';
 import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -116,6 +117,16 @@ try {
     must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.ns');
+  });
+
+  await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    for (const [where, sel] of [['/n/Garden/Diary.md', '.nt-leaf .ns'], ['', '.nt-leaf .db']]) {
+      await at(where); await page.waitForSelector(sel);
+      const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
+      must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('a new note has no file until it is written on, then takes its name and links', async () => {
