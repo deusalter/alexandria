@@ -156,6 +156,38 @@ try {
     fs.unlinkSync(path.join(yours, other));
   });
 
+  await runner.check('today, emptied again: the first letters are kept when the window closes at once, or its file is gone', async () => {
+    const name = newest()[0],
+      { id } = (await call('GET', '/api/corpus.json')).body.memories.find(m => !/^2025/.test(m.date)),
+      empty = async () => {
+        must((await call('PUT', '/api/memory/' + id, { body: '\n' })).status === 200, 'it cannot be emptied'); // with the line end another program leaves
+        await at();
+        await page.waitForSelector('.today .db-write');
+      };
+    // Whatever is asked of the file meanwhile is answered later and later.
+    let slow = 0;
+    const entry = /\/api\/memory\/[^/?]+$/;
+    await page.route(entry, async r => {
+      if (r.request().method() === 'GET') await new Promise(done => setTimeout(done, (slow += 700)));
+      await r.continue().catch(() => {});
+    });
+    await empty();
+    await page.locator('.today .db-write').pressSequentially('Fog');
+    await page.reload(); // the window goes, long before the pause after which words are saved
+    await file(name, t => t.endsWith('Fog'));
+    must(newest().length === 1, 'today was given a second file: ' + newest());
+    await empty();
+    slow = 0;
+    fs.unlinkSync(path.join(yours, name));
+    await page.locator('.today .db-write').pressSequentially('Two');
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await page.locator('.today .db-write').pressSequentially(' lamps.');
+    await file(newest()[0], t => t.endsWith('Two lamps.'));
+    await page.waitForTimeout(slow);
+    must(newest().length === 1, 'today has two files: ' + newest());
+    await page.unroute(entry);
+  });
+
   await runner.check('an older day opens where you press it, and only what you type changes', async () => {
     await page.goto(page.url().replace(/#.*/, '#human-memory/h-2025-03-04'));
     await page.waitForSelector('.db-day.found');
@@ -230,6 +262,12 @@ try {
     must((await page.locator('.db-note').count()) === 0, 'notes in books are shown among the entries');
   });
 
+  await runner.check('the edge has a line for each day with words, and none for a day still empty', async () => {
+    await page.evaluate(() => (location.hash = '#library')); await page.waitForSelector('.fe', { state: 'detached' });
+    await page.evaluate(() => (location.hash = '#human-memory')); await page.waitForSelector('.fe i');
+    const got = await page.evaluate(() => ({ lines: document.querySelectorAll('.fe i').length, days: document.querySelectorAll('.db-day').length, empty: document.querySelector('.db-day.today .sheet, .db-day.today textarea')?.textContent.trim() === '' }));
+    must(got.lines === got.days - (got.empty ? 1 : 0), JSON.stringify(got));
+  });
   await runner.check('two files that ask for the same name are never taken for each other', async () => {
     put('2024-02-10-beta.md', '---\ndate: 2024-02-10\ntitle: Beta\n---\n\nBody of beta.\n');
     await heard(m => m.title === 'Beta');

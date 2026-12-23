@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity } from '../memory/privacy.mjs';
+import { hideClosedNames } from '../memory/closed-names.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -724,9 +725,12 @@ export async function streamAgentReply({
   runner = null,
   bin = null,
   model = null,
+  typed = '',
 }) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
+    // The one way a prompt leaves: what you closed is not named in it.
+    prompt = await hideClosedNames(archiveDir, prompt, { typed });
   }
 
   const activeRunner = typeof runner === 'function' ? runner : customRunner;

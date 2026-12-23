@@ -13,7 +13,7 @@ import { withArchiveLock } from './lock.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
-import { findRenamed, readPrints, rememberPrints, withRenamed } from './entry-prints.mjs';
+import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
@@ -150,6 +150,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
+            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
           });
         }
       } catch {}
@@ -415,13 +416,14 @@ export async function learnEntryRules(archiveDir) {
     const ids = await idsOfEntries(dirAbs);
     const prints = await readPrints(archiveDir);
     const renamed = await findRenamed(dirAbs, current, ids.names, prints);
-    const named = withRenamed(current, renamed);
-    const learnt = learnFiles(named, ids) || (renamed.size ? named : null);
+    const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
+    const named = doubted || withRenamed(current, renamed);
+    const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
     }
-    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints).catch(() => {});
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
   });
 }
 
@@ -812,11 +814,18 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
-  for (const candidate of chain) {
+  // Closing a passage closes the margin note beside it. Opening one passage does not open the note: that
+  // passage is asked only whether it is closed.
+  const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
+  for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
+    }
+    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) : null;
+    if (besideHit) {
+      return besideHit;
     }
     if (findAllowed(candidate)) {
       return null;
