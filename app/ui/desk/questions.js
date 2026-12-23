@@ -54,7 +54,7 @@ export async function makeQuestions(o) {
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
   async function remove(n) {
     const was = { ...open }, taken = []; let failed = '';
-    try { await run(async () => { for (const x of [n, ...under(n.id)].reverse()) { if (!notes.some((y) => y.id === x.id)) continue; await o.api('DELETE', url(x.id)); notes = notes.filter((y) => y.id !== x.id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; }
+    try { await run(async () => { for (const { id } of [n, ...under(n.id)].reverse()) { const x = notes.find((y) => y.id === id); /* as it is now: you may have written in it on the way to Remove */ if (!x) continue; await o.api('DELETE', url(id)); notes = notes.filter((y) => y.id !== id); noting.delete(id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; }
     if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
   }
   async function undo() {
