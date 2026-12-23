@@ -26,6 +26,7 @@ import {
   urlDisplayName,
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
+import { belongsInFolder, orderInFolder } from './readers.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const SKIP_DIRS = new Set(['node_modules', '.git', '__MACOSX']);
@@ -166,13 +167,13 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
       if (SKIP_FILES.has(lower)) continue;
 
       const ext = path.extname(lower);
-      if (!SUPPORTED_EXT_SET.has(ext)) continue;
+      if (!SUPPORTED_EXT_SET.has(ext) || !(await belongsInFolder(fullPath))) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
 
   await walk(rootDir, '');
-  return discovered;
+  return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
 
 export class ImportQueue extends EventEmitter {
@@ -1072,6 +1073,7 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
+          ...(res.named ? { named: res.named, fromWaiting: res.fromWaiting } : {}),
           works: res.works || [],
         };
       } else {

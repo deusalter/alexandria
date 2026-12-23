@@ -20,6 +20,7 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { parseReaderFile, readAppleFile, readerFormat, READER_FORMATS, sourceOf } from './readers.mjs';
 import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
@@ -32,6 +33,7 @@ export const HIGHLIGHT_FORMATS = new Set([
   'kindle-html',
   'kobo-sqlite',
   'readwise-csv',
+  ...READER_FORMATS,
 ]);
 
 export function isHighlightFormat(fmt) {
@@ -102,8 +104,8 @@ function makeBookGroupKey(title, author) {
   return `hb-${digest}`;
 }
 
-function makeImportKey({ bookTitle, quote, note }) {
-  const t = normalizeBookTitleForMatch(stripSubtitle(bookTitle || ''));
+function makeImportKey({ bookTitle, bookRef, quote, note }) {
+  const t = bookRef || normalizeBookTitleForMatch(stripSubtitle(bookTitle || '')); // the name of its book may only come later
   const q = normMatchKey(quote || '');
   const n = normSpace(note || '');
   return (
@@ -281,6 +283,8 @@ function looksLikeReadwiseCsvText(text) {
 export function detectHighlightFormat(filename = '', buffer = null) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   const buf = Buffer.isBuffer(buffer) ? buffer : null;
+  const other = buf && readerFormat(filename, buf);
+  if (other) return other;
 
   if (buf && buf.length >= 16 && buf.subarray(0, 16).equals(SQLITE_MAGIC)) {
     return 'kobo-sqlite';
@@ -874,7 +878,9 @@ async function readKoboFromCopiedPath(copyDbPath) {
   }
 }
 
-export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
+export const parseKoboSqliteBuffer = (buffer, sourcePath = null) => fromCopy(buffer, sourcePath, readKoboFromCopiedPath);
+
+async function fromCopy(buffer, sourcePath, read) {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-kobo-'));
   const copyPath = path.join(tmpDir, 'KoboReader.sqlite');
   try {
@@ -902,7 +908,7 @@ export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
     if (!copiedFromPath) {
       await fs.writeFile(copyPath, buffer);
     }
-    return await readKoboFromCopiedPath(copyPath);
+    return await read(copyPath);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1788,7 +1794,14 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 
   const fmt = detectHighlightFormat(filename, buf);
   if (!fmt) {
-    throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+    throw httpError(400, 'There are no highlights in this file that can be read.');
+  }
+  if (fmt === 'apple-books' || fmt === 'apple-library') {
+    const read = await fromCopy(buf, sourcePath, (file) => readAppleFile(file, fmt));
+    return { format: fmt, source: sourceOf(fmt), ...(fmt === 'apple-library' ? { items: [], titles: read } : { items: read }) };
+  }
+  if (sourceOf(fmt)) {
+    return { format: fmt, source: sourceOf(fmt), items: parseReaderFile(fmt, buf, sourcePath || filename) };
   }
 
   if (fmt === 'kobo-sqlite') {
@@ -1807,7 +1820,26 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
     return { format: fmt, source: 'readwise', items: parseReadwiseCsv(text) };
   }
 
-  throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+  throw httpError(400, 'There are no highlights in this file that can be read.');
+}
+
+/** Apple Books keeps the names of its books in a file of their own: those that wait get them, and are looked for again. */
+async function nameWaitingBooks(archiveDir, titles) {
+  const named = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const waitingPath = safeResolve(archiveDir, WAITING_REL);
+    const rows = await readJsonlFile(waitingPath);
+    let count = 0;
+    const lines = rows.map(({ raw, obj }) => {
+      const book = obj && !obj.bookTitle && titles.get(obj.bookRef);
+      if (!book) return raw;
+      count++;
+      return JSON.stringify({ ...obj, bookTitle: book.title, bookAuthor: book.author, key: makeBookGroupKey(book.title, book.author) });
+    });
+    if (count) await atomicWriteFile(waitingPath, lines.join('\n') + '\n', 'utf8');
+    return count;
+  });
+  const { placed, works } = named ? await reconcileWaitingHighlights(archiveDir) : { placed: 0, works: [] };
+  return { named, placed, works };
 }
 
 export async function importHighlightsBuffer(archiveDir, buffer, filename = '', options = {}) {
@@ -1820,7 +1852,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     throw err;
   }
 
-  const { format, source, items: parsedItems } = await parseHighlightsBuffer(buffer, filename, {
+  const { format, source, items: parsedItems, titles } = await parseHighlightsBuffer(buffer, filename, {
     sourcePath: options.sourcePath || null,
   });
 
@@ -1828,6 +1860,12 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     const err = new Error('Import was cancelled.');
     err.name = 'AbortError';
     throw err;
+  }
+
+  if (titles) {
+    options.onCommit?.();
+    const { named, placed, works: found } = await nameWaitingBooks(archiveDir, titles);
+    return { ok: true, kind: 'highlights', format, source, total: 0, placed, waiting: 0, duplicates: 0, named, fromWaiting: placed, works: found };
   }
 
   // Phase 1 (read-only, OUTSIDE the write lock, yielding between highlights so the app stays responsive):
@@ -1895,7 +1933,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
         newWaiting.push({
           id: state.allocWaitingId(),
-          key: makeBookGroupKey(item.bookTitle, item.bookAuthor),
+          key: makeBookGroupKey(item.bookTitle || item.bookRef, item.bookAuthor),
+          ...(item.bookRef ? { bookRef: item.bookRef } : {}),
           bookTitle: item.bookTitle || '',
           bookAuthor: item.bookAuthor || '',
           source: item.source || source,

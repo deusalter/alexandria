@@ -9,8 +9,17 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite'];
+const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
+/** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
+const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{[^{}]*"(?:drawer|chapter|page)"/;
+async function belongs({ file }) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.lua')) return /^metadata\.[a-z0-9]+\.lua$/.test(name);
+  return name.endsWith('.json') ? file.slice(0, 65536).text().then(t => HIGHLIGHTS.test(t), () => false) : readable(name);
+}
+/** Marks come after the books they stand in, and Apple Books' names of its books after its marks. */
+const order = ({ file }) => (/^BKLibrary.*\.sqlite$/i.test(file.name) ? 2 : /\.(?:lua|json|mrexpt|calibre_\w+|sqlite|csv)$|clippings\.txt$/i.test(file.name) ? 1 : 0);
 const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
 
 // ---------- the queue ----------
@@ -18,7 +27,7 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
-let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, works: new Set() };
 let hlDirty = false;
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
@@ -35,8 +44,9 @@ function hear(item) {
       if (item.highlights) {
         hlSummary.files += 1;
         hlSummary.placed += Number(item.highlights.placed) || 0;
-        hlSummary.waiting += Number(item.highlights.waiting) || 0;
+        hlSummary.waiting = Math.max(0, hlSummary.waiting + (Number(item.highlights.waiting) || 0) - (Number(item.highlights.fromWaiting) || 0));
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
+        hlSummary.named += Number(item.highlights.named) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0) { hlDirty = true; soon(); }
       } else if (item.work && item.work.id) {
@@ -81,6 +91,7 @@ function highlightsLine(h) {
       ? (h.waiting === 1 ? '1 waits for its book.' : `${h.waiting.toLocaleString()} wait for their book.`)
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
+  if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : 'No highlights found in that file.';
   return parts.join(' ');
 }
@@ -94,7 +105,7 @@ function settle() {
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
     const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
     added = []; shown = 0;
-    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, works: new Set() };
     await drawn;
     const away = !there && !line, left = asked().length;
     const hlNote = highlightsLine(heard);
@@ -227,8 +238,10 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
-function fromFolder(all) {
-  const good = all.filter(x => readable(x.file.name));
+async function fromFolder(all) {
+  const good = [];
+  for (const x of all) if (await belongs(x)) good.push(x);
+  good.sort((a, b) => order(a) - order(b));
   if (good.length) add(good); else toast('There is nothing to read in that folder.');
 }
 /** Everything in a drop, folders opened. */
