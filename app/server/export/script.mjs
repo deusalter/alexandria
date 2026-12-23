@@ -4,6 +4,33 @@
  */
 import { directionOf, languageOf } from '../../ui/js/script.js';
 
+const LANGUAGE_MAP = {
+  english: 'en',
+  french: 'fr',
+  german: 'de',
+  spanish: 'es',
+  italian: 'it',
+  portuguese: 'pt',
+  dutch: 'nl',
+  latin: 'la',
+  greek: 'el',
+  russian: 'ru',
+  japanese: 'ja',
+  chinese: 'zh',
+};
+
+function normalizeBcp47(lang) {
+  const raw = String(lang || '').trim();
+  if (!raw) return 'en';
+  const mapped = LANGUAGE_MAP[raw.toLowerCase()];
+  if (mapped) return mapped;
+  if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(raw)) {
+    const parts = raw.split('-');
+    return [parts[0].toLowerCase(), ...parts.slice(1)].join('-');
+  }
+  return 'en';
+}
+
 const base = (lang) => String(lang || '').toLowerCase().split(/[-_]/)[0];
 const RTL = new Set(['ar', 'fa', 'ur', 'ps', 'ckb', 'ug', 'sd', 'he', 'yi', 'dv', 'syr']);
 const EAST = new Set(['ja', 'zh', 'yue']);
@@ -61,7 +88,7 @@ export function setChapterWays({ blocks, footnotes }, book) {
 
 /** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script. */
 export function bookWay(ms) {
-  const said = ms.language || 'en', chapters = ms.chapters || [];
+  const said = normalizeBcp47(ms.language), chapters = ms.chapters || [];
   // languageOf looks at the first two thousand letters: all chapters are asked, in equal parts.
   const each = Math.max(60, Math.floor(1800 / Math.max(1, chapters.length)));
   const text = [ms.title, ...chapters.map((c) => String(c.rawText || '').slice(0, each))].join('\n');

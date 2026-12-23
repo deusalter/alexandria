@@ -13,21 +13,6 @@ import { bookWay, hasCapitals, lineWay, setChapterWays, wayAttrs } from './scrip
 import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
-const LANGUAGE_MAP = {
-  english: 'en',
-  french: 'fr',
-  german: 'de',
-  spanish: 'es',
-  italian: 'it',
-  portuguese: 'pt',
-  dutch: 'nl',
-  latin: 'la',
-  greek: 'el',
-  russian: 'ru',
-  japanese: 'ja',
-  chinese: 'zh',
-};
-
 const COVER_THEMES = {
   classic: {
     bg: '#1f2c33',
@@ -54,18 +39,6 @@ const COVER_THEMES = {
     author: '#d5dce6',
   },
 };
-
-function normalizeBcp47(lang) {
-  const raw = String(lang || '').trim();
-  if (!raw) return 'en';
-  const mapped = LANGUAGE_MAP[raw.toLowerCase()];
-  if (mapped) return mapped;
-  if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(raw)) {
-    const parts = raw.split('-');
-    return [parts[0].toLowerCase(), ...parts.slice(1)].join('-');
-  }
-  return 'en';
-}
 
 function deterministicUuid(seed) {
   const hex = crypto.createHash('sha256').update(String(seed)).digest('hex');
@@ -853,7 +826,7 @@ function detectCoverExtension(mimeType, bytes) {
 export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
   const own = bookWay(options.language ? { ...ms, language: options.language } : ms);
-  const lang = normalizeBcp47(own.lang), dir = own.dir, book = { lang, dir };
+  const lang = own.lang, dir = own.dir, book = { lang, dir };
   const line = (text) => wayAttrs(lineWay(text, book), book, { xml: true }); // what a title or a name is written with
   const smartTypography = options.smartTypography !== false;
   const includeTitlePage = options.includeTitlePage !== false;
