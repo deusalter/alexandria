@@ -13,6 +13,14 @@ export function pattern(q) {
   return new RegExp(out, 'giu');
 }
 
+// Which way the words of a chapter run. The words themselves decide: a book in Arabic can have an English preface. The
+// chapter's own say comes first; the book's, and its language, count when there are too few words to tell.
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u, FROM_RIGHT = /^(ar|arc|ckb|dv|fa|he|iw|ks|nqo|ps|sd|syr|ug|ur|yi|ji)\b|-(arab|hebr|syrc|thaa|nkoo)\b/i;
+export function direction(texts, said, language) {
+  let right = 0, all = 0; for (const t of texts) { for (const c of t.match(/\p{L}/gu) || []) { all++; if (RTL.test(c)) right++; } if (all > 3000) break; }
+  return all > 40 && right > all * .6 ? 'rtl' : all > 40 && right < all * .3 ? 'ltr' : said || (FROM_RIGHT.test(language) ? 'rtl' : null);
+}
+
 const linesOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 const label = (t) => { const l = (t.label || '').trim(); return l && l.toLowerCase() !== (t.title || '').trim().toLowerCase() ? l : ''; };
 
@@ -36,7 +44,8 @@ export function openBook(ctx, id) {
       const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
       if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
     }
-    return { id: textId, title: t.title, label: label(t), lang: t.lang || work.lang || lang(work.language), dir: t.dir || work.dir, scan: !!work.scanned && !work.machineReading, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    const language = t.lang || work.lang || lang(work.language), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
+    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !work.machineReading, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   // Your marks on a chapter, at their words. A mark whose words have moved is found again by them.
@@ -73,5 +82,5 @@ export function openBook(ctx, id) {
   }
   return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
-const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el' })[String(name || '').toLowerCase()] || name || 'en';
+const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';
