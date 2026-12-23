@@ -15,6 +15,7 @@ import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
+import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -355,6 +356,7 @@ export async function startServer({
     if (releasedIndex) return;
     releasedIndex = true;
     shutdownAllOcrWorkers();
+    closeImportQueue(resolvedArchiveDir);
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
@@ -393,13 +395,17 @@ export async function startServer({
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
 
+  resumeImportQueueIfPending(resolvedArchiveDir).catch(() => {});
+
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
       const errandsClosed = closeErrands(resolvedArchiveDir).catch(() => {});
+      const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
           await errandsClosed;
+          await queueClosed;
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
