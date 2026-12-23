@@ -55,10 +55,12 @@ for (const run of [
     for (const [sign, code] of [['ç', 'KeyC'], ['ś', 'KeyS'], ['ł', 'KeyL'], ['@', 'KeyL'], ['†', 'KeyT']]) await press(ALT, sign, code, sign);
     await within(() => chapter().includes('came down çśł@†very slowly'), 'typed: ' + chapter());
     equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was'); ok(await p.evaluate(() => AX.state.page.view.hasFocus), 'still writing');
-    await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.goBack(); await p.waitForSelector('.ed-in');
-    await p.locator('.ed-in').click(); const where = () => p.evaluate(() => location.hash), before = await where();
-    await p.keyboard.press('Alt+ArrowLeft'); await new Promise((r) => setTimeout(r, 300));
-    equal(await where(), before, 'Option with an arrow moves in the words and goes nowhere');
+    // Somewhere to go back to: the Library, then your draft again.
+    await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.evaluate((ms) => AX.go('#studio/' + ms + '/01'), t.MS);
+    await p.waitForFunction(() => AX.state.route.surface === 'studio' && AX.state.page?.view?.dom.isConnected);
+    await caret('Nobody', 0); await press(META, 'f', 'KeyF'); await p.waitForFunction(() => document.activeElement?.matches('input.pp-find')); // a plain field
+    await p.keyboard.press('Alt+ArrowLeft'); await new Promise((r) => setTimeout(r, 500));
+    equal(await p.evaluate(() => AX.state.route.surface), 'studio', 'Option with an arrow moves in the words and goes nowhere');
     await p.close();
   }),
   () => check('on a PC the commands are Alt, and what AltGr types lands in the draft', async () => {
