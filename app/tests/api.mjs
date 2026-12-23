@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -7,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { readJsonBody, readRawBody } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
@@ -230,6 +232,15 @@ async function run() {
 
   try {
     srv = await bootServer(tmpArchive);
+
+    await check('--help prints the options and starts nothing', async () => {
+      for (const flag of ['--help', '-h']) {
+        // Were a server to start, this would not come back before the time runs out.
+        const { stdout } = await promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', flag], { timeout: 20000 });
+        assert.match(stdout, /--port[\s\S]*--archive/);
+        assert.doesNotMatch(stdout, /listening/);
+      }
+    });
 
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
@@ -623,6 +634,30 @@ async function run() {
         closesMidBody.emit('data', Buffer.from('{"partial":'));
         closesMidBody.emit('close');
         await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
+      }
+
+      // All of it had arrived before the sender went: it is read, however late.
+      for (const [reader, saved] of [[readJsonBody, (b) => b.words], [readRawBody, (b) => JSON.parse(b).words]]) {
+        for (const leave of ['end', 'destroy']) {
+          let read;
+          const got = new Promise((resolve) => { read = resolve; });
+          const late = http.createServer(async (req, res) => {
+            while (!req.destroyed) await new Promise((r) => setTimeout(r, 5));
+            read(await reader(req).then(saved, (e) => e.message));
+            res.end();
+          });
+          await new Promise((r) => late.listen(0, '127.0.0.1', r));
+          const body = JSON.stringify({ words: 'the last line' });
+          const sock = net.connect(late.address().port, '127.0.0.1', () => sock.write(`PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => setTimeout(() => sock[leave](), 30)));
+          sock.on('error', () => {});
+          try {
+            assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
+          } finally {
+            sock.destroy();
+            late.closeAllConnections();
+            late.close();
+          }
+        }
       }
 
       const statePath = path.join(tmpArchive, 'state.json');
