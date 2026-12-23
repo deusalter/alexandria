@@ -2,7 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, stem, toNote } from './folders.js';
+import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
 import { blocksOf, draw } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -14,9 +14,14 @@ const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
-const clearCache = () => noteCache.clear();
-on('notes:changed', clearCache);
-on('archive:changed', clearCache);
+/** What is shown of another note is read again, on the page too. (canvas.js: its cards that are notes) */
+function again() {
+  noteCache.clear();
+  for (const el of document.querySelectorAll('.md-embed, .cv-node')) el.again?.();
+}
+on('notes:changed', again);
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
@@ -378,8 +383,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       body,
     );
 
-    fetchEmbeddedNote(resolvedPath).then(targetNote => {
-      if (!wrap.isConnected) return;
+    let shown = null;
+    const show = targetNote => {
+      if (!wrap.isConnected || (shown !== null && targetNote?.content === shown)) return;
+      shown = targetNote?.content ?? null;
+      wrap.dataset.kind = kind;
+      if (!body.isConnected) wrap.append(body);
       if (!targetNote || typeof targetNote.content !== 'string') {
         wrap.dataset.kind = 'missing';
         body.remove();
@@ -410,7 +419,13 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
           import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
         }
       } else body.remove();
-    });
+    };
+    let asked = null; // an older answer may come after a newer one
+    wrap.again = () => {
+      const now = (asked = fetchEmbeddedNote(resolvedPath));
+      now.then(note => now === asked && show(note));
+    };
+    wrap.again();
 
     return wrap;
   }
