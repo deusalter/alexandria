@@ -101,9 +101,9 @@ export function makeBringIn(o) {
   root.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); root.classList.add('over'); } }); root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove('over'); }); root.addEventListener('drop', (e) => { root.classList.remove('over'); const f = e.dataTransfer.files[0], dir = [...e.dataTransfer.items].find((x) => x.kind === 'file')?.webkitGetAsEntry?.(); if (f || dir) { e.preventDefault(); read(dir?.isDirectory ? { name: dir.name, file: async () => projectIn(await inFolder(dir)) } : f); } });
 
   async function bring() {
-    if (busy) return; busy = true; go.disabled = true; said.textContent = ''; root.classList.add('reading'); const chapters = d.pieces.filter((p) => !p.out).map(({ title, text, part, summary }) => ({ title, text, part, summary }));
+    if (busy) return; busy = true; go.disabled = true; said.textContent = ''; root.classList.add('reading'); root.inert = true; /* what you changed now would not come along */ const chapters = d.pieces.filter((p) => !p.out).map(({ title, text, part, summary }) => ({ title, text, part, summary }));
     try { const { manuscript } = await o.api('POST', '/api/drafts/import', { title: d.title.trim() || 'Untitled', subtitle: d.subtitle, byline: d.byline, kind: d.kind, parts: d.parts, chapters }); kept = null; back = []; at = 0; await o.done(manuscript); }
-    catch (e) { said.textContent = 'It could not be brought in. ' + e.message; go.disabled = false; } finally { busy = false; root.classList.remove('reading'); }
+    catch (e) { root.inert = false; said.textContent = 'It could not be brought in. ' + e.message; go.disabled = false; if (!dead) go.focus({ preventScroll: true }); } finally { busy = false; root.classList.remove('reading'); }
   }
   draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; sized.disconnect(); root.remove(); } };
 }
