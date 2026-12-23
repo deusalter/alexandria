@@ -2,9 +2,11 @@
    lies along the foot of whatever place shows the page, put there after the place has drawn itself, so that no place
    has to know of it. hand.js calls it after every drawing. */
 import { agentName } from '../archive.js';
+import { askOpen } from '../ask.js';
 import { h, md } from '../dom.js';
 import { onKey } from '../keys.js';
 import { go, hrefFor } from '../router.js';
+import { searching } from '../search.js';
 import { state } from '../state.js';
 import { bookName, workOf } from './things.js';
 
@@ -14,12 +16,15 @@ let path = null, // the one you are on
   at = 0, // the stop you were at last
   step = null; // goes along it, while its line is on the page
 
+// Contents, Type, what agents changed, Search and Ask lie over the page: a key pressed then is theirs, not the path's.
+const covered = () => searching() || askOpen() || !!document.querySelector('.page-panel:not([hidden]), .type-line:not([hidden]), #hand:not([hidden])');
+
 // ] and [ go along the path, whatever else they do on a page that is on none (in the Reader, the next chapter).
 document.addEventListener(
   'keydown',
   e => {
     const way = { ']': 1, '[': -1 }[e.key];
-    if (!step || !way || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!step || !way || e.ctrlKey || e.metaKey || e.altKey || covered()) return;
     if (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -39,8 +44,9 @@ export function walk(laid) {
   const on = !!laid && HERE.includes(state.route.surface);
   document.body.classList.toggle('on-path', on);
   if (!on) document.getElementById('main').style.removeProperty('--path-h');
-  if (!same(path, laid)) at = 0;
-  path = laid;
+  // With the path out of sight for a while (you hold U, or it is stepped back) your place on it is kept.
+  if (laid && !same(path, laid)) at = 0;
+  if (laid) path = laid;
   step = null;
   if (!on) return;
   const { stops, title, by } = laid,
@@ -92,6 +98,6 @@ export function walk(laid) {
   tall.observe(line);
   step = way => to(at + way);
   // The arrows too, where they do not turn the pages of a book.
-  onKey(['ArrowRight'], () => step?.(1));
-  onKey(['ArrowLeft'], () => step?.(-1));
+  onKey(['ArrowRight'], () => !covered() && step?.(1));
+  onKey(['ArrowLeft'], () => !covered() && step?.(-1));
 }
