@@ -93,15 +93,15 @@ function passage() {
   if (!s.isCollapsed && P.col.contains(s.anchorNode)) {
     const range = s.getRangeAt(0), from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
-    const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && range.intersectsNode(number); // the paragraph's number is not its words
+    const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
     const quote = (counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
-    if (quote && !el.closest('textarea, input')) return about(el, quote, range);
+    if (quote && !el.closest('textarea, input')) return { ...about(el, quote, range), chosen: true };
   }
-  // An editor says itself what is selected in it: { el, quote, block, textId }.
+  // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
   const sel = P.getEditorSelection && P.getEditorSelection();
   if (sel) {
     const el = (sel.el && sel.el.isConnected && sel.el) || blockIn(P.col, sel.block) || P.col.querySelector('.live-editor, [data-block], .text-head') || P.col;
-    return { ...about(el, String(sel.quote || '').trim(), null, sel.textId), blockId: sel.block || null, nth: sel.nth };
+    return { ...about(el, String(sel.quote || '').trim(), null, sel.textId), blockId: sel.block || null, nth: sel.nth, chosen: !sel.near && !!String(sel.quote || '').trim() };
   }
   // Nothing selected: the paragraph at the top of the window.
   const scroller = P.col.closest('.scroller'), top = scroller ? scroller.getBoundingClientRect().top : 60;
@@ -244,7 +244,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     out: () => openOut(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
-    typed: () => draw(o, ''),
+    typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
   new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o); } }).observe(o.view.el);
@@ -276,15 +276,30 @@ async function findWho(o) {
   draw(o);
 }
 
-/** The question goes off with an agent that reads for it: this book, a shelf, or books you choose on the errands' page. */
-function errand(o, yes) {
+/** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
+    here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */
+function heed(o) {
+  const named = addressee(o.view.words), have = installed(known?.map), lacks = !!named && !!have.length && !have.includes(named);
+  if (lacks) draw(o, agentName(named) + ' is not installed on this computer.');
+  if (named === o.named && lacks === !!o.lacks) return !lacks;
+  if (named && !lacks) o.view.draw({ agent: named, notice: '' });
+  Object.assign(o, { named, lacks });
+  o.slip?.look();
+  return !lacks;
+}
+/** The question goes off with an agent that reads for it: this book, a shelf, or books you choose on the errands' page. The words you chose go along. */
+async function errand(o, yes) {
+  if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
+  if (!yes) o.named = null;
+  if (yes && !heed(o)) return;
   const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (A.typeOf(id) === 'work' ? x : A.typeOf(x.workId) === 'work' ? A.get(x.workId) : null);
   const gone = () => { if (open !== o) return; closeAsk(); draft = ''; };
+  const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
   if (yes && !(book && (book.anchorTexts || []).length)) {
-    Object.assign(carried, { question: o.view.words.trim(), works: [], agent: o.view.agent });
+    Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
     gone(); go('#errands/new'); return;
   }
-  const s = yes ? slip({ book: book.id, agent: () => o.view.agent, question: () => o.view.words, cancel: () => errand(o, false), gone }) : null;
+  const s = o.slip = yes ? slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone }) : null;
   o.view.draw({ slip: s });
   if (s) s.focus(); else o.view.focus();
 }
