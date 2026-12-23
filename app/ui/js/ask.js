@@ -3,7 +3,7 @@
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { on } from './bus.js';
-import { addressee, blockIn, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
+import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges } from './mind/dialogue.js';
@@ -16,8 +16,9 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
 
-/* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out }. about is what it asks about
-   (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for. */
+/* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
+   (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
+   from where the keyboard was. */
 let open = null;
 let draft = ''; // words you wrote and did not send
 
@@ -175,7 +176,11 @@ export function closeAsk() {
   if (!open) return;
   const o = open; open = null;
   draft = o.view.words.trim();
+  const here = o.view.el.contains(document.activeElement);
   leave(o);
+  if (!here) return;
+  const gloss = o.from?.closest('.gloss') && o.at.item?.el; // opened from its few words in the margin: they stand there anew
+  giveBack((gloss && gloss.querySelector('.gloss-toggle')) || o.from);
 }
 let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was. */
@@ -213,7 +218,7 @@ const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
 function begin(about, { id = null, turns = [], crux = null } = {}) {
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     send: words => send(o, words),
     stop: () => stop(o),

@@ -401,6 +401,35 @@ try {
     must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
   });
 
+  await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {
+    const on = () => page.evaluate(() => { const e = document.activeElement; return e.closest('.gloss') ? 'gloss' : e.id || e.className.split(' ')[0] || e.tagName; });
+    const opened = async how => {
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await how();
+      await slip.waitFor();
+    };
+    const closed = async (how, where, what) => {
+      await how();
+      await slip.waitFor({ state: 'detached' });
+      must((await on()) === where, `${what}: the keyboard is at ${await on()}`);
+    };
+    const esc = () => page.keyboard.press('Escape'), x = () => page.click('.dlg > .dl-close');
+    await page.locator('.reader .column').first().focus();
+    await opened(() => page.keyboard.press('@'));
+    await closed(esc, 'column', 'Esc, on the page');
+    await opened(() => page.keyboard.press('@'));
+    await closed(x, 'column', '×, on the page');
+    await opened(() => page.click('#ask'));
+    await closed(esc, 'column', 'opened with the pointer'); // on the button, Space would open it again instead of turning the page
+    await page.keyboard.press('Tab');
+    await page.locator('#ask').focus();
+    await opened(() => page.keyboard.press('Enter'));
+    await closed(esc, 'ask', 'from the bar');
+    await page.locator('.margin.left .gloss button').first().focus();
+    await opened(() => page.keyboard.press('Enter'));
+    await closed(esc, 'gloss', 'from an answer in the margin');
+  });
+
   await runner.check('where there is no margin it is about the thing in hand, also with a single agent', async () => {
     here = ['claude'];
     await at('library');

@@ -1,7 +1,7 @@
 /* Asking an agent to arrange the page or the graph: which requests those are, what the agent is told,
    and carrying out what it asks for through the agents' hand. */
 import { A, agentName } from './archive.js';
-import { blockIn, buildCard, cardButton, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
+import { blockIn, buildCard, cameFrom, cardButton, giveBack, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
 import { h, md } from './dom.js';
 import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
@@ -205,7 +205,10 @@ export function closeArrange() {
   if (!active) return;
   const S = active; active = null;
   S.ctrl.abort();
-  if (S.at) { takeCardAway(S.at); settleCard(S.at); }
+  if (!S.at) return;
+  const here = (S.at.dock || S.at.item.el).contains(document.activeElement);
+  takeCardAway(S.at); settleCard(S.at);
+  if (here) giveBack(S.from);
 }
 
 /** A place is about to be drawn. The card stays if it floats over the same place (or the same graph). */
@@ -313,7 +316,7 @@ export function startArrange({ agent, request, place, blockId = null }) {
   closeArrange();
   store.set('lastAgent', agent);
   const now = arrangeState(place);
-  const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null };
+  const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null, from: cameFrom() };
   const card = arrangeCard(S, 'arranging'), wait = waiting('arranging…');
   card.foot.append(wait.el, cardButton('Cancel', closeArrange, 'ans-cancel'));
   stand(S, card);
