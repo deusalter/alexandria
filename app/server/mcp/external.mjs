@@ -513,7 +513,8 @@ export async function summarizeReadableArchive(archiveDir) {
   let excludedMemories = 0;
   const idNow = entryIdNow(archiveMap);
   for (const m of entries) {
-    if (matchExclusion(exclusions, idNow(m.rel_path, m.id), { kind: 'memory' }, archiveMap)) excludedMemories += 1;
+    const id = idNow(m.rel_path, m.id);
+    if (!id || matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap)) excludedMemories += 1;
     else memories += 1;
   }
 
