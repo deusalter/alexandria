@@ -5,10 +5,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { closeArchiveIndex } from '../server/archive.mjs';
+import { resolveCheck, runCheck } from '../server/check/index.mjs';
 import { runCalibreImport } from '../server/import/calibre.mjs';
 import { importBuffer, detectImportFormat } from '../server/import/index.mjs';
 import { epubFromMobi } from '../server/import/mobi.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { calibreLibrary, picture } from './helpers/calibre-library.mjs';
 import { bothKindles, newerKindle, olderKindle, palmText } from './helpers/kindle-file.mjs';
 
@@ -205,6 +208,23 @@ await check('damaged files, cut off or with wrong bytes, end in a plain sentence
   await fs.mkdir(archive);
   for (const bytes of readable.filter((_, i) => i % 12 === 0)) {
     await importBuffer(archive, bytes, 'damaged.mobi', { onDuplicate: 'rename' }).then(() => {}, (err) => assert.ok(err.statusCode >= 400 && err.statusCode < 500, err.stack));
+  }
+});
+
+await check('a chapter and a picture that are lost come back from the Kindle file kept beside the book', async () => {
+  for (const [bytes, name] of [[olderKindle(older), 'harbour.mobi'], [newerKindle(newer), 'harbour.azw3']]) {
+    const { archive, dir } = await read(bytes, name);
+    const look = () => runCheck(archive, { retryMs: 0, synced: false, full: true });
+    assert.deepEqual((await look()).items, []);
+    const lost = [path.join(dir, 'text', (await fs.readdir(path.join(dir, 'text'))).sort()[1]), path.join(dir, 'assets', (await fs.readdir(path.join(dir, 'assets'))).sort()[0])];
+    const were = await Promise.all(lost.map((f) => fs.readFile(f)));
+    for (const f of lost) await fs.rm(f);
+    const { items } = await look();
+    assert.deepEqual(items.map((i) => i.fix.kind), ['book'], name + ': ' + JSON.stringify(items));
+    await resolveCheck(archive, { id: items[0].id });
+    for (const [i, f] of lost.entries()) assert.ok(were[i].equals(await fs.readFile(f)), name + ': ' + path.basename(f));
+    closeNoteIndex(archive);
+    await closeArchiveIndex(archive);
   }
 });
 
