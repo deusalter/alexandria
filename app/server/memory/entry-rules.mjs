@@ -5,10 +5,17 @@ import { slugify } from '../fs-atomic.mjs';
 const names = (rule, file) => Boolean(file && rule.files?.includes(file));
 const stem = (file) => file.replace(/\.md$/i, '');
 
-/** What a rule read from the disk says about its files: `{ files, was }`, or {}. */
+/** What a rule read from the disk says about its files: `{ files, was, id }`, or {}. */
 export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
-  return files.length ? { files, ...(typeof rule.was === 'string' && rule.was ? { was: rule.was } : {}) } : {};
+  const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
+  return files.length ? { files, ...Object.fromEntries(said.map((key) => [key, rule[key]])) } : {};
+}
+
+/** The mark with the `id` that is written in its file: then it also holds when that file has another name and other words. */
+export function withIdOfFile(rule, ids) {
+  const id = rule.files?.map((f) => ids.wrote.get(f)).find(Boolean);
+  return id && id !== rule.id ? { ...rule, id } : rule;
 }
 
 /**
@@ -32,7 +39,7 @@ export function rulesOfOthers(rules, ref, ids, { strip = true, wait = false } = 
     (x.ref === ref ? moving : out).push(strip && files ? { ...x, files } : x);
   }
   while (moving.length) {
-    const { was = null, ...rule } = moving.pop();
+    const { was = null, ...rule } = withIdOfFile(moving.pop(), ids);
     const file = rule.files.find((f) => idOf.has(f));
     if (!file && !wait) continue;
     const away = wait && rule.files.some((f) => !ids.names.has(f)) ? was || rule.ref : null;
@@ -64,15 +71,29 @@ export function rulesOfOthers(rules, ref, ids, { strip = true, wait = false } = 
  * those of a rule that names its files, because it may be about an entry that has another id by now.
  */
 export function idsTaken(rules, ids) {
-  return new Set([...ids.carried, ...ids.given.keys(), ...[...rules.items, ...rules.allow].filter((x) => x.files).flatMap((x) => [x.ref, x.was || x.ref])]);
+  return new Set([...ids.carried, ...ids.given.keys(), ...[...rules.items, ...rules.allow].filter((x) => x.files).flatMap((x) => [x.ref, x.was || x.ref, x.id || x.ref])]);
 }
 
-/** The files a new rule for `ref` names: that of its entry when it has no `id` in it, and those its rule had. */
+/**
+ * The files a new rule for `ref` names: that of its entry when it has no `id` in it or another file has the same
+ * one, and those its rule had.
+ */
 export function filesFor(rules, ref, ids) {
-  const { file, long } = ids.given.get(ref) || {};
+  const { file, long: other, says } = ids.given.get(ref) || {};
+  const long = other || (says && [...ids.given.values()].some((x) => x.says === says && x.file !== file));
   const before = rules.filter((x) => x.ref === ref && names(x, file)).flatMap((x) => x.files);
   const files = [...new Set([...before, ...(long ? [file] : [])])];
   return files.length ? { files } : {};
+}
+
+/**
+ * The mark of an entry that has the same `id` written in it as the entry `ref`: one of them is a copy of the other.
+ * Only one is known by that id, and which one changes as files come and go.
+ */
+export function ruleOfTwin(items, ref, ids) {
+  const { file, says } = ids.given.get(ref) || {};
+  if (!says) return null;
+  return items.find((x) => (says !== ref && x.ref === says) || x.was === says || x.id === says || x.files?.some((f) => f !== file && ids.wrote.get(f) === says)) || null;
 }
 
 /** Whether a rule still holds for the entry `ref` after its own was taken away: then only an opening opens it. */
@@ -87,14 +108,15 @@ export function heldByOthers(rules, before, ref, ids) {
  * - a rule that waited for its file has the id of that one when it is back;
  * - an entry that was given an `id` of its own since has a rule for that id too.
  * What you opened to agents is never opened for another file: it is listed under the id its entry has now, and given
- * up when the entry is gone and another has its id.
+ * up when the entry is gone and another has its id. When it has the id of a private one that is gone, the rule of
+ * that one waits for its file.
  */
 export function learnFiles({ items, allow }, ids) {
   let news = false;
   const idOf = new Map([...ids.given].map(([id, { file }]) => [file, id]));
   const learn = (rule) => {
     if (rule.was && idOf.has(rule.files[0])) {
-      const { was, ...back } = rule;
+      const { was, ...back } = withIdOfFile(rule, ids);
       const id = idOf.get(rule.files[0]);
       news = true;
       return items.some((x) => x.ref === id) ? back : { ...back, ref: id };
@@ -112,6 +134,18 @@ export function learnFiles({ items, allow }, ids) {
     return id ? [{ ...rule, ref: id }] : [];
   };
   const next = { items: items.map(learn), allow: allow.flatMap(open) };
+  for (const rule of [...next.allow]) {
+    const { ref } = rule;
+    const file = rule.files?.find((f) => f === ids.given.get(ref)?.file);
+    if (!file || next.items.some((x) => names(x, file)) || !next.items.some((x) => x.ref === ref)) continue;
+    news = true;
+    // Two computers can say so: a mark that names no file is about the one that has the id.
+    if (next.items.some((x) => x.ref === ref && !x.files)) {
+      next.allow = next.allow.filter((x) => x !== rule);
+      continue;
+    }
+    next.items = rulesOfOthers(next.items, ref, ids, { strip: false, wait: true });
+  }
   const said = new Set(next.items.map((x) => x.ref));
   for (const [id, { file, long }] of ids.given) {
     if (long || said.has(id)) continue;
