@@ -13,13 +13,13 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
   const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'On Lighthouses', 'Kelp'][i % 5] + ' ' + i, short: '', author: authors[i % 26], authorSort: authors[i % 26],
     year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4, collections: i % 3 ? [] : ['Sea'] }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
-const open = async (n, size, state = {}, query = '') => {
+const open = async (n, size, state = {}, query = '', keys = {}) => {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
   await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
-  await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: 'window.ALEXANDRIA_STATE = ' + JSON.stringify(state) }));
+  await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `window.ALEXANDRIA_STATE = ${JSON.stringify(state)}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ keys })}` }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
@@ -39,6 +39,7 @@ const wrong = (page) => page.evaluate(() => {
   return out;
 });
 const title = (page) => page.locator('.lib-title').innerText();
+const onShelf = (page) => page.locator('.shelf [role=option]').evaluateAll((all) => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((b) => b.id.replace('book-', '')).join(' '));
 
 try {
   const cases = [3, 10, 80, 500].flatMap((n) => [[1280, 800], [1920, 1080]].map((size) => [n, size]));
@@ -49,6 +50,17 @@ try {
     ok(await page.locator('.lib-index').isVisible() === scrolls, `the letters belong beside a shelf that scrolls, and only there: ${await page.locator('.shelf').evaluate((e) => [e.scrollHeight, e.clientHeight, e.querySelectorAll('.m-row').length].join())}`);
     await page.close();
   }); }));
+
+  await runner.check('it opens by what you had open last, once you have opened something, and by nothing you did not choose', async () => {
+    const day = (n) => (Date.now() - n * 864e5) * 1000, place = { textId: 't', block: null, at: 0, book: 0 }, order = (p) => p.locator('.lib-lead h1 button').last().innerText();
+    let p = await open(5, [1280, 800], {}); ok(/by date added/.test(await order(p)), 'nothing opened yet: ' + await order(p)); await p.close();
+    const read = { 'place.w1': place, 'place.w3': place, 'place.w0': place, libSel: 'w2' }, keys = { 'place.w1': day(3), 'place.w3': day(0), 'place.w0': day(90), libSel: day(2) };
+    p = await open(5, [1280, 800], read, '', keys); ok(/last opened first/.test(await order(p)), await order(p)); const shelf = await onShelf(p); ok(/^w3 w1 w0 /.test(shelf), shelf);
+    ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'what you opened since you chose is in hand');
+    ok(/Today[^]*This week[^]*Earlier[^]*Not opened yet/.test(await p.locator('.shelf').innerText()), await p.locator('.shelf').innerText());
+    await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[013]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
+    p = await open(5, [1280, 800], { ...read, libSort: 'title' }, '', keys); ok(/by title/.test(await order(p)), 'what you chose stays'); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w2', 'and so does the book in hand'); await p.close();
+  });
 
   const page = await open(500, [1280, 800], { libSort: 'author' });
   await runner.check('End, Home and the arrows go through all 500, and the shelf follows', async () => {
