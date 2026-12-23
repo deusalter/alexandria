@@ -22,3 +22,24 @@ Project Gutenberg's name is kept out of what ships (the file, the app, its credi
 ## A rebuild is a request of its own
 
 Every rebuild adds about 10 MB to the history of the repository for good. Rebuild rarely, and put nothing else in that pull request, so that the new file can be judged alone. Say what changed in the words and why it is worth the room.
+
+## Your own dictionaries
+
+Put them in your archive, in a folder named for the language they explain, by its code or its English name:
+
+```
+<archive>/dictionaries/la/…      Latin
+<archive>/dictionaries/grc/…     Ancient Greek
+<archive>/dictionaries/fr/…      French
+```
+
+The files may sit in folders of their own inside it, as they come when unpacked. They are read where they are, never written and never copied elsewhere by the dictionary. A backup of your archive includes them; the daily history does not.
+
+Two formats are read:
+
+- **StarDict:** `name.ifo`, `name.idx` (or `.idx.gz`), `name.dict` or `name.dict.dz`, and `name.syn` if it has one. Lewis and Short and Liddell and Scott are published in this form.
+- **Tab-separated:** `name.tsv` or `name.tab`, UTF-8, one entry to a line: the word, a tab, the meaning. Other forms of the word may follow it after `|`, and `\n` in the meaning starts a new line.
+
+An inflected Latin or Greek word is found only through the dictionary's own list of forms (`.syn`, or the words after `|`): nothing here parses the language. Accents, breathings and macrons do not matter, and in Latin neither does i against j or u against v. Markup in an entry is shown as plain text: no links, pictures or scripts.
+
+A file that cannot be read is left out and named, with why, in `GET /api/dictionary/list`; the others still answer. Links (symlinks) are not followed. A list of words over 64 MB is not opened.

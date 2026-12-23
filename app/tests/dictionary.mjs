@@ -87,6 +87,14 @@ await check('the transcription’s broken words and prose are not forms of anyth
   for (const [word, of] of [['me', 'i'], ['spoke', 'speak'], ['went', 'go']]) assert.ok(answered(word).includes('>' + of), word + ': ' + answered(word));
 });
 
+await check('old verb forms, endings and the table’s broken lines do not lead to another word', () => {
+  for (const [word, of] of [['canst', 'can'], ['hadst', 'have'], ['wouldst', 'will'], ['shalt', 'shall']]) assert.ok(answered(word).includes('>' + of), word + ': ' + answered(word));
+  for (const [word, wrong] of [['canst', 'cane'], ['hadst', 'hade'], ['cares', 'car'], ['hopes', 'hop'], ['can', 'begin'], ['dog', 'dogtooth'], ['well', 'welldrain']]) {
+    assert.ok(!answered(word).includes('>' + wrong), word + ' gave ' + wrong);
+  }
+  for (const [word, of] of [['hid', 'hide'], ['slid', 'slide'], ['bit', 'bite'], ['protozoa', 'protozoan'], ['glasses', 'glass'], ['goes', 'go'], ['churches', 'church'], ['cares', 'care'], ['hopes', 'hope']]) assert.ok(answered(word).includes('>' + of), word);
+});
+
 await check('old forms, old spellings and elisions are read', () => {
   for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
     assert.ok(answered(word).includes(`>${of}`), `${word}: ${answered(word)}`);
@@ -219,6 +227,12 @@ try {
     assert.equal(body.places.length, 5);
     assert.ok(body.places.every((p) => p.kind === 'passage' && p.textId !== 't-lantern-2' && p.blockId && p.snippet.length));
     assert.equal((await get('lookup?word=lantern&places=0')).body.places, undefined);
+  });
+
+  await check('a word picked up with an opening quote is still read as what it is', async () => {
+    const { body } = await get(`lookup?places=0&word=${encodeURIComponent('‘tis')}`);
+    assert.deepEqual([...new Set(body.entries.map((e) => e.word.toLowerCase()))].filter((w) => w === 'ti'), []);
+    assert.ok(body.entries.some((e) => e.word.toLowerCase() === 'it'), JSON.stringify(body.entries.map((e) => e.word)));
   });
 
   await check('the chapter you are reading cannot crowd out the other places', async () => {

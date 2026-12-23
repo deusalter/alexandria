@@ -5,6 +5,7 @@ import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
 import { lookup } from './english.mjs';
+import { lookupYours } from './yours.mjs';
 
 const PLACES = 5;
 const ID = /^[^/\\.][^/\\]*$/;
@@ -104,17 +105,29 @@ async function placesOf(archiveDir, forms, here) {
   return out;
 }
 
+/**
+ * The dictionaries of yours that may answer for a language. Books of ancient Greek are often marked as Greek, so a
+ * Greek passage with no modern Greek dictionary is answered from an ancient one, which each entry names.
+ */
+const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
+
 export async function lookUp(archiveDir, asked) {
   const language = await passageLanguage(archiveDir, asked);
   const [joined, hyphened] = spellings(asked.word);
-  const covered = language.code === 'en';
+  const builtIn = language.code === 'en';
+  const meanings = async (word) => {
+    const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
+    return { ...yours, entries: [...(builtIn ? lookup(word) : []), ...yours.entries] };
+  };
   let word = joined;
-  let entries = covered ? lookup(joined) : [];
-  if (covered && !entries.length && hyphened) {
-    entries = lookup(hyphened);
-    if (entries.length) word = hyphened;
+  let result = await meanings(joined);
+  if (!result.entries.length && hyphened) {
+    const other = await meanings(hyphened);
+    if (other.entries.length) { word = hyphened; result = other; }
   }
-  const answer = { word, language, dictionary: covered, found: entries.length > 0, entries };
+  const { entries, skipped } = result;
+  const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };
+  if (skipped.length) answer.skipped = skipped;
   if (asked.places !== false) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".
     const forms = [...new Set([word, ...entries.filter((e) => e.form).map((e) => e.word)].map((w) => w.toLowerCase()))].slice(0, 3);
