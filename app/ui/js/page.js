@@ -11,7 +11,7 @@ export const layoutMargins = P => P.lay?.();
 
 /** Asks the theme to draw around the page. */
 export function drawFurniture(P) {
-  P.furniture.innerHTML = '';
+  P.furniture.innerHTML = ''; P.onProgress = null;   // the last theme's marks went with it
   slot('furniture', P.furniture, { surface: state.route.surface, page: P, items: P.items, progress: P.progress, title: P.title, light: state.light });
 }
 

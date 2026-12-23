@@ -1,0 +1,29 @@
+/**
+ * Words without the signs a person leaves out when they type them to find something: Greek accents and breathings,
+ * Arabic vowel signs and lengthening strokes, Hebrew points, the dots of the Russian ё. The closing sigma is a sigma.
+ * SQLite's own tokenizer takes accents only from Latin letters, so both the text it is given and what is asked of it go
+ * through here first. Other scripts are left as they are: there a sign makes another letter (й, が, क़).
+ */
+const MARKED = /[\u0370-\u03ff\u1f00-\u1fff\u0401\u0451\u0591-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const LETTERS = '[\\p{Script=Greek}\\p{Script=Arabic}\\p{Script=Hebrew}\\u0640\\u0401\\u0451]';
+const PIECE = new RegExp(`${LETTERS}\\p{M}*`, 'gu');
+
+const strip = (piece) => piece.normalize('NFD').replace(/[\p{M}\u0640]/gu, '').replace(/ς/g, 'σ');
+
+export function bare(text) {
+  const s = String(text || '');
+  if (!MARKED.test(s) && !/\u0435\u0308/i.test(s)) return s;
+  return s.normalize('NFC').replace(PIECE, strip);
+}
+
+/** The same in small letters, and for each of its letters where it stands in the text: from at[i] to end[i]. */
+export function bareWithPlaces(text) {
+  const s = String(text || ''), at = [], end = [];
+  let out = '';
+  for (const m of s.matchAll(/(?:[\ud800-\udbff][\udc00-\udfff]|[\s\S])\p{M}*/gu)) {
+    const piece = bare(m[0]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let i = 0; i < piece.length; i++) { at.push(m.index); end.push(m.index + m[0].length); }
+    out += piece;
+  }
+  return { text: out, at, end };
+}
