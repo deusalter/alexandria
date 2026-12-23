@@ -49,7 +49,7 @@ html[data-light=day] .book .plate img { mix-blend-mode: multiply; }
 html[data-light=night] .book .plate img { filter: brightness(.86); }
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-wrap: balance; }
 /* One that is larger than the column comes nearer: alone, on the paper of the book. */
-.book .plate img[role=button] { cursor: zoom-in; } .book .plate img.lent { visibility: hidden; }
+.book .plate img[role=button] { cursor: zoom-in; } .book .plate img.lent { opacity: 0; }   /* still there for the keyboard, which goes back to it before it has landed */
 .near-plate { position: absolute; inset: 0; z-index: 30; display: grid; grid-template-rows: minmax(0, 1fr) auto; color: var(--ink); outline: none; } .near-plate[hidden] { display: none; }
 .near-plate::before { content: ""; position: absolute; inset: 0; background: var(--leaf); }
 .near-stage { position: relative; overflow: hidden; touch-action: none; cursor: zoom-out; } .near-pic { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; cursor: zoom-in; }
