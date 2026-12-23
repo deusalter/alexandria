@@ -235,10 +235,11 @@ function open(x) {
   if (!x) return;
   if (x.more) { only = x.more; chosen = 0; look(); field.focus(); return; }
   const was = from, at = location.hash;
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
-  if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back);
-  else { go(x.hash); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); }
+  else { go(x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */

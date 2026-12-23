@@ -331,6 +331,24 @@ p.scene-break {
   break-inside: avoid;
 }
 
+figure.picture {
+  margin: 1.5em 0;
+  text-align: center;
+  text-indent: 0;
+  break-inside: avoid;
+}
+
+figure.picture img {
+  max-width: 100%;
+  max-height: 85vh;
+}
+
+figure.picture figcaption {
+  margin: 0.6em 1.5em 0;
+  font-size: 0.86em;
+  line-height: 1.4;
+}
+
 blockquote {
   margin: 1.2em 1.6em;
   padding: 0 0 0 1em;
@@ -556,7 +574,7 @@ ${bodyHtml}
 `;
 }
 
-function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null }) {
+function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map() }) {
   const footnotes = []; // { num, blocks }
   const usedFootnoteLabels = new Set();
   let imageAltCount = 0;
@@ -570,6 +588,7 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
     citationStyle,
     smartTypography,
     footnotes,
+    pictures,
     usedFootnoteLabels,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
@@ -664,6 +683,10 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
       parts.push(`<h${level}>${html}</h${level}>`);
       afterBreak = true;
+    } else if (block.type === 'figure') {
+      ctx.pictures.set(block.src, block.picture);
+      const caption = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
+      parts.push(`<figure class="picture"><img src="${escapeXml(block.src)}" alt="${escapeXml(block.alt)}"/>${caption ? `<figcaption>${caption}</figcaption>` : ''}</figure>`);
     } else if (block.type === 'sceneBreak') {
       parts.push('<p class="scene-break" aria-label="Scene break">* * *</p>');
       afterBreak = true;
@@ -896,6 +919,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   let partCounter = 0;
   let firstBodyHref = null;
   let totalFootnotes = 0;
+  const shown = new Map(); // the pictures that stand in it, by their address
 
   ms.chapters.forEach((ch, idx) => {
     const chOrder = ch.order || idx + 1;
@@ -930,7 +954,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     const chPlan = citePlan.chapterPlans.get(ch);
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(
       chPlan ? chPlan.splicedMarkdown : ch.rawText,
-      { smartTypography }
+      { smartTypography, pictures: ms.pictures }
     );
     const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
     const chDisplayTitle = rawTitle ? (smartTypography ? smartenText(rawTitle) : rawTitle) : '';
@@ -940,6 +964,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       citationStyle,
       smartTypography,
       chapterCitations: chPlan ? chPlan.citationMap : null,
+      pictures: shown,
     });
     const h1Html = headingInlines
       ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)
@@ -984,6 +1009,11 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     const tocItem = { type: 'chapter', title: tocLabel, href: chFile };
     if (currentPartToc) currentPartToc.children.push(tocItem);
     else tocEntries.push(tocItem);
+  });
+
+  [...shown].forEach(([src, picture], i) => {
+    manifest.push({ id: `picture-${i + 1}`, href: src, mediaType: picture.mime });
+    oebpsFiles.push({ relPath: src, data: picture.data });
   });
 
   // Ensure even an empty manuscript has at least one valid body content document in spine and TOC.
