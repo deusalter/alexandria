@@ -35,6 +35,7 @@ export function paintFor(what, wear) {
   forgive();
   if (!place) go('#graph/pictures');
   paint(what, (c, img) => setTimeout(() => place && last === c.id && (place.fly(c, img), wear(c.id, from)), 1600)); // long enough to have seen it
+  place?.watch(); // you may have been at another picture
 }
 
 // ---------- your graph in pencil ----------
@@ -102,6 +103,7 @@ export function picturesPlace(main, graph) {
   strip.addEventListener('scroll', () => {
     clearTimeout(resting);
     resting = setTimeout(() => {
+      if (gone) return; // its last word comes when the place has been left, and would send you to the first sheet next time
       const x = strip.scrollLeft;
       const near = [...strip.children].reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a), strip.firstChild);
       if (near) settle(near.dataset.id);
@@ -406,6 +408,11 @@ export function picturesPlace(main, graph) {
       bring(c.id, { slow: !words });
       if (words) said.textContent = words;
       return sheets.get(c.id)?.img;
+    },
+    /** The sheet that is being painted, in the middle and under your hand: before the first time it asks you something. */
+    watch() {
+      bring(BLANK);
+      strip.focus({ preventScroll: true });
     },
     /** Said where you were waiting for it; anywhere else you are told. */
     failed(words) {

@@ -358,7 +358,8 @@ try {
     assert.ok(!/graph\.wear":/.test(elsewhere(null)), 'it is offered one where none is kept');
     const read = (verb, params) => validateDirectives([{ verb, target: {}, params }], { scope: 'shell', agent: 'claude' }).valid;
     assert.equal(read('graph.compose', { graph: 'planet', wish: 'the sea at night' }).length, 1);
-    assert.equal(read('graph.compose', { graph: 'cartography' })[0]?.params.graph, undefined, 'a graph there is not');
+    assert.equal(read('graph.compose', { wish: 'the sea at night' }).length, 1, 'the open graph needs no name');
+    assert.equal(read('graph.compose', { graph: 'cartography', wish: 'winter' }).length, 0, 'another graph would be painted instead');
     assert.equal(read('graph.wear', { id: 'harbour-in-fog' })[0].params.id, 'harbour-in-fog');
     assert.equal(read('graph.wear', {}).length, 0);
   });
