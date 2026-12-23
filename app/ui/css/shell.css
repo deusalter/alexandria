@@ -246,29 +246,25 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 /* A place ends where the hand begins, so nothing in it lies under the hand. Words you read or write keep their lines instead:
    there it stands over the margin, and so it does in a window too narrow for both. */
 @media (min-width: 1200px) { html:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open #main { right: var(--hand-w); } }
-body { --hand-w: 380px; } body.hand-slim { --hand-w: 272px; }
-#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: 18px 22px 40px; font-family: var(--f-label); }
-.hand-head { display: flex; justify-content: space-between; align-items: baseline; }
-.hand-head h2 { font: 400 26px var(--f-display); margin: 0; }
-.hand-head .x { font-size: 12px; color: var(--ink-soft); }
-.hand-none { font-size: 15px; color: var(--ink-soft); margin: 14px 0 0; }
-.lh { margin: 20px 0 6px; }
-.hlog { list-style: none; padding: 0; margin: 0; }
-.he { padding: 9px 0 9px 12px; border-left: 3px solid var(--p-claude); margin-bottom: 8px; font-size: 13.5px; line-height: 1.4; }
-.he[data-agent=codex] { border-left-color: var(--p-codex); } .he[data-agent=antigravity] { border-left-color: var(--p-antigravity); }
-.he .hr { font-size: 13px; margin-top: 3px; background: none !important; color: var(--ink-soft) !important; padding: 0 !important; filter: none !important; }
-.he .hr::before, .he .hr::after { display: none !important; }
-.he.st-refused { border-left-style: dashed; }
-.he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
-.he .hw { color: var(--accent); margin-top: 3px; }
-.he.st-stepped-back, .he.st-superseded { color: var(--ink-soft); border-left-style: dotted; }
+body { --hand-w: min(calc(340 * var(--u)), 60vw); }
+#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
+:where(#hand) :is(p, ol, h2, h3) { margin: 0; padding: 0; }
+.hand-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
+.hand-head h2 { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; }
+.hand-head .word, .hand-ctl .word { font-size: var(--t-2); }
+.hand-ctl { display: flex; flex-wrap: wrap; column-gap: var(--s-4); margin-top: var(--s-2); }
+.hand-none { padding-top: var(--s-3); color: var(--ink-soft); }
+.hlog { list-style: none; margin-top: var(--s-3); }
+.he { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-3); padding: var(--s-3) 0; border-top: 1px solid var(--rule); }
+.he .mk-name { font-weight: inherit; } .he .mk-name[data-agent=claude] { font-family: var(--f-claude); } .he .mk-name[data-agent=codex] { font-family: var(--f-codex); } .he .mk-name[data-agent=antigravity] { font-family: var(--f-antigravity); }
+.he .hn { font-size: var(--t-1); line-height: calc(var(--t-3) * var(--l-3)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.he :is(.hr, .hw, .ho) { grid-column: 1 / -1; margin-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-3); color: var(--ink-soft); }
+.he .hw { color: var(--accent); }
+.he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
+.hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
+.views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); white-space: normal; text-align: left; }
+body.holding .hand-was { background: var(--wash-2); }
 .empty { padding: 6px 0; }
-.hand-ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
-.hand-ctl button, .view { font-size: 13px; padding: 6px 10px; border: 1px solid var(--ink); }
-.hand-ctl button:disabled { opacity: .45; cursor: default; }
-.views { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.given { margin-top: 22px; }
-.given pre { font: 11px/1.45 var(--f-mono); white-space: pre-wrap; background: color-mix(in srgb, var(--ink) 5%, transparent); padding: 10px; max-height: 300px; overflow: auto; }
 #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); max-width: calc(760 * var(--u)); }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
 .err { padding: 40px; color: var(--accent); }
@@ -280,17 +276,6 @@ button { text-transform: inherit; letter-spacing: inherit; }
 .your-reply .label, .contest .label { color: var(--ink-soft) !important; opacity: 1 !important; }
 .glosses-folded .gloss .who { display: block; }
 
-/* the hand, slim: the log only, narrow enough to stay open while reading */
-.hand-head .hb { display: flex; gap: 12px; }
-.hand-head .slim-btn { font-size: 12px; color: var(--ink-soft); }
-body.hand-slim #hand { padding: 14px 16px 30px; }
-body.hand-slim #hand .given, body.hand-slim #hand .he .hr, body.hand-slim #hand .views, body.hand-slim #hand .lh.vh { display: none; }
-body.hand-slim #hand .hand-head h2 { font-size: 19px; }
-body.hand-slim .he { font-size: 12.5px; padding: 6px 0 6px 10px; margin-bottom: 4px; }
-body.hand-slim .hand-ctl button { font-size: 12px; padding: 4px 7px; }
-@media (min-width: 1500px) { body.hand-open.hand-slim #main { right: 272px; } body.hand-open.hand-slim { --margin-w: 262px; --gutter: 40px; } }
-.he.st-silent, .he.st-left { color: var(--ink-soft); }
-.he.st-sent .hw { color: var(--ink-soft); }
 html[data-surface=graph] #main { pointer-events: none; }
 
 /* agents' memory: an index and one item at a time, as calm as the reader */

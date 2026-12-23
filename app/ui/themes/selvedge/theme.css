@@ -204,7 +204,6 @@ html[data-theme=selvedge] .menu-foot {
 }
 html[data-theme=selvedge] .hand-head h2 {
   font-family: var(--f-display);
-  font-size: 28px;
   text-transform: none;
   letter-spacing: 0;
 }

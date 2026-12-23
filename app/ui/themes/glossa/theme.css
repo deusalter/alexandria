@@ -110,9 +110,6 @@ html[data-theme=glossa][data-light=night] {
 @media (max-width: 1320px) {
   html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
 }
-@media (min-width: 1500px) {
-  html[data-theme=glossa] body.hand-open.hand-slim { --margin-w: 244px; --gutter: 34px; }
-}
 
 /* Flat ungrained sheet: zero paper grain, zero shadows */
 html[data-theme=glossa] body {
@@ -1160,16 +1157,6 @@ html[data-theme=glossa] #hand {
 html[data-theme=glossa] .hand-head h2 {
   font-style: italic;
   font-weight: 300;
-}
-html[data-theme=glossa] .hand-ctl button,
-html[data-theme=glossa] .view {
-  border: 1px solid var(--rule);
-  font-variant-caps: all-small-caps;
-  letter-spacing: .08em;
-}
-html[data-theme=glossa] .hand-ctl button:hover,
-html[data-theme=glossa] .view:hover {
-  border-color: var(--ink);
 }
 html[data-theme=glossa] .he.st-stepped-back,
 html[data-theme=glossa] .he.st-superseded,

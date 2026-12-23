@@ -163,8 +163,6 @@ html[data-theme=engine] .hand-head h2 {
   font-family: var(--f-display);
   font-style: italic;
 }
-html[data-theme=engine] .hand-ctl button,
-html[data-theme=engine] .view,
 html[data-theme=engine] .vb {
   font-family: var(--f-mono);
   font-size: 11.5px;
@@ -172,8 +170,6 @@ html[data-theme=engine] .vb {
   border: 1px solid var(--ink);
   background: transparent;
 }
-html[data-theme=engine] .hand-ctl button:hover,
-html[data-theme=engine] .view:hover,
 html[data-theme=engine] .vb:hover {
   border-color: var(--p-you);
   color: var(--ink-you);

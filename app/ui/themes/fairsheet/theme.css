@@ -965,12 +965,6 @@ html[data-theme=fairsheet] #hand {
   border-color: var(--ink);
   font-family: var(--f-label);
 }
-html[data-theme=fairsheet] #hand .he {
-  border-left: 2px dashed var(--p-claude);
-}
-html[data-theme=fairsheet] #hand .he[data-agent=codex] {
-  border-left-style: dotted;
-}
 html[data-theme=fairsheet] #hand .he.st-stepped-back,
 html[data-theme=fairsheet] #hand .he.st-superseded,
 html[data-theme=fairsheet] #hand .he.st-silent,
