@@ -40,6 +40,8 @@ const said = (fn) => { try { fn(); return null; } catch (err) { return { status:
 // ---------- two books ----------
 
 const tide = Array.from({ length: 140 }, (_, i) => `<p height="0pt" width="1em">On day ${i + 1} the harbour master — a careful man — wrote “${i * 37 + 11} fathoms” into the book by the door, and said that the tide was as it had to be.</p>`).join('');
+// Kindle's tool leaves an empty link where a place was: a table full of them is still a table.
+const oil = `<table>${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((day, i) => `<tr><td>${day}</td><td>${i + 3} gallons</td></tr><a></a>`).join('')}</table>`;
 const older = {
   title: 'The Harbour Book',
   authors: ['Ada Tester', 'Ben Writer'],
@@ -50,7 +52,7 @@ const older = {
   html: '<html><head><guide><reference type="toc" title="Contents" {{list}} /></guide></head><body>'
     + '<p align="center"><font size="6"><b>The Harbour Book</b></font></p><mbp:pagebreak/>'
     + `[[quay]]<p height="3em" width="0pt" align="center"><font size="5"><b> Chapter 1. The Quay </b></font></p><p>Nobody was awake.<a {{note}}>[[back]]<sup>1</sup></a> The boats lay still.[[back2]]<a {{note2}}>[2]</a></p><p><img recindex="00002" alt="The quay by night"></p>${tide}<mbp:pagebreak/>`
-    + '[[light]]<p align="center"><b>Chapter 2. The Light</b></p><p>It turned all night, as {{pic:9}}lights do.</p><p>The oil came up by the stair.<sup>[[l3]]<a {{n3}}><u>[3]</u></a></sup></p><blockquote><blockquote> <a {{l3}}><u>[3]</u></a> From the town.</blockquote>[[n3]]<a></a></blockquote><p>In the morning it was put out.<a {{n4}}>[[l4]]4</a></p><blockquote>[[n4]]<a {{l4}}>4</a>. By hand.</blockquote>[[keeper]]<p><b>The Lamp &amp; Its Keeper</b></p><p>He was seventy, and climbed it twice a day.</p><mbp:pagebreak/>'
+    + '[[light]]<p align="center"><b>Chapter 2. The Light</b></p><p>It turned all night, as {{pic:9}}lights do.</p>' + oil + '<p>The oil came up by the stair.<sup>[[l3]]<a {{n3}}><u>[3]</u></a></sup></p><blockquote><blockquote> <a {{l3}}><u>[3]</u></a> From the town.</blockquote>[[n3]]<a></a></blockquote><p>In the morning it was put out.<a {{n4}}>[[l4]]4</a></p><blockquote>[[n4]]<a {{l4}}>4</a>. By hand.</blockquote>[[keeper]]<p><b>The Lamp &amp; Its Keeper</b></p><p>He was seventy, and climbed it twice a day.</p><mbp:pagebreak/>'
     + '<p>[[note]]<a {{back}}>1</a> Except for the cat.</p><p>It sat on the wall.</p>[[note2]]<p><a {{back2}}>[2]</a> And the gulls.</p><mbp:pagebreak/>'
     + '[[list]]<p><b>Contents</b></p><blockquote><blockquote><a {{quay}}>Chapter 1. The Quay</a></blockquote></blockquote><blockquote><blockquote><a {{light}}>Chapter 2. The Light</a></blockquote></blockquote></body></html>',
 };
@@ -95,6 +97,8 @@ await check('the older kind: words, chapters, notes, pictures, cover, and the fi
   assert.ok(!/filepos|recindex|pagebreak/.test(JSON.stringify(chapters)));
   assert.deepEqual(chapters[0].footnotes.map((f) => f.paragraphs.join('|')), ['Except for the cat.|It sat on the wall.', 'And the gulls.'], 'two marks that lead to each other are a note');
   assert.equal(chapters[0].blocks[0].text, 'Nobody was awake. The boats lay still.');
+  assert.match(chapters[1].blocks[1].text, /^Monday \| 3 gallons\n[\s\S]*Saturday \| 8 gallons$/);
+  chapters[1].blocks.splice(1, 1);
   theLight(chapters[1]);
   assert.equal((await fs.readdir(path.join(dir, 'assets'))).length, 1, 'the picture of the quay');
 });

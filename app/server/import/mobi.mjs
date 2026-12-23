@@ -316,6 +316,7 @@ function oldBook(raw, contents, pictures, decode) {
       const body = html
         .replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>|<\/?(?:html|body)\b[^>]*>|<head\b[^>]*>[\s\S]*?<\/head\s*>|<guide\b[^>]*>[\s\S]*?<\/guide\s*>/gi, '')
         .replace(/<a\b([^>]*?)\bfilepos\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, p, b) => `<a${a}href="${to(Number(p)) ? '../' + to(Number(p)) : ''}"${b}>`)
+        .replace(/<a\s*>\s*<\/a\s*>/gi, '') // where a place was: many of them make a table look like a list of links
         .replace(ONLY_A_LINK, '<p>$1</p>')
         .replace(/<img\b([^>]*?)\brecindex\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, n, b) => (pictures[Number(n) - 1] ? `<img${a}src="../${pictures[Number(n) - 1].name}"${b}>` : ''));
       return { name: file(i + 1), html: `<html><head><meta charset="utf-8"/></head><body>${withHeadings(decode(Buffer.from(body, 'latin1')), names)}</body></html>` };
