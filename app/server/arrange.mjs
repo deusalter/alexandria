@@ -1170,7 +1170,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           scope: activeScope,
           graph,
           agent,
-          state,
+          state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
         })
       : { valid: [], refused: [] };

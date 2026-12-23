@@ -53,27 +53,29 @@ const page = async () => {
     handDescription: 'place: graph (note:Garnet/Opal.md)\ntheme: mordant',
   };
 };
-let told = '';
+let told = '',
+  reply = '{"say":"As it is.","do":[]}';
 setAgentRunner(async (asked) => {
   told += asked.prompt;
-  return '{"say":"As it is.","do":[]}';
+  return reply;
 });
 setConversationRunner(async (asked) => {
   told += asked.prompt;
   asked.onDelta?.('As it is.');
   return 'As it is.';
 });
-const arrange = async (state) => {
+const arrange = async (state, graph = 'planet') => {
   told = '';
   const res = await fetch(`${base}/api/arrange`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ agent: 'claude', request: 'Make it calm', place: 'graph', graph: 'planet', state }),
+    body: JSON.stringify({ agent: 'claude', request: 'Make it calm', place: 'graph', graph, state }),
   });
   assert.match(await res.text(), /event: done/);
   assert.ok(told.length > 1000, 'the agent was asked');
   return told;
 };
+const LEFT = /"excluded":\[[^\]]*Garnet/;
 const ledger = async () => (await (await fetch(`${base}/api/privacy/outbound?limit=1`, { headers })).json());
 
 try {
@@ -90,7 +92,23 @@ try {
     assert.doesNotMatch(words, /garnet|opal|jasper/i);
     assert.match(words, /Fenwick/);
     const sent = JSON.stringify(await ledger());
-    assert.doesNotMatch(sent.replace(/"excluded":\[[^\]]*\]/g, ''), /opal|jasper/i, 'what is written down as sent is what was sent');
+    assert.doesNotMatch(sent.replace(/"excluded":\[[^\]]*\]/g, ''), /garnet|opal|jasper/i, 'what is written down as sent is what was sent');
+    assert.match(sent, LEFT, 'what was kept back is written down too');
+  });
+
+  await check('an answer that names no group there is: asked again, the agent is told the open ones only', async () => {
+    const before = reply;
+    reply = '{"say":"Closer.","do":[{"verb":"frame","target":{"motif":"Nowhere At All"},"params":{},"reason":"x"}]}';
+    const words = await arrange(await page(), 'celestial');
+    reply = before;
+    assert.match(words, /Nowhere At All/, 'asked a second time');
+    assert.match(words, /Available: .*Fenwick/);
+    assert.doesNotMatch(words, /garnet|opal|jasper/i);
+  });
+
+  await check('what the graph says of itself stays here as soon as anything is private, whatever it shows', async () => {
+    const words = await arrange({ theme: 'mordant', graphDescription: 'selected: “Gone Quarry”' });
+    assert.doesNotMatch(words, /quarry/i);
   });
 
   await check('a page that still shows an older graph: a name that is in none of the groups now is not passed on', async () => {
@@ -116,6 +134,7 @@ try {
     await res.text();
     assert.ok(told.length > 500, `the agent was asked (${res.status})`);
     assert.doesNotMatch(told, /garnet|opal|jasper|fenwick/i);
+    assert.match(JSON.stringify(await ledger()), LEFT);
   });
 } finally {
   resetAgentRunner();

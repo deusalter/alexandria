@@ -21,23 +21,18 @@ export async function privateGroups(archiveDir, graph) {
 
 /** What the page tells an agent of itself, as far as it speaks of the graph. As soon as anything is private: only the
     names of groups that are open now, not what the graph says of itself (it names every group and whatever is selected
-    in it), and the place without what is open there. → { state, excluded }, the groups left out for your own record. */
+    in it, as they were when it was drawn), and the place without what is open there. → { state, excluded }, the groups
+    left out for your own record. */
 export async function stateForAgents(archiveDir, state) {
   if (!state || typeof state !== 'object' || !(await getExclusions(archiveDir)).items.length) return { state, excluded: [] };
-  const { motifs, graphDescription, handDescription, ...rest } = state,
-    out = rest,
-    excluded = [];
+  const { motifs, graphDescription: _, handDescription, ...out } = state;
   if (typeof handDescription === 'string') out.handDescription = handDescription.replace(/^(place: \S+) \(.*\)$/m, '$1');
-  if (motifs === undefined && graphDescription === undefined) return { state: out, excluded };
+  if (!Array.isArray(motifs)) return { state: out, excluded: [] };
   const graph = await getCachedGraph(archiveDir),
     withheld = await privateGroups(archiveDir, graph),
-    names = i => String(graph.clusters[i].name || '').trim(),
-    shut = new Set([...withheld].map(names)),
-    open = new Set(graph.clusters.map((_, i) => names(i)).filter(name => !shut.has(name)));
-  const said = (Array.isArray(motifs) ? motifs : []).map(m => (typeof m === 'string' ? m.trim() : '')).filter(Boolean),
-    left = said.filter(name => open.has(name));
-  if (motifs !== undefined) out.motifs = left;
-  if (graphDescription !== undefined && !withheld.size && left.length === said.length) out.graphDescription = graphDescription;
-  for (const i of [...withheld].slice(0, 30)) excluded.push({ ref: graph.clusters[i].id, label: names(i) });
-  return { state: out, excluded };
+    nameOf = i => String(graph.clusters[i].name || '').trim(),
+    shut = new Set([...withheld].map(nameOf)),
+    open = new Set(graph.clusters.map((_c, i) => nameOf(i)).filter(name => !shut.has(name)));
+  out.motifs = motifs.filter(m => typeof m === 'string' && open.has(m.trim()));
+  return { state: out, excluded: [...withheld].slice(0, 30).map(i => ({ ref: graph.clusters[i].id, title: nameOf(i) })) };
 }
