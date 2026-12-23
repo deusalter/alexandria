@@ -514,6 +514,7 @@ html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
   padding-left: 12px;
 }
 /* What an agent says is read, so it is in ink; its sign, its name and its links keep its colour */
+html[data-theme=glossa] .gloss .gf { text-align: start; } /* a question of a line and a half is not stretched to the edge */
 html[data-theme=glossa] .gloss :is(.gt, .gx) { color: color-mix(in srgb, var(--ink) 90%, var(--a)); }
 html[data-theme=glossa] .gloss .gt {
   font-weight: 600;
