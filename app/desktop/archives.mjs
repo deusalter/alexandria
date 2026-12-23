@@ -109,7 +109,7 @@ export async function checkPortableFolderAccess(env = process.env, { checkWritab
     message: 'Alexandria Portable was opened from a folder without write permission.',
     detail:
       `Folder: ${dir}\n\n` +
-      'Alexandria cannot save files in this folder. Move Alexandria Portable to a folder you can write to, or continue and choose a writable folder for your archive.',
+      'Alexandria cannot save files in this folder. Move Alexandria Portable to a folder you can write to, or continue with your archive in another folder.',
   };
 }
 
@@ -254,6 +254,7 @@ export async function inspectArchiveFolder(dirPath) {
     countSubdirs(path.join(resolved, 'manuscripts')),
   ]);
 
+  const cutShort = bookCount > 0 && (await startersLeft(resolved)).length > 0;
   return {
     path: resolved,
     valid: true,
@@ -263,7 +264,8 @@ export async function inspectArchiveFolder(dirPath) {
     bookCount,
     manuscriptCount,
     empty: entries.length === 0,
-    canOfferStarterBooks: bookCount === 0 || (await startersLeft(resolved)).length > 0,
+    canOfferStarterBooks: bookCount === 0 || cutShort,
+    startersCutShort: cutShort, // some of the starter books are there already
   };
 }
 
