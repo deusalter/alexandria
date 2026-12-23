@@ -72,7 +72,7 @@ void main(){
   vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit) * uGain;
 #ifdef MADE
   vSpike = uDeco * madeRays; vLight = 0.0;
-  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : 1.6, madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
+  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : uGlyph > 0.0 ? 2.8 : 1.6, madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
   vCol = f_light(madeColour) * (1.0 + 0.35 * lit);
   vMade = vec2(min(1.0, energy * 1.25) * faintThin * uCG[clI] * vis * dim * madeSeen, madeLight * tw);
 #endif
