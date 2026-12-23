@@ -36,13 +36,14 @@ function leftOf(paths) {
   const say = (n, one) => (n ? (n === 1 ? 'a ' + one : `${n} ${one}s`) : null);
   return [say(drafts, 'draft'), say(pages, 'page')].filter(Boolean).join(' and ');
 }
-/** Why a day cannot come back now. Nothing was changed in any of these. */
+/** Why a day did not come back. That all is as it was is said only when it is known. */
 function whyNot(e) {
-  const said = e.status === 409 ? e.message : '';
-  if (/damaged/.test(said)) return 'A page of that day is damaged, so the day cannot be brought back.';
-  if (/Another computer/.test(said)) return 'Another computer is still bringing a day back. Open Alexandria there first.';
-  if (/interrupted/.test(said)) return 'An earlier day has not finished coming back. Close Alexandria and open it again.';
-  return 'It could not be brought back.';
+  const said = e.message || '', same = ' Everything is as it was.';
+  if (/stopped halfway/.test(said)) return 'It stopped halfway, and some pages are not back yet. Close Alexandria and open it again.';
+  if (e.status === 409 && /damaged/.test(said)) return 'A page of that day is damaged, so the day cannot be brought back.' + same;
+  if (e.status === 409 && /Another computer/.test(said)) return 'Another computer is still bringing a day back. Open Alexandria there first.';
+  if (e.status === 409 && /interrupted/.test(said)) return 'An earlier day has not finished coming back. Close Alexandria and open it again.';
+  return e.status ? 'It could not be brought back.' + same : 'Alexandria did not answer. Some pages may have come back.';
 }
 /** Pages of words can be read as they were; lists and settings of the app cannot. */
 const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
@@ -87,7 +88,7 @@ export function mount(main, route, ctx) {
         } catch (e) { console.error(e); toast('It could not be undone. What was there is kept as a day of its own.', 6000); }
         busy = false; page.removeAttribute('aria-busy');
       } } : null);
-    } catch (e) { console.error(e); toast(whyNot(e) + ' Everything is as it was.', 8000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
+    } catch (e) { console.error(e); kept.clear(); toast(whyNot(e), 8000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
     clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
   }
 
