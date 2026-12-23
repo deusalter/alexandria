@@ -229,7 +229,7 @@ try {
   });
 
   await runner.check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
-    const long = 'Words that fill the line before the link comes, so that it stands on the second one of them, not far from its end. ';
+    const long = 'Words that fill the line before the link comes, so that it is in the second one. ';
     put('Garden/Path.md', long + 'See [[Garden/Seen|what was seen]] there.\n\nThen [[Seen]] again.\n');
     await at('/n/Garden/Path.md');
     const to = page.locator('.mg-to:not([hidden])', { hasText: 'Seen' }), name = to.locator('.mg-title'), box = page.locator('.md-edit');
@@ -245,7 +245,7 @@ try {
     must((await off()) < 8, 'it is not beside its line');
     await page.locator('.sheet .md-block').first().click({ position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
-    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70), 'the words are not on two lines');
+    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70 && b.offsetHeight), 'the words are not on two lines');
     await page.waitForTimeout(100);
     must((await to.count()) === 1 && (await off()) < 8, 'it does not stand beside the line you write in');
     // Written on above it, it goes down with its line; changed itself, it stays.
