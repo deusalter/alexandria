@@ -15,6 +15,7 @@ import {
   retractMemoryEntry,
   getExclusions,
   entriesForRules,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -288,7 +289,19 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     };
   }
 
+  /**
+   * The rules about your entries, told first of the files that came or went. The app does this while it runs; an
+   * agent outside may ask while it is closed.
+   */
+  let learnt = { at: null, done: null };
+  function learnFirst() {
+    const at = fsSync.statSync(path.join(resolvedArchiveDir, 'memory', 'yours'), { throwIfNoEntry: false })?.mtimeMs;
+    if (at !== undefined && at !== learnt.at) learnt = { at, done: learnEntryRules(resolvedArchiveDir).catch(() => {}) };
+    return learnt.done;
+  }
+
   async function loadPrivacyContext({ needFootnotes = false } = {}) {
+    await learnFirst();
     const exclusions = await getExclusions(resolvedArchiveDir);
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };

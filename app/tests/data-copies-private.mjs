@@ -572,6 +572,42 @@ try {
     }
   });
 
+  await check('an agent outside that asks while the app is closed is told nothing of a copy, or of an entry with a new name', async () => {
+    const day = (on, text) => `---\ndate: ${on}\n---\n\nThe sextant of ${text}.\n`;
+    await put(yours('Rook'), day('2025-10-01', 'Rook'));
+    await put(yours('Aster'), day('2025-10-01', 'Aster'));
+    const ids = await until(['Rook', 'Aster']);
+    await shut(ids.Rook);
+    await allow(ids.Aster);
+    await srv.close();
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const told = async () => {
+      const said = JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'sextant' } } })).result);
+      return [said.includes('of Rook'), said.includes('of Aster')];
+    };
+    const soon = async (name) => {
+      // The index of the one that answers follows the files a moment later.
+      for (let i = 0; i < 20; i += 1) {
+        assert.deepEqual(await told(), [false, true], name);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    try {
+      await put(yours('Bryony'), day('2025-10-01', 'Rook'));
+      await soon('a copy, made before it asks');
+      await fs.rm(at(yours('Rook')));
+      await put(yours('Clover'), day('2025-10-01', 'Rook'));
+      await soon('another one, made while it asks');
+      await fs.rename(at(yours('Clover')), at(yours('Dahlia')));
+      await soon('with a new name');
+    } finally {
+      await mcp.close?.();
+      await open();
+    }
+    const now = await until(['Bryony', 'Dahlia', 'Aster']);
+    assert.deepEqual([await isExcluded(dir, now.Bryony), await isExcluded(dir, now.Dahlia), await isExcluded(dir, now.Aster)], [true, true, false]);
+  });
+
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {
     const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords of ${title}.\n`;
     const swap = async (a, b) => {

@@ -22,6 +22,7 @@ export {
   inferKindFromRef,
   resolveAnchorRef,
   entriesForRules,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   ancestorChainOf,
