@@ -97,14 +97,22 @@ try {
     assert.deepEqual([conflict.current.text, conflict.other.text], ['It broke at noon.\n', 'It broke at dawn.\n']);
   });
 
-  await check('when its chapter has another title since, it is a chapter of its own, and can be written on', async () => {
+  await check('it stays when its chapter gets another title; when that is removed, it is a chapter of its own and can be written on', async () => {
     const before = await titles();
     const storm = before.indexOf('Storm') + 1;
     await write(storm, 'It broke at noon.\n', 'The Gale');
+    assert.deepEqual((await versions()).map((c) => c.openRoute), [`#studio/${ms}/${String(storm).padStart(2, '0')}`]);
+    assert.deepEqual(await titles(), before.map((t) => (t === 'Storm' ? 'The Gale' : t)));
+    await write(1, (await draft())[0][1], 'Storm');
+    const whole = await ask('GET', `/api/manuscripts/${ms}/draft`);
+    await ask('PUT', `/api/manuscripts/${ms}/draft`, {
+      base: Object.fromEntries(Object.entries(whole.texts).map(([k, t]) => [k, t.rev])),
+      order: whole.manuscript.chapters.filter((c) => c.n !== storm).map((c) => ({ n: c.n, title: c.title })),
+      texts: {},
+    });
     assert.deepEqual(await versions(), []);
     const now = await draft();
-    assert.equal(now.length, before.length + 1);
-    assert.ok(now.some(([title, text]) => title === 'The Gale' && text === 'It broke at noon.\n'), JSON.stringify(now));
+    assert.equal(now.length, before.length);
     const at = now.findIndex(([, text]) => text === 'It broke at dawn.\n');
     assert.ok(at >= 0, JSON.stringify(now));
     const d = await ask('GET', `/api/manuscripts/${ms}/draft`);
@@ -118,7 +126,7 @@ try {
     const after = await draft();
     assert.equal(after.length, now.length, JSON.stringify([after, await files()]));
     assert.ok(after.some(([, text]) => text === 'It broke at dawn, and again.\n'));
-    assert.ok(after.some(([title, text]) => title === 'The Gale' && text === 'It broke at noon.\n'), 'And yours is as it was');
+    assert.ok(after.some(([title, text]) => title === 'Storm' && text === 'Nobody knew yet.\n'), 'And the others are as they were');
   });
 
   // Chapters whose files have no title in their names, or the same one, are only told apart by their numbers.
@@ -150,7 +158,7 @@ try {
     };
     const texts = async () => { const d = await get(); return d.manuscript.chapters.map((c) => d.texts[String(c.n).padStart(2, '0')]?.text); };
     const drop = (name) => fs.unlink(path.join(own, folder, `${name}.md`));
-    return { put, drop, move, save, pairs, texts, id };
+    return { put, drop, move, save, get, pairs, texts, id };
   };
 
   for (const [what, folder, one, two, three] of [
@@ -175,6 +183,28 @@ try {
         ['Two, mine.\n', 'Two, theirs.\n', `#studio/${m.id}/03`],
       ]);
       assert.deepEqual(await m.texts(), ['Before.\n', 'One.\n', 'Two, mine.\n', 'Three, mine.\n']);
+    });
+
+    await check(`also when you write on, give another title or remove a chapter, among chapters with ${what}`, async () => {
+      const m = await other(`${folder} 2`, [[`01 ${one}`, 'One.\n'], [`02 ${two}`, 'Two.\n'], [`03 ${three}`, 'Three.\n']]);
+      await m.save(() => ({ texts: { '03': 'Three, mine.\n' } }));
+      await m.put(`03 ${three}`, 'Three, theirs.\n');
+      await m.move();
+      const pair = [['Three, mine.\n', 'Three, theirs.\n', `#studio/${m.id}/03`]];
+      assert.deepEqual(await m.pairs(), pair);
+      await m.save(() => ({ texts: { '01': 'One, and more.\n' } }));
+      assert.deepEqual(await m.pairs(), pair, 'You wrote on in another chapter');
+      await m.save((d, order) => ({ order: order.map((c) => (c.n === 3 ? { ...c, title: 'Кода' } : c)) }));
+      assert.deepEqual(await m.pairs(), pair, 'It got another title');
+      const whole = await m.get();
+      await m.save((d, order) => ({ order: order.filter((c) => c.n !== 3) }));
+      assert.deepEqual(await m.pairs(), [], 'It was removed');
+      assert.deepEqual(await m.texts(), ['One, and more.\n', 'Two.\n', 'Three, theirs.\n']);
+      // Taken back in the Studio, which has not loaded the draft again in between.
+      const back = [...whole.manuscript.chapters.map((c) => ({ n: c.n, title: c.title }))];
+      await m.save((d) => ({ base: Object.fromEntries(['01', '02'].map((k) => [k, d.texts[k].rev])), order: back, texts: { '03': 'Three, mine.\n' } }));
+      assert.deepEqual(await m.pairs(), pair, 'It came back');
+      assert.deepEqual(await m.texts(), ['One, and more.\n', 'Two.\n', 'Three, mine.\n']);
     });
   }
 

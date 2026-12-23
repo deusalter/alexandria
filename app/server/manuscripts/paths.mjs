@@ -290,7 +290,7 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
   if (chNum != null) {
     for (const fileName of mdFiles) {
       const m = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-      if (m && parseInt(m[1], 10) === chNum) {
+      if (m && parseInt(m[1], 10) === chNum && !isKeptFromObsidian(fileName)) {
         return { file: fileName, fullPath: safeResolve(msDir, fileName) };
       }
     }
@@ -392,7 +392,8 @@ export async function discoverUnlistedChapters(
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
-    candidates.push({ fileName, ...readChapterName(fileName) });
+    // A chapter kept from Obsidian has the number of one that is gone, and may come back.
+    candidates.push({ fileName, ...readChapterName(fileName), ...(isKeptFromObsidian(fileName) ? { n: null } : {}) });
   }
 
   if (candidates.length === 0) return [];

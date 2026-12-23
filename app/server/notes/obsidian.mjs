@@ -21,7 +21,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
-import { copyOfNote, besideWhichKept, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
+import { copyOfChapter, copyOfNote, besideWhichKept, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -1945,18 +1945,18 @@ export async function importObsidianVault(
         }
       }
 
-      // What was kept beside a chapter goes where that chapter goes: many chapters may share a title, or have a
-      // file name without one, and then only the number says which of them it belongs to.
+      // What was kept beside a chapter goes where that chapter goes: only the number says which one it belongs to.
       const keptMoves = [];
       const key = (name) => name.normalize('NFC').toLowerCase();
+      const filesBefore = existingChapters.map((c) => String(c?.file || '')).filter((f) => diskFilesNow.has(f.toLowerCase()));
       for (const name of keptHere) {
         const beside = besideWhichKept(name);
-        const r = plannedRenames.find((p) => key(p.oldFile) === key(beside));
+        const keptNow = conflicts.some((c) => c.kept === `manuscripts/${msId}/${name}`);
+        const its = copyOfChapter(name, filesBefore)?.matchedSibling || (keptNow ? beside : null);
+        const r = its && plannedRenames.find((p) => key(p.oldFile) === key(its));
         if (r) keptMoves.push({ oldFile: name, newFile: keptBeside(r.newFile, name) });
-        // Its chapter is gone, and another one gets that name now: it stays a chapter of its own.
-        else if (!diskFilesNow.has(beside.toLowerCase()) && claimedFinalNames.has(beside.toLowerCase())) {
-          keptMoves.push({ oldFile: name, newFile: keptBeside(beside.replace(/\.md$/i, '-apart.md'), name) });
-        }
+        // Its chapter is gone, and another one may get that number now: it stays a chapter of its own.
+        else if (!its && /^\d+-./.test(beside)) keptMoves.push({ oldFile: name, newFile: name.replace(/^\d+-/, '') });
       }
       const keptLeaving = new Set(keptMoves.map((k) => k.oldFile.toLowerCase()));
       for (const [i, k] of keptMoves.entries()) {

@@ -121,17 +121,20 @@ export const besideWhichKept = (name) => name.replace(FROM_OBSIDIAN_RE, '$1$3');
 export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slice(besideWhichKept(name).length - '.md'.length);
 
 /**
- * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours: of the one
- * with its name, else of the only one with its title, since a new place in the order changes the number. Of no
- * chapter at all, it is a chapter itself.
+ * The same for a file in a draft's folder. A chapter kept from Obsidian is the other version of yours that has its
+ * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
+ * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
+ * its number, it is a chapter itself.
  */
 export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
   if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
-  const title = (file) => file.normalize('NFC').toLowerCase().replace(/^\d+-/, '');
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
-  const sameTitle = siblingNames.filter((s) => title(s) === title(named));
-  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (sameTitle.length === 1 ? sameTitle[0] : null);
+  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
+  const n = numberOf(named);
+  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+  const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
   return {
     provider: 'obsidian',
