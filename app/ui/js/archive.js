@@ -94,7 +94,7 @@ export function known(id) {
 }
 
 // ---------- reading it again ----------
-let writes = 0;                  // notes or conversations changed here
+let writes = 0;                  // notes, days or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
@@ -159,6 +159,13 @@ export function putSummons(id, summons) {
     A.summons.push({ id, ...summons });
     A.reindex();
   }
+}
+
+/** Puts a day's words here once they are saved. A reading that began before that is done again, or it would bring the older ones back. */
+export function putWords(id, paragraphs) {
+  writes++;
+  const have = A.get(id);
+  if (have) have.text = paragraphs;
 }
 
 /** Puts a note the server has just written, or with null takes one it has removed, without reading the archive again. */

@@ -91,6 +91,30 @@ try {
     await waitForCondition(() => page.evaluate(() => { const t = document.querySelector('.today'); return (t.querySelector('textarea')?.value || t.innerText).includes('Half a thought'); }), 'Your words are there');
   });
 
+  await check('what you write today stays on the page when the archive was read just before it was saved, and follows another editor after that', async () => {
+    let go; const held = new Promise(r => { go = r; }), old = [];
+    await page.route('**/api/corpus.js*', async r => { const got = await r.fetch({ headers: { ...r.request().headers(), ...srv.headers } }); if (!old.length) { old.push(1); await held; } await r.fulfill({ response: got }); });
+    const asked = page.waitForRequest(r => r.url().includes('/api/corpus.js'));
+    fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-07-the-ferry.md'), '---\ntitle: The ferry was late\ndate: 2026-03-07\n---\n\nFog.\n');
+    await asked; await waitForCondition(() => old.length, 'The reading before');
+    await page.locator('.today .sheet').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.press('End');
+    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/api/memory/'));
+    await page.keyboard.type(' and the rest of it');
+    await page.evaluate(() => document.activeElement.blur());
+    await saved; go();
+    await onPage('The ferry was late');
+    const says = words => waitForCondition(() => page.evaluate(w => { const t = document.querySelector('.today'); return (t.querySelector('textarea')?.value || t.innerText).includes(w); }, words), `Today says "${words}"`);
+    await says('Half a thought and the rest of it');
+    await page.unroute('**/api/corpus.js*');
+    const id = await page.evaluate(() => window.ALEXANDRIA.memories.find(m => (m.text || []).join(' ').includes('Half a thought')).id);
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), file = fs.readdirSync(dir).map(f => path.join(dir, f)).find(f => fs.readFileSync(f, 'utf8').includes('Half a thought'));
+    if (!id || !file) throw new Error('The entry of today was not found');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Half a thought', 'A whole thought'));
+    await says('A whole thought and the rest of it');
+  });
+
   await check('a note you have open is not drawn again, and your days have what came when you go back to them', async () => {
     await start('#human-memory/new/');
     const title = page.locator('.nt-leaf textarea').first();
