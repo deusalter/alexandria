@@ -208,7 +208,8 @@ try {
     await says(reading(2, long));
     await has('Reading 2');
     const first = glosses.filter({ hasText: 'Reading 2' });
-    await first.getByRole('button', { name: 'Read the rest' }).click();
+    // By the keyboard: a click of Playwright's scrolls the page itself when a face arrives and moves the button under it.
+    await first.getByRole('button', { name: 'Read the rest' }).press('Enter');
     await first.evaluate(e => { e.yours = true; });
     await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
     await has('arms held out');
@@ -236,6 +237,7 @@ try {
 
   await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
     const talks = path.join(srv.archiveDir, 'summons'), file = path.join(talks, 's-9200.json'), third = `.page.reader [data-block="${one}:3"]`;
+    fs.rmSync(path.join(talks, 's-9100.json'), { force: true }); // left there when the check before this one stopped early: it says the same words
     const talk = (...followups) => ({ id: 's-9200', agent: 'claude', date: '2026-01-02T03:04:05.000Z', surface: 'reader', prompt: 'How deep is it?', response: ['Twelve fathoms, at low water.'], followups,
       turns: [{ who: 'you', text: 'How deep is it?' }, { who: 'claude', text: 'Twelve fathoms, at low water.' }, ...followups].map(({ who, text }, i) => ({ id: 'turn-' + (i + 1), by: who, text, status: 'done' })), anchor: { textId: one, block: `${one}:3`, quote: 'clean shingle' } });
     const keep = (...followups) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file, JSON.stringify(talk(...followups))); };
