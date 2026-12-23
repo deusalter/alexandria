@@ -374,7 +374,11 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         }
       } else body.remove();
     };
-    wrap.again = () => fetchEmbeddedNote(resolvedPath).then(show);
+    let asked = null; // an older answer may come after a newer one
+    wrap.again = () => {
+      const now = (asked = fetchEmbeddedNote(resolvedPath));
+      now.then(note => now === asked && show(note));
+    };
     wrap.again();
 
     return wrap;

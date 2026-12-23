@@ -437,6 +437,7 @@ export async function canvasView(P, n, tools, before = null) {
     clearTimeout(saveTimer);
     saveTimer = null;
     if (gone || currentText === savedText) {
+      if (!gone) moves.clear(); // each card is back where the file has it
       saveFailed = false;
       return true;
     }
@@ -511,8 +512,8 @@ export async function canvasView(P, n, tools, before = null) {
     if (now.content === savedText) {
       mtime = now.mtimeMs;
       rev = now.rev || null;
-    } else if (moves.size) await writeSave();
-    else if (Array.isArray(readCanvas(now.content)?.nodes)) await anew(now);
+    } else if (currentText !== savedText) await writeSave();
+    else if (Array.isArray(readCanvas(now.content)?.nodes)) moves.clear(), await anew(now);
   }
   const enqueueSave = () => {
     under++;
@@ -767,10 +768,11 @@ export async function canvasView(P, n, tools, before = null) {
       if (cleanPath && PICTURE.test(cleanPath)) {
         body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
       } else if (cleanPath && isNote(cleanPath)) {
-        let shown = null;
-        el.again = () => ask('/api/notes/file', { path: cleanPath })
+        let shown = null,
+          asked = 0;
+        el.again = (turn = ++asked) => ask('/api/notes/file', { path: cleanPath })
           .then(res => {
-            if (!el.isConnected) return;
+            if (!el.isConnected || turn !== asked) return; // an older answer may come after a newer one
             const noteObj = res && res.note;
             if (!noteObj || typeof noteObj.content !== 'string' || noteObj.content === shown) return;
             shown = noteObj.content;
@@ -784,7 +786,11 @@ export async function canvasView(P, n, tools, before = null) {
             }
             renderMarkdownInto(body, slice, mdCtx);
           })
-          .catch(() => {});
+          .catch(err => {
+            if (err?.status !== 404 || turn !== asked) return;
+            shown = null;
+            body.replaceChildren(); // the note is gone, its words too
+          });
         el.again();
       }
     } else if (nd.type === 'link') {

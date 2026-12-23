@@ -372,6 +372,22 @@ try {
     await page.route('**/api/notes/file?path=Shared.canvas', r => r.fulfill({ contentType: 'application/json', body: old }), { times: 1 });
     await open('Shared.canvas');
     must((await left('b')) === 420, 'the place before the save is shown: ' + (await left('b')));
+    // Moved and put back at once: nothing of yours is left to keep, and what another program moves afterwards stays there.
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(700);
+    fs.writeFileSync(path.join(root, 'Buoy.md'), 'It rings.\n');
+    put(card('a', 50, 'Ebb again.'), card('b', 90, 'Flood, they said.'), { id: 'd', type: 'file', file: 'Buoy.md', x: 700, y: 0, width: 200, height: 100 });
+    await says('d', 'It rings.');
+    must((await left('b')) === 90, 'the page puts it back: ' + (await left('b')));
+    await page.locator('.cv-node[data-node-id="a"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await waitForCondition(() => on().get('a').x === 60, 'the move was not saved');
+    must(on().get('b').x === 90, 'the other move is undone');
+    // A card of a note does not keep the words of one that is gone.
+    fs.unlinkSync(path.join(root, 'Buoy.md'));
+    await page.waitForFunction(() => !document.querySelector('.cv-node[data-node-id="d"]').textContent.includes('It rings.'));
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));

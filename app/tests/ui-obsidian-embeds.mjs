@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -217,6 +217,22 @@ try {
     await page.waitForSelector('.md-embed[data-kind="missing"]');
     fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt eight.\n');
     await part.getByText('At eight.').waitFor();
+    // An answer that comes late does not take the place of a newer one.
+    let asked = 0;
+    const late = new Promise(done => page.route('**/api/notes/file?path=Tides.md', async r => {
+      if (++asked > 1) return r.continue();
+      const answer = await r.fetch();
+      await part.getByText('At ten.').waitFor();
+      await r.fulfill({ response: answer });
+      done();
+    }));
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt nine.\n');
+    await waitForCondition(() => asked === 1, 'it was not read again');
+    await page.waitForTimeout(300);
+    fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt ten.\n');
+    await late;
+    await page.waitForTimeout(200);
+    must((await part.textContent()).includes('At ten.'), 'it went back to older words');
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
