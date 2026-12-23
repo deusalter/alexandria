@@ -21,6 +21,7 @@ import { getActiveArchiveIndex } from './archive.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
+import { takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -1129,33 +1130,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   });
 }
 
-async function scanExistingMemoryIds(yourDir) {
-  const entries = await listDirEntries(yourDir);
-  const existingIds = new Set();
-  const existingFiles = new Set();
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    existingFiles.add(entry.name);
-    const filePath = safeResolve(yourDir, entry.name);
-    try {
-      const raw = await fs.readFile(filePath, 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-      if (fmMatch) {
-        const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
-        if (idMatch) {
-          let val = idMatch[1].trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          if (val) existingIds.add(val);
-        }
-      }
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
-  }
-  return { existingIds, existingFiles };
+async function scanExistingMemoryIds(archiveDir, yourDir) {
+  const existingFiles = new Set((await listDirEntries(yourDir)).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name));
+  return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
 export async function createMemoryEntry(archiveDir, body) {
@@ -1185,7 +1162,7 @@ export async function createMemoryEntry(archiveDir, body) {
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-    const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
+    const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
     const slug = slugify(title, 'entry');
 

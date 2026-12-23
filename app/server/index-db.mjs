@@ -7,7 +7,8 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
@@ -114,10 +115,6 @@ export function fnv1a(str) {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-export function naturalSort(a, b) {
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export function computeAuthorSort(author) {
@@ -1146,20 +1143,12 @@ CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
 /** The person's entries with the ids the page knows them by: [{ rel_path, m }]. Two files may ask for the same id. */
 export function memoryEntries(db) {
   const rows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
-  const byRel = new Map(rows.map((r) => [r.rel_path, r]));
-  const seen = new Set();
-  return entriesInOrder([...byRel.keys()], naturalSort).map((rel) => {
-    const r = byRel.get(rel);
-    const m = parseCachedJson(r.data_json);
-    let id = r.raw_id || m.id;
-    if (seen.has(id)) {
-      id = `h-${r.date}-${r.slug || 'entry'}`;
-      let suffix = 2;
-      while (seen.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
-    }
-    seen.add(id);
+  const byRel = new Map(rows.map((r) => [r.rel_path, { r, m: parseCachedJson(r.data_json) }]));
+  const ids = giveIds([...byRel].map(([rel, { r, m }]) => ({ rel, raw: r.raw_id || m.id, long: `h-${r.date}-${r.slug || 'entry'}` })));
+  return [...ids].map(([id, { rel }]) => {
+    const { m } = byRel.get(rel);
     m.id = id;
-    return { rel_path: r.rel_path, m };
+    return { rel_path: rel, m };
   });
 }
 
@@ -2808,7 +2797,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     } else {
       const alone = await copiesLeftAlone(this.archiveDir, [...touchedMemPaths]);
-      for (const relPath of entriesInOrder(new Set([...touchedMemPaths, ...alone]), naturalSort)) {
+      for (const relPath of entriesInOrder(new Set([...touchedMemPaths, ...alone]))) {
         const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
         filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
         changes.push(...stats.changes);
@@ -2941,7 +2930,7 @@ export class ArchiveIndex extends EventEmitter {
       const entries = rawNames
         .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && !copies.has(name))
         .map((name) => `${memRelDir}/${name}`);
-      diskMemRels.push(...entriesInOrder(entries, naturalSort));
+      diskMemRels.push(...entriesInOrder(entries));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3116,7 +3105,7 @@ export class ArchiveIndex extends EventEmitter {
       const entries = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
         .map((d) => `${memRelDir}/${d.name}`);
-      diskMemRels.push(...entriesInOrder(entries, naturalSort));
+      diskMemRels.push(...entriesInOrder(entries));
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
@@ -3329,6 +3318,9 @@ export class ArchiveIndex extends EventEmitter {
     const metaPath = path.join(bookDir, 'meta.json');
     const metaStat = await safeStat(metaPath);
     let scanned = 1;
+    if (this.closed || !this._stmts) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
 
     if (!metaStat || !metaStat.isFile()) {
       const hadWork = existingFiles.has(metaRel) || Boolean(this._stmts.getWorkByDir.get(dirName));
@@ -3342,6 +3334,9 @@ export class ArchiveIndex extends EventEmitter {
     let metaContentChanged = metaChanged;
     if (metaChanged) {
       rawMeta = await safeReadJson(metaPath);
+      if (this.closed || !this._stmts) {
+        return { dirName, deleted: false, hasChanges: false, scanned };
+      }
       if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
         // Half-written meta.json during sync: keep the existing indexed book instead of wiping it.
         if (metaStat.size > 0 && this._stmts.getWorkByDir.get(dirName)) {
@@ -3360,6 +3355,9 @@ export class ArchiveIndex extends EventEmitter {
       const wRow = this._stmts.getWorkByDir.get(dirName);
       if (!wRow) {
         rawMeta = await safeReadJson(metaPath);
+        if (this.closed || !this._stmts) {
+          return { dirName, deleted: false, hasChanges: false, scanned };
+        }
         if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }
@@ -4286,7 +4284,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const raw = (await safeReadText(absPath)) || '';
     const fileName = path.posix.basename(relPath);
-    const { fm, body } = parseFrontMatter(raw);
+    const { fm, body } = parseFrontMatter(raw.replace(/^\uFEFF/, ''));
     const baseName = path.basename(fileName, '.md');
     const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName);
     const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso());

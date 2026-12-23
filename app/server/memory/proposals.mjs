@@ -128,6 +128,8 @@ export async function proposeNote(archiveDir, rawAgent, input) {
       kind,
       note,
       ...(typeof input.reason === 'string' && input.reason.trim() ? { reason: input.reason.trim() } : {}),
+      ...(typeof input.source === 'string' && input.source.trim() ? { source: input.source.trim() } : {}),
+      ...(input.untrustedData ? { untrustedData: true } : {}),
     };
 
     rows.push({ raw: JSON.stringify(proposal), obj: proposal });
