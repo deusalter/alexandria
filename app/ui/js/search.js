@@ -200,7 +200,7 @@ function more(upTo = shown + 60, loadMore = true) {
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : '') }, text(x.line, 150)) : h('span', { class: 'fi-name' }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
     list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
-      h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line && x.name ? joined([x.name, x.under]) : text(x.under)) : null),
+      h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();

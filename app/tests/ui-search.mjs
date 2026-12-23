@@ -261,6 +261,7 @@ try {
     const got = await type('quernstones');
     ok(got.filter((r) => /Quernstones/.test(r)).length === 2 && /^Quernstones Ida Mill/.test(got[0]), 'not the book and the one passage that says it: ' + got.join(' / '));
     ok(got.some((r) => /story is told/.test(r)), 'the passage that says it is gone: ' + got.join(' / '));
+    ok(await page.locator('.fi-hit:has(.fi-line) .fi-under mark').count() === 0 && await page.locator('.fi-hit .fi-line mark').count() > 0, 'the book’s name lights up under its passage');
     await page.keyboard.press('Escape');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
