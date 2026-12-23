@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
-import { wrote, wroteNot } from './writers.mjs';
+import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
@@ -256,7 +256,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
-    wrote(filePath);
+    wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
