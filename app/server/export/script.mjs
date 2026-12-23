@@ -89,14 +89,19 @@ export function setChapterWays({ blocks, footnotes }, book) {
   for (const note of footnotes?.values() || []) setWays(note, book);
 }
 
-/** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script. */
+const LEFTWARD = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/gu, LATIN = /\p{Script=Latin}/gu, count = (text, re) => text.match(re)?.length || 0;
+/** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script.
+    Neither its title nor long quotations decide it. */
 export function bookWay(ms) {
   const said = normalizeBcp47(ms.language), chapters = ms.chapters || [];
   // languageOf looks at the first two thousand letters: all chapters are asked, in equal parts.
   const each = Math.max(60, Math.floor(1800 / Math.max(1, chapters.length)));
   const text = [ms.title, ...chapters.map((c) => String(c.rawText || '').slice(0, each))].join('\n');
-  const found = languageOf(text, said);
-  return found ? { lang: found, dir: runsLeft(found) ? 'rtl' : 'ltr' } : { lang: said, dir: directionOf(text, runsLeft(said) ? 'rtl' : 'ltr') };
+  const found = languageOf(text, said), latin = count(text, LATIN), leftward = count(text, LEFTWARD);
+  // For one paragraph fewer letters are enough. One character of the East stands for several letters, so there they are enough here too.
+  const most = found && (found === said || isEastAsian(found) || count(text, /\p{L}/gu) - latin > latin);
+  if (most) return { lang: found, dir: runsLeft(found) ? 'rtl' : 'ltr' };
+  return { lang: said, dir: runsLeft(said) && (leftward || !latin) ? 'rtl' : 'ltr' };
 }
 
 /** What to write on an element of a page whose own way is `book`: nothing where they agree. */

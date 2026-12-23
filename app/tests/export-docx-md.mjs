@@ -356,6 +356,7 @@ try {
     const paras = [...doc.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].map((m) => m[0]), at = (w) => paras.find((p) => p.replace(/<[^>]+>/g, '').includes(w)), run = (p, w) => [...p.matchAll(/<w:r>[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => r.includes(w));
     const ar = at('رجل يقف'); assert.match(ar, /<w:bidi\/>/); assert.match(run(ar, 'المترجم'), /<w:rtl\/><w:lang w:bidi="ar-SA"\/>/); assert.match(run(ar, 'المترجم'), /w:cs="Times New Roman"/);
     assert.ok(!run(ar, 'in his Book').includes('<w:rtl/>') && run(ar, 'in his Book').includes('>in his Book of Animals<'), 'the Latin words run from the left, and the brackets belong to the Arabic: ' + run(ar, 'in his Book'));
+    assert.match(ar, /<w:rStyle w:val="FootnoteReference"\/><w:rtl\/><\/w:rPr><w:footnoteReference/, 'the number of its footnote runs with it');
     assert.match(run(ar, '868'), /<w:rtl\/>/); assert.match(run(ar, 'بين<'), /<w:b\/><w:bCs\/><w:i w:val="0"\/><w:iCs w:val="0"\/>/);
     assert.ok(!at('The translator').includes('<w:bidi/>') && /<w:i\/>/.test(run(at('The translator'), 'weighs')), 'an English paragraph is as it was'); assert.match(at('1234'), /<w:bidi\/>|(?<!bidi)<w:p>/);
     assert.match(at('English item'), /<w:numPr>/); assert.ok(!at('English item').includes('<w:bidi/>'));

@@ -292,13 +292,16 @@ try {
       return validateEpub3((await exportManuscriptEpub(tmpDir, manuscript.id, {})).buffer).xmlText;
     };
     const text = [`${AR}.[^1]`, EN, `> ${HE}`, '1234', `- ${AR}\n- ${EN}`, `[^1]: ${EN}`].join('\n\n');
-    const ar = await write('كتاب', [['المترجم', text]]), ch = ar.get('OEBPS/ch001.xhtml'), opf = ar.get('OEBPS/content.opf');
+    const ar = await write('كتاب', [['المترجم', text], ['بين', `${AR}. ${AR}.`]]), ch = ar.get('OEBPS/ch001.xhtml'), opf = ar.get('OEBPS/content.opf');
     assert.match(opf, /<dc:language>ar<\/dc:language>/); assert.match(opf, /<spine page-progression-direction="rtl">/);
     assert.match(ch, /<html[^>]* lang="ar" dir="rtl">/); assert.match(ch, /<p class="first-para">المترجم/, 'what agrees with the book says nothing');
     assert.match(ch, /<p dir="ltr" lang="und" xml:lang="und">The translator/); assert.match(ch, /<blockquote lang="he" xml:lang="he">\s*<p lang="he" xml:lang="he">ואף/); assert.match(ch, /<p class="first-para">1234/, 'one without letters runs on');
     assert.match(ch, /<li><p>المترجم[\s\S]*<li><p dir="ltr"/); assert.match(ch, /<aside[^>]*>\s*<p dir="ltr"[^>]*><a class="fn-back"/);
     const en = await write('Between two houses', [['The translator', `${text}\n\n${(EN + ' ').repeat(12)}`], ['二', JA]], { language: 'en' }), one = en.get('OEBPS/ch001.xhtml');
     assert.match(en.get('OEBPS/content.opf'), /<spine>/); assert.match(one, /<html[^>]* lang="en">/); assert.match(one, /<p class="first-para" dir="rtl" lang="ar" xml:lang="ar">/); assert.match(one, /<p dir="rtl">1234|<p class="first-para" dir="rtl">1234/); assert.match(one, /<p>The translator/);
+    // Neither a title nor long quotations turn an English book round.
+    const about = await write('البيان: A Study', [['The translator', EN]], { language: 'en' }), quoting = await write('Between two houses', [['The translator', `${EN}\n\n${AR.replaceAll('*', '')}\n\n`.repeat(6)]], { language: 'en' });
+    for (const x of [about, quoting]) { assert.match(x.get('OEBPS/content.opf'), /<dc:language>en<[\s\S]*<spine>/); assert.match(x.get('OEBPS/ch001.xhtml'), /<html[^>]* lang="en">/); }
     const parted = await write('كتاب', [['المترجم', AR]], { parts: [{ n: 1, title: 'بين بيتين' }], chapters: [{ n: 1, title: 'المترجم', part: 1, file: '01-c.md', status: 'drafting' }] });
     assert.match(parted.get('OEBPS/nav.xhtml'), /<li><a href="[^"]*">Part 1: بين بيتين/, 'a part in the contents runs as its own name');
     assert.match(en.get('OEBPS/ch002.xhtml'), /<p class="first-para" lang="ja" xml:lang="ja">私は/);

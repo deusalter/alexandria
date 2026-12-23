@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { previewExport, readXml } from '../server/export/preview.mjs';
+import { exportManuscriptPdf } from '../server/export/pdf.mjs';
 import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 
@@ -69,5 +70,14 @@ await check('a book in Arabic opens from the right, and each paragraph stands on
     };
     await see('pdf', {}, ['left', true]); await see('epub', {}); await see('docx', { preset: 'essay' });
   } finally { await browser.close(); }
+});
+await check('an English book is set in its own face alone, its quotation marks and apostrophes too', async () => {
+  const to = path.join(dir, 'manuscripts', 'ms-en'); fs.mkdirSync(to); fs.writeFileSync(path.join(to, '01.md'), '“Don’t,” she said — “it’s the translator’s house…” and he didn’t.');
+  fs.writeFileSync(path.join(to, 'manuscript.json'), JSON.stringify({ id: 'ms-en', title: 'Between', byline: 'Ada', kind: 'novel', chapters: [{ n: 1, title: 'One', file: '01.md' }] }));
+  const browser = await launchBrowser(); try {
+    const page = await browser.newPage(), html = (await previewExport(dir, 'ms-en', 'epub', {})).html; await page.route('**/preview', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: html })); await page.goto('http://preview.test/preview'); const info = await page.evaluate(() => stage.ready); await page.evaluate((n) => stage.show(n), info.starts[0].page);
+    const face = await page.evaluate(() => getComputedStyle([...document.querySelectorAll('#open p')].find((p) => p.textContent.includes('translator'))).fontFamily); ok(/Literata/.test(face) && !/marks/.test(face), 'in the preview: ' + face);
+  } finally { await browser.close(); }
+  const { buffer } = await exportManuscriptPdf(dir, 'ms-en', {}), faces = [...new Set([...buffer.toString('latin1').matchAll(/\/FontName\s*\/([\w+-]+)/g)].map((m) => m[1]))]; ok(faces.length && !faces.some((f) => /SimSun|Song|CJK|YaHei|MingLiU/i.test(f)), 'in the PDF: ' + faces.join(', '));
 });
 fs.rmSync(dir, { recursive: true, force: true }); process.exit(finish() ? 1 : 0);
