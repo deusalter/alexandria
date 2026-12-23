@@ -147,6 +147,7 @@ export function makeFlow(scroller, o) {
     for (const side of ['left', 'right']) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
+        if (it.beside) continue;   // stands beside the text or not at all
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
         if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; last.after(it.el); moved = true; } }
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); P[side].append(it.el); moved = true; }

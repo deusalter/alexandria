@@ -65,6 +65,11 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .margin.right > * { left: 0; right: 0; }
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
+/* What you marked elsewhere, come back beside words that speak of the same (reader/returns.js). */
+.book .cf { font-size: var(--t-2); line-height: var(--l-2); color: var(--ink); cursor: auto; } .book .cf p { margin: 0; } .cf-from { display: block; color: var(--ink-soft); text-decoration: none; font-family: var(--f-text); } .cf-from cite { font-style: italic; } .cf-from:hover, .cf-from:focus-visible { color: var(--ink); } .cf-from:hover cite { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.cf-quote { font-family: var(--f-text); text-wrap: pretty; } .cf-note { font-family: var(--f-you); font-style: italic; color: var(--p-you); margin-top: var(--s-1) !important; }
+.cf-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; } .cf-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .cf-acts button:hover { color: var(--ink); } .book .cf:is(:hover, :focus-within) .cf-acts { opacity: 1; pointer-events: auto; } .book .cf.folded .cf-acts { display: none; }
+.book .tether.back { stroke: var(--ink-soft); stroke-dasharray: 1 4; stroke-linecap: round; } ::highlight(page-cf) { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: .18em; }
 .book .note-conflict { margin-top: var(--s-2); padding-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; }
 .book .note-conflict .nc-head { font-family: var(--f-label); color: var(--ink-soft); margin-bottom: var(--s-1); }
 .book .note-conflict .nc-body { font-style: italic; white-space: pre-wrap; margin-bottom: var(--s-2); }
@@ -77,8 +82,9 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
-/* An agent's folded note keeps its name and its first words. */
-.book .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
+/* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
+.book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
@@ -87,9 +93,9 @@ html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
-html[data-theme] .book .margin.right .note[data-no]::before { all: unset; }
-html[data-theme] .book .margin.right .note[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
-html[data-theme] .book .margin.right .note[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
+html[data-theme] .book .margin.right :is(.note, .cf)[data-no]::before { all: unset; }
+html[data-theme] .book .margin.right :is(.note, .cf)[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
+html[data-theme] .book .margin.right :is(.note, .cf)[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
 .book mark[data-no]::after { padding-inline-start: .12em; }
 .book .who-no { margin-inline-start: .5em; font-style: normal; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
 .book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
@@ -97,7 +103,7 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
 html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); }   /* one number in one place */
-.book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
+.book .tethers .no.you { fill: var(--p-you); } .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
 .book.turned { height: 100%; min-height: 0; overflow: hidden; }
