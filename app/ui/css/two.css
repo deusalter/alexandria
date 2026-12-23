@@ -8,7 +8,7 @@
 .mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .mind .du-q.all { display: block; max-height: 36vh; overflow: hidden auto; padding-bottom: 1em; mask-image: linear-gradient(#000 calc(100% - 1.2em), transparent); }
 .mind .du-q:focus { outline: none; }
-.mind .du-q.all:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.mind .du-q.all:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 4px; }
 .du-more { color: var(--ground-soft); font-size: var(--t-2); }
 .du-more[hidden] { display: none; }
 .du-more[aria-pressed=true] { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
@@ -62,7 +62,7 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 .duo .fd-foot > .mbt:hover { color: var(--ground-ink); }
 .duo .fd-foot .fd-step { font: var(--t-2)/1 var(--f-label); }
 .du-reply { grid-column: 1 / -1; justify-self: center; width: min(100%, 46em); display: flex; align-items: center; gap: var(--s-3); border-bottom: 1px solid var(--ground-ink); margin-bottom: var(--s-3); }
-.du-reply:focus-within { border-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+.du-reply:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .du-reply .dl-line { flex: 1; min-width: 0; max-height: 9em; color: var(--ground-ink); }
 /* In the margin: the objection is a slip of its own, hanging from the claim, in the colour and the letters of whoever makes it. */
