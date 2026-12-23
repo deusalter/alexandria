@@ -11,7 +11,7 @@ import { on as hear } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
-import { commandFor, keyName, run } from '../commands.js';
+import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
@@ -255,7 +255,7 @@ function forwardKeys(win) {
   const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   win.addEventListener('keydown', e => {
     if (forwardingD) return;
-    if (typing(e.target) && !e.altKey) return;
+    if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }

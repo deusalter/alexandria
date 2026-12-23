@@ -40,7 +40,7 @@ try {
       return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
     };
   });
-  await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', installed: true, version: '1' }] } }));
+  await page.route('**/api/agents', r => r.fulfill({ json: { agents: ['claude', 'codex'].map(id => ({ id, installed: true, version: '1' })) } }));
   /** Waits, and says what the page was doing when it took too long. */
   const until = (what, fn, arg) =>
     page.waitForFunction(fn, arg).catch(async e => {
@@ -69,6 +69,8 @@ try {
     );
     return page.locator('#stamp').innerText();
   };
+  // who painted what the graph wears, at its foot; the bar above says who put it on
+  const painter = () => page.locator('.gfoot-which .gn-by').innerText();
   const direct = list => page.evaluate(l => window.alexandria.direct(l), list);
 
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`).then(() => page.reload());
@@ -103,6 +105,7 @@ try {
     await asked(3);
     await says({ done: true });
     must(/Claude Code[\s\S]*Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed');
+    must((await painter()) === 'Claude Code', `painted by ${await painter()}`);
   });
 
   await runner.check('Step back gives you the graph you had, where you asked', async () => {
@@ -116,6 +119,7 @@ try {
     const [yes] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
     must(yes.status === 'applied', JSON.stringify(yes));
     must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
+    must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
     await page.click('.gfoot-which');
     await page.click('.mind-menu >> text=Cloisonné');
     must(!/Step back/.test(await shows('Cloisonné', 'cloisonne')), 'your choice is still signed');
@@ -144,6 +148,19 @@ try {
     await page.click('.sh-stop');
     await page.goBack();
     await shows(MADE.title, 'cloisonne');
+  });
+
+  await runner.check('what Codex paints is signed Codex, above and at the foot', async () => {
+    const before = await page.evaluate(() => window.asked.length);
+    await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'low water' } }]);
+    const ask = await asked(before + 1);
+    must(ask.to === 'compositions/ask' && ask.agent === 'codex', `asked ${JSON.stringify(ask).slice(0, 160)}`);
+    await says({ composition: { ...MADE, title: 'Low Water' } });
+    await asked(before + 2);
+    await says({ done: true });
+    const bar = await shows('Low Water', 'cloisonne');
+    must(/Codex[\s\S]*Step back/.test(bar) && !/Claude/.test(bar), `the bar says ${bar}`);
+    must((await painter()) === 'Codex', `painted by ${await painter()}`);
   });
 
   await runner.check('a graph there is not is refused in words', async () => {
