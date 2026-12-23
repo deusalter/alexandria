@@ -208,6 +208,38 @@ try {
     await page.waitForSelector('#stamp', { state: 'hidden' });
   });
 
+  await runner.check('the window of Cloisonné ends above the line at the foot, whatever the size', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]', { state: 'attached' });
+    const apart = () =>
+      page.evaluate(() => {
+        const frame = [...document.querySelectorAll('#graph-host iframe')].find(f => f.src.includes('/cloisonne/'));
+        const { W, state } = frame.contentWindow.__cloisonne,
+          { top, bottom } = frame.getBoundingClientRect();
+        const ends = top + state.H / 2 - (W.bounds[1] - state.cy) * state.zoom,
+          begins = top + state.H / 2 - (W.bounds[3] - state.cy) * state.zoom;
+        const line = document.querySelector('.gfoot').getBoundingClientRect().top;
+        return {
+          room: Math.round(line - ends),
+          over: Math.round(begins - top),
+          fills: (ends - begins) / (bottom - top),
+          full: innerHeight === state.H + top,
+        };
+      });
+    const wide = page.viewportSize();
+    for (const size of [wide, { width: 1920, height: 1080 }, { width: 900, height: 600 }, wide]) {
+      await page.setViewportSize(size);
+      let a;
+      for (const end = Date.now() + 20000; Date.now() < end; await page.waitForTimeout(100)) {
+        a = await apart();
+        if (a.full && a.room >= 4 && a.over >= 4) break;
+      }
+      must(a.full && a.room >= 4 && a.over >= 4, `at ${size.width}×${size.height}: ${JSON.stringify(a)}`);
+      must(size.width / size.height > 1.6 || a.fills > 0.5, `it is small: ${JSON.stringify(a)}`);
+    }
+  });
+
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
