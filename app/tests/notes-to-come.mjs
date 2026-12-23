@@ -2,6 +2,7 @@
 // After a move from Obsidian with nothing opened to agents, what another program puts among the notes later is private too:
 // a new file at the top, a new folder, a folder with another name. Made-up vaults only.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -177,6 +178,19 @@ try {
       assert.equal(await scopes(dir), 'all:linked-notes');
       await start();
       assert.equal(await reads(), 'fifth');
+      await setExclusion(dir, 'all:linked-notes', false);
+      await move();
+      assert.equal(await scopes(dir), '');
+    }));
+
+  await check('the app stops in the middle of a move: the rule is there, and one you took away since does not come back', () =>
+    made('stopped', async ({ dir, vault, move }) => {
+      const from = JSON.stringify(new URL('../server/notes/obsidian.mjs', import.meta.url).href);
+      const code = `import { importObsidianVault } from ${from};
+        await importObsidianVault(${JSON.stringify(dir)}, { vaultPath: ${JSON.stringify(vault)}, folders: [{ path: '', action: 'notes' }], onProgress: (p) => { if (p.done > 0) process.exit(137); } });`;
+      const ended = await new Promise((done) => spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'ignore' }).on('close', done));
+      assert.equal(ended, 137, 'the move was not stopped');
+      assert.equal(await scopes(dir), 'all:linked-notes');
       await setExclusion(dir, 'all:linked-notes', false);
       await move();
       assert.equal(await scopes(dir), '');
