@@ -57,8 +57,9 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
     if (!its || isOnlineOnly(its, inCloud)) continue;
     const chapter = readChapter(await fs.readFile(at).catch(() => Buffer.alloc(0)));
     if (!chapter || !made.has(chapter.id)) continue;
+    const again = [...here.values()].includes(chapter.id); // a second copy says nothing more
     here.set(file, chapter.id);
-    if (same + others >= SAMPLE) continue;
+    if (again || same + others >= SAMPLE) continue;
     if (words(chapter.data) === words(made.get(chapter.id))) same++;
     else others++;
   }
@@ -87,22 +88,39 @@ export async function ownFileStamp(base, dir) {
   return names.map((n, i) => [n, stats[i]?.size, stats[i]?.mtimeMs, stats[i]?.blocks > 0].join()).join('|'); // one brought down from the cloud has the same size and time
 }
 
-/** A chapter is not written over another one of the same book, unless that one stands elsewhere too, word for word, or goes back to its place. */
-async function sparing(base, dir, rels, own) {
+/** The chapters of a book that stand in its folder, by path, and the path each belongs at. */
+async function chaptersIn(base, dir) {
   const folder = path.join(base, ...dir.split('/'));
   const inCloud = isSyncedFolder(base);
-  const ids = new Set(chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'))));
-  const placeOf = new Map([...own].filter(([rel]) => isChapter(rel)).map(([rel, bytes]) => [readChapter(bytes)?.id, rel]));
+  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8')));
+  const here = new Map();
   const standing = new Map();
   for (const name of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
     const rel = `${dir}/text/${name}`;
     const stat = isChapter(rel) && await statOrNull(path.join(folder, 'text', name));
-    if (!stat || isOnlineOnly(stat, inCloud)) continue;
-    const bytes = await fs.readFile(path.join(folder, 'text', name)).catch(() => Buffer.alloc(0));
+    if (!stat) continue;
+    const bytes = isOnlineOnly(stat, inCloud) ? Buffer.alloc(0) : await fs.readFile(path.join(folder, 'text', name)).catch(() => Buffer.alloc(0));
     const id = readChapter(bytes)?.id;
-    if (ids.has(id)) standing.set(rel, { id, words: crypto.createHash('sha256').update(bytes).digest('hex') });
+    here.set(name, id);
+    if (ids.includes(id)) standing.set(rel, { id, bytes, words: crypto.createHash('sha256').update(bytes).digest('hex') });
   }
-  const given = rels.filter((rel) => own.has(rel));
+  const place = chapterPlaces(ids, here);
+  return { standing, placeOf: new Map(ids.map((id) => [id, `${dir}/text/${place.get(id)}`])) };
+}
+
+/** Chapters that only changed places, by the path each belongs at: they go back as they are, word for word. */
+function straying({ standing, placeOf }, rels) {
+  const out = new Map();
+  for (const [id, rel] of placeOf) {
+    const copies = [...standing.values()].filter((c) => c.id === id);
+    if (rels.includes(rel) && copies.length && standing.get(rel)?.id !== id && copies.every((c) => c.words === copies[0].words)) out.set(rel, copies[0].bytes);
+  }
+  return out;
+}
+
+/** Without those that would write over a chapter of the same book that stands nowhere else, word for word, and does not go back to its place. */
+function sparing({ standing, placeOf }, rels) {
+  const given = [...rels];
   const lost = (rel) => {
     const it = standing.get(rel);
     if (!it || given.includes(placeOf.get(it.id))) return false;
@@ -111,21 +129,27 @@ async function sparing(base, dir, rels, own) {
   for (let at; (at = given.findIndex(lost)) >= 0;) given.splice(at, 1);
   return given;
 }
+export const sparedIn = async (base, dir, rels) => sparing(await chaptersIn(base, dir), rels);
 
 const stagingDir = (base) => safeResolve(base, '.alexandria', 'check-staging');
 /** What a stopped mending left there. It is only ever a copy of what a book's own file or a backup gives. */
 export const clearStaging = (base) => fs.rm(stagingDir(base), { recursive: true, force: true }).catch(() => {});
 
 /**
- * Which of these parts the book's own file can bring back; with `write`, they are written ready to be put in place, and
- * a chapter brings the pictures it shows that are no longer there.
+ * Which of these parts the book itself can bring back: chapters that lie in another's place, and what its own file
+ * gives. With `write`, they are written ready to be put in place, and a chapter brings the pictures it shows that are
+ * no longer there.
  */
 export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
   const base = path.resolve(archiveDir);
-  const own = await fromOwnFile(base, dir);
+  const chapters = await chaptersIn(base, dir);
+  const own = straying(chapters, rels);
+  if (rels.some((rel) => !own.has(rel))) {
+    for (const [rel, bytes] of await fromOwnFile(base, dir).catch(() => null) || []) if (!own.has(rel)) own.set(rel, bytes);
+  }
   const out = [];
   const stage = path.join(stagingDir(base), crypto.randomBytes(6).toString('hex'));
-  const wanted = new Set(own ? await sparing(base, dir, rels, own) : []);
+  const wanted = new Set(sparing(chapters, rels.filter((rel) => own.has(rel))));
   for (const rel of write ? [...wanted] : []) {
     for (const name of (isChapter(rel) && readChapter(own.get(rel))?.pictures) || []) {
       const picture = `${dir}/assets/${name}`;
@@ -133,7 +157,7 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
     }
   }
   for (const rel of wanted) {
-    const bytes = own?.get(rel);
+    const bytes = own.get(rel);
     if (!bytes) continue;
     const file = path.join(stage, String(out.length));
     if (write) await atomicWriteFile(file, bytes);
@@ -161,10 +185,13 @@ export async function rebuildBooks(archiveDir, books) {
       const own = rels.filter((rel) => !from[rel]);
       if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
       for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file)).catch((err) => { if (isFull(err)) throw err; return []; }));
+      const good = new Set(await sparedIn(path.resolve(archiveDir), dir, made.map((m) => m.rel)));
+      out.push(made.filter((m) => good.has(m.rel)));
+      continue;
     } catch (err) { // full, or it changed, or the backup is no longer there
       if (isFull(err)) { out.push({ full: true }); continue; }
     }
-    out.push(made);
+    out.push([]);
   }
   return out;
 }

@@ -134,7 +134,7 @@ export async function getCheck(archiveDir) {
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
 function shown({ stamp, dir, parts, meta, untried, stays, source, whole, hash, ids, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
-  if (own) return { ...item, fix: { kind: 'book', label: item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
+  if (own) return { ...item, fix: { kind: 'book', label: parts.every((p) => p.why === 'moved' && !p.lost) ? 'Put them in order' : item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const y = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;

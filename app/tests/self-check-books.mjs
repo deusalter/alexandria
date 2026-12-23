@@ -227,32 +227,30 @@ await check('a chapter that cannot go back to its own place is not written over,
   const [two, three] = await Promise.all(['002', '003'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`))));
   await fs.writeFile(path.join(dir, book, 'text/002.json'), three);
   await fs.writeFile(path.join(dir, book, 'text/003.json'), two);
-  let { items } = await run(dir);
-  assert.deepEqual(items.map((i) => [i.problem, i.fix.kind]), [['Its chapters are out of order.', 'open']]);
-  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/003.json')), two);
-  // When it stands in its own place too, only the copy is written over.
-  await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
-  ({ items } = await run(dir));
-  assert.deepEqual(items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone.', 'book']]);
-  await resolveCheck(dir, { id: items[0].id });
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, book, 'text/003.json'), 'utf8')), JSON.parse(three));
-  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/002.json')), two);
-  // Neither a file that no page is read from counts as such a copy, nor a chapter of that name with other words.
-  const put = async (n, bytes) => fs.writeFile(path.join(dir, book, `text/${n}.json`), bytes);
-  await put('002', three); await put('003', two);
-  await fs.writeFile(path.join(dir, book, 'text/003.json.bak'), two);
-  assert.deepEqual((await run(dir)).items.map((i) => i.fix.kind), ['open']);
-  await fs.rm(path.join(dir, book, 'text/003.json.bak'));
-  await put('002', String(two).replace('Read otherwise then.', 'Read in a third way.')); await put('003', two);
-  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone.', 'open']]);
-  // Of two such copies, neither in its place, one is enough.
+  const put = (n, bytes) => fs.writeFile(path.join(dir, book, `text/${n}.json`), bytes);
+  const now = () => Promise.all(['001', '002', '003', '004'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`), 'utf8')));
   const [one, four] = await Promise.all(['001', '004'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`))));
-  await put('002', three); await put('003', two); await put('004', two);
-  ({ items } = await run(dir));
+  const whole = [one, two, three, four].map(String);
+  // Both are there: each goes back to its place as it is.
+  await run(dir);
+  let { items } = await getCheck(dir);
+  assert.deepEqual(items.map((i) => [i.problem, i.fix.label]), [['Its chapters are out of order.', 'Put them in order']]);
   await resolveCheck(dir, { id: items[0].id });
-  const now = await Promise.all(['003', '004'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`), 'utf8')));
-  assert.equal(now.filter((t) => t === String(two)).length, 1);
-  await put('001', one); await put('004', four);
+  assert.deepEqual(await now(), whole);
+  // A copy of it in the place of one that is gone, and of two that are gone.
+  for (const lost of [['003'], ['003', '004'], ['001', '003']]) {
+    for (const n of lost) await put(n, two);
+    if (lost[0] === '001') await put('002', three); // and nowhere in its own
+    ({ items } = await run(dir));
+    assert.deepEqual(items.map((i) => i.fix.kind), ['book'], lost.join());
+    await resolveCheck(dir, { id: items[0].id });
+    assert.deepEqual((await now()).map((text) => JSON.parse(text)), whole.map((text) => JSON.parse(text)), lost.join());
+    await Promise.all([one, two, three, four].map((bytes, i) => put(`00${i + 1}`, bytes)));
+  }
+  // One of that name with other words is no copy of it, and neither is a file that no page is read from.
+  await put('002', String(two).replace('Read otherwise then.', 'Read in a third way.')); await put('003', two); await fs.writeFile(path.join(dir, book, 'text/003.json.bak'), two);
+  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone.', 'open']]);
+  await fs.rm(path.join(dir, book, 'text/003.json.bak'));
   // One book whole again, and one of which only a part comes back.
   const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
   await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
