@@ -174,9 +174,10 @@ try {
           ];
       await r.fulfill({ response: res, json: list });
     });
+    const gone = page.waitForResponse(r => /\/notes\/file\?path=Gone/.test(r.url()));
     await at('agent-memory/codex/' + found);
+    await (await gone).finished();
     await until(() => document.querySelectorAll('.cm-from').length === 4 && document.querySelectorAll('.cm-from a').length === 2);
-    await page.waitForLoadState('networkidle');
     const said = await page.locator('.cm-from').evaluateAll(all => all.map(p => [p.textContent, p.querySelectorAll('a').length]));
     must(said[0][0] === 'A pilot nobody has, 1801' && said.map(x => x[1]).join() === '0,1,0,1', JSON.stringify(said));
     const leads = await page.locator('.cm-from a').evaluateAll(all => all.map(a => a.getAttribute('href')));
