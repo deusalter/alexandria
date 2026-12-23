@@ -656,10 +656,9 @@ await check('what you answer to a returned note reaches that very note or none',
     const [item] = (await getReturningMarks(dir, { for: 'today', now: LATER })).items;
     assert.deepEqual(item.uids, first.uids);
 
-    // While it stands there the note is removed elsewhere, and its id goes to another one
+    // While it stands there the note is removed elsewhere, and its id went to another one, as before
     const removed = await deleteAnnotation(dir, first.id);
-    const other = await mark(dir, 'second', { note: 'another note' });
-    assert.equal(other.id, first.id);
+    const other = await giveId(dir, await mark(dir, 'second', { note: 'another note' }), first.id);
     const said = { workId: item.work.id, uids: item.uids };
     for (const action of ['let-go', 'keep', 'restore']) {
       await assert.rejects(actOnReturningMark(dir, item.annotationId, { action, ...said }), { statusCode: 404 });
