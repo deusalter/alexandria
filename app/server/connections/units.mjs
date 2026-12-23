@@ -16,6 +16,7 @@ import {
   isBoilerplateChapter,
   normalizeText,
 } from './text-utils.mjs';
+import { blank } from '../../ui/desk/withheld.js';
 
 export function isEditorialFootnote(text, author) {
   const s = String(text || '').trim();
@@ -197,11 +198,13 @@ function buildManuscriptChapterUnits(ms, ch, ci, chapterCount, msCharacters, mus
     ? ch.text
     : (Array.isArray(ch.opening) && ch.opening.length > 0 ? ch.opening : []);
   if (paras.length === 0) return out;
+  // What you noted for yourself in a draft is nobody's passage, also where the note runs over several paragraphs.
+  const open = blank(paras.map((p) => String(p || '')).join('\n\n'));
 
   let cursor = 0;
   for (let pi = 0; pi < paras.length; pi++) {
-    const rawPara = String(paras[pi] || '');
     const paraOffset = cursor;
+    const rawPara = open.slice(cursor, cursor + String(paras[pi] || '').length);
     cursor += rawPara.length + 2;
 
     const trimmed = rawPara.trim();
@@ -785,7 +788,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
           author: 'You',
           year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
           chapterTitle: ch.title || `Chapter ${ch.n ?? ''}`.trim(),
-          text: arr.join('\n\n'),
+          text: blank(arr.join('\n\n')),
         };
       }
     }

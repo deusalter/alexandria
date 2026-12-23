@@ -545,6 +545,16 @@ async function run() {
       assert.ok(betweenChap.left.quote.includes('Clay urns'), `Expected paragraph 2 to be chosen, got: ${betweenChap.left.quote}`);
       assertCandidateSpansValid(multiParaArchive, [betweenChap], 'between-multi-para');
 
+      // A note to yourself in a draft is no part of a passage, also where it runs over paragraphs; what follows keeps its place.
+      const noted = structuredClone(multiParaArchive);
+      const [bell, echo] = noted.manuscripts[0].chapters[0].text;
+      noted.manuscripts[0].chapters[0].text = [bell + '<!-- SELF-NOTE one', 'SELF-NOTE two --> ' + echo];
+      const notedPair = await buildCandidateBetween(noted, 'ms-p/01', 't-b:1', { useCache: false });
+      assert.ok(notedPair.left.quote.includes('Clay urns'), notedPair.left.quote);
+      assert.ok(!JSON.stringify([notedPair, resolveArchiveRefText(noted, 'ms-p/01')]).includes('SELF-NOTE'));
+      const whole = noted.manuscripts[0].chapters[0].text.join('\n\n');
+      assert.equal(whole.slice(notedPair.left.start, notedPair.left.end), notedPair.left.quote);
+
       // Whitespace-prefixed note offsets must match verbatim textOf
       const wsRes = await generateCandidates(multiParaArchive, { useCache: false });
       const wsEndpoint = wsRes.candidates.flatMap((c) => [c.left, c.right]).find((e) => e.ref === 'n-ws');
