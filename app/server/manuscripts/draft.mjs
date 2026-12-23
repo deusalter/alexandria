@@ -737,6 +737,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       let chRev;
       let chWords;
       let editedNow = false;
+      let cameFrom = oldFile; // a file that you added by hand had a name before it was a chapter in `manuscript.json`
 
       if (textsByN.has(n)) {
         const newText = textsByN.get(n);
@@ -811,6 +812,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             });
 
         if (onDisk && onDisk.exists) {
+          cameFrom = onDisk.file;
           chRev = onDisk.rev;
           chWords = wordCount(onDisk.text);
           if (onDisk.file !== targetFile) {
@@ -857,7 +859,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         n,
         title,
         file: targetFile,
-        ...formerFiles(existing, targetFile),
+        ...formerFiles(existing || { file: cameFrom }, targetFile),
         part: partValue,
         words: chWords,
         rev: chRev,

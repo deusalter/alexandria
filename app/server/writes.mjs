@@ -903,7 +903,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
-      ...formerFiles(existing, targetFile),
+      ...formerFiles(existing || { file: existingFile }, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,

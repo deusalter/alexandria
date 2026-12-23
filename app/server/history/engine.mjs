@@ -110,35 +110,71 @@ function hasPathTraversal(relPath) {
 const formerFilesOf = (ch) => (Array.isArray(ch.formerFiles) ? ch.formerFiles : [])
   .filter((name) => typeof name === 'string' && /^[^\\/]+\.md$/i.test(name));
 
-async function getDeclaredChapterInfo(archiveDir, relPath) {
+const chapterPath = (msId, name) => normalizePosix(`manuscripts/${msId}/${name}`);
+const chaptersOf = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(
+  (c) => c && typeof c.file === 'string' && Number.isFinite(Number(c.n))
+);
+
+/** Which chapter this file is or was: `{ msId, chNum, formerFiles }`, or null for a file that is no chapter. */
+async function getDeclaredChapterInfo(archiveDir, relPath, manifests = null) {
   const parts = normalizePosix(relPath).split('/');
   if (parts.length !== 3 || parts[0] !== 'manuscripts' || !parts[2].toLowerCase().endsWith('.md')) {
     return null;
   }
   const msId = parts[1];
-  const fileName = parts[2];
-  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null);
-  if (!meta || !Array.isArray(meta.chapters)) return null;
-  const ch = meta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === fileName);
-  if (!ch || !Number.isFinite(Number(ch.n))) return null;
+  const named = (list) => list.find((c) => normalizePosix(c.file) === parts[2]);
+  const here = chaptersOf(await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null));
+  let ch = named(here);
+  if (!ch) {
+    // Gone from the manuscript: the newest day that has a chapter of this name knows which one it was.
+    for (const m of manifests || (await readAllSnapshotManifests(archiveDir))) {
+      ch = named(chaptersOf(await manuscriptOnDay(archiveDir, m, msId)));
+      if (ch) break;
+    }
+    if (!ch || here.some((c) => Number(c.n) === Number(ch.n))) return null;
+  }
   return { msId, chNum: Number(ch.n), formerFiles: formerFilesOf(ch) };
 }
 
-async function getSnapshotDeclaredChapterPath(archiveDir, manifest, msId, chNum) {
-  const metaRel = normalizePosix(`manuscripts/${msId}/manuscript.json`);
-  const metaEntry = manifest.files.find((f) => normalizePosix(f.path) === metaRel);
-  if (!metaEntry || !metaEntry.obj) return null;
-  const buf = await readHistoryObject(archiveDir, metaEntry.obj, metaEntry.sha256);
-  const raw = tryDecodeUtf8(buf);
-  if (!raw) return null;
-  try {
-    const meta = JSON.parse(raw);
-    if (!meta || !Array.isArray(meta.chapters)) return null;
-    const ch = meta.chapters.find((c) => c && Number(c.n) === chNum && typeof c.file === 'string');
-    return ch ? normalizePosix(`manuscripts/${msId}/${ch.file}`) : null;
-  } catch {
-    return null;
+/** `manuscript.json` as it was on a day. A day is read once for each request, so this is too. */
+const manuscriptsOnDay = new WeakMap();
+async function manuscriptOnDay(archiveDir, manifest, msId) {
+  if (!manuscriptsOnDay.has(manifest)) manuscriptsOnDay.set(manifest, new Map());
+  const known = manuscriptsOnDay.get(manifest);
+  if (!known.has(msId)) {
+    const metaRel = chapterPath(msId, 'manuscript.json');
+    const entry = manifest.files.find((f) => normalizePosix(f.path) === metaRel);
+    const raw = entry?.obj ? tryDecodeUtf8(await readHistoryObject(archiveDir, entry.obj, entry.sha256)) : null;
+    let meta = null;
+    try {
+      meta = raw ? JSON.parse(raw) : null;
+    } catch {}
+    known.set(msId, meta);
   }
+  return known.get(msId);
+}
+
+/** The file this chapter was on a day, or null when it was not there. */
+async function chapterPathOnDay(archiveDir, manifest, chapter) {
+  const { msId, chNum } = chapter;
+  const list = chaptersOf(await manuscriptOnDay(archiveDir, manifest, msId));
+  const declared = list.find((c) => Number(c.n) === chNum);
+  if (declared) return chapterPath(msId, declared.file);
+  // A file that you added by hand is a chapter before `manuscript.json` says so. Its name then is a former one now. After
+  // the first day that has the chapter in it, a file with such a name is another one.
+  const others = new Set(list.map((c) => chapterPath(msId, c.file)));
+  const there = new Set(manifest.files.map((f) => normalizePosix(f.path)));
+  const was = [...(chapter.formerFiles || [])].reverse().map((name) => chapterPath(msId, name)).find((p) => there.has(p) && !others.has(p));
+  if (!was) return null;
+  chapter.since ??= (async () => {
+    const days = [];
+    for (const m of await readAllSnapshotManifests(archiveDir)) {
+      if (chaptersOf(await manuscriptOnDay(archiveDir, m, msId)).some((c) => Number(c.n) === chNum)) days.push(m.at);
+    }
+    return days.sort()[0] ?? null;
+  })();
+  const since = await chapter.since;
+  return since === null || manifest.at < since ? was : null;
 }
 
 async function findSnapshotEntryForPath(archiveDir, manifest, relPath, declaredChapter) {
@@ -146,12 +182,7 @@ async function findSnapshotEntryForPath(archiveDir, manifest, relPath, declaredC
   const exact = manifest.files.find((f) => normalizePosix(f.path) === norm);
   if (exact) return exact;
   if (!declaredChapter) return null;
-  const histDeclared = await getSnapshotDeclaredChapterPath(
-    archiveDir,
-    manifest,
-    declaredChapter.msId,
-    declaredChapter.chNum
-  );
+  const histDeclared = await chapterPathOnDay(archiveDir, manifest, declaredChapter);
   if (!histDeclared) return null;
   return manifest.files.find((f) => normalizePosix(f.path) === histDeclared) || null;
 }
@@ -159,15 +190,17 @@ async function findSnapshotEntryForPath(archiveDir, manifest, relPath, declaredC
 async function collectHistoricalChapterPaths(archiveDir, manifests, declaredChapter) {
   if (!declaredChapter) return [];
   const paths = new Set();
+  const onDay = new Map();
   for (const m of manifests) {
-    const p = await getSnapshotDeclaredChapterPath(archiveDir, m, declaredChapter.msId, declaredChapter.chNum);
+    const p = await chapterPathOnDay(archiveDir, m, declaredChapter);
+    onDay.set(m, p);
     if (p) paths.add(p);
   }
   // Names it had between two days, unless another file has that name, now or on a day.
   for (const name of declaredChapter.formerFiles || []) {
-    const p = normalizePosix(`manuscripts/${declaredChapter.msId}/${name}`);
-    if (manifests.some((m) => m.files.some((f) => normalizePosix(f.path) === p))) continue;
-    if (!(await safeStat(safeResolve(archiveDir, ...p.split('/'))))) paths.add(p);
+    const p = chapterPath(declaredChapter.msId, name);
+    if (manifests.some((m) => onDay.get(m) !== p && m.files.some((f) => normalizePosix(f.path) === p))) paths.delete(p);
+    else     if (!(await safeStat(safeResolve(archiveDir, ...p.split('/'))))) paths.add(p);
   }
   return [...paths];
 }
@@ -1252,7 +1285,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const trashed = [];
     const ownKeys = new Set(targetKeys); // every name these pages had
     for (const t of targetList) {
-      const chInfo = await getDeclaredChapterInfo(base, t);
+      const chInfo = await getDeclaredChapterInfo(base, t, manifests);
       if (chInfo) declaredTargets.push(chInfo);
       const alternates = await collectHistoricalChapterPaths(base, manifests, chInfo);
       for (const p of alternates) ownKeys.add(pageKey(p));
@@ -1267,7 +1300,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     for (const m of manifests) {
       const snapTargetKeys = new Set(targetKeys);
       for (const dt of declaredTargets) {
-        const histDeclared = await getSnapshotDeclaredChapterPath(base, m, dt.msId, dt.chNum);
+        const histDeclared = await chapterPathOnDay(base, m, dt);
         if (histDeclared) snapTargetKeys.add(pageKey(histDeclared));
       }
       const left = withoutPages(m, (p) => snapTargetKeys.has(pageKey(p)));
@@ -1574,25 +1607,19 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
         if (meta && Array.isArray(meta.chapters)) {
           const manifests = await readAllSnapshotManifests(base);
           for (const m of manifests) {
-            const metaEntry = m.files.find((f) => normalizePosix(f.path) === normalizePosix(`manuscripts/${msId}/manuscript.json`));
-            if (!metaEntry || !metaEntry.obj) continue;
-            const buf = await readHistoryObject(base, metaEntry.obj, metaEntry.sha256);
-            const raw = tryDecodeUtf8(buf);
-            if (!raw) continue;
-            try {
-              const histMeta = JSON.parse(raw);
-              const oldCh = Array.isArray(histMeta?.chapters)
-                ? histMeta.chapters.find((c) => c && typeof c.file === 'string' && normalizePosix(c.file) === parts[2])
-                : null;
-              if (oldCh && Number.isFinite(Number(oldCh.n))) {
-                const cur = meta.chapters.find((c) => Number(c.n) === Number(oldCh.n));
-                if (cur && cur.file) return normalizePosix(`manuscripts/${msId}/${cur.file}`);
-              }
-            } catch {}
+            const oldCh = chaptersOf(await manuscriptOnDay(base, m, msId)).find((c) => normalizePosix(c.file) === parts[2]);
+            const cur = oldCh && chaptersOf(meta).find((c) => Number(c.n) === Number(oldCh.n));
+            if (cur) return chapterPath(msId, cur.file);
           }
-          const cur = meta.chapters.find((c) => c && typeof c.file === 'string' && formerFilesOf(c).includes(parts[2]));
-          if (cur && !manifests.some((m) => m.files.some((f) => normalizePosix(f.path) === clean))) {
-            return normalizePosix(`manuscripts/${msId}/${cur.file}`);
+          const cur = chaptersOf(meta).find((c) => formerFilesOf(c).includes(parts[2]));
+          if (cur) {
+            const chapter = { msId, chNum: Number(cur.n), formerFiles: formerFilesOf(cur) };
+            let own = false; // a file of yours, on some day
+            for (const m of manifests) {
+              if (!m.files.some((f) => normalizePosix(f.path) === clean)) continue;
+              if ((await chapterPathOnDay(base, m, chapter)) !== clean) own = true;
+            }
+            if (!own) return chapterPath(msId, cur.file);
           }
         }
       }
@@ -1612,8 +1639,8 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     const chNum = parseInt(chStr, 10);
     const meta = await readJsonIfExists(manuscriptMetaPath(base, msId), null);
     if (meta && Array.isArray(meta.chapters)) {
-      const ch = meta.chapters.find((c) => Number(c.n) === chNum);
-      if (ch && ch.file) return normalizePosix(`manuscripts/${msId}/${ch.file}`);
+      const ch = chaptersOf(meta).find((c) => Number(c.n) === chNum);
+      if (ch) return chapterPath(msId, ch.file);
     }
     const msDir = safeResolve(base, 'manuscripts', msId);
     const entries = await safeReadDir(msDir);
@@ -1797,9 +1824,8 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
   const cls = classifyHistoryPath(resolvedPath, currentText);
 
   const versions = [];
-  const declaredChapter = await getDeclaredChapterInfo(base, resolvedPath);
-
   const manifests = await readAllSnapshotManifests(base);
+  const declaredChapter = await getDeclaredChapterInfo(base, resolvedPath, manifests);
   for (const m of manifests) {
     const entry = await findSnapshotEntryForPath(base, m, resolvedPath, declaredChapter);
     if (!entry || !entry.obj || !entry.sha256) continue;
