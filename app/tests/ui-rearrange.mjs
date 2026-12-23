@@ -239,10 +239,12 @@ try {
       await why(stops[1].why);
       await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
       await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
       await page.keyboard.press(']');
-      await why(stops[1].why);
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.type-line', { state: 'hidden' });
+      await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
       await page.keyboard.press(']');
