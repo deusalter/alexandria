@@ -241,8 +241,8 @@ export async function note(P, at) {
       }
     }
   }
-  /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
-     words you chose are in what changed. What is not saved yet meets it in write(). */
+  /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
+     meets it in write(). */
   let later = null;
   async function catchUp() {
     clearTimeout(later);
