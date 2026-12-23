@@ -9,6 +9,8 @@ import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
+/** Where a passage stands in its book: its paragraph, and in it the very words. */
+export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') : '') : '');
 const waits = (e) => e.status === 'proposed', many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The sentence of a passage that a word was found in. */
 export function sentenceAt(text, at) {
@@ -30,7 +32,7 @@ export function cut(els) {
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
-  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = (e) => '#reader/' + e.textId + (e.blockId ? '?at=' + encodeURIComponent(e.blockId) : '');
+  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = inBook;
 
   // ---- drawing ----
   const signed = (e) => (e.proposedBy ? { 'data-agent': e.proposedBy } : {});
@@ -116,7 +118,7 @@ export async function makeTable(o) {
   function undo() { const back = gone; if (!back) return false; gone = null; run(async () => { try { await back(); } catch (e) { gone = back; throw e; } return ['', gone]; }); return true; }
   const note = async (e) => (await o.api('GET', o.url + '/notes/' + e.noteId)).note, patch = (id, what) => o.api('PATCH', o.url + '/notes/' + id, what);
   const take = (e) => run(async () => { await o.api('POST', `${o.url}/table/cells/${e.noteId}/keep`); return ['Taken.', () => patch(e.noteId, { status: 'proposed' })]; });
-  const remove = (e) => run(async () => { const { id, kind, title, body, links, tags, status, proposedBy, parentId, relatedIds } = await note(e); await o.api('DELETE', o.url + '/notes/' + id); return [waits(e) ? 'Left.' : 'Taken away.', () => o.api('POST', o.url + '/notes', { id, kind, title, body, links, tags, status, proposedBy, parentId, relatedIds })]; });
+  const remove = (e) => run(async () => { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = await note(e); await o.api('DELETE', o.url + '/notes/' + id); return [waits(e) ? 'Left.' : 'Taken away.', () => o.api('POST', o.url + '/notes', { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })]; });
   const turn = (e, relation) => run(async () => { const { links } = await note(e), i = links.findIndex((l) => l.sourceId || l.workId || l.textId); await patch(e.noteId, { links: links.map((l, k) => (k === i ? { ...l, relation } : l)) }); return ['', () => patch(e.noteId, { links })]; });
   const off = (r) => run(async () => { await o.api('DELETE', o.url + '/table/sources/' + encodeURIComponent(r.rowKey)); return ['Taken away.', () => o.api('POST', o.url + '/table/sources', r.sourceId ? { sourceId: r.sourceId } : { workId: r.workId })]; });
 

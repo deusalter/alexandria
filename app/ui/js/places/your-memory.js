@@ -3,6 +3,7 @@
      #human-memory/h-…             your days, at that entry
      #human-memory/notes           what you wrote beside your books
      #human-memory/notes/w-…       what you wrote in that book
+     #human-memory/marks           every place you marked in your books, the newest first
      #human-memory/f/<folder>      a folder
      #human-memory/n/<path>        a note (mind/note.js)
      #human-memory/new/<folder>    a new one in that folder
@@ -11,7 +12,7 @@
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
-import { daybook, toToday } from '../mind/daybook.js';
+import { daybook } from '../mind/daybook.js';
 import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 
@@ -43,22 +44,17 @@ export function mount(main, r, ctx) {
   else if (kind === 'f') contents(P);
   else {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
-      beside = kind === 'notes';
+      beside = kind === 'notes' || kind === 'marks';
     P.days = true;
     page.classList.add('days');
     daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,
-      only: beside ? 'notes' : (kind ? null : asked.list || null),
-      order: asked.order,
+      only: beside ? kind : (kind ? null : asked.list || null),
+      order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
   }
-  ctx.onKey(['n', 'N'], () => {
-    if (P.days) {
-      if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory');
-      toToday(nowOpen() || P);
-    } else newNote(P);
-  });
+  ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
   const turn = by => {
     const all = [...col.querySelectorAll('.nc-list > .nc-note')],

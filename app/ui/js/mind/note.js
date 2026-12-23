@@ -5,12 +5,12 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { ask, b, fileName, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
-import { openMenu } from '../menu.js';
-import { renderEmbed } from './embed.js';
+import { arrow, openMenu } from '../menu.js';
+import { placeIn, renderEmbed } from './embed.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -50,6 +50,7 @@ export async function note(P, at) {
   arrived();
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
+  if (P.path) wasIn(P.path);
   let mtime = n.mtimeMs,
     rev = n.rev || null,
     saved = n.content,
@@ -79,7 +80,7 @@ export async function note(P, at) {
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : '') : '#',
+        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
         onclick: path
           ? null
           : e => {
@@ -90,15 +91,15 @@ export async function note(P, at) {
       shown,
     );
   };
-  async function follow(target, l) {
-    // a link typed a moment ago, or to a note that does not exist yet
+  async function follow(target, l, from = P.path) {
+    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
     await save();
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: P.path });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from });
       const path = x && x.resolvedPath;
       if (path) return go(toNote(path));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        folder = to.includes('/') ? parent(to) : P.folder;
+        folder = to.includes('/') ? parent(to) : from === P.path ? P.folder : parent(from);
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
       go(toNote(made.note.path));
@@ -108,6 +109,7 @@ export async function note(P, at) {
   }
   const ctx = {
     link,
+    follow,
     tag: t =>
       h(
         'button',
@@ -157,9 +159,11 @@ export async function note(P, at) {
       timer = setTimeout(save, 700);
     },
     complete: async q => {
-      const l = await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
+      // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
+      const last = q.trim() ? [] : (await lastNotes().catch(() => [])).filter(x => x.path !== P.path);
+      const l = last.length ? { notes: last } : await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
       const all = (l.notes || []).filter(x => isNote(x.path)),
-        same = x => all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
+        same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
       return all
         .filter(x => x.path !== P.path)
         .slice(0, 8)
@@ -290,7 +294,8 @@ export async function note(P, at) {
   }
   /** The first words of a new note make its file. */
   async function make(text) {
-    const name = fileName(title.value);
+    let asked = title.value;
+    const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     let made;
@@ -298,7 +303,7 @@ export async function note(P, at) {
       made = await post(name).catch(e => {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
-        title.value = '';
+        if (title.value === asked) title.value = asked = '';
         fit();
         return post('');
       });
@@ -308,10 +313,12 @@ export async function note(P, at) {
       return;
     }
     P.path = made.note.path;
+    wasIn(P.path);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     saved = text;
-    untitled = !title.value.trim();
+    untitled = !fileName(title.value);
+    sayName(asked);
     learn(made.note);
     aside.say(made.note);
     forget(P.folder);
@@ -319,12 +326,6 @@ export async function note(P, at) {
     replace(toNote(P.path));
     P.redrawColumn(true);
   }
-  const fileName = s =>
-    s
-      .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^\.+|[. ]+$/g, '');
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
     let name = title.value.trim().replace(/\s+/g, ' ');
@@ -342,19 +343,29 @@ export async function note(P, at) {
     name = fileName(name);
     return !name || name === stem(P.path) ? null : [P.folder, name + /\.[a-z]+$/i.exec(P.path)[0]].filter(Boolean).join('/');
   }
+  /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours,
+   *  and so is a name you gave after the one that was asked for: it is next. */
+  function sayName(asked = title.value) {
+    if (!P.path || document.activeElement === title || title.value !== asked) return;
+    title.value = untitled ? '' : stem(P.path);
+    fit();
+  }
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
-    const to = P.path && newPath();
+    const to = P.path && newPath(),
+      asked = title.value;
     if (!to) {
-      if (P.path && !untitled && !title.value.trim()) title.value = stem(P.path); // a note keeps the name it had
+      sayName();
       return fit();
     }
     let refused = false;
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
+      wasIn(to, P.path);
       P.path = to;
       untitled = false;
+      sayName(asked);
       forget();
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
@@ -367,8 +378,9 @@ export async function note(P, at) {
         if (!same) body.set(now.content);
         saved = now.content;
       }
+      aside.say(now);
     } catch (e) {
-      title.value = stem(P.path);
+      if (title.value === asked) title.value = stem(P.path);
       fit();
       failed(e);
       refused = true;
@@ -426,7 +438,7 @@ export async function note(P, at) {
             ], { label: 'This note' });
           },
         },
-        '▾',
+        arrow(),
       ),
     ),
     h('div', { class: 'ns-body' }, body.el, names),
@@ -437,8 +449,13 @@ export async function note(P, at) {
   const aside = margin(P, n, scroll, body.el);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
-    const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
-    if (t) t.scrollIntoView();
+    const t = placeIn(body.el, body.text(), at);
+    for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
+    if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
+    if (t && at.startsWith('^')) {
+      t.classList.add('arrived'); // in the middle of the page nothing else says which it is
+      setTimeout(() => t.classList.remove('arrived'), 1400);
+    }
   }
   P.stop.push(async () => {
     clearTimeout(timer);

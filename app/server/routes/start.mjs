@@ -19,7 +19,7 @@ const script = (state, meta) => `{
     } catch {}
   }
   if (typeof state.theme === 'string') page.theme = state.theme; // else the first one, which the page names itself
-  const light = state['light.computer'] === true ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day') : state['light.' + page.theme];
+  const light = state['light.computer'] === true ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day') : state.light ?? state['light.' + page.theme]; // one for all themes; an older archive kept one for each
   if (typeof light === 'string') page.light = light; else delete page.light;
 }
 `;

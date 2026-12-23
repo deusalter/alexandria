@@ -121,6 +121,30 @@ try {
     for (const f of made()) fs.rmSync(path.join(dir, f));
   });
 
+  await check('a box emptied while its first save is on the way stays empty', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`;
+    await start('#human-memory');
+    let answer; const held = new Promise(done => { answer = done; });
+    await page.route('**/api/memory', async r => { if (r.request().method() === 'POST') { const got = await r.fetch(); await held; await r.fulfill({ response: got }); } else await r.fallback(); });
+    const asked = page.waitForRequest(r => r.url().endsWith('/api/memory') && r.method() === 'POST');
+    await page.locator('.today .db-write').click(); await page.keyboard.type('Never mind this'); await asked;
+    await page.keyboard.press('Control+a'); await page.keyboard.press('Delete');
+    await elsewhere(() => send('POST', '/api/memory', { date, title, body: 'Slipped in during a slow save.' }));
+    await page.evaluate(() => document.activeElement.blur());
+    await onPage('Slipped in during a slow save.');
+    const shown = () => page.evaluate(() => { const db = document.querySelector('.db'); return [db.innerText, ...[...db.querySelectorAll('textarea')].map(t => t.value)].join('\n').includes('Never mind this'); });
+    equal(await shown(), false, 'The words you took out, while their save is on the way');
+    const answered = page.waitForResponse(r => r.url().endsWith('/api/memory') && r.request().method() === 'POST');
+    answer(); await answered; await page.unroute('**/api/memory');
+    await waitForCondition(() => made().every(f => !fs.readFileSync(path.join(dir, f), 'utf8').includes('Never mind this')), 'The file is emptied');
+    await page.waitForTimeout(1000);
+    equal(await shown(), false, 'The words you took out, once the save has landed');
+    await start('#library');
+    for (const f of made()) fs.rmSync(path.join(dir, f));
+  });
+
   await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
     await start('#human-memory');
     const today = page.locator('.today .db-write');
@@ -171,6 +195,76 @@ try {
     await mark(2);
     await marks(1);
     await waitForCondition(() => page.evaluate(() => Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30), 'The page moved');
+  });
+
+  await check('what an agent says about the chapter you read comes into the margin, changes there and goes, and what you opened stays open', async () => {
+    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), talks = path.join(srv.archiveDir, 'summons'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
+    const reading = (n, text, at = n) => ({ id: 'cl-i-' + n, agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: `${one}:${at}`, title: 'Reading ' + n, text });
+    const says = async (...all) => { fs.mkdirSync(mind, { recursive: true }); fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), all.map(x => JSON.stringify(x) + '\n').join('')); };
+    const glosses = page.locator('.page.reader .margin.left .gloss, .page.reader .gloss.under'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    await start('#reader/' + one);
+    await page.waitForSelector('.page.reader [data-block]');
+    await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; document.querySelector('.page.reader [data-block]').kept = true; });
+    await says(reading(2, long));
+    await has('Reading 2');
+    const first = glosses.filter({ hasText: 'Reading 2' });
+    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await first.evaluate(e => { e.yours = true; });
+    await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
+    await has('arms held out');
+    equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], 'What you opened stays open, with the keyboard on it');
+    // A word changed far down, past what stands there before you open it.
+    await says(reading(2, long), reading(5, 'A second one about the same paragraph.', 2));
+    await has('A second one');
+    await says(reading(2, long.replace(/cannot\.$/, 'could never count.')), reading(5, 'A second one about the same paragraph.', 2));
+    await has('could never count.');
+    equal(await first.evaluate(e => [e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle'), e.getBoundingClientRect().top < [...document.querySelectorAll('.page.reader .gloss')].find(x => x.textContent.includes('A second one')).getBoundingClientRect().top]), ['true', true, true], 'It changed where it stood: open, with the keyboard on it, above the second one');
+    fs.mkdirSync(talks, { recursive: true });
+    const talk = answer => fs.writeFileSync(path.join(talks, 's-9100.json'), JSON.stringify({ id: 's-9100', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:3`, quote: 'twelve fathoms' } }));
+    talk('Twelve fathoms, at low water.');
+    await has('at low water');
+    talk('Fourteen, when the tide is in.');
+    await has('when the tide is in'); await has('at low water', 0);
+    await says(reading(2, long), reading(4, 'Fathoms are ropes let down.'));
+    await has('ropes let down'); await has('arms held out', 0);
+    await says(reading(2, long));
+    await has('Reading 4', 0); await has('Reading 2');
+    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
+    await says(); fs.rmSync(path.join(talks, 's-9100.json'));
+    await has('Reading 2', 0); await has('when the tide is in', 0);
+  });
+
+  await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
+    const talks = path.join(srv.archiveDir, 'summons'), file = path.join(talks, 's-9200.json'), third = `.page.reader [data-block="${one}:3"]`;
+    const talk = (...followups) => ({ id: 's-9200', agent: 'claude', date: '2026-01-02T03:04:05.000Z', surface: 'reader', prompt: 'How deep is it?', response: ['Twelve fathoms, at low water.'], followups,
+      turns: [{ who: 'you', text: 'How deep is it?' }, { who: 'claude', text: 'Twelve fathoms, at low water.' }, ...followups].map(({ who, text }, i) => ({ id: 'turn-' + (i + 1), by: who, text, status: 'done' })), anchor: { textId: one, block: `${one}:3`, quote: 'clean shingle' } });
+    const keep = (...followups) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file, JSON.stringify(talk(...followups))); };
+    const glosses = page.locator('.page.reader .margin.left .gloss'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await page.route('**/api/summon', r => { keep(); return r.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }, body: `event: done\ndata: ${JSON.stringify({ summon: talk() })}\n\n` }); });
+    const ask = async () => {
+      await start('#reader/' + one);
+      await page.waitForSelector(third);
+      await selectSubstringInBlock(page, third, 'clean shingle');
+      await page.keyboard.press('@');
+      await page.locator('.margin.left .dl-line').fill('How deep is it?');
+      await page.locator('.margin.left .dl-line').press('Enter');
+      await page.waitForFunction(() => document.querySelector('.margin.left .dlg .ans-body')?.innerText.includes('at low water'));
+    };
+    const words = await (async () => { await start('#reader/' + one); return page.locator(third).innerText(); })();
+    try {
+      await ask();
+      await elsewhere(async () => keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }));
+      await page.keyboard.press('Escape');
+      await has('when the tide is in'); await has('at low water', 0);
+      fs.rmSync(file);
+      await has('when the tide is in', 0);
+      await ask();
+      await elsewhere(async () => fs.rmSync(file));
+      await page.keyboard.press('Escape');
+      await has('at low water', 0);
+      equal(await page.evaluate(s => [document.querySelectorAll('.page.reader .asked').length, document.querySelector(s).innerText], third), [0, words], 'The words it was about are not marked any more, and whole');
+    } finally { await page.unroute('**/api/agents'); await page.unroute('**/api/summon'); fs.rmSync(file, { force: true }); }
   });
 
   await check('a note made, changed and removed elsewhere is followed beside its words, and the page is not set again', async () => {
@@ -248,6 +342,30 @@ try {
     await keeps('Slack water now, mine!', 'Your note');
     await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes')); // nothing is still to be saved
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
+  });
+
+  await check('what you write while Keep both is saving goes into your copy, and the other two words wait for it', async () => {
+    await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 9, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Ours' });
+    const at = `.note[data-a="${id}"]`, words = page.locator(at + ' .nt'), choose = name => page.locator(at + ' .nc-acts button', { hasText: name });
+    const onDisk = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).annotations.filter(a => a.target === one + ':9').map(a => a.note).sort();
+    await words.waitFor(); await words.click(); await page.keyboard.press('Control+End');
+    await elsewhere(() => send('PATCH', '/api/annotations/' + id, { note: 'Theirs', kind: 'note' }));
+    await page.keyboard.type(', mine'); await choose('Keep both').waitFor();
+    let answer; const held = new Promise(done => { answer = done; });
+    await page.route('**/api/annotations', async r => { if (r.request().method() === 'POST') await held; await r.continue(); });
+    await choose('Keep both').click();
+    await words.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' and late');
+    await choose('Keep mine').click(); await choose('Use newer').click();
+    await words.click(); await page.keyboard.press('Control+End');
+    answer(); await page.locator(at + ' .note-conflict').waitFor({ state: 'detached' });
+    await page.unroute('**/api/annotations');
+    await page.keyboard.type(', still'); await page.keyboard.press('Escape');
+    try { await waitForCondition(async () => JSON.stringify(await onDisk()) === JSON.stringify(['Ours, mine and late, still', 'Theirs']), ''); }
+    catch { throw new Error('On disk: ' + JSON.stringify(await onDisk())); }
+    equal(await words.innerText(), 'Theirs', 'The other words, where they stood');
+    for (const x of await page.locator('.note[data-a]').evaluateAll(all => all.map(n => n.dataset.a))) await send('DELETE', '/api/annotations/' + x);
+    await page.waitForSelector('.note[data-a]', { state: 'detached' });
   });
 
   await check('a note you remove does not come back while it is on its way out, and Undo brings it once, whatever comes from elsewhere', async () => {

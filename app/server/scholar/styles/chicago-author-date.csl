@@ -22,7 +22,7 @@
       <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
       <substitute>
         <names variable="editor">
-          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", "/>
+          <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
           <label form="short" prefix=", "/>
         </names>
         <text variable="title" font-style="italic"/>
