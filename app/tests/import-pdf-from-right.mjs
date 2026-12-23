@@ -113,6 +113,28 @@ try {
     for (let at = 1; at < 6; at++) { const text = [...HE.slice(0, 10 + at), ...he, ...HE.slice(0, 12), 'סוף.'].join(' '), got = await read([set([paragraph(HE, 60, 1), text, paragraph(HE, 60, 2)], { right: 520, width: 440, gap: 14 })]); if (got[1] !== text) wrong.push('Hebrew ' + at + ': ' + got[1]); }
     assert.deepEqual(wrong, []);
   });
+  await check('an English paragraph keeps its order where paragraphs are set in and no room is between them', async () => {
+    const he = [paragraph(HE, 50, 1), paragraph(HE, 50, 2)], wrong = [];
+    for (const [lines, gap] of [
+      [['בראשית is the very first word of the book and it stands at the opening.'], 16],
+      [['This page explains how the opening verses of the text work and why', 'בראשית stands at the opening of the text and governs the whole sense.'], 16],
+      [['בראשית is the very first word of the book and stands at its opening', 'and goes on over the next line of it.'], 26],
+      [['בראשית is what a reader of the book in its own tongue meets before', 'השמיים'], 16],
+    ]) {
+      const ops = set([he[0]], { right: 520, width: 440, indent: 4 }), put = () => Math.max(...ops.map((o) => o.y)); let y = put() + 16;
+      lines.forEach((l, i) => ops.push(...fromLeft(l, y + i * gap).map((o) => (i ? o : { ...o, x: o.x + 24 }))));
+      ops.push(...set([he[1]], { right: 520, width: 440, indent: 4, y: put() + 16 }));
+      const got = (await read([ops])).join(' '); if (!got.includes(lines.join(' '))) wrong.push(got.slice(he[0].length, -he[1].length));
+    }
+    assert.deepEqual(wrong, []);
+  });
+  await check('Arabic figures: a range with a short dash, a date, and signs after them', () => {
+    // As the PDF's reader gives them: in order already, but for a long dash between two.
+    const said = (...parts) => { let x = 80; return buildLineFromItems(parts.map(([str, dir]) => ({ str, dir, x, x1: (x += str.length * STEP), width: str.length * STEP, y: 80, height: SIZE, fontName: 'f' })), new Map(), 1, 0, [0, W]).text; };
+    const after = (n) => said([n, 'rtl'], [' ', 'ltr'], ['الحرب', 'rtl']);
+    assert.deepEqual(['١٢-١٥.', '٢٠٢٤-٠١-١٥.', '١٩١٨–١٩١٤.', '١٩١٨–١٩١٤!', '١٩١٨–١٩١٤. ', '١٩١٤ – ١٩١٨'].map((n) => after(n).trim()), ['الحرب ١٢-١٥.', 'الحرب ٢٠٢٤-٠١-١٥.', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤–١٩١٨!', 'الحرب ١٩١٤–١٩١٨.', 'الحرب ١٩١٤ – ١٩١٨']);
+    assert.equal(said(['The note says ', 'ltr'], ['١٩١٤', 'rtl'], [' ', 'ltr'], ['سنة', 'rtl'], [' on page 2.', 'ltr']), 'The note says سنة ١٩١٤ on page 2.');
+  });
   await check('years, ranges and the full stop after a number or a Latin word', async () => {
     // As a browser draws them: what ends the sentence before the number, and a range from the right.
     const drawn = (words, last, y) => { const w = words.length * STEP; return [{ x: 520 - w, y, str: [...words].reverse().join('') }, { x: 520 - w - STEP - last.length * STEP, y, str: last }]; };

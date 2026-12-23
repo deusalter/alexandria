@@ -775,7 +775,7 @@ const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
 const hasLetter = (it) => /\p{L}/u.test(it.str || '');
 const NUMBER_SIGN_RE = /^[.,:/%+\-]+$/;
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const NUMBERS_ONLY_RE = /^[\p{Nd}.,:/%+\-–—٪٫٬،؛؟ ]*\p{Nd}[\p{Nd}.,:/%+\-–—٪٫٬،؛؟ ]*$/u;
+const NUMBERS_ONLY_RE = /^[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*\p{Nd}[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*$/u;
 /** Runs from the right: what is written so, but no number, whose figures stand from the left in every script. */
 const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '');
 
@@ -786,6 +786,7 @@ const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.hei
  * Numbers and Latin words on a line that is read from the right, as the page has them from left to right. What ends the
  * sentence stands before them there, and numbers with a dash or a space between them stand in turn from the right:
  * ".1918–1914" is "1914–1918." After Arabic letters a hyphen does the same; after Hebrew ones "12-15" stays together.
+ * Arabic figures the PDF's reader has put in order already, but for those with a long dash right between them.
  */
 function asRead(run, arabic) {
   const out = run.map((it) => ({ ...it }));
@@ -793,9 +794,9 @@ function asRead(run, arabic) {
   if (ending) out[0].str = rest;
   for (const it of out) {
     if (!NUMBERS_ONLY_RE.test(it.str)) continue;
-    // With Arabic figures the PDF's reader has already put what ends the sentence after them.
-    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*)$/su.exec(it.str);
-    it.str = numbers.split(arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/).reverse().join('') + after;
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*\s*)$/su.exec(it.str);
+    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/;
+    it.str = numbers.split(between).reverse().join('') + after;
   }
   if (ending) out.at(-1).str += ending;
   return out;
@@ -860,12 +861,12 @@ function layRight(asc) {
 function layLeft(asc) {
   const groups = [];
   for (let i = 0; i < asc.length; ) {
-    if (!runsRight(asc[i])) {
+    if (!isRtlItem(asc[i])) {
       groups.push(alone(asc[i++], false));
       continue;
     }
     let last = i;
-    for (let k = i + 1; k < asc.length && (runsRight(asc[k]) || !hasLetter(asc[k])); k++) if (runsRight(asc[k])) last = k;
+    for (let k = i + 1; k < asc.length && (isRtlItem(asc[k]) || !hasLetter(asc[k])); k++) if (isRtlItem(asc[k])) last = k;
     const run = asc.slice(i, last + 1);
     if (lacks(run, false) && asc[i - 1]?.str.trim() === '(') {
       run.unshift(asc[i - 1]);
@@ -877,7 +878,6 @@ function layLeft(asc) {
   return inOrder(groups, false);
 }
 
-/** The items of a line in the order they are read. */
 /** How many letters and figures of a line run from the right, how many from the left, and how many of its ends do. */
 function weigh(items) {
   const words = items.filter(hasWord).sort((p, q) => leftOf(p) - leftOf(q));
@@ -898,28 +898,52 @@ function sideOf(items, room) {
 /** Which way a line runs where its own words leave no doubt. */
 function surely(items, room) {
   const w = weigh(items);
-  if (!w.right) return w.left ? 'left' : null;
+  if (!w.right && !w.left) return null;
+  const side = sideOf(items, room); // a short last line stands where its paragraph begins, whatever its words are
+  if (side) return side;
+  if (!w.right) return 'left';
   if (w.right >= w.left || w.ends === 2) return 'right';
-  return w.ends ? sideOf(items, room) : 'left';
+  return w.ends ? null : 'left';
+}
+
+const tall = (items) => Math.max(...items.map((it) => it.height || 0), 8);
+/** How far in a line begins, when it runs that way. */
+const inset = (items, way, room) => (way === 'right' ? room.x1 - Math.max(...items.map(rightOf)) : Math.min(...items.map(leftOf)) - room.x0);
+
+/** Whether two lines in turn stand as close as lines of one paragraph do. from is the one that is asked about. */
+function close(rows, from, to) {
+  if (!rows[from]?.length || !rows[to]?.length) return false;
+  const apart = Math.abs(rows[to][0].y - rows[from][0].y);
+  const height = tall(rows[from]);
+  if (apart < height * 1.75) return true;
+  // Double spacing, unless the lines beyond stand closer: then this is the room between two paragraphs.
+  const beyond = rows[to + to - from];
+  return apart < height * 2.4 && !(beyond?.length && Math.abs(beyond[0].y - rows[to][0].y) < apart * 0.9);
 }
 
 /**
  * Whether a line that is mostly Latin, with one word from the right at one end, belongs to a paragraph that runs from the
- * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells. Where it fills its column, the lines
- * of its own paragraph do: those after it, or those before it that fill the column too. A line alone goes by the edge it
- * touches, and then by its many words.
+ * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells, and so does a full stop at its right
+ * end. Where it fills its column, the lines of its own paragraph do: those after it, until one is set in, or those before
+ * it that fill the column too. A line alone goes by the edge it touches, and then by its many words.
  */
 function standsRight(asc, room) {
   if (!room) return !/\p{L}.*[.!?…]\s*$/u.test(asc.at(-1).str);
   const side = sideOf(asc, room);
   if (side) return side === 'right';
-  const height = Math.max(...asc.map((it) => it.height || 0), 8);
+  const last = asc.findLast((it) => it.str.trim());
+  if (!runsRight(last) && /[\p{L}\p{M}\p{N}"'”’)\]][.,:;!?…]+["'”’)\]]*\s*$/u.test(asc.map((it) => it.str).join(''))) return false;
   const { rows, i } = room;
+  const height = tall(asc);
   for (const step of [1, -1]) {
-    for (let k = i + step; rows?.[k]?.length && Math.abs(rows[k][0].y - rows[k - step][0].y) < height * 1.75; k += step) {
+    for (let k = i + step; rows && close(rows, k - step, k); k += step) {
       if (step < 0 && sideOf(rows[k], room)) break;
       const way = surely(rows[k], room);
-      if (way) return way === 'right';
+      if (!way) continue;
+      const own = inset(asc, way, room);
+      const its = inset(rows[k], way, room);
+      if (step < 0 ? own > its + height * 0.8 : its > height * 0.8 && Math.abs(its - own) > height * 0.5 && !(close(rows, k, k + 1) && Math.abs(inset(rows[k + 1], way, room) - its) < height * 0.5)) break;
+      return way === 'right';
     }
   }
   const atLeft = leftOf(asc[0]) - room.x0;
