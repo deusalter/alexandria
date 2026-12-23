@@ -1460,6 +1460,43 @@ export async function writeImportedWork(archiveDir, {
 
 // ---------- Shared Document Import Helpers (decoding, workId collisions, chapter labels, TOC & finalization) ----------
 
+/** How many bytes the UTF-8 character that starts at `at` takes, or 0 when the bytes there are not one. */
+function utf8Length(buf, at) {
+  const lead = buf[at];
+  const n = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+  for (let k = 1; k < n; k++) {
+    const low = k === 1 && lead === 0xe0 ? 0xa0 : k === 1 && lead === 0xf0 ? 0x90 : 0x80;
+    const high = k === 1 && lead === 0xed ? 0x9f : k === 1 && lead === 0xf4 ? 0x8f : 0xbf;
+    if (!(buf[at + k] >= low && buf[at + k] <= high)) return 0;
+  }
+  return n;
+}
+
+/**
+ * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where far
+ * more characters are UTF-8 than not, only the stray bytes are read as Windows-1252.
+ */
+export function decodeBrokenUtf8(buf) {
+  const strays = [];
+  let good = 0;
+  for (let i = 0; i < buf.length;) {
+    if (buf[i] < 0x80) { i++; continue; }
+    const n = utf8Length(buf, i);
+    if (n) good++;
+    else strays.push(i);
+    i += n || 1;
+  }
+  const old = new TextDecoder('windows-1252');
+  if (good < 3 || good < strays.length * 4) return old.decode(buf);
+  const parts = [];
+  let from = 0;
+  for (const at of strays) {
+    parts.push(buf.subarray(from, at).toString('utf8'), old.decode(buf.subarray(at, at + 1)));
+    from = at + 1;
+  }
+  return parts.join('') + buf.subarray(from).toString('utf8');
+}
+
 export function decodeTextBuffer(buf) {
   if (!buf || !buf.length) return '';
   // UTF-16 LE BOM
@@ -1507,11 +1544,11 @@ export function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 

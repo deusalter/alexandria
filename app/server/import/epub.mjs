@@ -21,6 +21,7 @@ import {
   extractDominantSpineColor,
   sanitizeAssetFilename,
   writeImportedWork,
+  decodeBrokenUtf8,
   safeResolve,
   todayIso,
 } from './common.mjs';
@@ -189,11 +190,11 @@ function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 
