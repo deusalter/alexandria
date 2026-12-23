@@ -219,6 +219,16 @@ try {
         await page.evaluate(() => getComputedStyle(document.querySelector('.read-thread')).visibility === 'hidden'),
         'two lines, one over the other',
       );
+      // A short message and the list of changes end above it.
+      const over = await page.evaluate(async () => {
+        (await import('/ui/js/pieces.js')).toast('Copied.', 60000);
+        const list = document.getElementById('hand'), was = list.hidden;
+        list.hidden = false;
+        const [path, toast, hand] = [document.querySelector('.path'), document.getElementById('toast'), list].map(e => e.getBoundingClientRect());
+        list.hidden = was; document.getElementById('toast').hidden = true;
+        return [toast.bottom - path.top, hand.bottom - path.top];
+      });
+      must(over[0] < 0 && over[1] <= 1, `the message and the list lie over the path: ${over}`);
       await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
       await page.waitForFunction(() => {
         const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());

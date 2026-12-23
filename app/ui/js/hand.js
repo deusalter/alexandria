@@ -509,10 +509,10 @@ hand.direct = function (list) {
   const applied = hand.log.filter(x => x.batch === batchId && (x.status === 'applied' || x.status === 'sent'));
   if (applied.length) {
     const last = applied[applied.length - 1];
-    announce(agentName(AGENT_ALIAS[last.d.agent] || last.d.agent) + ' arranged the page: ' + brief(last.d) + '.');
+    announce(agentName(AGENT_ALIAS[last.d.agent] || last.d.agent) + ' arranged the page: ' + brief(last.d) + '.', { also: true });
   } else {
     const refused = hand.log.filter(x => x.batch === batchId && x.status === 'refused');
-    if (refused.length) announce('Refused: ' + (refused[0].why || sentence(refused[0].d)));
+    if (refused.length) announce('Refused: ' + (refused[0].why || sentence(refused[0].d)), { also: true });
   }
   return results;
 };

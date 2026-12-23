@@ -7,13 +7,15 @@ import { PLACES, hrefFor } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null;
-/** Speaks once, politely, to screen readers through the always-mounted status region. */
-export function announce(msg) {
-  const el = document.getElementById('say');
-  const text = String(msg || '').replace(/\s+/g, ' ').trim();
+let toastTimer = null, sayTimer = null, saidAt = -Infinity;
+/** Speaks once, politely, to screen readers through the always-mounted status region.
+    also: said together with what was said in the same moment, an answer and what was rearranged with it. Alone, only the second would be heard. */
+export function announce(msg, { also = false } = {}) {
+  const el = document.getElementById('say'), at = performance.now(), had = also && at - saidAt < 400 ? el?.textContent : '';
+  let text = String(msg || '').replace(/\s+/g, ' ').trim();
   if (!el || !text) return;
-  clearTimeout(sayTimer);
+  if (had && !had.includes(text)) text = had + ' ' + text;
+  saidAt = at; clearTimeout(sayTimer);
   if (el.textContent === text) {
     el.textContent = '';
     sayTimer = setTimeout(() => { el.textContent = text; }, 20);

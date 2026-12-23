@@ -735,6 +735,8 @@ html[data-theme] .path .pa-why.mk-agent[data-agent] .mk-name { font-size: inheri
 body.on-path .read-thread { visibility: hidden; }
 body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
 body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
+/* So do the list of changes and a short message. */
+body.on-path #hand { bottom: var(--path-h, 0px); } body.on-path #toast { bottom: calc(var(--path-h, 0px) + var(--s-4)); }
 
 /* a folded chapter: each paragraph left out is a line as long as it is, and opens */
 html .book .shut[data-block] { height: calc(3 * var(--u)); width: calc(100% * var(--long)); margin: calc(5 * var(--u)) 0; padding: 0; text-indent: 0; font-size: 0; line-height: 0; overflow: hidden; background: currentColor content-box; border: solid transparent; border-width: calc(2 * var(--u)) 0; color: var(--ink-soft); opacity: .42; cursor: pointer; box-sizing: content-box; }

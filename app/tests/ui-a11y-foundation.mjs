@@ -130,6 +130,17 @@ try {
     const refusedSaid = await page.evaluate(() => document.getElementById('say')?.textContent || '');
     ok(/^Refused:/i.test(refusedSaid), 'Refused directive was not announced, got: ' + refusedSaid);
 
+    const both = await page.evaluate(async () => {
+      const { announce } = await import('/ui/js/pieces.js'), say = document.getElementById('say');
+      announce('Claude Code: By noon.', { also: true });
+      window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'title' }, reason: 'By title.' }]);
+      const together = say.textContent;
+      announce('Library');
+      return [together, say.textContent];
+    });
+    ok(/^Claude Code: By noon\. Claude Code arranged the page:/.test(both[0]), 'An answer and what came with it are not both said: ' + both[0]);
+    ok(both[1] === 'Library', 'What you do next is said with what was: ' + both[1]);
+
     await page.evaluate(() => window.alexandria.revert());
   });
 
