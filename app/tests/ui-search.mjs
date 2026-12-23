@@ -425,6 +425,7 @@ try {
     // However many notes came after, the last book and chapter keep their places.
     for (let i = 1; i <= 10; i++) await post('/api/notes/file', { path: `Last/Post ${i}.md`, content: 'Read.\n' });
     await page.evaluate(async () => { const { wasIn } = await import('/ui/js/mind/folders.js'); for (let i = 1; i <= 10; i++) wasIn(`Last/Post ${i}.md`); });
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json()).state.lately?.[0] === 'Last/Post 10.md', 'what you were in is not saved'); // a window opened before that cannot know it
     const after = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(after.context(), srv); after.on('pageerror', (e) => pageErrors.push(e.message));
     await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
     await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));
