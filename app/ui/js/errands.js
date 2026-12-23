@@ -208,11 +208,11 @@ function loadTaken() {
 }
 export const takenAgain = () => taken && loadTaken();
 on('errands', takenAgain);
-/** Those that stand beside one of these paragraphs: { id, agent, target, text, errand }. */
-export function takenBeside(has) {
+/** Those that stand in a chapter: { id, agent, target, text, errand }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. */
+export function takenBeside(beside) {
   if (!taken) {
     taken = [];
     loadTaken();
   }
-  return taken.filter(p => has(p.target)).map(p => ({ id: p.id, agent: p.agent, target: p.target, text: p.note, errand: p.reason.split(':')[0] }));
+  return taken.filter(p => beside(p.target)).map(p => ({ id: p.id, agent: p.agent, target: beside(p.target), text: p.note, errand: p.reason.split(':')[0] }));
 }
