@@ -413,8 +413,8 @@ export async function note(P, at) {
     const t = placeIn(body.el, body.text(), at);
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
     if (t && at.startsWith('^')) {
-      t.classList.add('flash'); // in the middle of the page nothing else says which it is
-      t.addEventListener('animationend', () => t.classList.remove('flash'), { once: true });
+      t.classList.add('arrived'); // in the middle of the page nothing else says which it is
+      setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
   P.stop.push(async () => {

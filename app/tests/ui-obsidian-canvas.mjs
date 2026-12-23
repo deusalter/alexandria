@@ -263,11 +263,14 @@ try {
     await page.mouse.dblclick(at.x + 6, y);
     const word = await chosen();
     must(word && !/\s/.test(word), 'one word: ' + word);
-    await page.mouse.move(at.x + 2, y);
+    const line = await node.locator('.cv-body p').first().boundingBox();
+    await page.mouse.click(line.x + 3, y);
+    must((await chosen()) === '', 'one press lets the word go');
+    await page.mouse.move(line.x + 3, y);
     await page.mouse.down();
-    await page.mouse.move(at.x + at.width + 40, y, { steps: 6 });
+    await page.mouse.move(at.x + at.width, y, { steps: 6 });
     await page.mouse.up();
-    must((await chosen()).length > 2, 'a drag selects: ' + (await chosen()));
+    must((await chosen()).startsWith('Check') && (await chosen()).length > word.length, 'a drag selects from where it begins: ' + (await chosen()));
     must((await place()) === was, 'the card moved');
     await page.keyboard.press('Escape');
     must((await chosen()) === '', 'nothing is selected after Esc');

@@ -229,7 +229,11 @@ try {
     };
     must((await go('.md-embed[data-kind="heading"] .md-embed-from', { tag: 'h4', words: 'Low' })).from < 60, 'the second heading of that name stands at the top');
     must((await go('.md-block > a.wl', { tag: 'h4', words: 'Low' })).from < 60, 'and from a link in the text');
+    const lit = page.waitForFunction(() => { const x = document.querySelector('.sheet .arrived'); return x && [x.textContent.trim(), getComputedStyle(x).backgroundColor]; });
     await go('.md-embed[data-kind="block"] >> nth=0 >> .md-embed-from', { tag: 'li', words: 'Springs' });
+    const [said, colour] = await (await lit).jsonValue();
+    must(said.startsWith('Springs') && !/, 0\)$|transparent/.test(colour), `lit: ${said}, ${colour}`);
+    await page.waitForSelector('.sheet .arrived', { state: 'detached' });
     await go('.md-embed[data-kind="block"] >> nth=1 >> .md-embed-from', { tag: '.md-call', words: 'Datum' });
 
     await page.evaluate(h => { location.hash = h; }, at);
