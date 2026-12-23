@@ -498,6 +498,7 @@ html[data-theme=legenda] .mk-agent .mk-name {
   color: var(--ink);
   font-weight: 500;
 }
+html[data-theme=legenda] .sh-say.mk-agent .mk-name { font-size: var(--t-1); }
 html[data-theme=legenda] .mk-agent[data-agent=claude] .mk-name,
 html[data-theme=legenda] .mk-agent:not([data-agent]) .mk-name {
   font-family: var(--lg-claude-head);
