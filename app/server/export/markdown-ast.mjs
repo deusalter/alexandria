@@ -106,7 +106,7 @@ export function smartenText(input) {
   // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
   // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
-  // A single mark that itself opens may stand between: '"Yes," she said.'
+  // A single mark that itself opens may stand between the start and the double one.
   rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
   rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
   // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
