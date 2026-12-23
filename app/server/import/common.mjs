@@ -20,7 +20,8 @@ import {
   assertSafeXml,
   assertSafeDomDepth,
 } from '../import-guard.mjs';
-import { keepNumbers, followWords } from './keep-numbers.mjs';
+import { keepNumbers } from './keep-numbers.mjs';
+import { placeMarks } from './place-marks.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -1558,7 +1559,8 @@ export async function writeImportedWork(archiveDir, {
       }
     });
 
-    if (kept) await followWords(archiveDir, workId, builtTexts.map((t) => t.data)).catch(() => {}); // the book is in place; a mark that cannot be moved stays as it is
+    // The book is in place by now, so a file of marks that cannot be written does not undo it. The guide takes its own along.
+    const marks = kept && !finalMeta.guide ? await placeMarks(archiveDir, workId, builtTexts.map((t) => t.data)).catch(() => null) : null;
 
     // Auto-place any waiting highlights that belong to this book.
     try {
@@ -1568,7 +1570,7 @@ export async function writeImportedWork(archiveDir, {
       // Never fail a book import because of waiting-highlight reconciliation
     }
 
-    return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
+    return { work: finalMeta, texts: builtTexts.map((t) => t.data.id), ...(marks && (marks.moved || marks.waiting) ? { marks } : {}) };
   } catch (err) {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
     throw err;

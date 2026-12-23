@@ -3,15 +3,15 @@
 // new gets a number that nothing had.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteFile, readJsonIfExists } from '../fs-atomic.mjs';
-import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { readJsonIfExists } from '../fs-atomic.mjs';
+import { chaptersIn, wordsOf } from './place-marks.mjs';
 
 const AHEAD = 40; // a mended paragraph is looked for this far on
 /** Straight and curly quotation marks, and long and short dashes, are the same words. */
 const plain = (s) => String(s || '').normalize('NFC').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2010-\u2015]|--+/g, '-').replace(/\s+/g, ' ').trim();
 /** What a paragraph is known by: its words, or all there is of a picture or a line across the page. */
-const sayOf = (b) => plain(b.text) || JSON.stringify({ ...b, id: 0, n: 0, block: 0 });
-const bagOf = (b) => new Set(plain(b.text).toLowerCase().match(/[\p{L}\p{N}]+/gu));
+const sayOf = (b) => plain(wordsOf(b)) || JSON.stringify({ ...b, id: 0, n: 0, block: 0 });
+const bagOf = (b) => new Set(plain(wordsOf(b)).toLowerCase().match(/[\p{L}\p{N}]+/gu));
 /** Whether two paragraphs are one that was mended: most of the words of each stand in the other. */
 function alike(x, y) {
   const most = Math.max(x.size, y.size);
@@ -90,11 +90,6 @@ export function namesKept(was, now) {
   return names;
 }
 
-const chaptersIn = async (dir) => {
-  const names = (await fs.readdir(dir).catch(() => [])).filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  const all = await Promise.all(names.map((f) => readJsonIfExists(path.join(dir, f), null).catch(() => null)));
-  return all.filter((t) => typeof t?.id === 'string' && Array.isArray(t.blocks));
-};
 /** The chapters this book had: on the shelf, or in the trash, from where the same file takes its name again. */
 async function chaptersBefore(archiveDir, id) {
   const here = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); if (here.length) return here;
@@ -111,21 +106,4 @@ export async function keepNumbers(archiveDir, meta, texts) {
   const was = await chaptersBefore(archiveDir, meta.id); if (!was.length) return null;
   const names = namesKept(was, texts.map((t) => t.data)); if ([...names].every(([a, b]) => a === b)) return { meta, texts };
   return { meta: renamed(meta, names), texts: texts.map((t) => ({ ...t, data: renamed(t.data, names) })) };
-}
-
-/**
- * A mark whose words stand no longer where it says goes to where they do, if that is one place only. Any other stays as it is.
- * Nothing else of it changes.
- */
-export async function followWords(archiveDir, id, texts) {
-  const file = path.join(archiveDir, 'notes', id + '.jsonl'), all = texts.flatMap((t) => [...t.blocks, ...(t.footnotes || [])].filter((b) => b.text).map((b) => [t.id, b])), by = new Map(all.map(([t, b]) => [b.id, b]));
-  await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const raw = await fs.readFile(file, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; }); let moved = false;
-    const lines = raw.split('\n').map((line) => {
-      let a; try { a = JSON.parse(line); } catch { return line; } if (typeof a?.quote !== 'string' || !a.quote.trim() || by.get(a.target || a.block)?.text.includes(a.quote)) return line;
-      const found = all.filter(([, b]) => b.text.includes(a.quote)), [text, b] = found[0] || [], start = b ? b.text.indexOf(a.quote) : -1; if (found.length !== 1 || b.text.indexOf(a.quote, start + 1) >= 0) return line;
-      moved = true; return JSON.stringify({ ...a, textId: text, ...(a.target ? { target: b.id } : {}), ...(a.block ? { block: b.id } : {}), start, end: start + a.quote.length });
-    });
-    if (moved) await atomicWriteFile(file, lines.join('\n'), 'utf8');
-  });
 }

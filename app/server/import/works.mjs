@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { placeMarksIn } from './place-marks.mjs';
 import {
   inspectAndSanitizeImage,
   extractDominantSpineColor,
@@ -960,7 +961,7 @@ export async function restoreWork(archiveDir, trashId) {
         : null;
       return mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashMetaForMerge, destDir, originalId);
     });
-    if (mergedResult) return mergedResult;
+    if (mergedResult) { await placeMarksIn(archiveDir, originalId).catch(() => {}); return mergedResult; } // its chapters may be those from before it was read in again
 
     if (await pathExists(destDir)) {
       renamed = true;
@@ -1016,5 +1017,6 @@ export async function restoreWork(archiveDir, trashId) {
     await atomicWriteJson(destMetaPath, restoredMeta);
   }
 
+  if (!renamed) await placeMarksIn(archiveDir, targetWorkId).catch(() => {});
   return { ok: true, work: restoredMeta };
 }

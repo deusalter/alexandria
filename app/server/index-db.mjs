@@ -3787,6 +3787,7 @@ export class ArchiveIndex extends EventEmitter {
       motifs: Array.isArray(a.motifs) ? a.motifs : [],
       links: Array.isArray(a.links) ? a.links : [],
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
+      ...(typeof a.waits === 'string' ? { waits: a.waits } : {}), ...(typeof a.was?.target === 'string' ? { was: a.was } : {}), // its book was read in again: see import/place-marks.mjs
     };
     norm.rev = annotationRevision(norm, fileWorkId);
     if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here

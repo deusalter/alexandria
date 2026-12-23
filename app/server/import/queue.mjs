@@ -68,6 +68,7 @@ function toPublicItem(rec) {
   if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
   if (rec.work) out.work = rec.work;
   if (rec.highlights) out.highlights = rec.highlights;
+  if (rec.marks) out.marks = rec.marks;
   if (rec.same) out.same = rec.same;
   if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
@@ -1117,7 +1118,7 @@ export class ImportQueue extends EventEmitter {
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
+      const scopes = res && res.kind === 'highlights' ? ['notes'] : res?.marks ? ['books', 'notes'] : ['books'];
       await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
 
       const oldStaged = rec.stagedPath;
@@ -1135,6 +1136,7 @@ export class ImportQueue extends EventEmitter {
       } else {
         rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
+        rec.marks = res?.marks; // of yours, when it was read in again: { moved, waiting }
       }
       rec.calibreMeta = null;
       rec.same = undefined;
