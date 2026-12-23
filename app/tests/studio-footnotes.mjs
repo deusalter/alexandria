@@ -64,5 +64,14 @@ await Promise.all([
     await press(p, 'Backspace'); equal(await run(p, () => all()), { '01': 'Lamp[^12] was out.\n\n[^12]: Words.' }, 'the second takes it'); await back(p, texts, 'the note');
     for (const [key, words] of [['Delete', 'Lamp'], ['Backspace', 'Lamp[^12]']]) { await run(p, (w) => at(w, true), words); await press(p, key); equal([await where(), await run(p, () => all())], ['[^12]', texts], key + ' once'); await press(p, key); equal(await run(p, () => all()), { '01': 'Lamp was<!-- ask Ada about the wick --> out.\n' }, key + ' twice'); await back(p, texts, key); }
   }),
+  t.runner.check('a scene goes to another chapter with one break and its footnotes; what another scene shows as well stays there too', async () => {
+    const A = 'Dawn[^1].\n\n***\n\nNoon[^2], as said[^1].\n\nLate.\n\n***\n\nDusk.\n\n[^1]: One.\n[^2]: Two.', B = 'Sea[^1].\n\n[^1]: Salt.', p = await open({ '01': A, '02': B, '03': '', '04': 'x' }); await run(p, async () => { window.C = await import('/ui/studio/carry.js'); });
+    const go = (from, i, to, at) => run(p, ([from, i, to, at]) => { const s = M.sectionOf(v.state, 'chapter', from), was = JSON.stringify(all()), t = C.carryScene(v.state, s, i, M.sectionOf(v.state, 'chapter', to), at); if (!t) return null; v.dispatch(t); const out = all(), l = v.state.doc.lineAt(caret()).text; K.undo(v); return [out['0' + from], out['0' + to], l, JSON.stringify(all()) === was]; }, [from, i, to, at]);
+    equal(await go(1, 1, 2, 0), ['Dawn[^1].\n\n***\n\nDusk.\n\n[^1]: One.', 'Noon[^2], as said[^3].\n\nLate.\n\n***\n\nSea[^1].\n\n[^1]: Salt.\n[^3]: One.\n[^2]: Two.', 'Noon[^2], as said[^3].', true], 'from the middle to the front');
+    equal(await go(1, 2, 2, 1), ['Dawn[^1].\n\n***\n\nNoon[^2], as said[^1].\n\nLate.\n\n[^1]: One.\n[^2]: Two.', 'Sea[^1].\n\n***\n\nDusk.\n\n[^1]: Salt.', 'Dusk.', true], 'the last to the end');
+    equal(await go(1, 0, 3, 0), ['Noon[^2], as said[^1].\n\nLate.\n\n***\n\nDusk.\n\n[^1]: One.\n[^2]: Two.', 'Dawn[^1].\n\n[^1]: One.', 'Dawn[^1].', true], 'the first into an empty chapter');
+    equal(await go(2, 0, 4, 1), ['\n', 'x\n\n***\n\nSea[^1].\n\n[^1]: Salt.', 'Sea[^1].', true], 'the only one, and a chapter without words stays'); equal(await go(1, 1, 1, 0), null, 'not to its own');
+    await run(p, () => fresh({ '01': 'A[^1].\n\n[^1]: a\n\n#\n\nB[^2].\n\n[^2]: b\n\n    more b', '02': 'C.' })); equal((await go(1, 1, 2, 1)).slice(0, 2), ['A[^1].\n\n[^1]: a', 'C.\n\n#\n\nB[^2].\n\n[^2]: b\n\n    more b'], 'footnotes that stand between scenes, and one of two paragraphs');
+  }),
 ]);
 await t.finish();
