@@ -50,12 +50,20 @@ let sending = [], onWay = null; // [{ file, into }] not yet with the server, and
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
 let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
 let hlDirty = false;
+let away = [];            // [{ name, count }], the folders that are not there now, and how many wait for each
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 const tell = () => { if (line) line(); };
+/** Said when nothing goes on until a disk is there again. */
+function awaited() {
+  const n = away.reduce((sum, x) => sum + x.count, 0);
+  if (!n || n < waiting()) return '';
+  return `${away.map(x => `“${x.name}”`).join(' and ')} ${away.length > 1 ? 'are' : 'is'} not there. ${n.toLocaleString()} ${n > 1 ? 'wait' : 'waits'} for ${away.length > 1 ? 'them' : 'it'}.`;
+}
+function hearAway(list) { const had = away.length; away = list || []; tell(); if (!had && !line && awaited()) toast(awaited(), 6000); }
 
 function hear(item) {
   if (over.has(item.id)) return;
@@ -81,8 +89,9 @@ function listen() {
   if (events) return;
   events = new AbortController();
   hearServer('/api/import/events', events, (kind, said) => {
-    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); settle(); }
+    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
     else if (kind === 'item') hear(said.item);
+    else if (kind === 'away') hearAway(said.away);
     else if (kind === 'removed') { queue.delete(said.id); tell(); settle(); }
   });
 }
@@ -130,9 +139,9 @@ function settle() {
     added = []; shown = 0;
     hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
     await drawn;
-    const away = !there && !line, left = asked().length;
+    const elsewhere = !there && !line, left = asked().length;
     const hlNote = highlightsLine(heard);
-    const msg = [(away && n) ? `${count(n, 'book')} added.` : '', hlNote, (away && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, 6000);
     tell();
   }, 200);
@@ -342,11 +351,11 @@ export function addingLine() {
     rows.set(item.id, { key, el }); return el;
   }
   function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
-  const away = e => { if (open && !root.contains(e.target)) turn(false); };
+  const outside = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
-    word.textContent = left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
+    word.textContent = left && awaited() ? awaited() : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;
     if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
@@ -354,6 +363,6 @@ export function addingLine() {
     else if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
   }
   root.append(word, halt, list); line = draw; draw();
-  document.addEventListener('pointerdown', away, true);
-  return { el: root, leave: () => { document.removeEventListener('pointerdown', away, true); if (line === draw) line = null; } };
+  document.addEventListener('pointerdown', outside, true);
+  return { el: root, leave: () => { document.removeEventListener('pointerdown', outside, true); if (line === draw) line = null; } };
 }

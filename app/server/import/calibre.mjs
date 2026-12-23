@@ -592,6 +592,9 @@ async function locateFormatFile(calibreRealRoot, bookRelPath, fmtEntry) {
   return null;
 }
 
+/** A format of a book, looked for when a better one could not be read. */
+export const locateFormat = async (root, relPath, entry) => locateFormatFile(await fs.realpath(root), relPath, entry);
+
 async function locateCoverFile(calibreRealRoot, bookRelPath) {
   for (const name of COVER_CANDIDATES) {
     const coverReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath, name);
@@ -927,6 +930,8 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       _filePath: chosenFile ? chosenFile.filePath : null,
       _importFilename: chosenFile ? chosenFile.importFilename : null,
       _coverPath: coverPath,
+      _relPath: b.relPath,
+      _others: readable.slice(readable.findIndex((f) => f.format === chosenFormat) + 1).map(({ format, name }) => ({ format, name })),
     });
   }
 
@@ -964,7 +969,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 }
 
 function toPublicDryRunBook(b) {
-  const { _filePath, _importFilename, _coverPath, ...pub } = b;
+  const { _filePath, _importFilename, _coverPath, _relPath, _others, ...pub } = b;
   return pub;
 }
 
@@ -1012,6 +1017,9 @@ export async function runCalibreImport(
     entries.push({
       filePath: b._filePath,
       filename: b._importFilename,
+      root: plan.folder,
+      relPath: b._relPath,
+      otherFormats: b._others,
       collections: [...collections],
       calibreMeta: {
         calibreId: b.calibreId,
@@ -1091,12 +1099,22 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
  * without ever altering user notes or chapter texts. When `preserveExisting` is true (e.g. Replace),
  * any details already set on the work (such as edited title, author, or series) are preserved.
  */
-export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false } = {}) {
+export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false, coverLost = async () => false } = {}) {
   if (!calibreMeta || typeof calibreMeta !== 'object') return null;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
   const meta = await readJsonIfExists(metaPath, null);
   if (!meta || typeof meta !== 'object') return null;
+
+  // Read first: when the disk is gone, the book is not taken for finished, and gets all of this when it is back.
+  let coverBuf = null;
+  if (calibreMeta.coverPath && !meta.coverCustom && (!preserveExisting || !meta.cover)) {
+    try {
+      coverBuf = await fs.readFile(calibreMeta.coverPath);
+    } catch (err) {
+      if (await coverLost()) throw err;
+    }
+  }
 
   const next = { ...meta };
   const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
@@ -1147,9 +1165,8 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
   await atomicWriteJson(metaPath, next);
 
   // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
-  if (calibreMeta.coverPath && !next.coverCustom && (!preserveExisting || !next.cover)) {
+  if (coverBuf) {
     try {
-      const coverBuf = await fs.readFile(calibreMeta.coverPath);
       if (coverBuf.length > 0) {
         const res = await setWorkCover(archiveDir, workId, coverBuf);
         if (res && res.work) {
