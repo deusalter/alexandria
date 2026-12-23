@@ -316,8 +316,8 @@ async function carryOut(S, done) {
 // ---------- the morning page ----------
 let coming = null; // what a page was asked for with, until it comes
 /** Nobody watches a page being made. The one you have stands, and the other takes its place when it comes. If you have
-    gone on by then, it stands there when you come back, and nothing else that comes with it is done: you may be in the
-    middle of a sentence, and the place you are in is never drawn again for this. If none comes, nothing changes. */
+    gone on by then, it stands there when you come back. Another light or theme is worn wherever you are: the one gate for
+    drawing again (shell.js) takes no word from you. Anything else is let be. If nothing comes, nothing changes. */
 function composeAnew(agent, request, lost) {
   if (coming) coming.abort();
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
@@ -330,8 +330,8 @@ function composeAnew(agent, request, lost) {
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose';
-      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', look = d => d.verb === 'theme.switch';
+      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : look(d) || here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);
       coming = null;
       Promise.resolve(here() ? travel(lay) : lay()).then(did => {
