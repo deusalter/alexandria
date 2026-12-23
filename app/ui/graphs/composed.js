@@ -215,7 +215,12 @@ const NAME = /^[A-Za-z_]\w{0,23}$/;
 
 /* What a composition holds besides its parts. */
 /** As much of it as fits, to the end of a sentence, or else of a word. */
-const ended = (s, most) => (s.length <= most ? s : /^.*[.!?](?=\s)/s.exec(s.slice(0, most))?.[0] || s.slice(0, s.lastIndexOf(' ', most)));
+const ended = (s, most) => {
+  if (s.length <= most) return s;
+  const whole = /^.*(?:[.!?](?=\s)|[。！？])/s.exec(s.slice(0, most))?.[0],
+    space = s.lastIndexOf(' ', most);
+  return whole || [...s.slice(0, space > 0 ? space : most)].filter(x => !/^[\ud800-\udfff]$/.test(x)).join(''); // no half of a letter
+};
 const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'groups', 'agent', 'made', 'id', 'wish'];
 const object = (v, where) =>
   v === undefined ? {} : v && typeof v === 'object' && !Array.isArray(v) ? v : problem(where, 'write it as { "name": … }');
