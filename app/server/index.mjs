@@ -91,8 +91,11 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return ['memory/yours'];
   if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return ['memory/notes'];
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
+  // An agent may be at work in these for minutes: what is written elsewhere meanwhile must not wait for it.
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
+  if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
   if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];

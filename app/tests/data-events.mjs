@@ -390,11 +390,19 @@ async function run() {
       look();
       assert.equal(await toldOf(made[1].id, start), undefined, 'made by a script, found together with what a window made');
 
-      const theRest = await halfSent('POST', '/api/agent-memory/read', 'win-reading', '{"agent":"nobody"}'); // this one may write anywhere
+      const mark = (id) => nodeFs.appendFileSync(path.join(tmpArchive, 'notes', 'w-sea.jsonl'), `${JSON.stringify({ id, work: 'w-sea', text: 't-sea-1', kind: 'mark', made: '2026-12-22' })}\n`);
+      for (const [pathname, name] of [['/api/agent-memory/read', 'win-reading'], ['/api/conversations/nobody/turns', 'win-asking']]) {
+        const theRest = await halfSent('POST', pathname, name, '{"agent":"nobody"}');
+        start = sse1.events.length;
+        mark(`a-${name}`);
+        assert.equal(await toldOf(`a-${name}`, start), undefined, 'written by another program while an agent is at work');
+        await theRest();
+      }
+      const wide = await halfSent('POST', '/api/privacy/preview', 'win-anywhere', '{"agent":"nobody"}'); // where it writes is not known
       start = sse1.events.length;
-      nodeFs.appendFileSync(path.join(tmpArchive, 'notes', 'w-sea.jsonl'), `${JSON.stringify({ id: 'a-elsewhere', work: 'w-sea', text: 't-sea-1', kind: 'mark', made: '2026-12-22' })}\n`);
-      await theRest();
-      assert.equal(await toldOf('a-elsewhere', start), undefined, 'written by another program while a window waited for its answer');
+      mark('a-meanwhile');
+      await wide();
+      assert.equal(await toldOf('a-meanwhile', start), undefined, 'written by another program while a window waited for its answer');
 
       start = sse1.events.length;
       const metaPath = path.join(bookDir, 'meta.json');
