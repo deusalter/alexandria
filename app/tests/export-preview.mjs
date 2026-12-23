@@ -1,4 +1,5 @@
 // The pages of an export, for a frame: every format, nothing of the manuscript able to run, and Word read back rightly.
+/* global stage */ // of the page that is looked at
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
