@@ -365,6 +365,14 @@ try {
     must((await page.locator('.nt-leaf .sheet').count()) === 0, 'it can be written on');
   });
 
+  await runner.check('the name Obsidian gives a paragraph is not one of its words', async () => {
+    const said = await page.evaluate(async () => {
+      const { noteWords } = await import('/ui/js/mind/note-leaf.js');
+      return ['The pond froze. ^pond-1', '^pond-1\n\nThen it thawed.', 'Two ^mid words, 3^2'].map(x => noteWords(x).flat().map(w => w.textContent ?? w).join('').trim());
+    });
+    must(JSON.stringify(said) === JSON.stringify(['The pond froze.', 'Then it thawed.', 'Two ^mid words, 3^2']), JSON.stringify(said));
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
