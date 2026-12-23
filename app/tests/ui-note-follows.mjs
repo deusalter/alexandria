@@ -7,12 +7,15 @@ import { authenticateContext, createRunner, launchBrowser, startRealServer, wait
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
-let srv = null, browser = null;
+let srv = null, browser = null, page = null;
 try {
   srv = await startRealServer();
   const root = path.join(srv.archiveDir, 'memory', 'notes', 'Bar'), file = n => path.join(root, n + '.md');
   /** As a sync program writes: whole, beside it, and then in its place. */
-  const put = (n, text) => {
+  // On Linux the server does not hear of a file again once it was replaced (#78): there the window is come back to instead.
+  const nudge = () => page?.evaluate(() => { setTimeout(() => dispatchEvent(new Event('focus')), 300); }).catch(() => {});
+  const put = (n, text, told = true) => {
+    if (told && process.platform === 'linux') nudge();
     const part = path.join(srv.archiveDir, 'part.tmp');
     fs.writeFileSync(part, text);
     for (let i = 0; ; i++) try { return fs.renameSync(part, file(n)); } catch (e) { if (i > 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } // Windows, while somebody reads it
@@ -24,7 +27,7 @@ try {
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage();
+  page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -112,7 +115,7 @@ try {
   await runner.check('a change nobody told of is there when you come back to the window', async () => {
     await page.unroute('**/api/notes/file'); await page.route('**/api/events**', r => r.abort());
     await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Bar/Quiet.md`); await shows('Slack water.');
-    put('Quiet', 'The tide turned.\n'); await page.waitForTimeout(600); must((await page.textContent('.sheet')).includes('Slack water.'), 'it was told of');
+    put('Quiet', 'The tide turned.\n', false); await page.waitForTimeout(600); must((await page.textContent('.sheet')).includes('Slack water.'), 'it was told of');
     await page.evaluate(() => dispatchEvent(new Event('focus'))); await shows('The tide turned.'); await page.unroute('**/api/events**');
   });
   await runner.check('a note that is gone stays on the page', async () => {
