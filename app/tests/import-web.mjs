@@ -1267,6 +1267,16 @@ async function main() {
           `<article>${repeatP(10)}<p>STORY_KEEP</p><div class="sidebar-widget">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></article>`,
         ],
         [
+          'compound-suffix-chrome-wrappers',
+          `<article>${repeatP(10)}<p>STORY_KEEP</p>
+            <div class="related-posts-wrapper"><p>CLUTTER_MUST_DROP related</p></div>
+            <div class="comments-area-wrapper"><p>CLUTTER_MUST_DROP comments</p></div>
+            <div class="cookie-consent-banner"><p>CLUTTER_MUST_DROP consent</p></div>
+            <div class="ad-slot-1"><p>CLUTTER_MUST_DROP ad</p></div>
+            <div class="cookie-banner-visible"><p>CLUTTER_MUST_DROP banner</p></div>
+          </article>`,
+        ],
+        [
           'layout-inside-main-content',
           `<div class="main-content"><div class="row right-sidebar"><div class="col-md-8">${repeatP(10)}<p>STORY_KEEP</p></div><div class="sidebar">${repeatP(4)}<p>CLUTTER_MUST_DROP</p></div></div></div>`,
         ],

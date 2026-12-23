@@ -559,13 +559,13 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 // Whole CSS class/id tokens representing page chrome (never matched on layout/state modifiers like "has-sidebar" or "comments-section-enabled")
 const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
 const STATE_MODIFIER_SUFFIX_RE =
-  /[-_](?:enabled|disabled|open|closed|active|inactive|shown|hidden|visible|allowed|disallowed|on|off|count|available|ready|supported|present)$/i;
+  /[-_](?:enabled|disabled|allowed|disallowed|count|available|ready|supported|present)$/i;
 
 const BOILERPLATE_TOKEN_RE =
   /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|sidebar-widget|sidebar-box|aside-widget|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-section|comments-area|comments-wrapper|comments-wrap|comment-thread|comment-threads|comment-box|comment-respond|comment-form|user-comments|reader-comments|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal-notice|legal-footer|copyright|privacy-notice|terms-notice)$/i;
 
 const BOILERPLATE_COMPOUND_RE =
-  /(?:^|[-_])(?:comments?-area|comment-list|comment-section|comments-section|comments-wrapper|comment-thread|comment-respond|comment-form|reader-comments|user-comments|sidebar-widget|aside-widget|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)$/i;
+  /(?:^|[-_])(?:comments?-area|comment-list|comment-section|comments-section|comments-wrapper|comment-thread|comment-respond|comment-form|reader-comments|user-comments|sidebar-widget|aside-widget|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)(?:$|[-_])/i;
 
 // Containers that unambiguously represent comments, sidebar widgets, or page chrome rather than a
 // page-layout or page-builder wrapper (so an inner .post-content or <article class="comment"> inside
