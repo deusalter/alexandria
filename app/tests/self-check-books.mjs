@@ -249,7 +249,7 @@ await check('a chapter that cannot go back to its own place is not written over,
   }
   // One of that name with other words is no copy of it, and neither is a file that no page is read from.
   await put('002', String(two).replace('Read otherwise then.', 'Read in a third way.')); await put('003', two); await fs.writeFile(path.join(dir, book, 'text/003.json.bak'), two);
-  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone.', 'open']]);
+  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone. No copy was found.', 'open']]);
   await fs.rm(path.join(dir, book, 'text/003.json.bak'));
   // One book whole again, and one of which only a part comes back.
   const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
