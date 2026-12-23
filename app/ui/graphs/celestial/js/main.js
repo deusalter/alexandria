@@ -1201,6 +1201,10 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.dragging = false; cam.omega = null; down = null; keys.clear(); canvas.classList.remove('dragging'); };
+canvas.addEventListener('pointercancel', letGo);
+window.addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (!app || mine.opened(e.clientX, e.clientY)) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); noteInput(); clearHover();
