@@ -41,7 +41,7 @@ const ALLOWED_SPECIAL_KEYS = new Set([
 ]);
 
 const MODIFIER_ONLY_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'Command', 'Super', 'CommandOrControl']);
-const RESERVED_SINGLE_MOD_KEYS = new Set(['A', 'C', 'F', 'P', 'Q', 'S', 'V', 'W', 'X', 'Y', 'Z']);
+const RESERVED_SINGLE_MOD_KEYS = new Set(['A', 'C', 'F', 'P', 'Q', 'S', 'T', 'V', 'W', 'X', 'Y', 'Z']);
 
 export function normalizeAccelerator(raw) {
   if (typeof raw !== 'string') return '';
@@ -175,6 +175,10 @@ export class QuickNoteShortcutManager {
   constructor(globalShortcutApi) {
     this.api = globalShortcutApi;
     this.currentAccelerator = null;
+    this.currentHandler = null;
+    this.suspended = false;
+    this.suspendedAccelerator = null;
+    this.suspendedHandler = null;
   }
 
   unregisterOwn() {
@@ -185,11 +189,41 @@ export class QuickNoteShortcutManager {
       // Ignore during shutdown.
     }
     this.currentAccelerator = null;
+    this.currentHandler = null;
+  }
+
+  suspend() {
+    if (this.suspended) return true;
+    this.suspended = true;
+    if (this.currentAccelerator) {
+      this.suspendedAccelerator = this.currentAccelerator;
+      this.suspendedHandler = this.currentHandler;
+      this.unregisterOwn();
+    }
+    return true;
+  }
+
+  resume() {
+    if (!this.suspended) return null;
+    this.suspended = false;
+    const acc = this.suspendedAccelerator;
+    const fn = this.suspendedHandler;
+    this.suspendedAccelerator = null;
+    this.suspendedHandler = null;
+    if (acc && fn) {
+      return this.apply({ enabled: true, accelerator: acc }, fn);
+    }
+    return null;
   }
 
   apply(config, onTrigger) {
     const normalized = normalizeQuickNoteConfig(config);
-    const previous = this.currentAccelerator;
+    const wasSuspended = this.suspended;
+    const previous = this.currentAccelerator || this.suspendedAccelerator;
+    const prevHandler = this.currentHandler || this.suspendedHandler || onTrigger;
+    this.suspended = false;
+    this.suspendedAccelerator = null;
+    this.suspendedHandler = null;
 
     if (!normalized.enabled || !normalized.accelerator) {
       this.unregisterOwn();
@@ -215,8 +249,9 @@ export class QuickNoteShortcutManager {
     const restorePrevious = () => {
       if (!previous || this.currentAccelerator === previous) return;
       try {
-        if (this.api.register(previous, onTrigger)) {
+        if (this.api.register(previous, prevHandler)) {
           this.currentAccelerator = previous;
+          this.currentHandler = prevHandler;
         }
       } catch {
         // Ignore if previous cannot be re-acquired.
@@ -225,7 +260,12 @@ export class QuickNoteShortcutManager {
 
     // Never steal or overwrite a shortcut already registered by another program.
     try {
-      if (normalized.accelerator === previous && typeof this.api.isRegistered === 'function' && this.api.isRegistered(previous)) {
+      if (
+        !wasSuspended &&
+        normalized.accelerator === previous &&
+        typeof this.api.isRegistered === 'function' &&
+        this.api.isRegistered(previous)
+      ) {
         return {
           enabled: true,
           accelerator: previous,
@@ -235,10 +275,11 @@ export class QuickNoteShortcutManager {
         };
       }
       if (
-        normalized.accelerator !== previous &&
+        (wasSuspended || normalized.accelerator !== previous) &&
         typeof this.api.isRegistered === 'function' &&
         this.api.isRegistered(normalized.accelerator)
       ) {
+        restorePrevious();
         return {
           enabled: true,
           accelerator: normalized.accelerator,
@@ -260,6 +301,7 @@ export class QuickNoteShortcutManager {
         };
       }
       this.currentAccelerator = normalized.accelerator;
+      this.currentHandler = onTrigger;
       return {
         enabled: true,
         accelerator: normalized.accelerator,
@@ -278,4 +320,80 @@ export class QuickNoteShortcutManager {
       };
     }
   }
+}
+
+export function applyQuickNoteShortcutChange({
+  prevCfg,
+  prevStatus,
+  nextOpts,
+  manager,
+  onTrigger,
+  smokeTest = false,
+  platform = process.platform,
+}) {
+  const baseCfg = normalizeQuickNoteConfig(prevCfg);
+  const baseStatus = { ...prevStatus };
+  const formatPayload = (cfg, st) => {
+    const norm = normalizeQuickNoteConfig(cfg);
+    return {
+      enabled: norm.enabled,
+      accelerator: norm.accelerator,
+      label: norm.enabled ? formatAcceleratorForDisplay(norm.accelerator, platform) : 'Off',
+      registered: Boolean(st.registered),
+      taken: Boolean(st.taken),
+      error: st.error || null,
+    };
+  };
+
+  const wantEnabled = Boolean(nextOpts && nextOpts.enabled);
+  if (wantEnabled && !normalizeAccelerator(nextOpts && nextOpts.accelerator)) {
+    let storedStatus = baseStatus;
+    if (manager && !smokeTest) {
+      const resumed = manager.resume();
+      if (resumed) storedStatus = resumed;
+    }
+    return {
+      nextCfgToSave: null,
+      storedStatus,
+      response: {
+        ...formatPayload(baseCfg, storedStatus),
+        taken: true,
+        error: 'Choose another key combination.',
+      },
+    };
+  }
+
+  const nextCfg = normalizeQuickNoteConfig(nextOpts);
+  const status = smokeTest || !manager
+    ? {
+        enabled: nextCfg.enabled,
+        accelerator: nextCfg.accelerator,
+        registered: false,
+        taken: false,
+        error: null,
+      }
+    : manager.apply(nextCfg, onTrigger);
+
+  if (nextCfg.enabled && status.taken) {
+    // Preserve prior status verbatim: a working shortcut stays clean, and a startup taken default keeps its notice.
+    const storedStatus =
+      baseStatus.registered && manager && !smokeTest && !manager.currentAccelerator
+        ? { ...baseStatus, registered: false, taken: true, error: 'Taken by another program.' }
+        : baseStatus;
+    return {
+      nextCfgToSave: null,
+      storedStatus,
+      response: {
+        ...formatPayload(baseCfg, storedStatus),
+        taken: true,
+        error: status.error || 'Taken by another program.',
+      },
+    };
+  }
+
+  return {
+    nextCfgToSave: nextCfg,
+    storedStatus: status,
+    response: formatPayload(nextCfg, status),
+  };
 }

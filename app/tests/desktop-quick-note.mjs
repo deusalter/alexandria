@@ -9,6 +9,7 @@ import { _electron as electron } from 'playwright-core';
 
 import { loadDesktopConfig } from '../desktop/config.mjs';
 import {
+  applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
   DEFAULT_QUICK_NOTE_ACCELERATOR,
   formatAcceleratorForDisplay,
@@ -50,6 +51,8 @@ try {
     assert.equal(isValidQuickNoteAccelerator('Shift+A'), false, 'Shift-only must be rejected');
     assert.equal(isValidQuickNoteAccelerator('CommandOrControl+C'), false, 'Bare Copy shortcut must be rejected');
     assert.equal(isValidQuickNoteAccelerator('Control+V'), false, 'Bare Paste shortcut must be rejected');
+    assert.equal(isValidQuickNoteAccelerator('CommandOrControl+T'), false, 'Bare New Tab shortcut (Ctrl+T) must be rejected');
+    assert.equal(isValidQuickNoteAccelerator('Control+T'), false, 'Control+T must be rejected');
     assert.equal(isValidQuickNoteAccelerator('CommandOrControl+Alt+N'), true);
 
     assert.equal(formatAcceleratorForDisplay('CommandOrControl+Alt+N', 'win32'), 'Ctrl Alt N');
@@ -107,6 +110,58 @@ try {
     assert.equal(takenByOther.has('CommandOrControl+Alt+T'), true);
     assert.equal(mine.has('CommandOrControl+Alt+N'), true, 'Previous working shortcut must remain registered when new key is taken');
 
+    // Suspending during Settings capture releases the shortcut, allows re-binding the same key, and restores on failure or resume.
+    mgr.suspend();
+    assert.equal(mine.has('CommandOrControl+Alt+N'), false, 'suspend() must temporarily unregister our shortcut');
+    const rTakenWhileSuspended = mgr.apply({ enabled: true, accelerator: 'CommandOrControl+Alt+T' }, () => {});
+    assert.equal(rTakenWhileSuspended.taken, true);
+    assert.equal(mine.has('CommandOrControl+Alt+N'), true, 'Failed bind after suspend must restore previous working shortcut');
+
+    mgr.suspend();
+    assert.equal(mine.has('CommandOrControl+Alt+N'), false);
+    const rSameWhileSuspended = mgr.apply({ enabled: true, accelerator: 'CommandOrControl+Alt+N' }, () => {});
+    assert.equal(rSameWhileSuspended.registered, true);
+    assert.equal(rSameWhileSuspended.taken, false);
+    assert.equal(mine.has('CommandOrControl+Alt+N'), true);
+
+    mgr.suspend();
+    assert.equal(mine.has('CommandOrControl+Alt+N'), false);
+    const rResumed = mgr.resume();
+    assert.equal(rResumed.registered, true);
+    assert.equal(mine.has('CommandOrControl+Alt+N'), true, 'resume() must re-register the suspended shortcut');
+
+    // Startup taken default notice must survive a subsequent rejected bind (either another taken key or reserved Ctrl+T).
+    const takenDefaultSet = new Set([DEFAULT_QUICK_NOTE_ACCELERATOR, 'CommandOrControl+Alt+T']);
+    const takenApi = {
+      isRegistered: (acc) => takenDefaultSet.has(acc),
+      register: () => false,
+      unregister: () => {},
+    };
+    const takenMgr = new QuickNoteShortcutManager(takenApi);
+    const startupStatus = takenMgr.apply({ enabled: true, accelerator: DEFAULT_QUICK_NOTE_ACCELERATOR }, () => {});
+    assert.equal(startupStatus.taken, true);
+    assert.equal(startupStatus.error, 'Taken by another program.');
+    const afterTakenBind = applyQuickNoteShortcutChange({
+      prevCfg: { enabled: true, accelerator: DEFAULT_QUICK_NOTE_ACCELERATOR },
+      prevStatus: startupStatus,
+      nextOpts: { enabled: true, accelerator: 'CommandOrControl+Alt+T' },
+      manager: takenMgr,
+      onTrigger: () => {},
+    });
+    assert.equal(afterTakenBind.nextCfgToSave, null);
+    assert.equal(afterTakenBind.storedStatus.taken, true, 'Startup taken state must be preserved after a rejected bind');
+    assert.equal(afterTakenBind.storedStatus.error, 'Taken by another program.');
+    const afterReservedBind = applyQuickNoteShortcutChange({
+      prevCfg: { enabled: true, accelerator: DEFAULT_QUICK_NOTE_ACCELERATOR },
+      prevStatus: afterTakenBind.storedStatus,
+      nextOpts: { enabled: true, accelerator: 'CommandOrControl+T' },
+      manager: takenMgr,
+      onTrigger: () => {},
+    });
+    assert.equal(afterReservedBind.nextCfgToSave, null);
+    assert.equal(afterReservedBind.storedStatus.taken, true, 'Startup taken state must survive reserved Ctrl+T rejection');
+    assert.equal(afterReservedBind.response.error, 'Choose another key combination.');
+
     // Turning off unregisters without calling unregisterAll.
     const rOff = mgr.apply({ enabled: false, accelerator: '' }, () => {});
     assert.equal(rOff.enabled, false);
@@ -146,10 +201,35 @@ try {
         const mainPage = await appInst.firstWindow({ timeout: 45000 });
         await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 45000, polling: 25 });
 
-        // 1. Settings -> Keys shows "Note from anywhere"; Backspace switches it Off and persists.
+        // 1. Settings -> Keys shows "Note from anywhere"; listening suspends global shortcut so pressing the current key
+        //    captures it instead of opening the slip; Ctrl+T is rejected; startup taken notice survives rejected binds; Backspace switches Off.
         await mainPage.evaluate(() => { window.location.hash = '#settings/keys'; });
         const rowBtn = mainPage.locator('.set-keys .set-line button.word').first();
         await rowBtn.waitFor({ state: 'visible', timeout: 25000 });
+
+        // Clicking enters capture mode ("Press keys…") and suspends the global shortcut; pressing Escape resumes it.
+        const initialAcc = await mainPage.evaluate(() => window.alexandriaDesktop.getQuickNoteShortcut());
+        if (initialAcc && initialAcc.registered) {
+          await rowBtn.click();
+          await waitFor(
+            () => appInst.evaluate(({ globalShortcut }, acc) => !globalShortcut.isRegistered(acc), initialAcc.accelerator),
+            'global shortcut suspended while Settings -> Keys is listening'
+          );
+          await mainPage.keyboard.press('Escape');
+          await waitFor(
+            () => appInst.evaluate(({ globalShortcut }, acc) => globalShortcut.isRegistered(acc), initialAcc.accelerator),
+            'global shortcut resumed after Escape'
+          );
+        }
+
+        // Pressing Ctrl+T while listening is refused without turning the shortcut off.
+        await rowBtn.click();
+        await mainPage.keyboard.press('Control+t');
+        await waitFor(
+          () => mainPage.evaluate(() => (document.querySelector('.set-keys .set-line [role="status"]')?.textContent || '').includes('Choose another')),
+          'Ctrl+T rejected in Settings -> Keys'
+        );
+
         await rowBtn.click();
         await mainPage.keyboard.press('Backspace');
         await mainPage.waitForFunction(
@@ -180,7 +260,10 @@ try {
         // Verify textarea grows up to 480px on long notes, scrolls cleanly, and never runs behind the date footer.
         const longNote = Array.from({ length: 24 }, (_, i) => `Line ${i + 1}: soundings along the headland.`).join('\n');
         await qnPage.locator('#qn-body').fill(longNote);
-        await qnPage.waitForTimeout(150);
+        await waitFor(
+          () => qnPage.evaluate((h) => Math.abs(window.innerHeight - h) <= 1, QUICK_NOTE_MAX_HEIGHT),
+          'long note window grows to 480px'
+        );
         const layout = await qnPage.evaluate(() => {
           const ta = document.getElementById('qn-body');
           const foot = document.querySelector('.qn-foot');
@@ -193,7 +276,7 @@ try {
             footTop: footRect.top,
           };
         });
-        assert.equal(layout.winH, QUICK_NOTE_MAX_HEIGHT, `Long note window must cap at 480px, got ${layout.winH}`);
+        assert.ok(Math.abs(layout.winH - QUICK_NOTE_MAX_HEIGHT) <= 1, `Long note window must cap at 480px, got ${layout.winH}`);
         assert.equal(layout.scrolls, true, 'Long note textarea must scroll at 480px');
         assert.ok(layout.taBottom <= layout.footTop + 1, 'Textarea must never overlap or run behind the date footer');
 
@@ -254,13 +337,123 @@ try {
         assert.ok(await tall(), 'the slip comes back as tall as its words');
         assert.equal(await qnPage.locator('#qn-body').inputValue(), longNote);
 
-        // 3c. A save too slow for quitting calls the quit off and leaves the slip editable.
+        // 3b2. Editing the beginning of a quick note while POST /api/memory is in flight updates the same entry in place (1 file, not 2).
+        const filesBeforePrefixEdit = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md')).length;
+        let releasePrefix;
+        const heldPrefix = new Promise((r) => { releasePrefix = r; });
+        let prefixPosted;
+        const prefixPostSeen = new Promise((r) => { prefixPosted = r; });
+        await qnPage.route('**/api/memory', async (route) => {
+          if (route.request().method() === 'POST') {
+            prefixPosted();
+            await heldPrefix;
+          }
+          await route.continue();
+        });
+        await qnPage.locator('#qn-body').fill('original ending.');
+        await qnPage.locator('#qn-body').press('Escape');
+        await prefixPostSeen;
+        // Insert text at the start while POST is still pending.
+        await qnPage.locator('#qn-body').fill('Inserted beginning, original ending.');
+        releasePrefix();
+        await waitFor(
+          async () => (await qnPage.locator('#qn-body').inputValue()) === '',
+          'prefix-edited quick note finishes saving and clears'
+        );
+        await qnPage.unroute('**/api/memory');
+        const filesAfterPrefixEdit = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
+        assert.equal(
+          filesAfterPrefixEdit.length,
+          filesBeforePrefixEdit + 1,
+          'Editing the beginning of a quick note during a slow save must update the same entry instead of creating two'
+        );
+        const prefixAll = (await Promise.all(filesAfterPrefixEdit.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
+        assert.ok(prefixAll.includes('Inserted beginning, original ending.'), 'Updated prefix text must be saved on disk');
+
+        // 3b3. Choosing Stay in the main window's "Unsaved writing" dialog leaves an open slip editable (not stuck read-only).
+        await mainPage.evaluate(() => window.alexandriaDesktop.openQuickNote());
+        await qnPage.locator('#qn-body').fill('');
+        await mainPage.evaluate(() => {
+          const ta = document.createElement('textarea');
+          ta.id = 'test-unsaved-composer';
+          ta.style.cssText = 'position:absolute;top:10px;left:10px;width:40px;height:20px;z-index:9999;';
+          document.body.appendChild(ta);
+        });
+        await mainPage.locator('#test-unsaved-composer').waitFor({ state: 'visible', timeout: 5000 });
+        await mainPage.locator('#test-unsaved-composer').fill('unsaved words in main window');
+        await appInst.evaluate(({ dialog }) => {
+          globalThis.__origShowBoxSync = dialog.showMessageBoxSync;
+          globalThis.__stayPromptCount = 0;
+          dialog.showMessageBoxSync = () => {
+            globalThis.__stayPromptCount++;
+            return 1; // choose "Stay"
+          };
+        });
+        await appInst.evaluate(({ BrowserWindow }) => {
+          const mainWin = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('quick-note'));
+          if (mainWin) mainWin.close();
+        });
+        await waitFor(
+          () => appInst.evaluate(() => globalThis.__stayPromptCount >= 1),
+          'Unsaved writing prompt shown on close'
+        );
+        await waitFor(
+          async () => !(await qnPage.evaluate(() => document.getElementById('qn-body').readOnly)),
+          'quick-note slip stays editable after choosing Stay in Unsaved writing'
+        );
+        await mainPage.evaluate(() => document.getElementById('test-unsaved-composer')?.remove());
+        await appInst.evaluate(({ dialog }) => {
+          if (globalThis.__origShowBoxSync) dialog.showMessageBoxSync = globalThis.__origShowBoxSync;
+        });
+
+        // 3c. Esc during a slow save followed by a called-off quit must clear wantHideAfterSave and leave the slip editable and open.
+        let releaseEsc;
+        const heldEsc = new Promise((r) => { releaseEsc = r; });
+        let escPostSeenResolve;
+        const escPostSeen = new Promise((r) => { escPostSeenResolve = r; });
+        await qnPage.route('**/api/memory', async (route) => {
+          if (route.request().method() === 'POST') {
+            escPostSeenResolve();
+            await heldEsc;
+          }
+          await route.continue();
+        });
+        let hideCount = 0;
+        await appInst.evaluate(({ ipcMain }) => {
+          globalThis.__qnHideCount = 0;
+          globalThis.__qnHideListener = () => { globalThis.__qnHideCount++; };
+          ipcMain.on('quick-note:hide', globalThis.__qnHideListener);
+        });
+        await qnPage.locator('#qn-body').fill('Escaped during slow save.');
+        await qnPage.locator('#qn-body').press('Escape');
+        await escPostSeen;
+        await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        const readOnly = () => qnPage.evaluate(() => document.getElementById('qn-body').readOnly);
+        await waitFor(readOnly, 'slip held while quitting (Esc + slow save)');
+        await waitFor(async () => !(await readOnly()), 'slip editable once the quit is called off (Esc + slow save)');
+        // Keep typing while the first slow save finishes: the slip must NOT auto-hide because onStayed cleared wantHideAfterSave.
+        await qnPage.locator('#qn-body').fill('Escaped during slow save.\nStill typing after staying.');
+        releaseEsc();
+        await waitFor(
+          async () => (await qnPage.locator('#qn-body').inputValue()) === 'Still typing after staying.',
+          'first slow save settled while keeping newly typed text'
+        );
+        await new Promise((r) => setTimeout(r, 200));
+        hideCount = await appInst.evaluate(({ ipcMain }) => {
+          if (globalThis.__qnHideListener) ipcMain.removeListener('quick-note:hide', globalThis.__qnHideListener);
+          return globalThis.__qnHideCount;
+        });
+        assert.equal(hideCount, 0, 'Slip must not hide while user is still typing after quit was called off');
+        await qnPage.unroute('**/api/memory');
+        await qnPage.locator('#qn-body').press('Escape');
+        await waitFor(async () => (await qnPage.locator('#qn-body').inputValue()) === '', 'remaining typed note saved');
+
+        // 3d. A save too slow for quitting calls the quit off and leaves the slip editable.
         let release;
         const held = new Promise((r) => { release = r; });
         await qnPage.route('**/api/memory', async (route) => { await held; await route.continue(); });
         await qnPage.locator('#qn-body').fill('Third note, slow to save.');
         await appInst.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
-        const readOnly = () => qnPage.evaluate(() => document.getElementById('qn-body').readOnly);
         await waitFor(readOnly, 'slip held while quitting');
         await waitFor(async () => !(await readOnly()), 'slip editable once the quit is called off');
 
@@ -278,7 +471,7 @@ try {
         assert.equal(exited, true, 'App must exit cleanly without hanging on hidden quick-note window');
 
         const finalFiles = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
-        assert.equal(finalFiles.length, 4, 'The last quick note must be saved before quit finishes');
+        assert.equal(finalFiles.length, 7, 'All quick notes (including prefix-edited single entry and last quit flush) must be saved');
         const allText = (await Promise.all(finalFiles.map((f) => fsp.readFile(path.join(yoursDir, f), 'utf8')))).join('\n');
         assert.ok(allText.includes('Third note, slow to save.'));
         assert.ok(allText.includes('Added after quitting was called off.'), 'words added after a called-off quit are saved');

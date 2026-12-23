@@ -141,18 +141,26 @@ function keys(host) {
   if (desktop && typeof desktop.getQuickNoteShortcut === 'function') {
     let listening = false;
     let current = { enabled: false, label: 'Off', taken: false, error: null };
+    const setSuspended = (on) => {
+      if (typeof desktop.suspendQuickNoteShortcut === 'function') {
+        desktop.suspendQuickNoteShortcut(on).catch(() => {});
+      }
+    };
     const valueBtn = word('…', () => {
       if (listening) return;
       listening = true;
+      setSuspended(true);
       valueBtn.textContent = 'Press keys…';
       valueBtn.setAttribute('aria-pressed', 'true');
       note.textContent = '';
     });
     const note = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
 
-    const renderState = (st) => {
+    const renderState = (st, { resume = false } = {}) => {
+      const wasListening = listening;
       current = st || current;
       listening = false;
+      if (resume && wasListening) setSuspended(false);
       valueBtn.setAttribute('aria-pressed', 'false');
       valueBtn.textContent = current.enabled && current.label ? current.label : 'Off';
       note.textContent = current.taken ? (current.error || 'Taken by another program.') : '';
@@ -163,7 +171,7 @@ function keys(host) {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        renderState(current);
+        renderState(current, { resume: true });
         return;
       }
       if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -178,12 +186,13 @@ function keys(host) {
     };
 
     const onBlur = () => {
-      if (listening) renderState(current);
+      if (listening) renderState(current, { resume: true });
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     valueBtn.addEventListener('blur', onBlur);
     stopCapture = () => {
+      if (listening) setSuspended(false);
       window.removeEventListener('keydown', onKeyDown, true);
       valueBtn.removeEventListener('blur', onBlur);
     };
