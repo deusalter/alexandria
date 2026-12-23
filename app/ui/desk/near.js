@@ -37,7 +37,7 @@ export function freeAt(top, last, height, taken) {
 }
 // You are asked for your yes once in a sitting, and after three sittings without an answer it stands in Settings alone. Each agent counts for itself.
 // It counts once you have had the time to read it, with the window in front, or have put it away.
-const sitting = new Set(), SITTINGS = 3, STOOD = 4000;
+const sitting = new Set(), SITTINGS = 3, STOOD = 4000, AGAIN = 800;
 /** The words around a quotation, as whole sentences where they are near: [before, after]. */
 export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
@@ -57,7 +57,7 @@ export function names(author, title) {
 
 // room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
 export function makeNear(room) {
-  const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];
+  const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [], other = false;   // other: you said yes, but to an agent you have since exchanged
   // here: the paragraph you are in. stand: { p, went }, the one that has a slip beside it. flight: { p, went, ac }, the one that is asked about.
   // Each is this paragraph, or the one you have just finished (went: you have gone on into the next).
   const on = () => READY && !none && room.store.get('type.studio', {}).near !== false, fresh = (p) => p && { ...p };
@@ -114,11 +114,11 @@ export function makeNear(room) {
     if (answer.agentSkippedReason === 'busy') { asked = asked.filter((x) => x !== p.text); if (!answer.items?.length) return over(false); }   // the next pause asks again
     const found = answer.items?.[0], question = !found && answer.asks; if (!found && !question) return over();
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
-    let whom; if (question) { try { whom = (await room.yes.whileWriting()).agent; } catch { return over(); } if (sitting.has(whom) || (times()[whom] || 0) >= SITTINGS) return over(); }
+    let whom; const must = other; other = false; if (question) { try { whom = (await room.yes.whileWriting()).agent; } catch { return over(); } if (!must && (sitting.has(whom) || (times()[whom] || 0) >= SITTINGS)) return over(); }
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
     const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1; drop(); stand = { p: q, went: mine.went };
-    it = question ? { asks: room.yes.asks(whom), whom } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
+    it = question ? { asks: room.yes.asks(whom), whom, must } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
     wait(room.view().state);
   }
 
@@ -146,8 +146,9 @@ export function makeNear(room) {
     const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, it.asks), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
   }
   async function answer(yes) {
-    // The yes is for the agent you were asked about. If you have chosen another since, you are asked about that one.
-    const { whom } = it; let other = false; try { await room.yes.setWhileWriting(yes ? { allowed: yes, agent: whom } : { allowed: yes }); } catch (e) { room.say(e.message); if (e.status !== 409) return; other = true; } if (dead) return; const ours = it?.asks, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to).trimEnd() };   // as it stands now
+    // The yes is for the agent you were asked about. If you have chosen another since, you are asked about that one,
+    // in any case, and a second click of the same hand is not a yes to it.
+    if (!it || it.sent || (yes && it.must && !(performance.now() - it.stands > AGAIN))) return; const q = it, { whom } = q; q.sent = true; try { await room.yes.setWhileWriting(yes ? { allowed: yes, agent: whom } : { allowed: yes }); } catch (e) { room.say(e.message); if (e.status !== 409) { q.sent = false; return; } other = true; } if (dead) return; const ours = it === q, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to).trimEnd() };   // as it stands now
     if (ours) { room.view().focus(); drop(); }
     if (!yes || !ours || !p) return; halt(); const st = room.view().state;
     if (by(x, st, true)) { asked = asked.filter((t) => t !== p.text); ask(p, x.went); } else { asked = []; wait(st); }   // you are further on: then it is about the paragraph you are writing
@@ -159,7 +160,7 @@ export function makeNear(room) {
       let lines = it.lines; const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
       if (first) { const from = Math.max(top, page.top - body.top + GAP); const place = (H) => { let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } return y; }; let y = place(H); if (y == null && it.low < H) { y = place(it.low); lines = 2; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
       const y = top + dy; return { lines, x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
-    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; const w = Math.min(g.w, 300); if (!it.asks && !whole && (w !== it.width || g.lines !== it.lines)) fit(g.lines, w); else el.style.width = w + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !it.stands) { it.stands = true; stood(it); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
+    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; const w = Math.min(g.w, 300); if (!it.asks && !whole && (w !== it.width || g.lines !== it.lines)) fit(g.lines, w); else el.style.width = w + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !it.stands) { it.stands = performance.now(); stood(it); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
   }
 
   // ---- what you do with it ----
