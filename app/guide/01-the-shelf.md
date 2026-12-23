@@ -8,7 +8,7 @@ Your books stand in the Library, each about as thick as it is long and bound in 
 
 At first ten classics stand there, drawn in outline because they are not yours yet. *Add* makes one yours.
 
-To add books of your own, let go of them anywhere on the window: one file, forty, or a whole folder. EPUB, PDF, Word, Markdown, HTML and plain text all become books here, and you can begin the first while the rest are still arriving. What you add is a copy. The file you dropped stays where it was. *Add from* has *A web page* as well: give it the address, and an essay becomes a book like the rest.
+To add books of your own, let go of them anywhere on the window: one file, forty, or a whole folder. EPUB, PDF, Word, Markdown, HTML and plain text all become books here, and you can begin the first while the rest are still arriving. What you add is a copy. The file you dropped stays where it was. With the first book you have, *Add from* comes to stand above the shelf, and it has *A web page* as well: give it the address, and an essay becomes a book like the rest.
 
 `E` opens a book’s details, where its title, its author, its year, its cloth and its cover can be put right.
 
