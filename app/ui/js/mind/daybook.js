@@ -60,7 +60,7 @@ async function send(k) {
     if (m) m.text = text.split(/\r?\n\s*\r?\n/).filter(p => p.trim());
     emit('notes:changed');
   } catch (e) {
-    if (e.status === 409 || e.status === 404) again = await beside(k).catch(() => 4000);
+    if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
     if (again) {
       if (!k.late) toast('Not saved yet. Trying again.');
@@ -71,7 +71,7 @@ async function send(k) {
   if (unsaved(k)) k.timer = setTimeout(send, again || 300, k);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
-async function beside(k) {
+async function beside(k, gone) {
   const old = k.id,
     m = A.get(old) || {},
     date = m.date || iso(),
@@ -80,8 +80,12 @@ async function beside(k) {
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);
+  const today = gone && fresh?.id === old;
+  if (today) fresh.id = entry.id;
+  const here = today && document.querySelector('.today .db-write'); // you write on in the same box, and it has a file again
   await refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
-  kept.delete(old);
+  if (entry.id !== old) kept.delete(old); // a file made anew for the same day can have the same id
+  if (here) return 0;
   toast('That day changed somewhere else. What you wrote is beside it.', 9000);
   redraw();
   return 0;
@@ -491,15 +495,11 @@ function writeToday(P, has) {
     if (!box.value) (f.cleared = true), (f.given = null);
     if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
-    if (kept.has(f.id)) return write(f.id, f.text);
-    if (f.id)
-      return opened(f.id).then(
-        k => {
-          if (k.was.trim() && !unsaved(k)) k.was = ''; // the page was empty: what came into its file since then is not yours to replace
-          write(f.id, f.text);
-        },
-        () => ((f.id = null), begin()),
-      );
+    if (f.id) {
+      // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
+      if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
+      return write(f.id, f.text);
+    }
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
