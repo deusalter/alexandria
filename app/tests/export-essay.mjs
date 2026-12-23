@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { previewExport } from '../server/export/preview.mjs';
 import { buildBook, exportManuscriptPdf } from '../server/export/pdf.mjs';
 
 let failed = 0;
@@ -35,6 +36,7 @@ try {
     const long = await write('essay', parts.map(([t, x]) => [t, 'word '.repeat(700) + '\n\n' + x])), more = await exportManuscriptPdf(dir, long);
     assert.equal(more.overflowSheets, 0); assert.ok(more.pageCount >= 5 && more.pageCount <= 9, more.pageCount + ' pages'); assert.deepEqual(more.chapterStarts.map((s) => s.title).slice(0, 3), ['The Slow Reader', 'Two', 'Three']); assert.ok(more.chapterStarts.every((s, i, all) => !i || s.physicalPage > all[i - 1].physicalPage));
   });
+  await check('the pages of its Word file name the part they show', async () => { assert.equal((await previewExport(dir, id, 'docx')).html.match(/section-title/g).length, 4 + 1); });
   await check('a novel, an essay as long as a book, and one asked for so, are books', async () => {
     const book = (h) => /data-kind="title-page"/.test(h) && h.match(/data-kind="chapter"/g).length === 3;
     assert.ok(book((await buildBook(dir, await write('novel', parts))).html), 'novel');
