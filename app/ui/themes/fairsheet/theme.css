@@ -206,6 +206,7 @@ html[data-theme=fairsheet] .place-title .ep {
   margin-left: 14px;
 }
 
+@media (min-width: 1200px) { html[data-theme=fairsheet]:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open .fs-neatline { right: calc(var(--hand-w) + 8px); } }
 /* ── Ornament slot: the Admiralty double neat line. It is measured from the bar, so its four sides are alike;
       the minutes are laid from the middle of each side, so its four corners are too ───── */
 .fs-neatline {

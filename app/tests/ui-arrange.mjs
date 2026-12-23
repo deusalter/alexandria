@@ -876,7 +876,8 @@ try {
       const lost = await under();
       if (await page.locator('#hand').isHidden()) throw new Error('The hand closed on the way to ' + name);
       if (lost.length) throw new Error(`In ${name} this lies under the hand: ${lost.join(', ')}`);
-      if (name === 'Notes') { const wide = await page.locator('.nt-leaf').evaluate(e => e.getBoundingClientRect().width); if (wide < 440) throw new Error('The leaf you write on is only ' + Math.round(wide) + ' px wide'); }
+      if (name === 'Notes') { const wide = await page.locator('.nt-leaf').evaluate(e => e.getBoundingClientRect().width); if (wide < 440) throw new Error('The leaf you write on is only ' + Math.round(wide) + ' px wide');
+        await page.setViewportSize({ width: 1600, height: 900 }); const side = await page.locator('.nt-side').isVisible(); await page.setViewportSize({ width: 1280, height: 800 }); if (!side) throw new Error('In a window with room for them the days are gone'); }
     }
     await page.keyboard.press('Escape');
     await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
