@@ -170,7 +170,7 @@ export function mount(host, route, ctx) {
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
-    if (typing && !(alt && letters[low])) return;
+    if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
     if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;

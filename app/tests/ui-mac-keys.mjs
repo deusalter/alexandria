@@ -61,8 +61,11 @@ for (const run of [
     const { p, press, caret, said, state, chapter } = await open('Win32');
     equal(await said(button('Contents')), ['Contents (Alt C)', 'Alt+C'], 'Contents');
     await caret('very', 0); await p.waitForSelector('.sug.here');
+    // The app must leave each press alone. Only Windows types for Ctrl and Alt together (that is its AltGr), so only there can the letters be seen to land.
+    await p.evaluate(() => { window.__left = []; window.addEventListener('keydown', (e) => e.key.length === 1 && !e.defaultPrevented && window.__left.push(e.key)); });
     for (const [sign, code] of [['ł', 'KeyL'], ['@', 'KeyQ'], ['ś', 'KeyS']]) await press(ALT | CTRL, sign, code, sign);
-    await within(() => chapter().includes('came down ł@śvery slowly'), 'typed: ' + chapter());
+    equal(await p.evaluate(() => window.__left), ['ł', '@', 'ś'], 'left alone');
+    if (process.platform === 'win32') await within(() => chapter().includes('came down ł@śvery slowly'), 'typed: ' + chapter());
     equal(await p.locator('.pp-row').count(), 0, 'nothing opened'); equal(state(), 'open', 'the suggestion is as it was');
     await caret('Nobody', 0); await press(ALT, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
     await p.close();

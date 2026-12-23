@@ -209,7 +209,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       if (line.length === m[0].length && !rest.trim()) put(box, '', at - line.length, at);
       else put(box, '\n' + m[1] + (m[3] ? +m[3] + 1 + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''), at, at);
-    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey) {
+    } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
       const m = /b/i.test(e.key) ? '**' : '*',
         z = box.selectionEnd;

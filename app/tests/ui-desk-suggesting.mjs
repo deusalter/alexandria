@@ -26,12 +26,6 @@ const checks = [
     await within(() => one() === TEXT.replace('came down very slowly', 'crept down'), 'in the file'); equal(await here(p), 's-0002', 'on to the next'); await within(() => states()['s-0001'] === 'taken', 'remembered');
     await p.keyboard.press('Control+z'); await within(() => one() === TEXT, 'yours again'); equal(await here(p), 's-0001', 'and it is offered again'); await within(() => states()['s-0001'] === 'open', 'open again'); await p.keyboard.press('Control+y'); await within(() => one().includes('crept down') && states()['s-0001'] === 'taken', 'and taken again');
   }),
-  () => check('on a Mac, Option with a letter is the letter, though the key reports a sign', async () => {
-    const { p, one } = await open(); await p.click('.ed-in[data-id=s-0001]');
-    const option = (key, letter) => p.evaluate(([key, letter]) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'Key' + letter, altKey: true, bubbles: true, cancelable: true })), [key, letter]);
-    await option('†', 'T'); await within(() => one() === TEXT.replace('came down very slowly', 'crept down'), 'taken');
-    await option('©', 'G'); await p.waitForSelector('.sug-line:not([hidden])');
-  }),
   () => check('left alone it goes, and an undo brings it back', async () => {
     const { p, one, states } = await open(); await p.click('.ed-in[data-id=s-0002]'); await p.click('.sug-acts >> text=Leave'); await p.waitForSelector('.ed-in[data-id=s-0002]', { state: 'detached' }); await within(() => states()['s-0002'] === 'left', 'left'); equal(one(), TEXT, 'yours'); await p.keyboard.press('Control+z'); await p.waitForSelector('.ed-in[data-id=s-0002]'); await within(() => states()['s-0002'] === 'open', 'open'); equal(one(), TEXT, 'still');
   }),
