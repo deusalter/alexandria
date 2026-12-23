@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
-import { isExcluded, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { isExcluded, markUnsent, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -93,7 +93,7 @@ try {
 
   await check('Discoveries: what goes out is said, nothing is on before you choose it, and choosing it is a yes to that', async () => {
     const now = () => getDiscoverySettings(dir), line = page.locator('.set-line').filter({ has: page.locator('.see-finding') }), on = () => line.locator('[aria-checked=true]').allInnerTexts();
-    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books, notes and drafts, each time it looks';
+    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books, notes and drafts, each time it looks and when it makes your morning page';
     const says = async (words, when) => waitForCondition(async () => new RegExp(words).test(await line.innerText()), `${when}: it does not say what goes out`), asks = `May Claude Code ${much}\\? Never private ones\\.`, may = `Claude Code may ${much}\\. Never private ones\\.`;
     await says(asks, 'Before a yes');
     equal(await on(), ['Off'], 'At first'); await line.getByRole('radio', { name: 'Off' }).focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); equal((await now()).mode, 'off', 'An arrow answered');
@@ -133,6 +133,18 @@ try {
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
+  await check('what was refused and what never left are said as that', async () => {
+    const never = await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: 'Twelve fathoms.' }] });
+    await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
+    await recordOutbound(dir, { agent: 'claude', source: 'external-mcp', tool: 'search_archive', query: 'lamps', excluded: [{ ref: 'search_archive', matchedExclusion: 'off', reason: 'Access is off.' }] });
+    await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
+    await sent.nth(0).click(); equal(await page.locator('.see-sent:visible').innerText(), 'Access is off.', 'Refused'); await sent.nth(0).click();
+    await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
+    const air = await page.locator('.see-sent:visible').evaluate(x => x.children[1].getBoundingClientRect().top - x.children[0].getBoundingClientRect().bottom);
+    ok(air >= 8, 'the reason touches the passage under it: ' + air);
+  });
+
   await check('a long list says how many there are, comes with a press, and leaves the keyboard on the first that came', async () => {
     const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
     fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
@@ -153,6 +165,12 @@ try {
     await page.getByRole('button', { name: 'Earlier' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await page.locator('.see-open').count() > 60, 'no more came');
     equal(await page.evaluate(() => [...document.querySelectorAll('.see-open')].indexOf(document.activeElement)), 50, 'The keyboard');
     await page.setViewportSize({ width: 640, height: 800 }); const wide = await page.locator('.see-open').first().evaluate(e => e.querySelector('.see-name').clientWidth / e.clientWidth); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide);
+  });
+
+  await check('an agent that keeps a copy of what it is asked says so, and a warning it gave stands beside it', async () => {
+    const stands = async agents => { await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: agents })); await start(); await page.waitForFunction(() => [...document.querySelectorAll('.set-agent .set-soft')].every(x => x.textContent)); return page.locator('.set-agent .set-soft').allTextContents(); };
+    const here = { installed: true, version: '1.6.3', warning: null, keepsCopy: false };
+    equal(await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'Warning: a setting is old.' }, { id: 'antigravity', ...here, keepsCopy: true }]), ['1.6.3', '1.6.3. Warning: a setting is old.', '1.6.3. It keeps its own copy of what it is asked.'], 'The rows');
   });
 
   await check('no script failed', () => equal(errors, [], 'Errors'));
