@@ -13,13 +13,13 @@ let srv = null, browser = null, dir = null;
 
 /** Goes round again and again; what each round leaves behind, twice, and what of it is too much. */
 async function leaves(app, name, round, warm = WARM, rounds = EACH) {
-  const at = [];
+  const at = [], count = async () => { await app.quiet(name); at.push(await app.held()); }; // all is drawn that was to come, so that the same is counted each time
   for (let n = 0; n < warm + 2 * rounds; n++) {
-    if (n >= warm && (n - warm) % rounds === 0) at.push(await app.held());
+    if (n >= warm && (n - warm) % rounds === 0) await count();
     await round(n);
     await app.go('#library'); await app.quiet('Library', drawn);
   }
-  at.push(await app.held());
+  await count();
   const each = Object.fromEntries(Object.keys(MAY).map((k) => [k, [1, 2].map((r) => Math.round(((at[r][k] - at[r - 1][k]) / rounds) * 10) / 10)]));
   console.log(`  ${name}: a round leaves ${Object.entries(each).map(([k, v]) => `${v.join(' and ')} ${k}`).join(', ')} (of ${at[2].nodes} nodes, ${at[2].listeners} listeners, ${at[2].documents} documents, ${at[2].kB} kB)`);
   return Object.keys(MAY).filter((k) => Math.min(...each[k]) > MAY[k]).map((k) => `${each[k].join(' and ')} ${k}`).join(', ');
@@ -64,6 +64,7 @@ export async function comesBackIn(...names) {
         await app.page.waitForFunction(() => document.activeElement?.matches('input'));
         // The same word last every time: what it found stays in the closed Search until the next one.
         for (const word of [...words.slice(n * 40, n * 40 + 40), 'the']) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, word); await app.quiet('Search', { rest: 40, moving: true }); }
+        await app.quiet('Search');
         await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
       }, 3, 1);
       assert.equal(left, '', 'forty more searches leave');
