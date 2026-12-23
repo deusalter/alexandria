@@ -1,7 +1,7 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
 // the left, in every layout; only on a spread the book's notes to the left page stand beside it, as in a printed book. Items never overlap. When they would be pushed far from their lines, they fold instead.
 const NS = 'http://www.w3.org/2000/svg';
-const GAP = 14, FAR = 200, LONG = 230;   // as they are at 1280; on a large screen they grow with what stands there
+const GAP = 14, FAR = 200, LONG = 500, FEW = 5;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
@@ -33,8 +33,8 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), z = grown(shown), gap = GAP * z;
-    // A long footnote does not take the margin until it is asked for, whatever room there is.
-    shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > LONG * z).forEach((it) => fold(it, true));
+    // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
+    shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
     for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else if (it.el.dataset.no) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
@@ -45,14 +45,22 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
       if (floor - gap > height) { let ceil = height; for (const it of shown.toReversed()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - gap; } }
     };
     measure(); stack();
-    // Too many: fold the longest of those that crowd, until everything stands near its line again.
-    const crowded = () => (view && shown.length && shown[0]._top < Math.min(off, shown[0]._y)) || shown.some((it) => Math.abs(it._top - it._y) > FAR * z);
+    // Too many: fold the longest of those that crowd, until everything stands near its line again. A footnote on a page has its
+    // number: there it may stand anywhere, so that you can read all of it.
+    const crowded = () => (view && shown.length && shown[0]._top < Math.min(off, shown[0]._y)) || shown.some((it) => !(view && it.kind === 'book') && Math.abs(it._top - it._y) > FAR * z);
     if (crowded()) {
       // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
       const may = shown.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
       let n = 0; do { if (n < may.length) may[n]._h = low[n]; stack(); } while (++n < may.length && crowded());
       may.filter((it, i) => i >= n || whole[i] - low[i] < 12 * z).forEach((it) => fold(it, false));   // a short one folds away nothing: it would only look cut
       measure(); stack();
+    }
+    // A footnote that is folded still says as much as there is room for, in whole lines. On a page the others rise for it as far
+    // as they may; where the text scrolls they stay where they are.
+    const tops = () => shown.map((x) => Math.round(x._top)).join();
+    for (const it of shown) if (it.kind === 'book' && it._fold) {
+      const row = parseFloat(getComputedStyle(it.el).lineHeight) * z, all = Math.round(it.el.scrollHeight * z / row), most = Math.min(all, view ? all : Math.floor(LONG * z / row)), was = tops(); let n = FEW;
+      while (n < most) { it._h = (n + 1) * row; stack(); if (crowded() || (!view && tops() !== was)) break; n++; } it._h = Math.min(n, all) * row; stack(); if (n >= all) fold(it, false); else it.el.style.setProperty('--lines', n);
     }
     // More than the page holds: they follow each other from its top, and this margin scrolls.
     const brim = !!view && shown.reduce((n, it) => n + it._h + gap, -gap) > height - off; P[side].classList.toggle('brim', brim);
