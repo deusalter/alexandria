@@ -365,6 +365,15 @@ try {
     assert.match(xml.get('word/styles.xml'), /<w:lang w:val="en-US" w:bidi="ar-SA"\/>/);
   });
 
+  await check('quotation marks and apostrophes in other scripts: Hebrew abbreviations keep their own signs, Chinese and Japanese quotations need no space', () => {
+    for (const [typed, set] of [
+      ['ארה"ב וד"ר כהן אמר "שלום".', 'ארה״ב וד״ר כהן אמר “שלום”.'], ['ב"הארץ" כתוב', 'ב“הארץ” כתוב'], ['מנכ"לית', 'מנכ"לית'], ["ג'ירפה", 'ג׳ירפה'],
+      ['他说"你好"，她说"再见"。', '他说“你好”，她说“再见”。'], ['彼は"はい"と言った。', '彼は“はい”と言った。'], ['он--"да"', 'он—“да”'], ["п'ять", 'п’ять'], ['قال "نعم" ثم', 'قال “نعم” ثم'], ["δ'ἔργον", 'δ’ἔργον'],
+    ]) assert.equal(smartenText(typed), set);
+    const words = (n) => n.text ?? (n.children || n.inlines || []).map(words).join('');
+    assert.equal(parseMarkdown('צה"*ל*\n\n他说"*你好*"。', { smartTypography: true }).blocks.map(words).join(''), 'צה״ל他说“你好”。');
+  });
+
   await check('smartenText and inline smart typography handle quotes, em-dashes, en-dashes, and scene breaks', async () => {
     const res = smartenText(`"Wait--" he said, 1914--1918, 'tis '90s weather --- truly...`);
     assert.ok(res.includes('\u201CWait\u2014\u201D'), `Expected em-dash in: ${res}`);
