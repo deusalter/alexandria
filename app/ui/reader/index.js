@@ -8,6 +8,7 @@ import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
 import { makeTypeLine, fit } from './type.js';
 import { makeOriginal } from './original.js';
+import { altKey, macsPress, optionWrites } from '../js/commands.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -157,7 +158,7 @@ export function mount(host, route, ctx) {
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
-    if (dead || e.defaultPrevented) return;
+    if (dead || e.defaultPrevented || macsPress(e)) return;
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }

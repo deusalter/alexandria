@@ -41,6 +41,9 @@ for (const run of [
     equal(await said('.sug-acts button:text-is("Take")'), ['⌃⌘ T', 'Control+Meta+T'], 'Take');
     equal(await said('.sug-acts button:text-is("Leave")'), ['⌃⌘ L', 'Control+Meta+L'], 'Leave');
     await press(CTRL | META, 't', 'KeyT'); await within(() => chapter().includes('crept down'), 'taken');
+    const finding = () => p.locator('.pp-find:visible').count();
+    await press(CTRL | META, 'f', 'KeyF'); equal(await finding(), 0, '⌃⌘F is the Mac\'s full screen, not Find');
+    await press(META, 'f', 'KeyF'); await within(async () => await finding() > 0, '⌘F finds'); await press(META, 'f', 'KeyF');
     await press(CTRL | META, 'c', 'KeyC'); await p.waitForSelector('.pp-row');
     // ⌃⌘D, ⌃⌘F and ⌃⌘Q are the Mac's own.
     equal(await p.evaluate(async () => { const { altKey } = await import('./js/commands.js'); return ['d', 'f', 'q', 'g'].map((key) => altKey({ key, code: 'Key' + key.toUpperCase(), ctrlKey: true, metaKey: true })); }), ['', '', '', 'g'], 'left to the Mac');

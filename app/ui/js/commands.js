@@ -35,6 +35,8 @@ export function altKey(e) {
   const code = /^(?:Key|Digit)(.)$/.exec(e.code || ''), key = /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase() : code?.[1] || '';
   return mac && macs.includes(key) ? '' : key.toLowerCase();
 }
+/** ⌃⌘ pressed on a Mac for something that is not the app's: then nothing here answers it, ⌘F and ⌘D included. */
+export const macsPress = e => mac && e.ctrlKey && e.metaKey && !altKey(e);
 /** Whether a press is a Mac's Option, which belongs to writing: it types a sign, or moves by a word. */
 export const optionWrites = e => mac && e.altKey && !e.ctrlKey && !e.metaKey;
 
@@ -42,6 +44,7 @@ export const optionWrites = e => mac && e.altKey && !e.ctrlKey && !e.metaKey;
 export function keyName(e) {
   // On many keyboards a sign such as @ is typed with AltGr, which arrives as Ctrl and Alt together.
   const sign = e.key.length === 1 && e.getModifierState && e.getModifierState('AltGraph');
+  if (macsPress(e)) return '';
   const own = !sign && altKey(e);
   if (own) return ['Alt', e.shiftKey && /[a-z]/.test(own) && 'Shift', own.toUpperCase()].filter(Boolean).join(' ');
   if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return e.key; // only the sign it types
