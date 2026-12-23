@@ -188,6 +188,30 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
+      const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
+      for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title, content });
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Lamps&q=${encodeURIComponent(q)}`)).json.notes;
+      const quoted = (n) => n.match.text.slice(n.match.start, n.match.end);
+      for (const q of ['lamp on the bridge', 'lamp on the br', '"lamp" "on" "the" bridge']) {
+        const [n] = await find(q);
+        assert.equal(n.title, 'Two', q);
+        assert.match(quoted(n), /^lamp on the br/, q);
+      }
+      const three = (await find('lamp on bridge')).find((n) => n.title === 'Three');
+      assert.match(three.match.text, /the lamp, on that bridge/, 'where most of the words are together');
+      const accent = (await find('cafe')).find((n) => n.title === 'One');
+      assert.equal(quoted(accent), 'café', 'as it was written');
+      for (const n of await find('l b')) assert.ok(n.match.text.length < 260, 'only what stands around it');
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Four', content: 'In one language.\n\nثم بيتان من الشعر هنا.' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Five', content: '灯'.repeat(4500) + '\n' + '火'.repeat(4500) + ' and the harbour.' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Lamps', title: 'Six', content: 'the sea and '.repeat(400) + 'then the white whale. ' + 'the sea and '.repeat(400) });
+      assert.match((await find('the whale'))[0].match.text, /the white whale/, 'a word that is everywhere does not hide the other');
+      assert.equal(quoted((await find('harbour'))[0]), 'harbour', 'after two long runs without a space');
+      assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
+    });
+
     await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
       const filler = 'Παλιὰ χαρτιὰ καὶ ὄνειρα. ';
       const add = (title, content) => apiJson(base, 'POST', '/api/notes/file', { folder: 'Long', title, content });
