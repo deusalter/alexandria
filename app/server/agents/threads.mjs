@@ -259,7 +259,7 @@ async function saveThreadRecord(archiveDir, thread) {
 }
 
 /** An answer that nobody is writing was broken off: the app ended before it could say so. */
-const brokenOff = (id, turn) => turn.status === 'streaming' && activeRuns.get(id)?.turnId !== turn.id;
+const brokenOff = (id, turn) => turn.status === 'streaming' && !(turn.id && activeRuns.get(id)?.turnId === turn.id);
 
 function hydrateThread(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -1282,7 +1282,7 @@ export async function runConversationTurn(
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
-  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
+  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim().toLowerCase() : null;
 
   // Reserve the active-run slot synchronously BEFORE any await so two simultaneous
   // follow-ups on the same thread cannot race and run side by side.
@@ -1296,7 +1296,9 @@ export async function runConversationTurn(
     activeRuns.set(cleanThreadId, { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
   }
 
-  let onExternalAbort = null;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (externalSignal?.aborted) controller.abort();
   try {
   await ensureDir(resolvedArchiveDir);
 
@@ -1558,82 +1560,78 @@ export async function runConversationTurn(
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
-  // Re-check earlier turns against current privacy exclusions so material marked private
-  // after those turns ran is never sent again in follow-ups.
-  const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-  priorTurnsForPrompt = priorPrivacy.allowed;
-
-  // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
-  const ledgerItems = [...preview.willSend];
-  if (archiveContext) {
-    ledgerItems.push({
-      ref: 'archive-context',
-      kind: 'archive-context',
-      title: 'Archive index & passage snippets',
-      text: archiveContext,
-    });
-  }
-  for (const pt of priorTurnsForPrompt || []) {
-    if (pt && pt.text && pt.status !== 'failed') {
-      ledgerItems.push({
-        ref: `${thread.id}:${pt.id}`,
-        kind: 'conversation-turn',
-        title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
-        text: pt.text,
-      });
-    }
-  }
-  const outboundRecord = await recordOutbound(resolvedArchiveDir, {
-    agent,
-    purpose: 'conversation',
-    threadId: thread.id,
-    place: resolvedPlace,
-    items: ledgerItems,
-    excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
-    promptChars: effectivePrompt.length,
-  });
-
-  if (typeof onEvent === 'function') {
-    onEvent('started', {
-      threadId: thread.id,
-      turnId: agentTurn.id,
-      agent,
-      outboundId: outboundRecord.id,
-    });
-  }
-
-  const fullPrompt = buildConversationPrompt({
-    agent,
-    prompt: effectivePrompt,
-    place: resolvedPlace,
-    graph: resolvedGraph,
-    anchor: anchorForPreview,
-    contextBlocks: safeContextBlocks,
-    relevantMemory: safeMemory,
-    priorTurns: priorTurnsForPrompt,
-    replyToTurn,
-    askForCrux,
-    allowRearrange,
-    state: safeState,
-    archiveContext,
-    useMcp,
-  });
-
-  const runId = `${thread.id}:${agentTurn.id}:${Date.now()}`;
-  onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-  reservedThreadId = thread.id;
-  activeRuns.set(thread.id, { runId, controller, turnId: agentTurn.id, agent });
-
+  let outboundRecord = null;
   const startedAt = Date.now();
   const splitter = createActionStreamSplitter((proseDelta) => {
     if (typeof onDelta === 'function') onDelta(proseDelta);
   });
 
   try {
+    // Re-check earlier turns against current privacy exclusions so material marked private
+    // after those turns ran is never sent again in follow-ups.
+    const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
+    priorTurnsForPrompt = priorPrivacy.allowed;
+
+    // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
+    const ledgerItems = [...preview.willSend];
+    if (archiveContext) {
+      ledgerItems.push({
+        ref: 'archive-context',
+        kind: 'archive-context',
+        title: 'Archive index & passage snippets',
+        text: archiveContext,
+      });
+    }
+    for (const pt of priorTurnsForPrompt || []) {
+      if (pt && pt.text && pt.status !== 'failed') {
+        ledgerItems.push({
+          ref: `${thread.id}:${pt.id}`,
+          kind: 'conversation-turn',
+          title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+          text: pt.text,
+        });
+      }
+    }
+    // Stopped before anything went out: your question is kept, and no agent gets it.
+    if (controller.signal.aborted) {
+      throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
+    }
+    outboundRecord = await recordOutbound(resolvedArchiveDir, {
+      agent,
+      purpose: 'conversation',
+      threadId: thread.id,
+      place: resolvedPlace,
+      items: ledgerItems,
+      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
+      promptChars: effectivePrompt.length,
+    });
+
+    if (typeof onEvent === 'function') {
+      onEvent('started', {
+        threadId: thread.id,
+        turnId: agentTurn.id,
+        agent,
+        outboundId: outboundRecord.id,
+      });
+    }
+
+    const fullPrompt = buildConversationPrompt({
+      agent,
+      prompt: effectivePrompt,
+      place: resolvedPlace,
+      graph: resolvedGraph,
+      anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks,
+      relevantMemory: safeMemory,
+      priorTurns: priorTurnsForPrompt,
+      replyToTurn,
+      askForCrux,
+      allowRearrange,
+      state: safeState,
+      archiveContext,
+      useMcp,
+    });
+
     await streamAgentReply({
       agent,
       prompt: fullPrompt,
@@ -1826,7 +1824,7 @@ export async function runConversationTurn(
         status: isStopped ? 'stopped' : 'failed',
         error: errorMessage,
         errorCode,
-        outboundId: outboundRecord.id,
+        outboundId: outboundRecord?.id,
       };
       if (idx !== -1) latest.turns[idx] = failedTurn;
       else latest.turns.push(failedTurn);
@@ -1845,6 +1843,6 @@ export async function runConversationTurn(
   }
   } finally {
     if (reservedThreadId) activeRuns.delete(reservedThreadId);
-    if (externalSignal && onExternalAbort) externalSignal.removeEventListener('abort', onExternalAbort);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

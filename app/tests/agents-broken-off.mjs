@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// The app ends while an agent answers. The next time it must not say that the answer is still being written.
+// The app ends, or you stop, while an agent answers. The next time it must not say that the answer is still being written,
+// and what you stopped before it was sent is not sent.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents.mjs';
+import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-broken-off-'));
 let failed = 0;
@@ -19,13 +21,14 @@ async function check(name, fn) {
   };
   try {
     await fs.mkdir(path.join(dir, 'summons'), { recursive: true });
-    await fn({ dir, open, ask, close: () => srv.close() });
+    await fn({ dir, open, ask, close: () => srv.close(), server: () => srv.server });
     console.log(`PASS: ${name}`);
   } catch (err) {
     failed += 1;
     console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`);
   } finally {
     resetConversationRunner();
+    resetAgentRunner();
     await srv?.close().catch(() => {});
   }
 }
@@ -89,6 +92,81 @@ await check('the app is closed as soon as the question is kept: no answer is sai
   await answer;
   await open();
   assert.deepEqual(states((await (await ask('GET', `/api/conversations/${name.slice(0, -5)}`)).json()).conversation), ['done', 'stopped']);
+});
+
+/** Whoever sends the next request goes away as soon as the whole of it is there. */
+const leaveAtOnce = (server) => server.once('request', (req) => req.once('end', () => req.socket.destroy()));
+const sentOut = async (ask) => (await (await ask('GET', '/api/privacy/outbound')).json()).records.length;
+const until = async (true_, what) => {
+  for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 5))) if (await true_()) return;
+  assert.fail(`Never: ${what}`);
+};
+/** An agent that goes on until it is stopped. */
+const patient = (asked) => ({ signal }) => new Promise((_, no) => {
+  asked.push(signal?.aborted ? 'stopped' : 'asked');
+  signal?.addEventListener('abort', () => no(new Error('Stopped.')), { once: true });
+});
+
+await check('a question you stop at once is kept, and no agent gets it', async ({ dir, open, ask, server }) => {
+  await left(dir);
+  await open();
+  const asked = [];
+  setConversationRunner(patient(asked));
+  leaveAtOnce(server());
+  await assert.rejects(ask('POST', '/api/summon', { agent: 'claude', threadId: 's-1', prompt: 'And the hills?', place: 'reader' }));
+  const now = async () => (await (await ask('GET', '/api/conversations/s-1')).json()).conversation;
+  await until(async () => (await now()).turns.length === 4 && !states(await now()).includes('streaming'), 'the question is kept and nothing is coming');
+  assert.equal((await now()).turns[2].text, 'And the hills?');
+  assert.deepEqual(states(await now()), ['done', 'stopped', 'done', 'stopped']);
+  assert.deepEqual(asked, []);
+  assert.equal(await sentOut(ask), 0, 'nothing is said to have been sent');
+
+  setConversationRunner(async ({ onDelta }) => onDelta('They stay.'));
+  const next = await ask('POST', '/api/summon', { agent: 'claude', threadId: 's-1', prompt: '', retry: true, place: 'reader' });
+  assert.equal(next.status, 200);
+  await next.text();
+  assert.deepEqual(states(await now()), ['done', 'stopped', 'done', 'done']);
+});
+
+await check('stopped at once, an answer you ask for again keeps the words it had', async ({ dir, open, ask, server }) => {
+  await left(dir);
+  const had = JSON.parse(await fs.readFile(file(dir), 'utf8'));
+  Object.assign(had.turns[1], { status: 'stopped', text: 'Because it' });
+  await fs.writeFile(file(dir), JSON.stringify(had));
+  await open();
+  const asked = [];
+  setConversationRunner(patient(asked));
+  leaveAtOnce(server());
+  await assert.rejects(ask('POST', '/api/summon', { agent: 'claude', threadId: 's-1', prompt: '', retry: true, place: 'reader' }));
+  await until(async () => (await fs.readFile(file(dir), 'utf8')).includes('"errorCode"'), 'the end of it is kept');
+  const [, answer] = (await (await ask('GET', '/api/conversations/s-1')).json()).conversation.turns;
+  assert.deepEqual([answer.text, answer.status, asked.length], ['Because it', 'stopped', 0]);
+});
+
+await check('the app closes as you ask: it does not wait, and no agent gets the question', async ({ dir, open, ask, close, server }) => {
+  await open();
+  const asked = [];
+  setConversationRunner(patient(asked));
+  let closed = null;
+  server().once('request', (req) => req.once('end', () => { closed = close(); }));
+  const began = Date.now();
+  await assert.rejects(ask('POST', '/api/summon', { agent: 'claude', prompt: 'Why the sea?', place: 'reader' }));
+  await closed;
+  assert.ok(Date.now() - began < 1500, 'closing does not wait for an answer');
+  const [name] = await fs.readdir(path.join(dir, 'summons')).then((all) => all.filter((f) => /^s-\d+\.json$/.test(f)));
+  assert.deepEqual(states(JSON.parse(await fs.readFile(path.join(dir, 'summons', name), 'utf8'))), ['done', 'stopped']);
+  assert.deepEqual(asked, []);
+});
+
+await check('what you ask an agent to arrange and stop at once is not sent', async ({ open, ask, server }) => {
+  await open();
+  const asked = [];
+  setAgentRunner(async () => { asked.push('asked'); return '{"say":"","do":[]}'; });
+  leaveAtOnce(server());
+  await assert.rejects(ask('POST', '/api/arrange', { agent: 'claude', request: 'Only the poems.', place: 'library', state: { supportedVerbs: ['passages.gather', 'theme.switch'] } }));
+  await server()._waitForMutations();
+  assert.deepEqual(asked, []);
+  assert.equal(await sentOut(ask), 0, 'nothing is said to have been sent');
 });
 
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });

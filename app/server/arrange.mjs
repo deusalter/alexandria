@@ -31,6 +31,7 @@ import {
   matchExclusion,
   recordOutbound,
 } from './memory/index.mjs';
+import { untilGone } from './http.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -889,6 +890,7 @@ function sanitizeStateForPrivacy(state, exclusions, archiveMap) {
  * Streams SSE events: progress { stage, message }, then done { id, say, do, refused, scope, graph, agent, ms } or error { message }.
  */
 export async function handleArrange(req, res, archiveDir, body, opts = {}) {
+  const { signal } = untilGone(res);
   let payload = body;
   if (payload === undefined) {
     try {
@@ -1023,6 +1025,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       text: promptState.archiveContext,
     });
   }
+  if (signal.aborted) return;
   await recordOutbound(resolvedArchiveDir, {
     agent,
     purpose: 'arrange',
@@ -1045,32 +1048,21 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const startedAt = Date.now();
   let finished = false;
-  let aborted = false;
-  const abortController = new AbortController();
 
   const sendSse = (eventName, dataObj) => {
-    if (aborted || res.writableEnded) return;
+    if (signal.aborted || res.writableEnded) return;
     res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
   };
 
   const endSse = () => {
     finished = true;
-    res.off('close', onCloseClient);
-    if (!aborted && !res.writableEnded) {
+    if (!signal.aborted && !res.writableEnded) {
       res.end();
     }
   };
 
-  const onCloseClient = () => {
-    if (!finished) {
-      aborted = true;
-      abortController.abort();
-    }
-  };
-  res.on('close', onCloseClient);
-
   const onProgress = (stageOrObj, maybeMessage) => {
-    if (aborted || finished) return;
+    if (signal.aborted || finished) return;
     if (stageOrObj && typeof stageOrObj === 'object') {
       sendSse('progress', stageOrObj);
     } else if (typeof stageOrObj === 'string') {
@@ -1104,7 +1096,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         prompt,
         attempt,
         archiveDir: resolvedArchiveDir,
-        signal: abortController.signal,
+        signal,
         onProgress,
       });
       return typeof out === 'string' ? out : out == null ? '' : String(out);
@@ -1116,7 +1108,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       prompt,
       typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
-      signal: abortController.signal,
+      signal,
       onProgress,
       useMcp: useMcpForArrange,
     });
@@ -1166,7 +1158,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
   try {
     let attempts = 1;
     let raw = await executeAttempt(1, null);
-    if (aborted) return;
+    if (signal.aborted) return;
 
     sendSse('progress', { stage: 'parsing', message: 'Checking arrangement…' });
     let extracted = extractJsonObject(raw);
@@ -1191,7 +1183,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
       attempts = 2;
       raw = await executeAttempt(2, retryFeedback);
-      if (aborted) return;
+      if (signal.aborted) return;
 
       sendSse('progress', { stage: 'parsing', message: 'Checking arrangement…' });
       extracted = extractJsonObject(raw);
@@ -1207,7 +1199,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       }
     }
 
-    if (aborted) return;
+    if (signal.aborted) return;
 
     const ms = Date.now() - startedAt;
 
@@ -1263,9 +1255,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     });
     endSse();
   } catch (err) {
-    if (aborted || err?.aborted) {
+    if (signal.aborted || err?.aborted) {
       finished = true;
-      res.off('close', onCloseClient);
       return;
     }
     sendSse('error', { message: err?.message || String(err) });

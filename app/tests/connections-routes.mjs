@@ -407,6 +407,19 @@ async function run() {
       assert.equal(vBody.discovery.answers.length, 1);
       assert.equal(vBody.discovery.answers[0].stance, 'defend');
 
+      // Whoever asks for an answer and goes away at once has asked no agent
+      const callsBeforeLeaving = runnerCalls;
+      for (const accept of ['text/event-stream', 'application/json']) {
+        srv.server.once('request', (req) => req.once('end', () => req.socket.destroy()));
+        await assert.rejects(apiFetch(`${base}/api/discoveries/${createdId}/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: accept },
+          body: JSON.stringify({ reason: exactObj }),
+        }));
+        await srv.server._waitForMutations();
+        assert.equal(runnerCalls, callsBeforeLeaving, `an agent was asked for nobody (${accept})`);
+      }
+
       // Corpus, Real Graph, cached /api/graph, and /api/links carry discovery AND edge.discovery === createdId!
       const corpus = await buildCorpusData(tmpHttp);
       assert.ok(corpus.discoveries.some((d) => d.id === createdId), 'Discovery missing from ALEXANDRIA.discoveries');

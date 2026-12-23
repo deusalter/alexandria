@@ -20,6 +20,7 @@ import {
   restoreConversation,
   previewConversationOutbound,
 } from './agents/threads.mjs';
+import { untilGone } from './http.mjs';
 
 export {
   AGENT_IDS,
@@ -67,6 +68,7 @@ async function readJsonBodyFallback(req) {
  *   error { message, code, thread?, turn? }
  */
 export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
+  const { signal } = untilGone(res);
   let payload = body;
   if (payload === undefined) {
     try {
@@ -163,20 +165,10 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
     res.flushHeaders();
   }
 
-  let ended = false;
-  const abortController = new AbortController();
-
   const sendSse = (eventName, dataObj) => {
-    if (ended || res.writableEnded) return;
+    if (signal.aborted || res.writableEnded) return;
     res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
   };
-
-  const onClose = () => {
-    if (!ended) {
-      abortController.abort();
-    }
-  };
-  res.on('close', onClose);
 
   try {
     const result = await runConversationTurn(archiveDir, {
@@ -194,7 +186,7 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       retryTurnId,
       allowRearrange,
       useMcp,
-      signal: abortController.signal,
+      signal,
       runner: extraOpts.runner || null,
       onDelta: (text) => sendSse('delta', { text }),
       onEvent: (name, data) => sendSse(name, data),
@@ -219,8 +211,6 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       ...(err?.turn ? { turn: err.turn } : {}),
     });
   } finally {
-    ended = true;
-    res.off('close', onClose);
     if (!res.writableEnded) res.end();
   }
 }

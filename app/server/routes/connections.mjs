@@ -15,6 +15,7 @@
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
@@ -286,6 +287,7 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/look',
     async handler(req, res, { archiveDir, readRawBody, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const between = body.between ?? null;
       const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim() : null;
@@ -336,19 +338,8 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-      req.on('close', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
@@ -359,7 +350,7 @@ export const routes = [
           about: normalizedAbout,
           agent: chosenAgent,
           maxAttempts: Math.floor(maxAttempts),
-          signal: ac.signal,
+          signal,
           runner: testRunner,
           onLooking: (payload) => {
             if (!sendEvent('looking', payload)) {
@@ -370,7 +361,7 @@ export const routes = [
           },
         });
 
-        if (closed || ac.signal.aborted) return;
+        if (signal.aborted) return;
 
         if (result.status === 'found' && result.discovery) {
           sendEvent('found', { discovery: result.discovery, attempts: result.attempts });
@@ -390,12 +381,10 @@ export const routes = [
           });
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', { message: err?.message || 'Discovery check failed.' });
         }
       } finally {
-        req.off('close', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -434,41 +423,26 @@ export const routes = [
     path: '/api/discoveries/:id/answer',
     paramLabels: { id: 'discovery id' },
     async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const rawClientId = req.headers['x-alexandria-client'];
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       const objection = typeof body.reason === 'string' && body.reason.trim() ? body.reason : null;
       const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-
       if (!wantsStream) {
-        req.on('aborted', onClose);
-        res.on('close', onClose);
-        try {
-          const result = await respondToContestedDiscovery(archiveDir, params.id, {
-            agent: body.agent || null,
-            objection,
-            runner: testRunner,
-            signal: ac.signal,
-          });
-          if (result.answer) {
-            broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
-          }
-          if (!closed && !res.writableEnded) {
-            const status = result.ceilingReached ? 429 : 200;
-            sendJson(res, status, result);
-          }
-        } finally {
-          req.off('aborted', onClose);
-          res.off('close', onClose);
+        const result = await respondToContestedDiscovery(archiveDir, params.id, {
+          agent: body.agent || null,
+          objection,
+          runner: testRunner,
+          signal,
+        });
+        if (result.answer) {
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
+        }
+        if (!signal.aborted && !res.writableEnded) {
+          const status = result.ceilingReached ? 429 : 200;
+          sendJson(res, status, result);
         }
         return;
       }
@@ -513,11 +487,8 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      req.on('aborted', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
@@ -529,7 +500,7 @@ export const routes = [
           agent: chosenAgent,
           objection,
           runner: testRunner,
-          signal: ac.signal,
+          signal,
           onDelta: (text) => {
             if (text) sendEvent('delta', { text });
           },
@@ -537,19 +508,17 @@ export const routes = [
         if (result.answer) {
           broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
         }
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('done', result);
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', {
             message: err?.message || 'Could not answer this discovery.',
             ...(err?.errorCode ? { code: err.errorCode } : {}),
           });
         }
       } finally {
-        req.off('aborted', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -570,6 +539,7 @@ export const routes = [
     method: 'POST',
     path: '/api/connections/while-writing',
     async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readJsonBody(req);
       if (typeof body.paragraph !== 'string') {
         throw httpError(400, 'paragraph must be a string.');
@@ -584,24 +554,15 @@ export const routes = [
         throw httpError(400, 'dismissedRefs must be an array of strings.');
       }
 
-      const ac = new AbortController();
-      const onClose = () => {
-        if (!res.writableFinished) ac.abort();
-      };
-      res.on('close', onClose);
-      try {
-        const result = await findWhileWriting(archiveDir, {
-          paragraph: body.paragraph,
-          manuscriptId: body.manuscriptId || null,
-          chapterId: body.chapterId || null,
-          dismissedRefs: body.dismissedRefs || [],
-          runner: testRunner,
-          signal: ac.signal,
-        });
-        if (!res.writableEnded) sendJson(res, 200, result);
-      } finally {
-        res.off('close', onClose);
-      }
+      const result = await findWhileWriting(archiveDir, {
+        paragraph: body.paragraph,
+        manuscriptId: body.manuscriptId || null,
+        chapterId: body.chapterId || null,
+        dismissedRefs: body.dismissedRefs || [],
+        runner: testRunner,
+        signal,
+      });
+      if (!res.writableEnded) sendJson(res, 200, result);
     },
   },
 ];

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
-import { MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
+import { MAX_JSON_BYTES, MAX_UPLOAD_BYTES, untilGone } from '../http.mjs';
 import {
   createSource,
   deleteSource,
@@ -993,6 +993,7 @@ export const routes = [
     path: '/api/scholar/projects/:projectId/table/propose',
     paramLabels: { projectId: 'project id' },
     async handler(req, res, { archiveDir, params, query, readJsonBody, sendJson }) {
+      const { signal } = untilGone(res);
       const body = await readJsonBody(req);
       // The app takes either, and is told of each cell as it is filled; only who asks for JSON alone gets one answer at the end.
       const accept = String(req.headers.accept || '').toLowerCase();
@@ -1000,11 +1001,7 @@ export const routes = [
         && (accept.includes('text/event-stream') || !accept.includes('application/json'));
 
       if (!wantsSse) {
-        const abortController = new AbortController();
-        res.on('close', () => { if (!res.writableEnded) abortController.abort(); });
-        const summary = await runTableProposals(archiveDir, params.projectId, body, {
-          signal: abortController.signal,
-        });
+        const summary = await runTableProposals(archiveDir, params.projectId, body, { signal });
         sendJson(res, 200, summary);
         return;
       }
@@ -1024,27 +1021,19 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      let ended = false;
-      const abortController = new AbortController();
       const sendSse = (eventName, dataObj) => {
-        if (ended || res.writableEnded) return;
+        if (signal.aborted || res.writableEnded) return;
         res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
       };
-      const onClose = () => {
-        if (!ended) abortController.abort();
-      };
-      res.on('close', onClose);
 
       try {
         await runTableProposals(archiveDir, params.projectId, body, {
-          signal: abortController.signal,
+          signal,
           onEvent: (eventName, dataObj) => sendSse(eventName, dataObj),
         });
       } catch (err) {
         sendSse('error', { message: err?.message || 'Could not propose reading table cells.' });
       } finally {
-        ended = true;
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
