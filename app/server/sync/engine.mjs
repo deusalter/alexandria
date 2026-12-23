@@ -36,9 +36,11 @@ import {
   splitMark,
 } from './merge.mjs';
 
-const PEER_HEARTBEAT_MS = 20_000;
-const PEER_STALE_MS = 90_000;
-const PEER_PRUNE_MS = 10 * 60 * 1000;
+// An app says that it is there when it starts and when you write, not by the clock: in a synced folder every saying is sent
+// to your other computers, and an app left open would go on saying it all day.
+const PEER_AGAIN_MS = 30 * 60 * 1000;
+const PEER_STALE_MS = 2 * 60 * 60 * 1000;
+const PEER_PRUNE_MS = 24 * 60 * 60 * 1000;
 const INCOMPLETE_RETRY_DELAYS_MS = [250, 750, 2000];
 const MAX_CONFLICT_TEXT_BYTES = 8 * 1024 * 1024;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -318,7 +320,7 @@ export async function cleanCacheConflictCopies(archiveDir) {
 }
 
 /**
- * Write or refresh this server instance's presence heartbeat file in `.alexandria/peers/`.
+ * Write or refresh this server instance's presence file in `.alexandria/peers/`.
  * Each instance owns its own filename so two open apps never conflict on presence.
  */
 export async function writePeerHeartbeat(
@@ -351,7 +353,7 @@ export async function removePeerHeartbeat(archiveDir, { instanceId = PROCESS_MAC
 }
 
 /**
- * List other live Alexandria instances currently open on this archive (same computer or synced).
+ * List other Alexandria instances open on this archive and started or written in lately (same computer or synced).
  */
 export async function listActivePeers(
   archiveDir,
@@ -1373,7 +1375,7 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
 }
 
 /**
- * Start background peer presence heartbeat + initial sync protection & reconciliation for a server.
+ * Say that this app is there + initial sync protection & reconciliation for a server.
  */
 export function startSyncMonitor(
   archiveDir,
@@ -1395,7 +1397,7 @@ export function startSyncMonitor(
     refCount: 1,
     stopped: false,
     startedAt,
-    heartbeatTimer: null,
+    saidAt: Date.now(),
     initTimer: null,
     retryTimer: null,
     retryAttempt: 0,
@@ -1425,18 +1427,21 @@ export function startSyncMonitor(
   state.initTimer = setTimeout(runDeferredReconcile, 15_000);
   if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
 
-  const hb = setInterval(() => {
-    if (state.stopped) return;
-    writePeerHeartbeat(base, { instanceId, startedAt }).catch(() => {});
-  }, PEER_HEARTBEAT_MS);
-  if (typeof hb.unref === 'function') hb.unref();
-  state.heartbeatTimer = hb;
-
   return state;
 }
 
 /**
- * Stop peer presence heartbeat, cancel retry timers, and remove our presence file on server close.
+ * You wrote something here: say again that this app is there, if that was last said a while ago.
+ */
+export function notePeerActivity(archiveDir, now = Date.now()) {
+  const state = syncMonitors.get(archiveKey(path.resolve(archiveDir)));
+  if (!state || state.stopped || Math.abs(now - state.saidAt) < PEER_AGAIN_MS) return;
+  state.saidAt = now;
+  state.saying = writePeerHeartbeat(state.archiveDir, { instanceId: state.instanceId, startedAt: state.startedAt }).catch(() => {});
+}
+
+/**
+ * Cancel retry timers, and remove our presence file on server close.
  */
 export async function stopSyncMonitor(archiveDir) {
   const base = path.resolve(archiveDir);
@@ -1448,10 +1453,6 @@ export async function stopSyncMonitor(archiveDir) {
   if (state.refCount > 0) return;
 
   state.stopped = true;
-  if (state.heartbeatTimer) {
-    clearInterval(state.heartbeatTimer);
-    state.heartbeatTimer = null;
-  }
   if (state.initTimer) {
     clearTimeout(state.initTimer);
     state.initTimer = null;
@@ -1462,6 +1463,7 @@ export async function stopSyncMonitor(archiveDir) {
   }
   syncMonitors.delete(key);
   archiveFileCheckCaches.delete(key);
+  await state.saying;
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 
