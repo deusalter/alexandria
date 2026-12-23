@@ -425,8 +425,9 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   const extraMeta = {};
   for (const key of [
     'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'sourceUrl', 'siteName', 'published', 'fetchedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
@@ -1198,6 +1199,14 @@ export class ArchiveIndex extends EventEmitter {
     return !fs.existsSync(targetPath);
   }
 
+  // A broken index is set aside, not deleted; the archive check removes the copy once the new index is whole.
+  _setDbAside(targetPath = this.dbPath) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.renameSync(targetPath + suffix, `${targetPath}${suffix}.aside`); } catch {}
+    }
+    return !fs.existsSync(targetPath);
+  }
+
   _cleanupStaleIndexFiles(activePath) {
     try {
       const activeBase = path.basename(activePath || '');
@@ -1223,8 +1232,8 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts = null;
     }
     this._hasSyncedOnce = false;
-    const removed = this._removeDbFiles(this.dbPath);
-    if (!removed && !this.inMemory) {
+    const aside = this._setDbAside(this.dbPath);
+    if (!aside && !this.inMemory) {
       this.dbPath = this._uniqueSiblingDbPath();
     }
     this.open();
@@ -1309,7 +1318,7 @@ export class ArchiveIndex extends EventEmitter {
         return null;
       } catch (err) {
         if (isCorruptDbError(err)) {
-          if (this._removeDbFiles(candidatePath)) {
+          if (this._setDbAside(candidatePath)) {
             try {
               const res = initDb(candidatePath);
               if (res.db) return { db: res.db, path: candidatePath };
@@ -2674,7 +2683,7 @@ export class ArchiveIndex extends EventEmitter {
         }
       } else if (parts[0] === 'summons') {
         if (parts.length === 1) { scanAllSummons = true; }
-        else if (parts.length === 2 && parts[1].toLowerCase().endsWith('.json')) {
+        else if (parts.length === 2 && !parts[1].startsWith('.') && parts[1].toLowerCase().endsWith('.json')) {
           touchedSummonFiles.add(parts[1]);
         }
       } else if (rel === 'state.json') {
@@ -2957,7 +2966,7 @@ export class ArchiveIndex extends EventEmitter {
   async _syncAllSummonsDir(existingFiles) {
     const summonsBase = path.join(this.archiveDir, 'summons');
     const diskSummonFiles = (await safeReadDir(summonsBase))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .filter((d) => d.isFile() && !d.name.startsWith('.') && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
@@ -3149,7 +3158,7 @@ export class ArchiveIndex extends EventEmitter {
     // 6. Summons
     const summonsBase = path.join(this.archiveDir, 'summons');
     const diskSummonFiles = (await safeReadDir(summonsBase))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .filter((d) => d.isFile() && !d.name.startsWith('.') && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
