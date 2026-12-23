@@ -553,6 +553,22 @@ export function formatNameForBibtex(name) {
 const TITLE_STOPWORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'to', 'for', 'and', 'de', 'la', 'le', 'les', 'der', 'die', 'das']);
 
 /**
+ * The short title of a book without its author: a shelf calls Emerson's *Essays* "Emerson, Essays", and a citation
+ * names the author itself. A title that really begins with the name keeps it.
+ */
+export function shortTitleAlone(short, title, names) {
+  const s = String(short || '').trim();
+  for (const n of Array.isArray(names) ? names : []) {
+    for (const name of [formatNamePlain(n), n?.family, n?.literal]) {
+      if (!name || !s.toLowerCase().startsWith(`${name.toLowerCase()}, `)) continue;
+      const rest = s.slice(name.length + 2).trim();
+      if (rest && foldText(title).startsWith(foldText(rest))) return rest;
+    }
+  }
+  return s;
+}
+
+/**
  * Generate a readable, stable citation key such as "plato-phaedrus" or "melville-moby-dick-1851".
  * Collision checks are case-insensitive for cross-platform filesystem safety.
  */
