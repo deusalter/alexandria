@@ -71,7 +71,7 @@ By keyboard `J` and `K` choose the next sentence and the one before, from the fi
 
 **Targets** are off until set: for the book, for a day. They show in the foot as a number and in the line of the book, and never congratulate.
 
-**Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows the list by day; choosing one sets it beside the present text with what changed marked in both. *Bring back* works for a chapter or the whole, and keeps what was there first.
+**Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows them along the edge of days, as Notes does: a line for each, as long as the book was then, dark at its end by what was added, with the names you gave them. It opens at the last one, with what has changed since marked in the text of the chapter you are in, and the other chapters that changed beneath the line. *Bring back* works for a chapter or the whole, and keeps what was there first.
 
 **Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
 

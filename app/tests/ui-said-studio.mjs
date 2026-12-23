@@ -34,16 +34,12 @@ try {
     for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); } await press('Escape');
   });
   await runner.check('A version says when it is from and what has changed since', async () => {
-    await press('Alt+v'); const none = await ear.said({ quiet: 400 }); void none; await page.locator('.desk-panel input[aria-label^="Name for"]').focus(); await page.keyboard.type('First'); await page.keyboard.press('Enter'); await page.waitForSelector('#then-list .pp-row'); await ear.said({ quiet: 400 });
-    await page.locator('#then-list').focus(); once(await ear.said(), /^(Versions, complementary › )?Versions, listbox › First, Today \d\d:\d\d, \d+ words, option, chosen$/, 'the list');
-    once(await press('ArrowDown'), /^¶ Nothing has changed since\.$/, 'nothing changed'); await press('Escape');
-    await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await page.keyboard.type(' And one more line.'); await ear.said(); await press('Alt+v'); await page.waitForSelector('#then-list .pp-row'); await ear.said();
-    once(await press('ArrowDown'), /^¶ Changed since: Low Water\.$/, 'one changed'); once(await press('ArrowDown'), /^Low Water, 4 words more now, option, chosen$/, 'the chapter'); await press('Escape');
-  });
-  await runner.check('The line round the chosen version belongs to the keyboard', async () => {
-    const lined = () => page.evaluate(() => getComputedStyle(document.querySelector('#then-list .pp-row[aria-selected=true]')).boxShadow !== 'none'), foot = page.locator('.read-foot button', { hasText: /^Versions$/ });
-    await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.locator('.cm-content').click({ position: { x: 200, y: 200 } }); await foot.click(); await page.waitForSelector('#then-list .pp-row[aria-selected=true]'); ok(!await lined(), 'a line after the mouse'); await press('ArrowDown'); ok(await lined(), 'no line after a key'); await press('Escape'); await press('Escape');
-    await page.evaluate(() => document.querySelector('.cm-content').focus()); await press('Alt+v'); await page.waitForSelector('#then-list .pp-row[aria-selected=true]'); ok(await lined(), 'no line from the keyboard'); await press('Escape');
+    const DAY = '\\d+ [A-Z][a-z]+ \\d{4}, \\d\\d:\\d\\d', open = async () => { const first = await press('Alt+v'); await page.waitForSelector('.vs-in'); return [...first, ...await ear.said({ quiet: 400 })]; };
+    await press('Alt+v'); await page.locator('.desk-panel input[aria-label^="Name for"]').focus(); await page.keyboard.type('First'); await page.keyboard.press('Enter'); await page.waitForSelector('.vs-in'); await ear.said({ quiet: 400 });
+    await page.locator('.vs-days .eg-list').focus(); once(await ear.said(), new RegExp('^(Versions, complementary › )?Versions, listbox › ' + DAY + ', First, option, chosen$'), 'the list'); await press('Escape');
+    await page.evaluate(() => document.querySelector('.cm-content').focus()); let heard = await open(); ok(heard.at(-1) === '¶ Nothing has changed since.' && !twice(heard).length, 'nothing changed: ' + JSON.stringify(heard)); await press('Escape');
+    await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await page.keyboard.type(' And one more line.'); await ear.said(); heard = await open(); ok(heard.at(-1) === '¶ Changed since: Low Water.' && !twice(heard).length, 'one changed: ' + JSON.stringify(heard));
+    once(await press('Enter'), /^Low Water, 4 words more now, button, pressed$/, 'the chapter'); once(await press('Escape'), /^Versions, listbox › .*, option, chosen$/, 'back to the versions'); await press('Escape');
   });
   await runner.check('A source is offered with its name, once, and citing it is said', async () => {
     await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await ear.said(); await page.keyboard.type(' @Fen', { delay: 40 }); await page.waitForSelector('.cite-row'); const offered = await ear.said({ quiet: 500 });
@@ -61,12 +57,6 @@ try {
     await page.keyboard.press('Control+End'); await ear.said(); once(await press('Control+Enter'), /^¶ The name of Chapter 3$/, 'a new chapter'); await page.keyboard.type('Slack'); await page.keyboard.press('Enter'); await page.keyboard.type('At noon.'); same(await ear.said({ quiet: 400 }), [], 'while writing');
     same(await page.evaluate(() => [...document.querySelectorAll('.cm-content [role="heading"][aria-level="2"]')].map((e) => e.textContent).at(-1)), 'Slack', 'the heading');
     await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(heard.at(-1) === '¶ Its name', 'an essay: ' + JSON.stringify(heard));
-  });
-  await runner.check('Going through the versions quickly goes as far as going slowly', async () => {
-    await page.evaluate((x) => window.AX.go(`#studio/${x}/01`), id); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'The Sounding Ledger'); await page.waitForSelector('.cm-content');
-    for (const [i, name] of ['Second', 'Third'].entries()) { await send('PUT', `/api/manuscripts/${id}/chapters/3`, { title: 'Aside', text: 'Words '.repeat(i + 2) }); await send('POST', `/api/manuscripts/${id}/versions`, { name }); }
-    const at = () => page.evaluate(() => [...document.querySelectorAll('#then-list .then')].findIndex((r) => r.getAttribute('aria-selected') === 'true')), open = async () => { await page.evaluate(() => document.querySelector('.cm-content').focus()); await press('Alt+v'); await page.waitForSelector('#then-list .then'); await page.locator('#then-list').focus(); same(await at(), 0, 'the newest first'); };
-    await open(); ok(await page.locator('#then-list .then').count() >= 3, 'three versions'); await page.evaluate(() => { const l = document.getElementById('then-list'); for (let i = 0; i < 3; i++) l.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }); same(await at(), 2, 'three at once'); await ear.said({ quiet: 400 }); await press('Escape'); await press('Escape');
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }
