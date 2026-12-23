@@ -37,5 +37,14 @@ The agent is Claude Code with its own model (Opus 5.6). 23 starts, 12 from an in
 Frozen before it exists: the prompts, 60, eight passages a call, 20 passages from books and 20 of the person's own, everything in `look.mjs` and `bearing.mjs`, the raters, their question and the meaning of good and wrong above.
 
 - Written by an agent from another maker (Gemini 4 Neon) that sees neither the code nor this page's numbers: 36 starts, at least 12 from the notes and essays of an invented person, 12 with no good answer in the archive.
-- Opened once. Both ways run once with Claude Code, and once with Codex for comparison.
-- The new way replaces the old if it gives at least twice as many good finds per call and no more wrong ones. Good finds that contradict are counted on their own.
+- Opened once. With Claude Code three runs: pairs, bears with eight a call, bears with one a call. With Codex two, pairs and bears with eight, for comparison: they decide nothing.
+
+### What decides
+
+Written on 22 December 2026, before the set was. Only the runs with Claude Code count.
+
+1. **New or old.** Bears with eight a call replaces pairs if it gives at least twice as many good finds per call, and the number of wrong finds in its run is not higher.
+2. **Eight or fewer.** Finds that contradict are counted apart: the finds that are good, and where the agent said "contradicts". Divide them by all good finds of the same run. Eight a call stays unless its number is less than half of the number for one a call. (If one a call has no good find that contradicts, eight stays.)
+3. If eight falls by the second rule, it becomes four a call, and four is measured on another set, never on this one. That other set is written on the same evening by the same agent from the same instructions, and stays closed unless it is needed.
+
+On the development set eight a call would have failed both: one wrong find against none, and 2 of 12 against 5 of 12. Those are small numbers, and the rules are not softened for it.
