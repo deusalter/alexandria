@@ -109,9 +109,10 @@ try {
       await kept(['Opal', 'Pearl'], ['Topaz', 'Onyx', 'Tallow'], 'The inner one opened');
       await set(true, 'Garnet');
       await kept(['Pearl'], ['Topaz', 'Onyx', 'Opal'], 'Both open');
-      assert.equal(await rulesNow(), '');
+      const left = await rulesNow();
       await set(false, 'Garnet');
       await kept(['Garnet', 'Beryl', 'Topaz', 'Onyx', 'Opal', 'Harbour', 'Pearl'], ['Tallow'], 'Closed again');
+      assert.equal(left, '');
     }));
 
   await check('the same, then moved into a private folder: private; and so is one note opened by itself first', () =>
@@ -120,10 +121,11 @@ try {
       await set(true, 'Garnet/Beryl');
       await kept(['Pearl', 'Tallow'], ['Topaz', 'Onyx', 'Opal'], 'Each by itself');
       await set(true, 'Garnet');
-      assert.equal(await rulesNow(), 'note-folder:Garnet');
+      const left = await rulesNow();
       await move('Garnet/Beryl', 'Harbour/Beryl');
       await move('Garnet/Opal.md', 'Harbour/Opal.md');
       await kept(['Beryl', 'Topaz', 'Onyx', 'Opal', 'Harbour', 'Pearl', 'Tallow'], [], 'Moved');
+      assert.equal(left, 'note-folder:Garnet');
     }));
 
   await check('opened in a private folder: another name keeps it open, another private folder does not', () =>
