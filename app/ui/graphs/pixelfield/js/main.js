@@ -635,7 +635,15 @@ function landAt(sem) {
         }
       }
     }
-    shore = { of: R.fields, D, m, cell: wide / 2, side: (m - 1) * 2, tone: 0, sum: null };
+    // and the roads between the books: how much of them is at each half step of that grid (splatCurrents)
+    const cell = wide / 2, side = (m - 1) * 2, E = new Float32Array(side * side), F = AGG.flowArr || [];
+    for (let i = 0; i < F.length; i += 12) {   // every third print is close enough
+      const gx = (F[i] - bounds[0]) / cell, gy = (F[i + 1] - bounds[1]) / cell, sig = F[i + 2] / cell, amp = 3 * F[i + 3], far = 2.5 * sig;
+      for (let y = Math.max(0, Math.ceil(gy - far)); y <= Math.min(side - 1, gy + far); y++) {
+        for (let x = Math.max(0, Math.ceil(gx - far)); x <= Math.min(side - 1, gx + far); x++) E[y * side + x] += amp * Math.exp(-((x - gx) ** 2 + (y - gy) ** 2) / (2 * sig * sig));
+      }
+    }
+    shore = { of: R.fields, D, E, m, cell, side, tone: 0, sum: null, strong: -1, ways: null };
   }
   const L = shore, tone = Math.max(0.025, Math.floor((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40);   // the first tone the shader prints, in steps
   if (tone !== L.tone) {
@@ -647,17 +655,31 @@ function landAt(sem) {
     }
     L.tone = tone; L.sum = sum;
   }
+  const strong = arrQuiet() ? 0 : Math.round(sem.flowW * 20) / 20, gain = flowGain();
+  if (strong !== L.strong || gain !== L.gain) {
+    const { E, side } = L, ways = new Float64Array((side + 1) * (side + 1));
+    for (let y = 0; y < side; y++) for (let x = 0, row = 0; x < side; x++) {
+      const t = (1 - Math.exp(-E[y * side + x] * gain)) * strong;
+      if (t > 0.1) row += t;   // the shader prints squares from here on, as large as the tone
+      ways[(y + 1) * (side + 1) + x + 1] = ways[y * (side + 1) + x + 1] + row;
+    }
+    L.strong = strong; L.gain = gain; L.ways = ways;
+  }
   return L;
 }
+const flowGain = () => FGF * (Wc > 1800 ? 0.56 : 0.72);
 // the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
 const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
 // how much land lies under a box on the sheet
-function landUnder(q, v, L) {
+const landUnder = (q, v, L) => under(q, v, L, L.sum)[0];
+// the part of a box that a road covers
+const roadUnder = (q, v, L) => { const [much, cells] = under(q, v, L, L.ways); return much / cells; };
+function under(q, v, L, sum) {
   const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
   const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
-  if (x0 >= L.side || y0 >= L.side) return 0;
+  if (x0 >= L.side || y0 >= L.side) return [0, 1];
   const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
-  return L.sum[Y1 * w + X1] - L.sum[y0 * w + X1] - L.sum[Y1 * w + x0] + L.sum[y0 * w + x0];
+  return [sum[Y1 * w + X1] - sum[y0 * w + X1] - sum[Y1 * w + x0] + sum[y0 * w + x0], (X1 - x0) * (Y1 - y0)];
 }
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
@@ -850,16 +872,18 @@ function drawOverlay(v, sem, now) {
       placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
-    // Once all have their place, a title that lies on land steps straight off it to free paper, or else to the nearest there is around
+    // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
     // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
     const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
-    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      if (!landUnder(q, v, land)) return null;
+      const ashore = landUnder(q, v, land) > 0, ROAD = 0.02;
+      if (!ashore && roadUnder(q, v, land) <= ROAD) return null;
       const w = q[2] - q[0], h = q[3] - q[1], dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = traceOverlap(q, v, sem), others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
       const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => k === c.k || away(r, x, y) > own); };
-      const free = (r, most) => open(r) && !landUnder([r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1], v, land) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most);
+      let roads = true;   // whether it keeps off them
+      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && roadUnder(o, v, land) > ROAD) && nearest(r) && (most === Infinity || traceOverlap(r, v, sem) <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = Math.max(v.w, v.h), off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
@@ -888,8 +912,10 @@ function drawOverlay(v, sem, now) {
       };
       const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
       const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
-      return off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]))
-        || off(2, around) || off(2, around, Infinity) || least();   // over a red trace rather than over its own shape
+      const steps = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s])) || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
+      const to = steps(); if (to || !ashore) return to;
+      roads = false;
+      return steps() || least();
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
@@ -1990,7 +2016,7 @@ function frame(now, dt, wind) {
     const mNodes = linkEdge >= 0 ? [src[linkEdge], dst[linkEdge]] : (selected >= 0 ? [selected] : []);
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
-  const flowGF = FGF * (Wc > 1800 ? 0.56 : 0.72);
+  const flowGF = flowGain();
   const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
