@@ -579,9 +579,9 @@ function isVerseLine(line) {
   return /^\|(?:\s(.*)|$)/.exec(line);
 }
 
-/** The cells of a line of a table. `\|` is a bar inside a cell. */
+/** The cells of a line of a table. `\|`, and a bar in code or in a link like [[this|one]], stay inside a cell. */
 function cellsOf(line) {
-  const cells = String(line).trim().replace(/^\|/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  const cells = String(line).trim().replace(/^\|/, '').replace(/(`+)(?!`).*?(?<!`)\1(?!`)|\[\[[^[\]]*\]\]/g, (x) => x.replace(/(?<!\\)\|/g, '\\|')).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
   return cells;
 }

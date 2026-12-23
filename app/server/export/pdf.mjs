@@ -685,13 +685,29 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
 
     // Table: whole when it is short, else between rows, under the same head
     if (node.tagName === 'TABLE') {
-      const rows = Array.from(node.tBodies[0].rows), bottom = (el) => el.getBoundingClientRect().bottom;
+      const bottom = (el) => el.getBoundingClientRect().bottom, high = (el) => el.getBoundingClientRect().height;
+      const box = node.closest('.page-body'), room = maxBottom - (box || node).getBoundingClientRect().top;
+      if (!forceSplit && high(node) < room / 2) return { action: 'moveAll' };
+      // The columns stay as wide as they are, whatever goes on to the next page.
+      if (!node.querySelector('colgroup')) {
+        const cols = document.createElement('colgroup');
+        for (const cell of node.rows[0].cells) { const c = document.createElement('col'); c.style.width = cell.getBoundingClientRect().width + 'px'; cols.appendChild(c); }
+        node.style.width = node.getBoundingClientRect().width + 'px';
+        node.style.tableLayout = 'fixed';
+        node.insertBefore(cols, node.firstChild);
+      }
+      // A head that would take much of every page stands once, and can be parted like any row.
+      if (node.tHead && high(node.tHead) > room / 4) {
+        node.tBodies[0].prepend(...node.tHead.rows);
+        node.tHead.remove();
+        for (const c of node.querySelectorAll('th')) c.style.verticalAlign = 'top';
+      }
+      const rows = Array.from(node.tBodies[0].rows);
       if (!rows.length) return { action: 'moveAll' };
-      const box = node.closest('.page-body');
-      if (!forceSplit && box && node.getBoundingClientRect().height < (maxBottom - box.getBoundingClientRect().top) / 2) return { action: 'moveAll' };
       const rest = (list) => {
         const t = node.cloneNode(false);
         t.classList.add('table-cont');
+        t.appendChild(node.querySelector('colgroup').cloneNode(true));
         if (node.tHead) { const h = node.tHead.cloneNode(true); h.dataset.again = ''; t.appendChild(h); }
         const tb = document.createElement('tbody');
         for (const r of list) tb.appendChild(r);
@@ -708,10 +724,10 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       const more = rows[0].cloneNode(false);
       let cut = false;
       for (const cell of Array.from(rows[0].cells)) {
-        const next = cell.cloneNode(false), p = cell.firstElementChild;
+        const next = cell.cloneNode(false), p = cell.firstElementChild, limit = maxBottom - 6;
         more.appendChild(next);
-        if (!p || bottom(p) <= maxBottom + 0.5) continue;
-        const s = splitParagraphToFit(p, maxBottom - 6, 1, 1, 'cont-para');
+        if (!p || bottom(p) <= limit) continue;
+        const s = splitParagraphToFit(p, limit, 1, 1, 'cont-para');
         if (s.action === 'split') { next.appendChild(s.restEl); cut = true; }
       }
       if (cut) return rest([more, ...rows.slice(1)]);
