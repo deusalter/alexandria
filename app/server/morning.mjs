@@ -5,7 +5,10 @@ import fs from 'node:fs/promises';
 import { loadArchive } from './archive.mjs';
 import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from './fs-atomic.mjs';
 import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit } from './connections/judge.mjs';
+import { A_LOOK } from './connections/reads.mjs';
 import { getUsageForDate, loadAllDiscoveries, releaseUsageSlot, reserveUsageSlot } from './connections/store.mjs';
+import { parseSingleQuotationMarker } from './scholar/quotations.mjs';
+import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 import { buildArchiveRefIndex } from './vocab/archive-index.mjs';
 import { validateDirectives } from './vocab/validate.mjs';
 import { getState } from './writes.mjs';
@@ -52,6 +55,16 @@ const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 /** Where you are in your draft and your book: when this changes, a page made earlier may be made again. */
 const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
 
+/** A chapter without your notes to yourself, and without the paragraphs that quote something you keep from agents. What is taken out keeps its place until `closed`. */
+function forAgents(body, open) {
+  const quoted = body.split(/(\n[ \t\r]*\n)/).map((part) => {
+    const from = (part.match(/<!--\s*ax-quote\s[\s\S]*?-->/g) || []).map(parseSingleQuotationMarker).filter(Boolean);
+    return from.every((q) => [q.workId, q.textId, q.blockId].filter(Boolean).every(open)) ? part : '\0'.repeat(part.length);
+  }).join('');
+  // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
+  return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
+}
+
 /** Whether you stopped at a place mornings ago and have not been there since: the page has let it rest (ui/js/morning.js), and so does one made ahead. */
 const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === JSON.stringify(keys.map((k) => state[k] ?? null));
 
@@ -68,7 +81,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
     if (body && open(c.id) && open(ms.id)) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
       const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
-      items.push({ kind: 'writing', ref: c.id, title: `${ms.title}, ${c.title || c.n}`, text: body.slice(Math.max(0, to - 2400), to), what: 'What they are writing, up to where they stopped' });
+      const text = closed(forAgents(body, open).slice(Math.max(0, to - 2400), to)).trim();
+      if (text) items.push({ kind: 'writing', ref: c.id, title: `${ms.title}, ${c.title || c.n}`, text, what: 'What they are writing, up to where they stopped' });
     }
   }
   const last = String(state['last.reader'] || ''), inHand = (archive.texts || []).find((t) => t.id === last), work = archive.works.find((w) => w.id === (inHand?.workId || last));
@@ -81,12 +95,13 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
   for (const d of finds.filter((x) => open(x.id)).slice(0, 4)) items.push({ kind: 'found', ref: d.id, title: 'A discovery', text: `${d.thesis || d.title}\n${d.nodes.slice(0, 2).map((n) => `“${n.quote}”`).join('\n')}`, what: 'Found since, by an agent' });
-  // The newest marks, and others that take turns.
+  const notes = (archive.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
+  // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.
+  let room = A_LOOK.own - notes.length - items.filter((i) => i.kind === 'writing').length;
   const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, b.text || ''])));
   const marks = (archive.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && byBlock.get(a.target)?.includes(a.quote) && open(a.id) && open(a.target)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
   const older = marks.slice(6), turn = older.length ? hash(day) % older.length : 0;
-  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) items.push({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, text: cut(a.quote, 600) + (a.note ? `\n(They wrote beside it: ${cut(a.note, 300)})` : ''), what: 'Marked by them in a book' });
-  const notes = (archive.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
+  for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) if ((room -= a.note ? 2 : 1) >= 0) items.push({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, text: cut(a.quote, 600) + (a.note ? `\n(They wrote beside it: ${cut(a.note, 300)})` : ''), what: 'Marked by them in a book' });
   for (const m of notes) items.push({ kind: 'note', ref: m.id, title: `${m.title || ''}, ${m.date}`, text: cut([].concat(m.text || []).join('\n'), 700), what: 'From their own notes' });
   return { items, kinds, open };
 }
@@ -167,8 +182,8 @@ export async function morningDue(archiveDir, { now = Date.now(), date } = {}) {
   return calls.length >= MOST || calls.some((e) => now - Date.parse(e.at) < APART) ? null : day;
 }
 
-/** What stood on the pages before: the questions asked and the passages chosen, so that none comes twice. */
-const stood = async (archiveDir, day, open) => (await earlier(archiveDir, day)).map((p) => p.do[0].params).flatMap((p) => [open(p.question?.about) && p.question.text, open(p.passage?.ref) && `${p.passage.ref} “${cut(p.passage.quote, 80)}”`]).filter(Boolean);
+/** What stood on the pages before: the questions asked and the passages chosen, those that could be again, so that none comes twice. */
+const stood = async (archiveDir, day, items) => (await earlier(archiveDir, day)).map((p) => p.do[0].params).flatMap((p) => [items.some((i) => i.ref === p.question?.about) && p.question.text, items.some((i) => i.kind === 'passage' && i.ref === p.passage?.ref && i.marked.includes(p.passage.quote)) && `${p.passage.ref} “${cut(p.passage.quote, 80)}”`]).filter(Boolean);
 
 /** What stands on the page, as the page itself tells it: the kinds of things. Which one, and an agent's own question, only where they are about something in the brief,
     so nothing kept from agents is told here either. Whatever else is sent along is left out. */
@@ -180,17 +195,17 @@ function standsNow(standing, items) {
 
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, and what is in it for the record of what was sent. */
 export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
-  const day = dayOf(now), { items, kinds, open } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day, { asked: true });
+  const day = dayOf(now), { items, kinds } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day, { asked: true });
   if (!items.length) return null;
   const has = standsNow(standing, items);
-  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, open) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
+  return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
 }
 
 /** Makes the page for a day and keeps it. Every call counts towards the daily limit; a reply that cannot be used is asked for once more. */
 export async function composeMorning(archiveDir, { day, agent = 'claude', date, now = Date.now(), runner = null, signal = null, shouldContinue = null } = {}) {
-  const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds, open } = await gather(archiveDir, archive, state, day);
+  const state = await theState(archiveDir), archive = await loadArchive(archiveDir), { items, kinds } = await gather(archiveDir, archive, state, day);
   if (!items.length) return { status: 'empty', reason: 'There is nothing an agent may see.' };
-  const before = await stood(archiveDir, day, open);
+  const before = await stood(archiveDir, day, items);
   const shown = state.morning?.page, led = shown && shown.day < day ? (shown.theirs || shown).lead : null, lastLed = led === 'shelf' ? 'passage' : led;
   let wrong = null;
   for (let attempt = 1; attempt < 3; attempt++) {
