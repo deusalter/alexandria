@@ -912,7 +912,7 @@ export async function importObsidianVault(
     let unchanged = 0;
     let excluded = 0;
     let attachments = 0;
-    let notesImported = 0;
+    const notesBrought = new Set();
     let daybookEntries = 0;
     let totalWords = 0;
     const manuscriptsOut = [];
@@ -1198,7 +1198,7 @@ export async function importObsidianVault(
             });
           }
           if (file.isNote) {
-            notesImported += 1;
+            notesBrought.add(file.relPath);
             totalWords += fileWords;
           } else {
             attachments += 1;
@@ -1223,7 +1223,7 @@ export async function importObsidianVault(
             importedAt: new Date().toISOString(),
           });
           if (file.isNote) {
-            notesImported += 1;
+            notesBrought.add(file.relPath);
             totalWords += fileWords;
           } else {
             attachments += 1;
@@ -2845,7 +2845,8 @@ export async function importObsidianVault(
       unchanged,
       excluded,
       attachments,
-      notesImported,
+      // As many as there are to be seen now: a sync program's copy is left out of the lists.
+      notesImported: notesBrought.size - syncCopies.filter((c) => notesBrought.has(c.path)).length,
       manuscripts: manuscriptsOut,
       daybookEntries,
       sources: sourcesOut,

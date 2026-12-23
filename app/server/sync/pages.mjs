@@ -168,15 +168,22 @@ export const keptBeside = (file, name) => file.replace(/\.md$/i, '') + name.slic
  * number. The Studio never changes a chapter's number, only the rest of its file's name, and a move that changes
  * the numbers takes what was kept along. Titles say nothing: many chapters may share one. When no chapter has
  * its number, it is a chapter itself.
+ *
+ * Beside a chapter that the app named, `01-quay 2.md` is a copy. Beside a file that you put there, `Rome 2.md` is
+ * another one of yours.
  */
 export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
-  if (!m) return parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+  if (!m) {
+    const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    return yours ? null : copy;
+  }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
   const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
   const n = numberOf(named);
   const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
-    && !parseConflictFilename(s, siblingNames, { allowAmbiguous: true }));
+    && !copyOfChapter(s, siblingNames));
   const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
   return {
