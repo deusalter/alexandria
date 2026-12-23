@@ -59,6 +59,14 @@ try {
   await runner.check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
     ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
   });
+  await runner.check('a name in Arabic or Hebrew stands before its date, and the date in its order', async () => {
+    for (const [title, word] of [['صباح على الرصيف', 'mizzenmast'], ['בוקר על הרציף', 'foresail'], ['Pier صباح', 'jibsheet']]) {
+      await post('/api/memory', { title, body: `The ${word} came down.` }); await page.evaluate(async () => { const { refresh } = await import('/ui/js/archive.js'); await refresh(); });
+      ok((await type(word))[0]?.includes(title), 'it is not found: ' + (await rows())[0]);
+      const order = await page.locator('.fi-hit .fi-under').first().evaluate((el) => { const n = el.firstChild, all = [...n.data.matchAll(/[\p{Script=Arabic}\p{Script=Hebrew} ]*[\p{Script=Arabic}\p{Script=Hebrew}]|[\p{Script=Latin}\d]+/gu)]; return all.map((m) => { const at = document.createRange(); at.setStart(n, m.index); at.setEnd(n, m.index + m[0].length); return [m[0], Math.round(at.getBoundingClientRect().left)]; }); });
+      ok(order.length > 3 && order.every((x, i) => !i || x[1] > order[i - 1][1]), title + ' is out of order: ' + JSON.stringify(order));
+    }
+  });
   await runner.check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
     await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
     await waitForCondition(async () => { await page.keyboard.press('PageDown'); return await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '230'; }, 'the last is not reached');
