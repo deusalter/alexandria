@@ -4,6 +4,6 @@ Everything is in one folder on this computer. *Settings*, *Archive* says which. 
 
 What you remove goes to a trash inside that folder, and *Settings*, *Archive* puts it back. *Earlier days*, in the same place, shows what was otherwise on any day before, and can bring that day back. *Settings*, *Backup* keeps a copy of the whole somewhere else, once a day if you like, and can restore it.
 
-Nothing leaves this computer by itself. What you ask an agent goes to that agent, and so does what it looks through once you have let it look unasked. Looking up a source or a new version asks the network once, when you press it.
+Nothing leaves this computer by itself. What you ask an agent goes to that agent, and so does what it looks through once you have let it look unasked. A web page, a source and a new version are fetched from the network, and only when you press for them.
 
 `?` lists every key. This book can go to the trash like any other. `F1` brings another.

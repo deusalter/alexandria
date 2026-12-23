@@ -49,7 +49,7 @@ async function archive(dir) {
 const PICTURES = {
   shelf: { at: '#library', ready: '#book-w-moby-dick, .spine, canvas', still: 1500 },
   margin: { at: `#reader/${WHALE}35?at=${WHALE}35:13`, ready: '.reader mark.hl', still: 1200, clip: [340, -230, 940, 330], from: '.reader mark.hl' },
-  desk: { at: '#studio/ms-the-salt-year/03', ready: '.cm-content', keys: ['Alt+C'], still: 1200 },
+  desk: { at: '#studio/ms-the-salt-year/03', ready: '.cm-content', keys: ['Alt+C'], up: 110, still: 1200 },
   discovery: { at: '#discovery/d-001', ready: '.join, .leaf', still: 3500, clip: [0, 92, 1280, 708] },
   graph: { at: '#graph', ready: 'iframe, canvas', still: 9000, clip: [0, 92, 1280, 708] },
   morning: { at: '#morning', ready: '.morning.is-set', still: 800, clip: [0, 92, 1280, 708] },
@@ -61,7 +61,7 @@ await archive(dir);
 const server = await startServer({ archiveDir: dir, port: 0 }), browser = await chromium.launch({ channel: 'msedge', args: ['--ignore-gpu-blocklist', '--use-angle=default'] });
 try {
   fs.mkdirSync(OUT, { recursive: true });
-  const shoot = async ({ at, ready, still, clip, from, keys = [] }, theme = 'mordant:day') => {
+  const shoot = async ({ at, ready, still, clip, from, up, keys = [] }, theme = 'mordant:day') => {
     const [id, light] = theme.split(':'), context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
     await context.addInitScript((token) => { try { localStorage.setItem('alexandria.token', token); } catch { /* a frame without storage */ } }, server.token);
     const page = await context.newPage();
@@ -69,6 +69,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.port}/ui/index.html?theme=${id}&light=${light}&nohint${at}`);
     await page.waitForSelector(ready); await page.evaluate(() => document.fonts.ready);
     for (const k of keys) { await page.click('.cm-content .cm-line:last-child'); await page.keyboard.press(k); }
+    if (up) { await page.waitForTimeout(400); await page.mouse.move(760, 400); await page.mouse.wheel(0, -up); } // the name of the chapter stands clear of the bar
     await page.mouse.move(4, 400); await page.waitForTimeout(still); // a drawing comes to rest
     const y = from ? Math.round(await page.$eval(from, (el) => { el.scrollIntoView({ block: 'center' }); return el.getBoundingClientRect().top; })) : 0; if (from) await page.waitForTimeout(600);
     const png = await page.screenshot(clip ? { clip: { x: clip[0], y: clip[1] + y, width: clip[2], height: clip[3] } } : {}); await context.close();

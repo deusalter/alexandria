@@ -8,7 +8,7 @@ Write. After a few seconds everything but the words leaves the window, and it re
 
 ![The Studio, with a chapter open.](pictures/desk.webp)
 
-`Alt C` opens the contents, which show how the piece is built: parts, chapters and scenes, each with its length drawn as a line. Move a chapter there and its text moves with it. One *Undo* puts it back.
+`Alt C` opens the contents, which show how the piece is built: parts, chapters and scenes, each with its length drawn as a line. Move a chapter there and its text moves with it. One *Undo* puts it back. *Manuscripts*, at the foot, leads to your other pieces and begins a new one.
 
 `Ctrl Alt M` leaves a note to yourself in the margin. It is never counted and never printed. `Alt B` opens a book beside the chapter, for the thing you are writing about.
 
@@ -16,4 +16,4 @@ Each time you sit down to write, a version is kept of the text as you found it, 
 
 What you write and cut in one sitting is in none of them, and only *Undo* brings it back. If you are about to take a chapter apart, press `Alt V`, write a name and press *Keep*.
 
-`Ctrl E` makes a Word file, an EPUB or a PDF of the whole.
+`Ctrl E` makes a *Book* of the whole, which is a PDF, or an *E-book*, or a *Word* file.
