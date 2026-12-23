@@ -11,6 +11,7 @@ import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
+import { slot } from '../themes.js';
 import { store } from '../store.js';
 import { voice } from '../aloud.js';
 import { askServer } from '../stream.js';
@@ -64,7 +65,7 @@ const context = shell => ({
   A, store, local: window.localStorage, api, voice, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
   reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
-  scale: () => scale * textZoom(),
+  scale: () => scale * textZoom(), slot,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -74,6 +75,7 @@ const context = shell => ({
   aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
+  agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
