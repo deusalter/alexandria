@@ -1150,7 +1150,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
             const walker = document.createTreeWalker(t, NodeFilter.SHOW_TEXT), texts = [];
             while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('.may-break')) texts.push(walker.currentNode);
             for (const tn of texts) {
-              const parts = tn.nodeValue.split(/(\s+)/);
+              const parts = tn.nodeValue.split(/(\\s+)/);
               if (!parts.some(which)) continue;
               tn.replaceWith(...parts.filter(Boolean).map((x) => {
                 if (!which(x)) return document.createTextNode(x);
@@ -1163,7 +1163,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           };
           breakable((x) => x.length > 20 && /[/@_=.]/.test(x));
           smaller(6.5 * pt);
-          for (const n of [20, 14, 10, 7]) if (wide()) breakable((x) => x.length > n && !/\d/.test(x));
+          for (const n of [20, 14, 10, 7]) if (wide()) breakable((x) => x.length > n && !/\\d/.test(x));
           smaller(5 * pt);
           if (wide()) t.classList.add('may-break');
           smaller(1);
