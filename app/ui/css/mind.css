@@ -647,6 +647,7 @@ input.sh-title:is(:focus, :focus-visible) { outline: none !important; box-shadow
 .sh-acts { grid-area: acts; display: flex; align-items: center; gap: var(--s-1); padding-top: var(--s-2); height: fit-content; color: var(--ground-ink); }
 .sh-who { grid-area: say; display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--s-2); min-height: var(--control-h); font: var(--t-2)/var(--l-2) var(--f-label); color: var(--ground-soft); }
 .sh-who p { margin: 0; }
+.sh-who .main { margin-inline-start: var(--s-3); }
 .sh-failed { flex-basis: 100%; color: var(--ground-ink); }
 .sh-blank .sh-acts { display: contents; }
 .sh-acts .choice button { font: var(--t-2)/1 var(--f-label); color: inherit; }
