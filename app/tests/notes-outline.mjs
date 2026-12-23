@@ -1,0 +1,51 @@
+// The headings of a note in the column move its sections: each with all that is under it, by Alt and an arrow or with the
+// mouse, and no word is lost or comes under another heading. The words are invented.
+import { openBare, equal, ok } from './helpers/bare.mjs';
+import { moveSection, placesFor, sectionsOf } from '../ui/js/mind/outline.js';
+
+const BEDS = 'Four of them.\n\n## Soil\n\nHeavy.\n\n### Lime\n\nOne sack.\n\n### Sand\n\nNone.\n\n## Water\n\nTwo weeks.\n\n## Paths\n\nFirst.\n';
+
+// Three thousand sections moved at random. → what went wrong, or ''
+function trial() {
+  let seed = 7;
+  const rnd = (k) => { seed = (seed * 48271) % 2147483647; return seed % k; }, name = (src, x) => (x ? src.slice(x.from).split(/\r?\n/)[0] : ''), lines = (s) => s.split(/\r?\n/).filter(Boolean).sort().join('\n');
+  const under = (src) => { const all = sectionsOf(src); return new Map(all.map((x) => [name(src, x), name(src, all.findLast((y) => y.from < x.from && y.to >= x.to))])); };
+  for (let n = 0; n < 3000; n++) {
+    const nl = rnd(5) ? '\n' : '\r\n', piece = (i) => (i || rnd(2) ? '#'.repeat(1 + rnd(4)) + ' h' + i + nl.repeat(1 + rnd(2)) : '') + (rnd(4) ? 'words ' + i + nl + (rnd(3) ? '' : '```' + nl + '# no heading' + nl + '```' + nl) : '');
+    const src = Array.from({ length: 2 + rnd(9) }, (_, i) => piece(i)).join(rnd(3) ? nl : '') + (rnd(2) ? nl : ''), all = sectionsOf(src), me = all[rnd(all.length || 1)], to = me ? placesFor(src, me.i) : []; if (!to.length) continue;
+    const at = to[rnd(to.length)], next = moveSection(src, me.i, at), told = JSON.stringify([src, name(src, me), at, next]); if (lines(src) !== lines(next) || src.length !== next.length) return 'not the same lines: ' + told;
+    const was = under(src), is = under(next); for (const [k, v] of was) if (k !== name(src, me) && v !== is.get(k)) return k + ' came under another heading: ' + told;
+    const i = sectionsOf(next).find((x) => name(next, x) === name(src, me)).i; if (!placesFor(next, i).some((x) => moveSection(next, i, x) === src)) return 'it cannot go back: ' + told;
+  }
+  return '';
+}
+if (process.argv[2] === 'trial') { console.log(trial() || 'fine'); process.exit(0); }
+
+const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
+const lay = async (text) => {
+  const p = await t.page({ body: '<div class="mind" style="display:grid;grid-template-columns:260px 600px;gap:40px"><div id="l"><a class="nc-note on">Beds</a><a class="nc-note">Comfrey</a></div><div id="d" class="scroller" style="height:500px;overflow:auto;position:relative"></div></div>' });
+  await p.evaluate(async (text) => {
+    const { sheet } = await import('/ui/js/mind/sheet.js'), { outline } = await import('/ui/js/mind/outline.js'); window.now = text;
+    window.s = sheet({ text, ctx: { link: (a, b) => b, tag: (x) => '#' + x, address: (u, k) => k, embed: (x) => x }, onChange: (x) => { window.now = x; } }); const d = document.getElementById('d'); d.append(s.el); window.o = outline(document.getElementById('l'), d, s);
+  }, text);
+  return p;
+};
+const now = (p) => p.evaluate(() => now), rows = (p) => p.$$eval('.nc-heads button', (l) => l.map((b) => (b.classList.contains('deep') ? '- ' : '') + b.textContent + (b === document.activeElement ? ' <' : '')));
+
+await Promise.all([
+  t.runner.check('three thousand sections moved at random: every line is still there, under the heading it was under, and it can go back', async () => { const wrong = trial(); ok(!wrong, wrong); }),
+  t.runner.check('Alt and an arrow move a section with all that is under it, one by one, and one undo each', async () => {
+    const p = await lay(BEDS); equal(await rows(p), ['Soil', '- Lime', '- Sand', 'Water', 'Paths'], 'the outline'); await p.click('.nc-heads button:nth-child(1)'); await p.keyboard.press('Alt+ArrowDown');
+    equal(await now(p), 'Four of them.\n\n## Water\n\nTwo weeks.\n\n## Soil\n\nHeavy.\n\n### Lime\n\nOne sack.\n\n### Sand\n\nNone.\n\n## Paths\n\nFirst.\n', 'past the next'); equal(await rows(p), ['Water', 'Soil <', '- Lime', '- Sand', 'Paths'], 'and you are still on it');
+    await p.keyboard.press('Alt+ArrowDown'); equal(await rows(p), ['Water', 'Paths', 'Soil <', '- Lime', '- Sand'], 'to the end'); ok((await now(p)).endsWith('First.\n\n## Soil\n\nHeavy.\n\n### Lime\n\nOne sack.\n\n### Sand\n\nNone.\n'), 'the last line ends as it did'); const last = await now(p); await p.keyboard.press('Alt+ArrowDown'); equal(await now(p), last, 'and no further');
+    await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); equal(await now(p), BEDS, 'undone'); await p.keyboard.press('Control+Shift+z'); ok((await now(p)) !== BEDS, 'and on again'); await p.keyboard.press('Control+z');
+    await p.focus('.nc-heads button:nth-child(2)'); await p.keyboard.press('Alt+ArrowUp'); equal(await now(p), BEDS, 'the first under a heading does not leave it upwards'); await p.keyboard.press('Alt+ArrowDown'); await p.keyboard.press('Alt+ArrowDown'); equal(await rows(p), ['Soil', '- Sand', 'Water', '- Lime <', 'Paths'], 'downwards it goes on under the next');
+  }),
+  t.runner.check('with the mouse: a line shows where it lands, Esc leaves it, a press leads there, and what you write is in the outline', async () => {
+    const p = await lay(BEDS), box = (i) => p.locator('.nc-heads button').nth(i).boundingBox(), a = await box(3), b = await box(0), carry = async () => { await p.mouse.move(a.x + 60, a.y + a.height / 2); await p.mouse.down(); await p.mouse.move(a.x + 62, a.y - 6, { steps: 3 }); await p.mouse.move(b.x + 60, b.y + 3, { steps: 4 }); };
+    await carry(); ok(await p.evaluate(() => !document.querySelector('.nc-land').hidden), 'a line'); equal(await p.$$eval('.nc-heads .moving', (l) => l.map((x) => x.textContent)), ['Water'], 'what is carried'); await p.keyboard.press('Escape'); await p.mouse.up(); equal([await now(p), await p.locator('.nc-land').count()], [BEDS, 0], 'left');
+    await carry(); await p.mouse.up(); equal(await rows(p), ['Water <', 'Soil', '- Lime', '- Sand', 'Paths'], 'landed'); await p.keyboard.press('Control+z'); equal(await now(p), BEDS, 'undone');
+    await p.click('.nc-heads button:last-child'); equal(await now(p), BEDS, 'a press only leads there'); await p.click('.sheet h3:text("Water")'); await p.keyboard.press('End'); await p.keyboard.type(' and rain'); await p.keyboard.press('Escape'); await p.waitForFunction(() => document.querySelector('.nc-heads').textContent.includes('Water and rain'));
+  }),
+]);
+await t.finish();

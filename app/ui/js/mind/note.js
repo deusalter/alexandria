@@ -11,6 +11,7 @@ import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
 import { renderEmbed } from './embed.js';
+import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, useAsTemplate } from './templates.js';
 import { failed } from './undo.js';
@@ -411,7 +412,10 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
-  const aside = margin(P, n, scroll, body.el);
+  const aside = margin(P, n, scroll, body.el),
+    heads = outline(P.col, scroll, body);
+  P.unfold = heads.draw;
+  P.stop.push(heads.stop);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());

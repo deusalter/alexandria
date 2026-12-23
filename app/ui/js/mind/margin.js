@@ -128,8 +128,6 @@ export function margin(P, n, scroll, body) {
   say(n);
   if (body) {
     sameName(body, P);
-    P.unfold = list => headings(P, list, scroll, body);
-    P.unfold(P.col);
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(later),
       drawn = new MutationObserver(later);
@@ -159,36 +157,6 @@ function sameName(body, P) {
 }
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
-/** The headings of a long note unfold under its name in the column. */
-function headings(P, list, scroll, body) {
-  const all = [...body.querySelectorAll('.md-block:is(h2, h3, h4):not(.is-name)')],
-    top = Math.min(...all.map(x => +x.tagName[1])),
-    heads = all.filter(x => +x.tagName[1] <= top + (all.length > 12 ? 0 : 1)),
-    here = list.querySelector('.nc-note.on');
-  list.querySelector('.nc-heads')?.remove();
-  if (heads.length < 3 || !here) return;
-  const rows = heads.map(x =>
-    h(
-      'button',
-      {
-        type: 'button',
-        class: +x.tagName[1] > top ? 'deep' : null,
-        onclick: () => {
-          const now = [...body.querySelectorAll('.md-block')].find(y => y.id === x.id);
-          if (now) scroll.scrollTo({ top: now.offsetTop - 40, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-        },
-      },
-      x.textContent,
-    ),
-  );
-  here.after(h('div', { class: 'nc-heads', role: 'group', 'aria-label': 'In this note' }, rows));
-  const mark = () => {
-    const at = heads.findLastIndex(x => x.offsetTop - 80 <= scroll.scrollTop);
-    rows.forEach((r, i) => r.classList.toggle('on', i === at));
-  };
-  scroll.addEventListener('scroll', mark, { passive: true });
-  mark();
-}
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);

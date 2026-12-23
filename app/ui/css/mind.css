@@ -127,11 +127,15 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .nc-recent h3 { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); margin: 0 0 var(--s-1); }
 .nc-list .nc-recent a { margin-left: calc(-1 * var(--s-3)); }
 .nc-recent small { display: block; font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
-.nc-heads { display: grid; margin: 0 0 var(--s-2); padding-left: var(--s-3); }
+.nc-heads { position: relative; display: grid; margin: 0 0 var(--s-2); padding-left: var(--s-3); }
 .nc-heads button { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); text-align: left; padding: var(--s-1) 0 var(--s-1) var(--s-3); border-left: 1px solid var(--rule); }
 .nc-heads button.deep { padding-left: var(--s-4); }
 .nc-heads button:hover, .nc-heads button.on { color: var(--ground-ink); }
 .nc-heads button.on { border-left-color: var(--accent); }
+.nc-heads button.moving { opacity: .4; }
+.nc-land { position: absolute; left: calc(2 * var(--s-3)); right: 0; margin-top: -1px; border-top: 2px solid var(--accent); pointer-events: none; }
+.nc-land.deep { left: var(--s-5); }
+.nc-land[hidden] { display: none; }
 .nc-list .nc-dir { display: flex; align-items: baseline; gap: var(--s-2); }
 .nc-dir i { flex: 1; border-bottom: 1px dotted var(--ground-soft); opacity: .6; transform: translateY(-.2em); }
 .nc-dir b { font-weight: 400; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; }

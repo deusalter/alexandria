@@ -427,6 +427,11 @@ export function sheet({ text, ctx, onChange, complete }) {
       else write(to);
     },
     isOpen: () => !!open,
+    /** One step back, or on again. */
+    undo(on) {
+      close();
+      undo(...(on ? [after, before] : [before, after]));
+    },
     text: words,
     start() {
       const begin = next?.src === src ? next.to : null;
