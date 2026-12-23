@@ -28,8 +28,13 @@ export function bookText(book, store) {
       const l = stops(await chapter(p.textId)), to = l[l.indexOf(p.block ?? null) + d]; if (to !== undefined) return { textId: p.textId, block: to };
       const c = chapters[index(p.textId) + d]; if (!c) return null; return { textId: c.id, block: d < 0 ? stops(await chapter(c.id)).at(-1) : null };
     },
-    /** Where the voice is. away: no page shows this book; then it is your reading place too, and the book opens there. An open page keeps its own. */
-    kept(p, at, away) { store.set('aloud.' + work.id, { ...p, at }); if (!away) return; store.set('place.' + work.id, { textId: p.textId, block: p.block, at, book: part(p, at) }); store.set('last.' + work.id, p.textId); },
+    /** Where the voice is. went: it has read on while no page showed this book; then that is your reading place too, and the book
+        opens there. left: the chapter you left, for whoever goes Back to it. An open page keeps its own place. */
+    kept(p, at, went) {
+      store.set('aloud.' + work.id, { ...p, at }); if (!went) return; const was = store.get('place.' + work.id, null), left = was?.left || was?.textId;
+      store.set('place.' + work.id, { textId: p.textId, block: p.block, at, book: part(p, at), ...(left && { left }) }); store.set('last.' + work.id, p.textId);
+      if (index(store.get('last.reader', null)) >= 0) store.set('last.reader', p.textId);
+    },
   };
 }
 
