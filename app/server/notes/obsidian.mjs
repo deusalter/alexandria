@@ -43,6 +43,7 @@ import {
   validateFolderChoices,
   walkVaultReadOnly,
   readManifest,
+  recordImportedFile,
   writeManifest,
   appendManifestJournal,
   clearManifestJournal,
@@ -853,7 +854,7 @@ export async function importObsidianVault(
     });
 
     const journalFile = async (relPath, entry) => {
-      vaultEntry.files[relPath] = entry;
+      recordImportedFile(vaultEntry, relPath, entry);
       await appendManifestJournal(archiveDir, {
         type: 'file',
         vaultKey,
@@ -1232,6 +1233,8 @@ export async function importObsidianVault(
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
             const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+            // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
+            const dateFromFile = nameDate || fmDate ? null : entryDate;
 
             // Determine title & verbatim body
             const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();
@@ -1292,6 +1295,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1318,6 +1322,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1348,6 +1353,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1458,6 +1464,7 @@ export async function importObsidianVault(
                   ...(liveCls.prev || item.cls.prev || {}),
                   sourceSha256: item.srcHash,
                   lastConflictCopy: keptRel,
+                  copyDateFromFile: item.dateFromFile || undefined,
                   importedAt: new Date().toISOString(),
                 });
                 daybookEntries += 1;
@@ -1481,6 +1488,7 @@ export async function importObsidianVault(
                 ...item.cls.prev,
                 sourceSha256: item.srcHash,
                 lastConflictCopy: keptRel,
+                copyDateFromFile: item.dateFromFile || undefined,
                 importedAt: new Date().toISOString(),
               });
             } else {
@@ -1492,6 +1500,7 @@ export async function importObsidianVault(
                 destRelPath: item.destRel,
                 destSha256: sha256(item.outBuf),
                 memoryId: item.memId,
+                ...(item.dateFromFile ? { dateFromFile: item.dateFromFile } : {}),
                 importedAt: new Date().toISOString(),
               });
             }
