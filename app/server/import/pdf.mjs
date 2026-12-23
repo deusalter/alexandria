@@ -1718,6 +1718,16 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const EXPLICIT_CHAPTER_HEADING_RE =
     /^(?:(?:chapter|part|book|section|act|scene)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*[:.\-–—]\s*\S.*)?|(?:prologue|epilogue|preface|foreword|afterword|interlude|appendix(?:\s+[a-z0-9]+)?)(?:\s*[:.\-–—]\s*\S.*)?)$/i;
 
+  // Whether a page's last line is where a paragraph stops, so that a heading over the next page is not its sentence going on:
+  // it ends in a stop (a note's number may follow), or it stops well short of the measure, as a signature or a source does.
+  const endsAParagraph = (line) => {
+    const text = line.text;
+    if (/[.!?:]["'”’)\]]*$/.test(text)) return true;
+    if (/(?<!\d)[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
+    const margin = colMargins.get(`${line.page}:${line.col}`);
+    return Boolean(margin) && line.x1 - margin.left < margin.width * 0.6 && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
+  };
+
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
     const text = line.text;
     if (!text || text.length > 160) return 0;
@@ -1732,8 +1742,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
     }
 
-    const prevPageEndedClean =
-      !prevPageLastLine || /[.!?:]["'”’)\]]*$/.test(prevPageLastLine.text);
+    const prevPageEndedClean = !prevPageLastLine || endsAParagraph(prevPageLastLine);
     const separatedAbove =
       (!prevLine && prevPageEndedClean) ||
       (prevLine && (prevLine.col !== line.col || line.y - prevLine.y > normalLeading * 1.18));
