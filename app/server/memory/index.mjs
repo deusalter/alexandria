@@ -33,6 +33,7 @@ export {
   setUnisolatedAgentAllowance,
   getArchiveSensitivity,
   matchExclusion,
+  matchKept,
   isMemoryEntryExcluded,
   isExcluded,
   filterOutboundItems,

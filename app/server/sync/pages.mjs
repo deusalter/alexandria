@@ -110,7 +110,7 @@ export function giveIds(entries) {
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
  * date: `{ file, long, undated }`;
- * `names`, the names of all the files.
+ * `names`, the names of all the files, and `dir`, where they are.
  */
 export async function idsOfEntries(dirAbs) {
   const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
@@ -144,7 +144,7 @@ export async function idsOfEntries(dirAbs) {
   }
   const given = new Map();
   for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
-  return { carried, besides, given, names: new Set(names) };
+  return { dir: dirAbs, carried, besides, given, names: new Set(names) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */

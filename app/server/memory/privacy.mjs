@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -13,6 +14,7 @@ import { withArchiveLock } from './lock.mjs';
 import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, rulesOfOthers } from './entry-rules.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -901,6 +903,34 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
 }
 
 /**
+ * The same for a `ref` that was written down before: what an agent remembers, or an earlier turn. An entry whose file
+ * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. When another
+ * of that day is private, only the words quoted from it (`meta.quote`) show that it is this one.
+ */
+export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap);
+  const id = normalizeRef(ref).split(/[:#]/)[0];
+  const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
+  const { carried, given, dir } = archiveMap?.entries || {};
+  if (hit || !day || !given) return hit;
+  // One with an `id` in its file has always had that, unless this one got its own when it had it already.
+  const own = carried.has(id);
+  const ofDay = (x) => x === day || x.startsWith(`${day}-`);
+  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
+  for (const [at, { file, long }] of given) {
+    if (other) break;
+    if (at === id || (own && !long) || !(ofDay(at) || file.startsWith(day.slice(2)))) continue;
+    other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
+  }
+  if (!other || !given.has(id) || !isLongEnoughToQuote(meta.quote)) return other;
+  try {
+    return locateQuote(readFileSync(path.join(dir, given.get(id).file), 'utf8'), meta.quote) ? null : other;
+  } catch {
+    return other;
+  }
+}
+
+/**
  * Check whether an agent memory entry is excluded — either directly by its id / all:agent-memory,
  * or indirectly because its target, evidence, or sources cite an excluded book, memory, or note.
  */
@@ -914,7 +944,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     if (direct) return direct;
   }
   if (typeof mem.target === 'string' && mem.target.trim()) {
-    const targetHit = matchExclusion(exclusionsData, mem.target, {}, archiveMap);
+    const targetHit = matchKept(exclusionsData, mem.target, {}, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {
@@ -922,10 +952,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!ev || typeof ev !== 'object') continue;
       const evRef = resolveAnchorRef(ev);
       if (evRef || ev.workId || ev.textId || ev.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           evRef,
-          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId },
+          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId, quote: ev.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -937,10 +967,10 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
       if (!src || typeof src !== 'object') continue;
       const srcRef = resolveAnchorRef(src);
       if (srcRef || src.workId || src.textId || src.manuscriptId) {
-        const hit = matchExclusion(
+        const hit = matchKept(
           exclusionsData,
           srcRef,
-          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId },
+          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId, quote: src.quote },
           archiveMap
         );
         if (hit) return hit;
@@ -1005,6 +1035,7 @@ export async function previewOutbound(
     prompt = '',
     place = '',
     anchor = null,
+    keptAnchor = false, // of a conversation from before
     contextItems = [],
     memoryEntries = [],
   } = {}
@@ -1023,7 +1054,7 @@ export async function previewOutbound(
 
     if (anchorRefs.length > 0) {
       for (const anchorRef of anchorRefs) {
-        const anchorHit = matchExclusion(
+        const anchorHit = (keptAnchor ? matchKept : matchExclusion)(
           exclusions,
           anchorRef,
           {
@@ -1031,6 +1062,7 @@ export async function previewOutbound(
             textId: anchor.textId,
             manuscriptId: anchor.manuscriptId,
             kind: anchor.kind,
+            quote: anchor.quote,
           },
           archiveMap
         );

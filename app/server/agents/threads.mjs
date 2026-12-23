@@ -20,6 +20,7 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
@@ -436,7 +437,7 @@ function findExcludedRefInText(text, exclusions, archiveMap) {
   for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
     const ref = m[0].replace(/[.,;:!?)]+$/, '');
     if (!ref) continue;
-    const hit = matchExclusion(exclusions, ref, {}, archiveMap);
+    const hit = matchKept(exclusions, ref, {}, archiveMap);
     if (hit) return { ref, hit };
   }
   return null;
@@ -447,7 +448,7 @@ function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
-      const hit = matchExclusion(exclusions, trimmed, {}, archiveMap);
+      const hit = matchKept(exclusions, trimmed, {}, archiveMap);
       if (hit) return { ref: trimmed, hit };
     }
     return null;
@@ -535,7 +536,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, quote: it.text }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
         if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
       }
@@ -666,18 +667,17 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!targetId) scannedAllMemories = true;
     const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
     const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [file, id]));
     for (const fname of files) {
       if (remaining.size === 0) return true;
       const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
       if (!raw) continue;
       const idMatch = /^id:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(raw);
-      const memId = idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, '');
-      if (targetId && memId !== targetId && !fname.includes(targetId)) continue;
+      const memId = idOf.get(fname) || (idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, ''));
       const hit = matchExclusion(exclusions, memId, { kind: 'memory' }, archiveMap);
-      if (!hit) continue;
+      if (!hit || (targetId && hit.ref !== targetId)) continue;
       const body = stripFrontMatter(raw);
-      if (body && testRawChunks(memId, hit || ex, body.split(/\n+/))) return true;
-      if (targetId) return remaining.size === 0;
+      if (body && testRawChunks(memId, hit, body.split(/\n+/))) return true;
     }
     return remaining.size === 0;
   };
@@ -842,7 +842,7 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, quote: it.text }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }
@@ -1035,6 +1035,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     prompt: question,
     place: thread.place || 'reader',
     anchor: thread.anchor || null,
+    keptAnchor: true,
   });
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
@@ -1136,6 +1137,7 @@ export async function previewConversationOutbound(
     prompt,
     place,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existing),
     contextItems: ctx.blocks,
     memoryEntries,
   });
@@ -1354,6 +1356,7 @@ export async function runConversationTurn(
     prompt: effectivePrompt,
     place: resolvedPlace,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existingThread),
     contextItems: ctx.blocks,
     memoryEntries: relevantMemory,
   });
