@@ -22,12 +22,12 @@ let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no read
 
 // What agents said about this chapter: thoughts from their memory, and answers you asked for here.
 /** A claim you took from an errand or from two agents, signed by who made it. Where the other one disputes it, that
-    stands beside the name, so that it is seen when the margin is folded too, and the objection below. */
+    stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. */
 function takenNote(x) {
   const { lead: text, rest } = lead(x.text, 34);
   const el = agentGloss(x.agent, { kind: x.disputed ? agentName(x.disputed.agent) + ' disagrees' : '', text, fullText: rest ? x.text : null,
     foot: /^s-/.test(x.from) ? h('a', { href: '#two/' + x.from }, 'asked of two agents') : h('a', { href: '#errands/' + x.from }, 'from an errand') });
-  if (x.disputed) el.querySelector('.gf').before(h('p', { class: 'gx-other', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name', 'data-agent': x.disputed.agent }, agentName(x.disputed.agent)), ' ', x.disputed.note));
+  if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
   return { agent: x.agent, target: x.target, el };
 }
@@ -35,14 +35,23 @@ on('taken', () => {
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
-      for (const i of P.items.left.filter(i => i.el.dataset.taken)) flow.drop(P, i.el);
-      for (const g of takenBeside(id => P.blocks.has(id)).map(takenNote)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent' });
+      const both = i => i.el.dataset.taken || i.el.dataset.two;
+      for (const i of P.items.left.filter(both)) flow.drop(P, i.el);
+      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons });
       flow.settle(P);
     }
   });
 });
+/** What you took, and what you asked. A claim stands there once: where you took it, the conversation it came from is
+    behind it and has no note of its own. */
+function saidBeside(P) {
+  const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id, taken = takenBeside(has);
+  const asked = answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null))
+    .filter(x => !taken.some(t => t.from === x.id && (t.target === x.target || t.text === A.get(x.id)?.parting?.text)));
+  return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
+}
 function glosses(P) {
-  const has = id => P.blocks.has(id), first = P.chapter.blocks[0]?.id;
+  const has = id => P.blocks.has(id);
   const readings = AGENTS.flatMap(agent => (A.agent(agent)?.memory?.interpretations || []).filter(x => has(x.target)).map(x => {
     const { lead: text, rest } = lead(x.text, 34);
     return { agent, target: x.target, el: agentGloss(agent, {
@@ -50,7 +59,7 @@ function glosses(P) {
       foot: h('a', { href: '#agent-memory/' + agent + '/' + x.id }, 'in ' + agentName(agent) + '’s memory'),
     }) };
   }));
-  return readings.concat(takenBeside(has).map(takenNote), answersFor(to => (has(to.ref) ? to.ref : has(to.block) ? to.block : to.textId === P.id ? first : null)).map(x => ({ ...x, summons: x.id })));
+  return readings.concat(saidBeside(P));
 }
 
 // Your marks change in memory at once.
