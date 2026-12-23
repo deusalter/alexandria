@@ -13,6 +13,7 @@ import { importHtmlBuffer, importHtmlFile } from '../server/import/html.mjs';
 import { importTextBuffer, importTextFile } from '../server/import/text.mjs';
 import { importFolder } from '../server/import/folder.mjs';
 import { loadArchive, closeArchiveIndex } from '../server/archive.mjs';
+import { decodeTextBuffer } from '../server/import/common.mjs';
 
 let failed = 0;
 
@@ -942,6 +943,13 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const rDeep = await importMarkdownBuffer(tmpArchive, Buffer.from(deepNested, 'utf8'), 'deep-links.md');
       assert.ok(Date.now() - tDeep < 5_000, `Deeply nested links took too long: ${Date.now() - tDeep}ms`);
       assert.ok(rDeep.work && rDeep.work.id);
+    });
+
+    await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {
+      const good = 'Café naïve — “żółć” déjà. ';
+      const broken = Buffer.concat([Buffer.from(good), Buffer.from([0x92]), Buffer.from('s end')]);
+      assert.equal(decodeTextBuffer(broken), good + '’s end');
+      assert.equal(decodeTextBuffer(Buffer.from('Caf\xe9 na\xefve d\xe9j\xe0 \x93so\x94', 'latin1')), 'Café naïve déjà “so”');
     });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });
