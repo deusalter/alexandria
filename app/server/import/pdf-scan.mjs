@@ -182,9 +182,9 @@ export function readScan(pages, pdfLabels) {
     pages.forEach((page, i) => {
       let head = heads[i];
       if (!head) {
-        // One too garbled to be known by its words stands in the same place, as far from the text.
+        // One too garbled to be known by its words stands in the same place, as far from the text. A title page has none.
         const at = usual(i);
-        if (at !== null) head = tops[i].find((row) => Math.abs(row.at - at) <= gap * 0.4 && gapOf(i, row) / page.height >= gap * 0.7) || null;
+        if (at !== null && rows[i].filter((r) => r.x1 - r.x0 > page.width * 0.6).length >= 4) head = tops[i].find((row) => Math.abs(row.at - at) <= gap * 0.4 && gapOf(i, row) / page.height >= gap * 0.7) || null;
       }
       if (!head) return;
       const gone = new Set(rows[i].splice(0, rows[i].indexOf(head) + 1).flatMap((r) => r.lines));   // and the stains above it
@@ -281,7 +281,7 @@ export function readScan(pages, pdfLabels) {
     // The title was read once, over the chapter, and once more on every other page of it: what most of them say is right.
     // Unless the contents say it as it stands: a head can be misread the same way every time.
     const said = new Map(), own = lettersOf(o.title);
-    const borneOut = rows.some((r) => r.some((row) => row.letters === own && !o.rows.has(row)));
+    const borneOut = rows.slice(0, openings.find((x) => x.chapter)?.page - 1 || 0).some((r) => r.some((row) => row.letters === own && !o.rows.has(row)));
     for (let i = o.page; i < (openings[k + 1]?.page ?? pages.length + 1) - 1; i++) {
       const words = (rows[i].head?.text || '').split(' ');
       while (words.length && noWord(words[0])) words.shift();
