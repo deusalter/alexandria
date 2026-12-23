@@ -808,9 +808,9 @@ hand.describe = function () {
 
 // ---------- drawing ----------
 /** What was done, beside the signature and under an answer: at most six words. */
-function brief({ verb, target: t, params: p }) {
+function brief({ agent, verb, target: t, params: p }) {
   t = t || {}; p = p || {};
-  if (LAID[verb]) return LAID[verb].short(p);
+  if (LAID[verb]) return LAID[verb].short(p, AGENT_ALIAS[agent] || agent);
   const page = { notes: 'your notes moved', glosses: 'glosses folded', chapters: 'chapters folded', chrome: 'a quieter bar', graph: 'another drawing' };
   const what = {
     'theme.switch': () => (themes[p.theme] || {}).name, 'tokens.tune': () => 'the page retuned', 'layout.arrange': () => page[t.region],
