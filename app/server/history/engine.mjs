@@ -17,7 +17,7 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
@@ -130,7 +130,7 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const clean = normalizePosix(relPath);
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
-  if (area !== 'manuscripts' || !name?.toLowerCase().endsWith('.md') || more.length) return page;
+  if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
   const days = manifests || (await readAllSnapshotManifests(archiveDir)); // newest first
