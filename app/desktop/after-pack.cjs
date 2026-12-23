@@ -11,6 +11,7 @@ const KEEP_LOCALES = new Set(['en-US.pak', 'en-GB.pak']);
  * and reduce installer download size. Spellcheck dictionaries are managed separately.
  */
 exports.default = async function afterPack(context) {
+  await hasWordVectors(context);
   trimLocales(context);
   adHocSignMac(context);
 };
@@ -32,6 +33,22 @@ function adHocSignMac(context) {
   execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });
   console.log(`[afterPack] ad-hoc signed ${path.basename(app)}`);
 }
+
+/** Without this file searching by meaning is off. The app says so, but nobody should be given an app like that. */
+async function hasWordVectors(context, expected) {
+  const { MODEL_SPEC } = await import('../server/vectors-fetch.mjs');
+  const { parseStaticVectorTable } = await import('../server/vectors.mjs');
+  const resources = context.electronPlatformName === 'darwin'
+    ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
+    : path.join(context.appOutDir, 'resources');
+  let found = null;
+  try {
+    found = parseStaticVectorTable(fs.readFileSync(path.join(resources, 'models', `${MODEL_SPEC.id}.alxvec`))).sha256;
+  } catch { /* missing, or not whole */ }
+  if (found !== (expected || MODEL_SPEC.expectedPackedSha256)) throw new Error('The word vectors are missing from the package, or are not the right ones: run "npm run prepare:vectors", then pack again.');
+}
+exports.hasWordVectors = hasWordVectors;
+exports.trimLocales = trimLocales;
 
 function trimLocales(context) {
   const localesDir = path.join(context.appOutDir, 'locales');
