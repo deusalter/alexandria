@@ -337,14 +337,13 @@ try {
       const strolls = async () => (await fs.readdir(yours)).filter((n) => /stroll/.test(n)).length;
       assert.equal(await strolls(), 3, 'The entry and two copies kept beside it');
       await bringIn('notes');
-      // The newest copy ends in " 2", which the app takes for a sync program's copy and leaves out.
       const later = Date.now() + 10000;
       do {
         const next = await (await get('/api/graph/timeline')).json();
         found = next.nodes.filter((n) => n.type === 'memory' && /^a stroll/i.test(n.label));
-        if (found.length < 2) await new Promise((r) => setTimeout(r, 100));
-      } while (Date.now() < later && found.length < 2);
-      assert.deepEqual(found.map((n) => [n.id, n.day]), [['h-2023-05-05', null], ['h-2023-05-06', null]]);
+        if (found.length < 3) await new Promise((r) => setTimeout(r, 100));
+      } while (Date.now() < later && found.length < 3);
+      assert.deepEqual(found.map((n) => [n.id, n.day]).sort(), [['h-2023-05-05', null], ['h-2023-05-06', null], ['h-2023-05-07', null]]);
     } finally {
       await fs.rm(vault, { recursive: true, force: true });
     }
