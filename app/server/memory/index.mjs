@@ -27,6 +27,7 @@ export {
   ancestorChainOf,
   getExclusions,
   listAlike,
+  noteIdBefore,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,

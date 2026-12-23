@@ -658,10 +658,15 @@ export async function getArchiveSensitivity(archiveDir) {
   };
 }
 
+/** The id that a mark or note had before it got one of its own beside another, or null. */
+export const noteIdBefore = (ref) => /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?.[1] || null;
+
 /**
  * The rule that keeps a page private because of another one it may be a copy of, or null:
  * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
  *   note is gone;
+ * - a mark or note that got a new id because another one has its own: two versions kept after a sync, two notes of
+ *   two computers with one id, or a removed one that came back. It is called `<its old id>-<6 hex>`;
  * - an entry whose file has no `id`. It is given `h-<day>`, or `h-<day>-<title>` when another file has that, and
  *   which of them has it changes as files come and go. So a rule for the shorter id holds for all of them, one for
  *   a longer id also for the entry that would have it, and one that names a file for that file under any id.
@@ -671,6 +676,10 @@ export async function getArchiveSensitivity(archiveDir) {
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
 function matchAlike(findExcluded, items, ref, archiveMap) {
+  for (let old = noteIdBefore(ref); old; old = noteIdBefore(old)) {
+    const hit = findExcluded(old);
+    if (hit) return hit;
+  }
   if (ref.startsWith('note:')) {
     for (const rel of originalsOfNote(ref.slice('note:'.length))) {
       const hit = findExcluded(`note:${rel}`);
@@ -702,14 +711,16 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
   const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
-  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => x.ref.startsWith('note:') || x.ref.startsWith('h-')) };
-  const archiveMap = entryIds.length ? await loadArchiveExclusionMap(archiveDir) : null;
+  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref)) };
+  const notes = without.items.some((x) => x.ref.startsWith('a-'));
+  const archiveMap = entryIds.length || notes ? await loadArchiveExclusionMap(archiveDir) : null;
   const look = (ref) => {
     if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
     const hit = matchExclusion(without, ref, {}, archiveMap);
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
+  if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdBefore(id)) look(id);
   const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
   for (const folder of folders) {
     const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
