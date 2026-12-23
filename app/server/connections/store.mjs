@@ -45,7 +45,9 @@ const VERDICT_SET = new Set(VALID_VERDICTS);
 const DISCOVERY_FILE_RE = /^d-(\d+)\.json$/;
 const VALID_ID_RE = /^d-\d{1,8}$/;
 const INDEX_VERSION = 1;
+// A file changed in place leaves its folder's time as it was, so each file is looked at: with many, not for every question.
 const DIRECT_STAT_THRESHOLD = 250;
+const LOOKED_MS = 2000;
 
 const memoryCache = new Map();
 
@@ -282,7 +284,7 @@ async function loadIndexedEntries(archiveDir) {
       if (!cached.byFile.has(f)) { allPresent = false; break; }
     }
     if (allPresent) {
-      if (files.length <= DIRECT_STAT_THRESHOLD) {
+      if (files.length <= DIRECT_STAT_THRESHOLD || performance.now() - cached.lookedAt > LOOKED_MS) {
         const stats = await statEntriesInBatches(discDir, files);
         let dirty = false;
         for (let i = 0; i < files.length; i++) {
@@ -293,7 +295,10 @@ async function loadIndexedEntries(archiveDir) {
             break;
           }
         }
-        if (!dirty) return cached;
+        if (!dirty) {
+          cached.lookedAt = performance.now();
+          return cached;
+        }
       } else {
         return cached;
       }
@@ -325,17 +330,14 @@ async function loadIndexedEntries(archiveDir) {
   }
 
   let indexMutated = byFile.size !== files.length || diskDirMtimeMs !== dirMtimeMs;
-  // Stat all files if <= 250 OR if the directory mtime changed (e.g. an atomic rename by another process!)
-  const checkStats = files.length <= DIRECT_STAT_THRESHOLD || diskDirMtimeMs !== dirMtimeMs;
-  const stats = checkStats ? await statEntriesInBatches(discDir, files) : null;
+  const lookedAt = performance.now();
+  const stats = await statEntriesInBatches(discDir, files);
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const existing = byFile.get(f);
-    if (existing && !checkStats) continue;
-
     const fp = path.join(discDir, f);
-    const st = stats ? stats[i] : await fs.stat(fp).catch(() => null);
+    const st = stats[i];
     if (!st) {
       byFile.delete(f);
       indexMutated = true;
@@ -356,7 +358,7 @@ async function loadIndexedEntries(archiveDir) {
 
   const sorted = [...byFile.values()].sort(compareSummaryDesc);
   const counts = computeCounts(sorted);
-  const state = { sorted, counts, byFile, dirMtimeMs };
+  const state = { sorted, counts, byFile, dirMtimeMs, lookedAt };
   memoryCache.set(resolvedRoot, state);
 
   if (indexMutated && files.length > 0) {

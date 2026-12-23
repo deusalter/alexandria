@@ -384,6 +384,20 @@ async function run() {
       assert.equal(afterExtRename.total, 1, 'External atomic rename above 250 files was hidden by reserveUsageSlot!');
       assert.equal(afterExtRename.items[0].id, 'd-0009');
 
+      // Changed by hand in place, which leaves the folder's time as it was: seen while the app is open, and at the next start.
+      const byHand = async (title) => {
+        await fs.writeFile(extTarget, JSON.stringify({ ...replaced9, title }), 'utf8');
+        return title;
+      };
+      const isListed = async (title) => (await listDiscoveries(tmpScale, { q: title })).total === 1;
+      const first = await byHand('A title written by hand');
+      const until = Date.now() + 8000;
+      while (!(await isListed(first)) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(await isListed(first), 'A change by hand is never seen while the app is open');
+      const second = await byHand('Another title, while it was closed');
+      invalidateDiscoveryCache(tmpScale);
+      assert.ok(await isListed(second), 'A change by hand is not seen at the next start');
+
       // Delete .alexandria/discoveries-index.json -> rebuilds cleanly with identical counts
       await fs.unlink(path.join(tmpScale, '.alexandria', 'discoveries-index.json'));
       invalidateDiscoveryCache(tmpScale);
