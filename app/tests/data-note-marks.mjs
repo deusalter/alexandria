@@ -9,6 +9,7 @@ import { startServer } from '../server/index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { getExclusions, isExcluded, listAlike, setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { listSyncConflicts, reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
+import { previewConversationOutbound } from '../server/agents/threads.mjs';
 import { restoreAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -94,6 +95,40 @@ try {
     assert.equal((await notes()).length, 2);
     assert.equal(await isExcluded(dir, annotation.id), true);
     assert.deepEqual(await told(dir, ['zarf back']), []);
+  });
+
+  await check('opening the one that has the old id leaves the other as it was, and so does taking its rule away', async ({ dir, rows, notes }) => {
+    for (const open of [setAllowance, (at, ref) => setExclusion(at, ref, false)]) {
+      await rows(FILE, row('a-001', 'zarf public'));
+      await rows(OTHER, row('a-001', 'zarf secret', 'gulls', 35));
+      await setExclusion(dir, 'a-001');
+      await reconcileSyncArchive(dir);
+      const secret = (await notes()).find((n) => n.note === 'zarf secret').id;
+      await open(dir, 'a-001');
+      assert.equal(await isExcluded(dir, 'a-001'), false);
+      assert.equal(await isExcluded(dir, secret), true);
+      assert.deepEqual(await told(dir, ['zarf public', 'zarf secret']), ['zarf public']);
+      await setExclusion(dir, 'a-001');
+      await setExclusion(dir, secret, false);
+      assert.equal(await isExcluded(dir, secret), false, 'It is opened by itself');
+      assert.equal(await isExcluded(dir, 'a-001'), true);
+      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
+    }
+  });
+
+  await check('a turn that quotes a private note is not sent again after the note got another id', async ({ dir, rows, put, notes }) => {
+    const words = 'my secret is buried under the third lamp post';
+    await put('summons/s-01.json', JSON.stringify({
+      id: 's-01', agent: 'claude', kind: 'conversation', title: 'Asked', startedAt: '2025-01-02T10:00:00Z', turns: [{ role: 'you', text: `What does this mean: "${words}"`, at: '2025-01-02T10:00:00Z' }],
+    }));
+    await rows(FILE, row('a-001', 'another'));
+    await rows(OTHER, row('a-001', words, 'gulls', 35));
+    await setExclusion(dir, 'a-001');
+    await reconcileSyncArchive(dir);
+    assert.equal((await notes()).length, 2);
+    const seen = await previewConversationOutbound(dir, { agent: 'claude', prompt: 'go on', threadId: 's-01' });
+    assert.deepEqual(seen.excluded.map((x) => x.matchedExclusion), ['a-001']);
+    assert.ok(!JSON.stringify(seen.willSend).includes(words));
   });
 
   await check('an ordinary note is not taken for a version of another', async ({ dir }) => {

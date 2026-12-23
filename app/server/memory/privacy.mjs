@@ -368,7 +368,21 @@ function normalizeExclusionList(list) {
 async function rulesBeside(archiveDir, current, ref, marking) {
   if (!ref.startsWith('h-')) {
     const others = (rules) => rules.filter((x) => x.ref !== ref);
-    return { items: others(current.items), allow: others(current.allow), its: () => ({}), held: false };
+    const items = others(current.items);
+    if (!marking && ref.startsWith('a-') && items.length < current.items.length) {
+      // A note named after this one was private with it, and may be the one you meant: from now on by itself.
+      const { annotationToWork } = await loadArchiveExclusionMap(archiveDir);
+      const own = new Set([...current.items, ...current.allow].map((x) => x.ref));
+      for (const id of annotationToWork.keys()) {
+        if (!own.has(id) && noteIdsBefore(id).includes(ref)) items.push({ ref: id, kind: 'note', label: '', added: todayIso() });
+      }
+    }
+    return {
+      items,
+      allow: others(current.allow),
+      its: () => ({}),
+      held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
+    };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
   const items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
@@ -658,8 +672,11 @@ export async function getArchiveSensitivity(archiveDir) {
   };
 }
 
-/** The id that a mark or note had before it got one of its own beside another, or null. */
-export const noteIdBefore = (ref) => /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?.[1] || null;
+/** The ids that a mark or note had before it got one of its own beside another, the last one first. */
+export function noteIdsBefore(ref) {
+  const before = /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?.[1];
+  return before ? [before, ...noteIdsBefore(before)] : [];
+}
 
 /**
  * The rule that keeps a page private because of another one it may be a copy of, or null:
@@ -676,7 +693,7 @@ export const noteIdBefore = (ref) => /^(a-.+)-[0-9a-f]{6}(?:-\d+)?$/i.exec(ref)?
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
 function matchAlike(findExcluded, items, ref, archiveMap) {
-  for (let old = noteIdBefore(ref); old; old = noteIdBefore(old)) {
+  for (const old of noteIdsBefore(ref)) {
     const hit = findExcluded(old);
     if (hit) return hit;
   }
@@ -720,7 +737,7 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
-  if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdBefore(id)) look(id);
+  if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
   const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
   for (const folder of folders) {
     const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
