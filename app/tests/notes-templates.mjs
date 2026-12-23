@@ -243,6 +243,23 @@ try {
     assert.equal(when, '22nd of December');
   });
 
+  await check('a page’s own default: and for: lines stay, and a day that is in no calendar is not made another', async () => {
+    const dir = path.join(tmpDir, 'own-lines');
+    const page = '---\nfor: day\ndefault: false\n---\n\nTide.\n';
+    const made = await createTemplate(dir, { name: 'Own', kind: 'note', content: page, fromPage: true });
+    assert.equal(made.content, page, 'the template lost a line of the page');
+    assert.equal(made.page, page, 'the template opens without them');
+    assert.equal((await renderSavedTemplate(dir, { id: made.id })).text, page, 'a note made from it lost them');
+    // chosen to start every note, and then not: only the line that says so comes and goes
+    assert.ok((await saveTemplate(dir, made.id, { isDefault: true })).content.includes('default: true'));
+    assert.equal((await saveTemplate(dir, made.id, { isDefault: false })).content, '---\nfor: day\n---\n\nTide.\n');
+
+    const at = date => renderTemplateText('{{date}}', { date }, { now: new Date(2026, 11, 22) }).text;
+    assert.equal(at('2026-02-31'), '2026-12-22');
+    assert.equal(at('2026-13-01'), '2026-12-22');
+    assert.equal(at('2028-02-29'), '2028-02-29');
+  });
+
   await check('a sync copy starts nothing, and a name of emoji is short enough to be a file', async () => {
     const dir = path.join(tmpDir, 'copies');
     await createTemplate(dir, { name: 'Scene', kind: 'chapter', content: 'mine\n' });

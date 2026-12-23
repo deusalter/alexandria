@@ -29,10 +29,11 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// The two front-matter lines that belong to a template rather than to the page: `for: <kind>` and
-// `default: true|false`. A page may carry its own `for:` or `default:` property with another value.
-const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
+// The two front-matter lines that belong to a template rather than to the page: `for: <the template's kind>`
+// and `default: true`. A page may carry its own `for:` or `default:` property with another value.
+const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(note|day|book|chapter)["']?[ \t]*$/i;
 const DEFAULT_LINE_RE = /^default[ \t]*:[ \t]*["']?(?:true|false|yes|no|1|0)["']?[ \t]*$/i;
+const DEFAULT_ON_RE = /^default[ \t]*:[ \t]*["']?(?:true|yes|1)["']?[ \t]*$/i;
 
 /**
  * The front matter a text opens with, or null. A page may open with a rule and have another further
@@ -54,11 +55,12 @@ const OF_ONE_PAGE = new Set([
 const eolOf = text => (text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n');
 
 /** A template as the page a person writes: without its own `for:` and `default:` lines. */
-function withoutControlLines(text) {
+function withoutControlLines(text, kind = null) {
   const m = frontMatter(text);
   if (!m) return text;
   const lines = m[2].split(/\r?\n/);
-  const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
+  const own = l => DEFAULT_ON_RE.test(l) || (FOR_LINE_RE.test(l) && (!kind || FOR_LINE_RE.exec(l)[1].toLowerCase() === kind));
+  const kept = lines.filter(l => !own(l));
   // Nothing of the template's own there: leave the text alone. A page may open with a heading
   // between two rules, which looks like front matter and is not.
   if (kept.length === lines.length) return text;
@@ -204,9 +206,9 @@ function pad2(n) {
 function resolveDateParts(dateInput, now = new Date()) {
   const iso = typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim()) ? dateInput.trim() : null;
   let year, month, day, weekdayIdx;
-  if (iso) {
-    const [y, m, d] = iso.split('-').map(Number);
-    const dt = new Date(y, m - 1, d);
+  const [y, m, d] = iso ? iso.split('-').map(Number) : [], dt = iso && new Date(y, m - 1, d);
+  // A day that is in no calendar (31 February) is not turned into another one: today stands instead.
+  if (dt && dt.getMonth() === m - 1 && dt.getDate() === d) {
     year = dt.getFullYear();
     month = dt.getMonth() + 1;
     day = dt.getDate();
@@ -254,10 +256,10 @@ function formatDatePattern(pattern, parts) {
  * Strips the template-only front matter lines (`for`, `default`) while keeping all other user
  * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
  */
-export function renderTemplateText(rawContent, vars = {}, { now = new Date() } = {}) {
+export function renderTemplateText(rawContent, vars = {}, { now = new Date(), kind = null } = {}) {
   let body = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
 
-  body = withoutControlLines(body);
+  body = withoutControlLines(body, kind);
 
   const parts = resolveDateParts(vars.date, now);
   const map = {
@@ -316,7 +318,7 @@ function buildTemplateRecord(relPath, content, stat, rev) {
     kind: meta.kind,
     isDefault: meta.isDefault,
     content,
-    page: withoutControlLines(content.replace(/^\uFEFF/, '')),
+    page: withoutControlLines(content.replace(/^\uFEFF/, ''), meta.kind),
     mtimeMs: Math.round(stat.mtimeMs),
     rev,
   };
@@ -395,7 +397,8 @@ function setDefaultFrontMatter(content, isDefault) {
   const fmMatch = frontMatter(text);
   if (fmMatch) {
     const before = fmMatch[2].split(/\r?\n/);
-    const lines = before.filter(l => !DEFAULT_LINE_RE.test(l));
+    // Taken off, only the line that says it is one goes: `default: false` is a page's own.
+    const lines = before.filter(l => !(isDefault ? DEFAULT_LINE_RE : DEFAULT_ON_RE).test(l));
     if (!isDefault && lines.length === before.length) return content;
     if (isDefault) lines.push('default: true');
     const rest = text.slice(fmMatch[0].length);
@@ -610,6 +613,6 @@ export async function renderSavedTemplate(archiveDir, { id = null, kind = null, 
     throw httpError(400, 'Provide template id or kind.');
   }
   if (!tpl) return { template: null, text: '', cursorOffset: null };
-  const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now });
+  const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now, kind: tpl.kind });
   return { template: { id: tpl.id, name: tpl.name, kind: tpl.kind, isDefault: tpl.isDefault }, text, cursorOffset };
 }
