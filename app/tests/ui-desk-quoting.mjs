@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EditorState } from '../ui/vendor/codemirror/state.js';
 import { fair, fitted, marksIn, unlike, wordsBefore } from '../ui/desk/quoting.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
@@ -61,6 +62,7 @@ const checks = [
   }),
   () => check('a quotation in a quotation belongs to it, and of two alike the one you are in is put right', async () => {
     const at = (s) => { const x = wordsBefore({ doc: { lineAt: () => ({ from: 0 }) }, sliceDoc: (a, b) => s.slice(a, b) }, { from: s.length }); return x && s.slice(x.from, x.to); }; equal(at('So “““Whale,” he wrote,” I read” '), '““Whale,” he wrote,” I read', 'all of it'); equal(at('He said “one” and “two” '), 'two', 'the last');
+    const block = (s) => { const state = EditorState.create({ doc: s + '\n' + marker() }), x = wordsBefore(state, { from: s.length + 1 }); return s.slice(x.from, x.to); }; for (const own of ['\n> — Plato', '\n>\n> -- Plato, *Phaedrus* [@k, 3]', '\n> [@k, 3]', ' [@k, 3]', '']) equal(block('> one\n> two' + own), '> one\n> two', 'without your line on where it is from: ' + own);
     const one = `“this invention of yours will create forgetfulness”${marker()}`, { p, file } = await open(one + '.\n\nAgain ' + one + '.'); await within(async () => await p.locator('.ed-unlike').count() === 2, 'both'); await p.keyboard.press('Control+End'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowLeft'); await p.waitForSelector('.quote-offer:not([hidden])'); await p.click('.quote-offer >> text=Put right'); await within(() => file().includes('Again “' + WORDS), 'the second'); ok(file().startsWith('“this invention'), 'the first is left');
   }),
   () => check('Backspace after a quotation takes what you see, not the mark behind it', async () => {

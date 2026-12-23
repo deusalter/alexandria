@@ -34,7 +34,8 @@ export function wordsBefore(state, m) {
   const line = state.doc.lineAt(m.from), before = state.sliceDoc(line.from, m.from);
   if (/^\s*>/.test(before) || !before.trim()) {
     let last = before.trim() ? line.number : line.number - 1, first = last; if (last < 1 || !/^\s*>/.test(state.doc.line(last).text)) return null; while (first > 1 && /^\s*>/.test(state.doc.line(first - 1).text) && !state.doc.line(first - 1).text.includes('ax-quote')) first--;
-    const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''); if (last > first && /^\s*\[[^\]]*@[^\]]*\]\s*$/.test(text(last))) last--;
+    const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''), bare = () => text(last).replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim(), blank = () => { while (last > first && !bare()) last--; };
+    blank(); if (last > first && /^(?:[—–]|--)\s*\S/.test(bare())) { last--; blank(); } // “— Thoreau” below the words is yours
     const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text); return { from: state.doc.line(first).from, to: end.from + cite.index, block: true };
   }
   const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? opening(before, close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
