@@ -133,6 +133,75 @@ async function main() {
       const allText = ch.blocks.map((b) => b.text).join('\n');
       assert.ok(allText.includes('This is an epigraph between two horizontal rules'), 'Prose between rules must stay in body');
       assert.ok(allText.includes('The story begins beneath the lantern.'));
+
+      // Prose ending with `...` or with a single unknown colon-word and indented continuation must NOT become frontmatter
+      const proseDots = '---\nWarning: the tide was high.\n...\nAnd nobody came.\n';
+      const rDots = await importMarkdownBuffer(archiveDir, Buffer.from(proseDots, 'utf8'), 'warning.md');
+      const chDots = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', rDots.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chDots.blocks.map((b) => b.text).join('\n').includes('Warning: the tide was high.'));
+
+      const proseCont = '---\nNote: I wrote this\n  late at night.\n---\n\nMorning arrived.\n';
+      const rCont = await importMarkdownBuffer(archiveDir, Buffer.from(proseCont, 'utf8'), 'note-rule.md');
+      const chCont = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', rCont.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(chCont.blocks.map((b) => b.text).join('\n').includes('Note: I wrote this'));
+    });
+
+    await check('apostrophes in flow lists/maps, PyYAML same-indent nested lists, next-line values, CSL authors, tight colons, and backslash escapes', async () => {
+      // 1. Apostrophes inside unquoted flow sequences and flow maps
+      const aposMd = [
+        '---',
+        'title:Sea Log',
+        "authors: [Conan O'Brien, Ann Lee]",
+        "tags: [sailor's, rock'n'roll, 90's, sea]",
+        "meta: {editor: Flann O'Brien}",
+        'description: "Path C:\\\\new\\\\table"',
+        '---',
+        '',
+        'The tide came in.',
+        '',
+      ].join('\n');
+      const rApos = await importMarkdownBuffer(archiveDir, Buffer.from(aposMd, 'utf8'), 'apos.md');
+      assert.equal(rApos.work.title, 'Sea Log');
+      assert.equal(rApos.work.author, "Conan O'Brien & Ann Lee");
+      assert.deepEqual(rApos.work.tags, ["sailor's", "rock'n'roll", "90's", 'sea']);
+      assert.equal(rApos.work.note, 'Path C:\\new\\table');
+      const chApos = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', rApos.work.id, 'text', '001.json'), 'utf8'));
+      assert.equal(chApos.blocks.length, 1);
+      assert.equal(chApos.blocks[0].text, 'The tide came in.');
+
+      // 2. PyYAML default list-inside-mapping at same indent + next-line values + CSL given/family author with nested affiliation.name
+      const pyyamlMd = [
+        '---',
+        'title:',
+        '  Sea Log',
+        'description:',
+        '  A long description',
+        '  on the next line.',
+        'tags:',
+        '  [tide, harbour]',
+        'author:',
+        '  - family: Lind',
+        '    given: Nora',
+        '    affiliation:',
+        '      name: Harbour Institute',
+        'book:',
+        '  formats:',
+        '  - print',
+        '  - digital',
+        '  edition: 2',
+        '---',
+        '',
+        'The lighthouse flashed twice.',
+        '',
+      ].join('\n');
+      const rPy = await importMarkdownBuffer(archiveDir, Buffer.from(pyyamlMd, 'utf8'), 'pyyaml.md');
+      assert.equal(rPy.work.title, 'Sea Log');
+      assert.equal(rPy.work.author, 'Nora Lind', 'Nested affiliation.name must never replace CSL given/family author');
+      assert.equal(rPy.work.note, 'A long description on the next line.');
+      assert.deepEqual(rPy.work.tags, ['tide', 'harbour']);
+      const chPy = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', rPy.work.id, 'text', '001.json'), 'utf8'));
+      assert.equal(chPy.blocks.length, 1);
+      assert.equal(chPy.blocks[0].text, 'The lighthouse flashed twice.');
     });
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
