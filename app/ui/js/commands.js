@@ -14,6 +14,8 @@ export const commands = () => every().filter(c => !c.when || c.when());
 /** Those that cannot be run just now too. */
 export const every = () => [...list.values()];
 export const commandFor = key => commands().find(c => c.keys && c.keys.includes(key));
+/** What a key does, by its name. With Alt it does what it does alone. */
+export const commandOf = name => commandFor(name) || (/^(Alt|Shift) /.test(name) ? commandFor(name.replace(/^\w+ /, '')) : undefined);
 export function run(id, ...given) {
   const c = list.get(id);
   if (!c || (c.when && !c.when())) return false;
@@ -53,6 +55,8 @@ export function keyName(e) {
   const letter = /^[a-z]$/i.test(e.key), key = NAMES[e.key] || (letter ? e.key.toUpperCase() : e.key);
   return [!sign && (e.ctrlKey || e.metaKey) && 'Ctrl', !sign && e.altKey && 'Alt', e.shiftKey && (letter || e.key.length > 1) && 'Shift', key].filter(Boolean).join(' ');
 }
+/** Whether a press is held with Ctrl or Alt, so that it is a command while you write, too. */
+export const heldKey = e => /^(Ctrl|Alt) /.test(keyName(e)) && !optionWrites(e);
 const LETTERED = /(?<!Ctrl )\bAlt (?=(Shift )?[A-Z0-9]\b|\+ key)/g; // 'Alt T' and 'Alt + key', not 'Alt ←' or 'Ctrl Alt M'
 /** The same, as it is written on this computer's keyboard. */
 export const keyLabel = key => (mac ? String(key).replace(LETTERED, '⌃⌘ ').replace(/\bCtrl /g, '⌘ ').replace(/\bAlt /g, '⌥ ').replace(/\bShift /g, '⇧ ') : key);

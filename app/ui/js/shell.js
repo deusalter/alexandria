@@ -44,16 +44,12 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
-let drawnFor = null; // the address the bar was last drawn for
 function drawHead() {
-  // Drawn again where you are, the keyboard stays on the place in the bar it was on. When you go somewhere, it goes to the page.
-  const on = drawnFor === state.route.hash && document.activeElement?.closest?.('#places a')?.getAttribute('href');
-  drawnFor = state.route.hash;
-  const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
+  const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
-  document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
-  if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
+  // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name)));
+  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -205,7 +201,10 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  on('route', o => (o.waits ? drawAgain(o) : render(o)));
+  on('route', o => {
+    if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
+    if (o.waits) drawAgain(o); else render(o);
+  });
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
