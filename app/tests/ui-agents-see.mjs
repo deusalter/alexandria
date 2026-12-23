@@ -103,7 +103,7 @@ try {
 
   await check('the command is copied whole, for an agent that is here', async () => {
     const { claude } = await (await fetch(srv.baseUrl + '/api/mcp/commands', { headers: srv.headers })).json();
-    equal(await page.locator('.see-command').count(), 1, 'Commands');
+    await page.locator('.see-command').first().waitFor(); equal(await page.locator('.see-command').count(), 1, 'Commands');
     await page.evaluate(() => document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }));
     await page.getByRole('button', { name: 'Copy' }).click(); await page.getByRole('button', { name: 'Copied' }).waitFor();
     equal(await page.evaluate(() => window.__copied), claude.command, 'Copied');
