@@ -442,7 +442,7 @@ try {
     const put = (name, words) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), words); };
     put('Coast/Log.md', '# Log\n\nSee [[#Soundings]], [the pilot](./Pilot.md) and [[Pilot]].\n\n## Soundings\n\nSeven.\n');
     put('Coast/Pilot.md', 'The pilot of the coast.\n');
-    put('Pilot.md', 'Another pilot.\n');
+    put('Attic/Pilot.md', 'Another pilot.\n');
     put('Coast/chart.png', TINY_PNG);
     const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
     const file = path.join(root, 'Coast.canvas');
