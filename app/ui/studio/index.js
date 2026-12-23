@@ -118,8 +118,9 @@ export function mount(host, route, ctx) {
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
   let px = 0, py = 0; const onMove = (e) => { if (e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
   // A finger comes down without having moved. What it brings back can be pressed a moment later: the tap itself, and the second of a double one, belong to the page. Where there is no text under it, the caret stays.
-  const hidden = () => root.classList.contains('away') || root.classList.contains('waking'), onDown = (e) => { if (hidden() && view?.hasFocus && !e.target.closest?.('.cm-content')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
-  let waking = 0; const onTap = () => { if (!root.classList.contains('away')) return; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
+  // On a slow computer the second one is heard late: what counts is when the finger came down.
+  let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
+  let waking = 0; const onTap = (e) => { if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
 
   // ---- contents, find, type ----
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
