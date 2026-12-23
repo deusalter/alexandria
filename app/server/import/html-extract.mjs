@@ -690,16 +690,21 @@ function getImageSrcFromNode(node, cssHints = null) {
 
 // A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
 // and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
-function joinLoneInitial(block, next, cssHints) {
-  if (!['div', 'p'].includes(tagName(block)) || !next || tagName(next) !== 'p') return false;
+// times: how often a word stands in this document.
+function joinLoneInitial(block, next, cssHints, times) {
+  const words = (el) => { const first = el.children?.find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim())); return tagName(el) === 'p' || (tagName(el) === 'div' && !!first && (!isElement(first) || /^(?:span|i|em|b|strong|small|big|a)$/.test(tagName(first)))); };
+  if (!['div', 'p'].includes(tagName(block)) || !next || !words(next)) return false;
   const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
   const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
   if (!letter) return false;
   const image = tagName(letter) === 'img';
-  if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
+  const named = isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints);
+  if (!named && !image) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
+  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
+  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^\p{Lu}(?!\p{L})/u.test(rest) && times(rest[0]) < 2)) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -709,6 +714,11 @@ function joinLoneInitial(block, next, cssHints) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  // "A" and "LARGE" are two words, "A" and "LICE" are one: the book itself says which, by the words it has elsewhere.
+  const alone = said.at(-1), [word = ''] = /^[\p{L}’']+/u.exec(rest) || [];
+  if (times(alone) > (image ? 0 : 1) && times(word) - 1 > times(alone + word)) {
+    letter.name = 'span'; letter.children = [{ type: 'text', data: said, parent: letter }]; next.children.unshift({ type: 'text', data: ' ', parent: next });
+  }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -1666,6 +1676,16 @@ export function extractHtmlDocument(html, {
   const bodyEpubTypes = getEpubType(body);
   const bodyClasses = getClasses(body);
 
+  let counted = null;
+  const times = (word) => {
+    if (!counted) {
+      counted = new Map(); const said = [];
+      (function hear(n) { for (const c of n.children || []) if (c.type === 'text') said.push(c.data); else if (isElement(c) && !FORBIDDEN_TAGS.has(tagName(c))) { const apart = /^(?:div|p|h\d|li|td|br)$/.test(tagName(c)) ? ' ' : ''; said.push(apart); hear(c); said.push(apart); } })(body);
+      for (const [w] of said.join('').toLowerCase().matchAll(/[\p{L}’']+/gu)) counted.set(w, (counted.get(w) || 0) + 1);
+    }
+    return counted.get(word.toLowerCase()) || 0;
+  };
+
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
   const footnoteByNode = new Map();
@@ -2473,7 +2493,7 @@ export function extractHtmlDocument(html, {
       // What follows it at once: words standing between would be the ones it begins.
       const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
-      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss)) {
+      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times)) {
         flushInline();
         for (const id of collectAnchorIds(ch)) pendingIds.add(id);
         continue;

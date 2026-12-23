@@ -614,7 +614,13 @@ async function run() {
       assert.deepEqual(paras('<p><span class="letra"> <img src="m.jpg" alt="M"/></span>\nR. BENNET</p>'), [['MR. BENNET', 'M']]);
       assert.deepEqual(paras('<p><img class="dropcap" src="a.jpg" alt="A"/>\nLAS!</p>'), [['ALAS!', 'A']]);
       // A letter in a block of its own that is no first letter stays where it is.
-      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>ld Roger.</p>').at(-1), ['ld Roger.', '']);
+      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>The next day.</p>').at(-1), ['The next day.', '']);
+      // A picture that is called by a letter is one also without a class, over a paragraph that goes on in the middle of a word.
+      for (const [alt, rest, whole] of [['A', 'LICE was beginning.', 'ALICE was beginning.'], ['"C', 'URIOUSER and curiouser!"', '"CURIOUSER and curiouser!"'], ['O', 'ld Roger.', 'Old Roger.'], ['I', 'T was the White Rabbit.', 'IT was the White Rabbit.']]) for (const box of ['p', 'div']) assert.deepEqual(paras(`<div class="figleft"><img src="a.png" alt="${alt.replace(/"/g, '&quot;')}"/></div><${box}>${rest}</${box}>`), [[whole, alt]]);
+      // "A" and "LARGE" are two words, for the book has them both elsewhere; so are "I" and "was".
+      const ELSEWHERE = '<p>A large house, and a tree. I was there; it was late, and I went.</p>';
+      assert.deepEqual(paras(`${ELSEWHERE}<div><img src="a.png" alt="A"/></div><div>LARGE rose-tree stood there.</div>`)[1], ['A LARGE rose-tree stood there.', 'A']);
+      assert.deepEqual(['was born.', 't was so.'].map((rest) => paras(`${ELSEWHERE}<div class="initial"><span>I</span></div><p>${rest}</p>`)[1][0]), ['I was born.', 'It was so.']);
       assert.deepEqual(paras('<div class="initial">I</div><p>1. One.</p>').at(-1), ['1. One.', '']);
       // Nor when the paragraph has its whole word already, or other words stand between.
       assert.deepEqual(paras('<div class="initial"><img src="s.jpg" alt="S"/></div><p>SIR THOMAS</p>').at(-1), ['SIR THOMAS', '']);
