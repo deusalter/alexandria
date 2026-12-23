@@ -658,7 +658,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); background: var(--leaf); pointer-events: auto; }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
-#main > :not(.dl-out, .path):has(~ .dl-out), #main > .dl-out ~ :not(.dl-out, .path) { visibility: hidden; }
+#main:has(> .dl-out) { --covered: yes; } @container style(--covered: yes) { #main > :not(.dl-out, .path) { visibility: hidden; } }   /* asked of #main alone: "#main:has(…) > :not(…)" makes the browser look at every word on the page whenever anything on it changes */
 .dl-out > .dl-close { opacity: 1; right: var(--s-3); top: var(--s-3); height: var(--control-h); color: var(--ground-soft); z-index: 3; }
 .dl-out .dlg > .dl-close { display: none; }
 html[data-hangs] .dl-out > .dl-close { top: calc(44 * var(--u)); }
