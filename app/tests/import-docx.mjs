@@ -200,6 +200,7 @@ try {
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Water</w:t></w:r></w:p>
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>2.5 litres of milk</w:t></w:r></w:p>
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Line a</w:t><w:br/><w:t>Line b</w:t><w:br/><w:t>Line c</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:rPr><w:del/></w:rPr></w:pPr><w:del><w:r><w:delText>Deleted item</w:delText></w:r></w:del></w:p>
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>
       <w:tbl><w:tr><w:tc><w:tbl><w:tr><w:tc>
         <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Nested cell item</w:t></w:r></w:p>
@@ -219,6 +220,10 @@ try {
           <m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
           <m:r><m:t>, </m:t></m:r>
           <m:rad><m:deg><m:r><m:t>5</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad>
+          <m:r><m:t>, </m:t></m:r>
+          <m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName><m:e><m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:e></m:func>
+          <m:r><m:t>, </m:t></m:r>
+          <m:func><m:fName><m:r><m:t>ln</m:t></m:r></m:fName><m:e><m:d><m:e><m:r><m:t>x+1</m:t></m:r></m:e></m:d><m:d><m:e><m:r><m:t>x&#x2212;1</m:t></m:r></m:e></m:d></m:e></m:func>
         </m:oMath>
       </w:p>
     `;
@@ -230,9 +235,10 @@ try {
 
     assert.ok(allJson.includes('1. Water'), `Missing 1. Water: ${allJson}`);
     assert.ok(allJson.includes('2. 2.5 litres of milk'), `Item starting with "2.5" lost marker: ${allJson}`);
-    assert.ok(allJson.includes('3. Line a Line b Line c'), `Soft-break list item lost marker: ${allJson}`);
-    // Item 4 was empty numbered paragraph -> nested table item must be 5., shared abstractNum numId 2 must be 6.
-    assert.ok(allJson.includes('5. Nested cell item'), `Nested table item after empty item wrong: ${allJson}`);
+    const verseItem = ch.blocks.find((b) => b.kind === 'verse' && Array.isArray(b.lines) && b.lines[0]?.text === '3. Line a');
+    assert.ok(verseItem && verseItem.lines.length === 3, `Soft-break list item must keep verse lines AND marker "3. ": ${allJson}`);
+    // Tracked-deleted item must NOT advance counter; empty live numbered paragraph IS item 4 -> nested table item is 5., shared abstractNum is 6.
+    assert.ok(allJson.includes('5. Nested cell item'), `Tracked deletion shifted counter or nested table item wrong: ${allJson}`);
     assert.ok(allJson.includes('6. Continues shared abstractNum'), `Second numId sharing abstractNum must continue at 6.: ${allJson}`);
     assert.ok(allJson.includes('1.1 Legal clause'), `w:isLgl must format parent Roman as decimal 1.1: ${allJson}`);
     assert.ok(allJson.includes('(a\u2212b)/c'), `Unicode minus fraction must bracket numerator: ${allJson}`);
@@ -240,6 +246,8 @@ try {
     assert.ok(allJson.includes('(a\u00B1b)/(c\u00D7d)'), `Unicode ±/× fraction must bracket both: ${allJson}`);
     assert.ok(allJson.includes('\u221B(x)'), `Cube root must render as ∛(x): ${allJson}`);
     assert.ok(allJson.includes('root(5, y)'), `Higher root must render as root(5, y): ${allJson}`);
+    assert.ok(allJson.includes('sin((a+b)/2)'), `Function of fraction must wrap whole argument: ${allJson}`);
+    assert.ok(allJson.includes('ln((x+1)(x\u22121))'), `Function of product of parens must wrap whole argument: ${allJson}`);
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

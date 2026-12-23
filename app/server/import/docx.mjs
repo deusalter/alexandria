@@ -536,7 +536,7 @@ function resolveListMarker(numId, rawIlvl, numbering, state) {
     const k = parseInt(d, 10) - 1;
     const kSpec = getLvlSpec(k);
     const val = counters[k] !== undefined ? counters[k] : kSpec.start;
-    const fmt = spec.isLgl && k < ilvl ? 'decimal' : kSpec.numFmt;
+    const fmt = spec.isLgl && k <= ilvl ? 'decimal' : kSpec.numFmt;
     return formatNumberingValue(val, fmt, k, kSpec.lvlText);
   });
   const trimmed = rendered.trim();
@@ -546,15 +546,27 @@ function resolveListMarker(numId, rawIlvl, numbering, state) {
 
 // ---------- OMML Equation Formatting (m:oMath / m:oMathPara) ----------
 
-const MATH_OP_RE = /[\s+\-*/=<>^_\u2212\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2264\u2265\u2260\u2248\u2261\u2190-\u21FF,;]/;
-const MATH_SCRIPT_OP_RE = /[\s+\-*/=<>^_\u2212\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2264\u2265\u2260\u2248\u2261\u2190-\u21FF,;]/;
+const MATH_OP_RE = /[\s+\-*/=<>^_\u2013\u2014\u2212\u2217\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2227-\u222A\u2264\u2265\u2260\u2248\u2261\u2295\u2297\u2190-\u21FF,;]/;
 
-function wrapMathPart(s, forBase = false) {
+function isWrappedInSingleParens(s) {
+  if (!s || s.length < 2 || s[0] !== '(' || s[s.length - 1] !== ')') return false;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '(') depth += 1;
+    else if (s[i] === ')') {
+      depth -= 1;
+      if (depth === 0 && i < s.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function wrapMathPart(s) {
   const t = String(s || '').trim();
   if (!t) return '';
   if (t.length <= 1) return t;
-  if (/^\([^()]+\)$/.test(t)) return t;
-  return (forBase ? MATH_OP_RE : MATH_SCRIPT_OP_RE).test(t) ? `(${t})` : t;
+  if (isWrappedInSingleParens(t)) return t;
+  return MATH_OP_RE.test(t) ? `(${t})` : t;
 }
 
 function formatOmmlNode(node, depth = 0) {
@@ -632,7 +644,7 @@ function formatOmmlNode(node, depth = 0) {
     const fn = fmt(findFirstChild(node, 'fname')).trim();
     const arg = fmt(findFirstChild(node, 'e')).trim();
     if (!fn) return arg;
-    return arg ? (arg.startsWith('(') ? `${fn}${arg}` : `${fn}(${arg})`) : fn;
+    return arg ? (isWrappedInSingleParens(arg) ? `${fn}${arg}` : `${fn}(${arg})`) : fn;
   }
   if (tag === 'limlow') {
     const e = fmt(findFirstChild(node, 'e')).trim();
@@ -795,8 +807,13 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   let numId = pStyle?.numId;
   let ilvl = pStyle?.ilvl ?? 0;
   let isListItem = Boolean(numId && numId !== '0');
+  let isParagraphDeleted = false;
 
   if (pPr) {
+    const pMarkRPr = findFirstChild(pPr, 'rpr');
+    if (pMarkRPr && (findFirstChild(pMarkRPr, 'del') || findFirstChild(pMarkRPr, 'movefrom'))) {
+      isParagraphDeleted = true;
+    }
     const ol = findFirstChild(pPr, 'outlinelvl');
     if (ol) {
       const v = parseInt(getXmlAttr(ol, 'val') || '', 10);
@@ -1018,9 +1035,9 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   }
   walkInlineChildren(pNode);
 
-  // Detect verse-like line breaks if >= 2 manual line breaks with short lines (never reclassify list items as verse)
+  // Detect verse-like line breaks if >= 2 manual line breaks with short lines
   let isVerse = false;
-  if (brCount >= 2 && role === 'body' && !isListItem) {
+  if (brCount >= 2 && role === 'body') {
     const preview = normalizeDocxSegments(segments, { preserveBreaks: true });
     const lines = preview.text.split('\n').map((l) => l.trim()).filter(Boolean);
     if (lines.length >= 3) {
@@ -1031,13 +1048,21 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   }
 
   const normalized = normalizeDocxSegments(segments, { preserveBreaks: isVerse });
-  if (isListItem && numbering && numState) {
-    // Always advance the list counter even for empty numbered paragraphs (matching Word),
-    // and always prepend the marker to non-empty items (even if text starts with "2.5" or "A.").
+  if (isListItem && numbering && numState && !isParagraphDeleted) {
+    // Advance the list counter for live numbered paragraphs (including truly empty ones, but never tracked-deleted/moved paragraphs),
+    // and always prepend the marker to non-empty items (including verse items, keeping their line breaks intact).
     const marker = resolveListMarker(numId, ilvl, numbering, numState);
     if (marker && normalized.text) {
       const shift = marker.length;
       normalized.text = marker + normalized.text;
+      if (Array.isArray(normalized.lines) && normalized.lines.length > 0) {
+        const first = normalized.lines[0];
+        if (typeof first === 'string') {
+          normalized.lines = [marker + first, ...normalized.lines.slice(1)];
+        } else if (first && typeof first === 'object') {
+          normalized.lines = [{ ...first, text: marker + (first.text || '') }, ...normalized.lines.slice(1)];
+        }
+      }
       normalized.em = normalized.em.map(([s, e]) => [s + shift, e + shift]);
       normalized.strong = normalized.strong.map(([s, e]) => [s + shift, e + shift]);
       normalized.sc = normalized.sc.map(([s, e]) => [s + shift, e + shift]);
