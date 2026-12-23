@@ -34,6 +34,11 @@ checks.push(() => check('while an answer is on its way what you type goes nowher
   for (const key of [null, 'Alt+c']) { await put(p, 'Line 2'); if (key) { await panel(p, key); await put(p, 'Line 2'); } await p.keyboard.press('Alt+a'); await p.keyboard.type('And then'); equal([await within(p), await text() === before], [true, true], 'the keys are the dialogue\'s, ' + (key || 'no panel')); }
   answer(); await p.waitForSelector('.dlg .dl-line:focus'); await p.keyboard.type('And then'); equal([await p.inputValue('.dlg .dl-line'), await text() === before, a.files()['01'] === was], ['And then', true, true], 'asked on');
 }));
+checks.push(() => check('the words still chosen, Alt A goes back to the question that waits; other words are a new one', async () => {
+  const { p } = await open(); await p.route('**/api/summon', () => {}); await put(p, 'Line 2', true); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); await p.evaluate(() => { document.querySelector('.dlg').dataset.first = ''; });
+  await put(p, 'Line 2', true); await p.keyboard.press('Alt+a'); equal([await within(p), await p.locator('.dlg[data-first] .ans-pulse').count(), await p.locator('.dlg').count()], [true, 1, 1], 'the same one');
+  await put(p, 'Line 4', true); await p.keyboard.press('Alt+a'); await p.waitForSelector('.dlg:not([data-first]) .dl-line:focus');
+}));
 checks.push(() => check('with no agent on this computer the words you chose stay as they are', async () => {
   const { a, p, text } = await open(false), before = await text(), was = a.files()['01'];
   for (const key of [null, null, 'Alt+c']) {   // the first time it is still being found out, then it is known
