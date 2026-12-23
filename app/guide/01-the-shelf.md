@@ -1,6 +1,6 @@
 # The shelf
 
-Alexandria is a place for the books you read, the ones you write, and what you think on the way from one to the other. This book is about the place. It is short, and you can try everything in it as you go, because you are standing there already.
+Alexandria begins with a shelf. On it are the books you read and the ones you write, and with them is kept what you think on the way from one to the other. This book is about the whole place. It is short, and you can try everything in it as you go, because you are standing there already.
 
 Your books stand in the Library, each about as thick as it is long and bound in a cloth of its own. The arrow keys walk along the shelf, and the book you have come to is named below it. *Enter* opens it at the line where you stopped.
 
