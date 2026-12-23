@@ -15,9 +15,9 @@ const send = async (method, url, body) => { const r = await fetch(srv.baseUrl + 
 
 /** The Studio with a draft of its own, the caret at its end. answer(n) is what is found beside the nth paragraph asked about. */
 async function writing(title, answer) {
-  const app = await openWatched(browser, srv), { page } = app, asked = [];
   const { manuscript: { id: ms } } = await send('POST', '/api/manuscripts', { title, kind: 'essay' });
   await send('PUT', `/api/manuscripts/${ms}/chapters/01`, { title, text: 'The tide was out.' });
+  const app = await openWatched(browser, srv), { page } = app, asked = [];
   await page.route('**/api/connections/while-writing', async (r) => {
     asked.push(r.request().postDataJSON().paragraph);
     const said = await answer(asked.length);
