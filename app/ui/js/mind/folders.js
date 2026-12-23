@@ -364,7 +364,7 @@ async function folderMenu(P, button) {
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
-  (P.col.querySelector('.nc-here') || P.col.querySelector('.nc-day')).after(box);
+  (P.col.querySelector('.nc-here') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
   // Taking the box away takes the focus from it, so leaving is the one way out.

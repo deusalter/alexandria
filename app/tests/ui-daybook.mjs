@@ -279,6 +279,28 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
 
+  await runner.check('marks in several chapters stand in the order of the book, also before you have opened it', async () => {
+    const { texts } = (await call('GET', '/api/works/' + (await page.evaluate(() => ALEXANDRIA.works[0].id)) + '/texts?include=blocks')).body,
+      long = t => t.blocks.filter(b => b.kind !== 'head' && b.kind !== 'h' && (b.text || '').length > 24);
+    const [one, two] = texts, last = long(two).at(-1);
+    must(texts.length > 1 && long(one).length && last, 'the book of this check has too few words');
+    // The later one first, and after its words a note that quotes nothing.
+    for (const [t, b] of [[two, last], [one, long(one)[0]]]) {
+      const made = await call('POST', '/api/annotations', { textId: t.id, block: b.id, quote: b.text.slice(2, 22), start: 2, end: 22, kind: 'highlight' });
+      must(made.status < 300, JSON.stringify(made));
+    }
+    must((await call('POST', '/api/annotations', { textId: two.id, block: last.id, quote: '', start: 23, end: 23, kind: 'note', note: 'Read this chapter again.' })).status < 300, 'the note was not taken');
+    await page.reload();
+    await at('/marks');
+    await page.waitForFunction(() => document.querySelectorAll('.db-note').length === 5);
+    must(!(await page.evaluate(() => ALEXANDRIA.isWorkTextsLoaded(ALEXANDRIA.works[0].id))), 'the whole book is here, so this checks nothing');
+    const rows = await page.locator('.db-note').evaluateAll(all => all.map(r => ({ from: r.querySelector(':scope > .db-from')?.textContent || '', link: !!r.querySelector('a'), said: r.textContent })));
+    const named = rows.filter(r => r.from).map(r => r.from), places = [one, two].map(t => named.findIndex(n => n.includes(t.title)));
+    must(named.length === 2 && places[0] === 0 && places[1] === 1, 'each chapter is not named once, in the order of the book: ' + JSON.stringify(rows));
+    must(rows.at(-2).said.includes(last.text.slice(2, 22)) && rows.at(-1).said.includes('Read this chapter again.'), 'the last words of the book do not stand last: ' + JSON.stringify(rows));
+    must(rows.every(r => r.link), 'a note does not lead to its book: ' + JSON.stringify(rows));
+  });
+
   await runner.check('an agent can put the days in another order', async () => {
     await at();
     await page.evaluate(() => {

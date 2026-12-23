@@ -51,7 +51,7 @@ export function mount(main, r, ctx) {
       entry: beside ? null : kind,
       book: (beside && path) || null,
       only: beside ? kind : (kind ? null : asked.list || null),
-      order: asked.order,
+      order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
   }
   ctx.onKey(['n', 'N'], () => newNote(P));

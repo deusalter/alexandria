@@ -146,6 +146,7 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
+const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it. */
@@ -158,7 +159,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   if (only !== 'entries')
     for (const a of A.annotations)
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
-  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id < y.id ? 1 : -1));
+  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
   if (only === 'marks') asRead(days);
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
@@ -407,19 +408,23 @@ function theirs(m) {
         ),
   );
 }
-/** The marks of one day by book, the book you marked last first, and in each as you read it. */
+/** The marks of one day by book, the book you marked last first, and in each as you read it. A book you have not opened
+    since the app began has only its marked chapters here: they stand in their order among all texts. */
 function asRead(days) {
   const first = new Map(),
+    chapter = new Map(A.texts.map((t, i) => [t.id, i])),
     of = x => x.date + ' ' + x.a.workId,
-    at = ({ a }) => [(A.get(a.workId)?.anchorTexts || []).indexOf(a.textId), +String(a.target || a.block || '').split(':').pop() || 0, a.start || 0];
+    // A note at the foot has no number of its own among the paragraphs: it comes after them.
+    at = ({ a }) => [chapter.get(a.textId) ?? -1, a.target === a.textId ? 0 : +(/:(\d+)$/.exec(a.target || a.block || '')?.[1] ?? Infinity), a.start || 0];
+  for (const id of new Set(days.map(x => x.a.workId))) if (A.get(id) && A.isWorkTextsLoaded(id)) (A.get(id).anchorTexts || []).forEach((t, i) => chapter.set(t, i));
   days.forEach((x, i) => first.has(of(x)) || first.set(of(x), i));
   days.sort((x, y) => {
     const [p, q] = [at(x), at(y)];
-    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || p[1] - q[1] || p[2] - q[2] || (x.id < y.id ? -1 : 1);
+    return first.get(of(x)) - first.get(of(y)) || p[0] - q[0] || (p[1] === q[1] ? 0 : p[1] - q[1]) || p[2] - q[2] || counted.compare(x.id, y.id);
   });
 }
 /** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
-    'over' them, or 'said' already. */
+    'over' them, or 'said' already. A note without words of the book leads there by its name in any case. */
 function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
@@ -436,7 +441,7 @@ function inBook(a, alone, source = 'under') {
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
   row.append(
-    h('div', { class: 'live-hn-actions db-do' }, source === 'under' ? h('a', { class: 'db-from', href }, where || 'Open') : null, noteActions(a, row, redraw)),
+    h('div', { class: 'live-hn-actions db-do' }, source === 'under' || (source === 'said' && !quote) ? h('a', { class: 'db-from', href }, where || 'Open') : null, noteActions(a, row, redraw)),
   );
   return row;
 }
