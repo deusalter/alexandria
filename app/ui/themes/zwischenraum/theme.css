@@ -69,6 +69,8 @@ html[data-theme=zwischenraum] .reading-body { padding-top: 70px; }
 html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure: 59ch; }
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
+/* The leaf's inner margin: the agents' film lies on the cloth, clear of it. */
+html[data-theme=zwischenraum] :is(.book, .writing-page):not(.narrow) .margin.left { margin-right: clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 52px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /* a book beside a manuscript is on a lit leaf too */
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
@@ -278,12 +280,27 @@ html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-t
 /* set horizontally and turned, so an apostrophe stays in the line; a long title wraps onto a second line, never cut */
 
 /* furniture: the leaf under the lamp, pinned; edge-lettering down its side */
+.z-tack { position: absolute; width: calc(5 * var(--u, 1px)); height: calc(5 * var(--u, 1px)); border-radius: 50%; background: #6d675b; box-shadow: 0 1px 0 rgba(255, 255, 255, .5); } html[data-light=night] .z-tack { background: #8d8574; box-shadow: 0 1px 1px #000; }
 .z-leaf { position: absolute; background: var(--leaf); box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 40px 120px rgba(0,0,0,.7); }
-html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #2a2927; }
+html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #35322c, 0 30px 90px rgba(0, 0, 0, .6); }
 .z-lamp { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 70% at 50% 30%, rgba(255, 238, 200, .07), transparent 70%); }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
-html[data-theme=zwischenraum] { --page-fade: 0px; }
+/* The words fade into the paper, and the paper keeps its clean edge: a strip of its colour lies over them at the head and the foot of the window. */
+html[data-theme=zwischenraum] { --page-fade: 0px; --z-ink: #0B0B0A; }
+html[data-theme=zwischenraum] :is(.book:not(.turned), .writing-page)::before, html[data-theme=zwischenraum] :is(.book:not(.turned), .writing-page)::after { content: ''; display: block; height: 38px; z-index: 2; pointer-events: none; background: linear-gradient(to var(--to, top), var(--leaf), transparent) var(--z-l, 0) 0 / var(--z-w, 0) 100% no-repeat, linear-gradient(to var(--to, top), var(--z-ink), transparent) 0 0 / var(--z-l, 0) 100% no-repeat; }
+html[data-theme=zwischenraum] .book:not(.turned) { display: flow-root; }   /* the strip’s margins stay inside */
+html[data-theme=zwischenraum] .book:not(.turned)::before { --to: bottom; position: sticky; top: 0; margin: var(--z-t, 0) 0 calc(-38px - var(--z-t, 0px)); }
+html[data-theme=zwischenraum] .book:not(.turned)::after { position: sticky; bottom: 0; margin: calc(var(--z-b, 0px) - 38px) 0 calc(-1 * var(--z-b, 0px)); }   /* at a chapter’s end it lies on the empty foot of the sheet, under the last line */
+html[data-theme=zwischenraum] .writing-page::before { --to: bottom; position: absolute; inset: 0 0 auto; opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); }
+html[data-theme=zwischenraum] .writing-page.cut::before { opacity: 1; }
+/* Once the words have moved, the sheet has too: its upper edge and its pins are above the window. */
+html[data-theme=zwischenraum] .writing-page.cut .z-leaf { box-sizing: content-box; margin-top: calc(-2px - var(--z-t, 0px)); padding-top: calc(var(--z-t, 0px) + 2px); }
+html[data-theme=zwischenraum] .writing-page.cut .z-tack { visibility: hidden; }
+/* the dotted line runs from the dark cloth onto the lit leaf: a tone between, seen on both */
+html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-claude { stroke: color-mix(in oklab, var(--p-claude) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-codex { stroke: color-mix(in oklab, var(--p-codex) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-antigravity { stroke: color-mix(in oklab, var(--p-antigravity) 52%, #3d3934); }
+html[data-theme=zwischenraum] .book .tethers .no { fill: var(--ink-soft); }   /* on paper, where the agents' pale inks for the cloth are not seen */
+html[data-theme=zwischenraum] .writing-page::after { position: absolute; inset: auto 0 0; }
 /* what an agent signs beside a draft by day: its film colour, dark enough for the lit leaf */
 html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=claude] { --hand: color-mix(in srgb, var(--p-claude) 36%, #1e1c19); }
 html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=codex] { --hand: color-mix(in srgb, var(--p-codex) 36%, #1e1c19); }

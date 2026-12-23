@@ -2,6 +2,7 @@
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
 import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
+import { directionOf, EAST, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
@@ -29,6 +30,36 @@ export function lines(state, from, to) {
     if (line.to >= to || line.number === doc.lines) return out;
   }
 }
+
+// ---- which way each runs ----
+// A paragraph runs the way of its first letter, and the lines after a single break run with it. One without letters
+// (empty, or a number) runs as the one before it; the first of all as the first that has letters.
+const joins = (x) => x.kind === 'line' || (x.kind === 'q' && x.prev === 'q');
+const FAR = 400;                                    // how many lines are looked through, up or down
+function begins(state, line) {
+  const doc = state.doc; let found = null, n = line.number - 1;
+  for (const least = Math.max(1, n - FAR); n >= least; n--) { const t = doc.line(n).text; if (!t.trim()) { if (found) return found; } else if (!DEF.test(t)) found = directionOf(t) || found; }
+  if (found) return found;
+  for (n = line.number; n <= Math.min(doc.lines, line.number + FAR); n++) { const t = doc.line(n).text; found = DEF.test(t) ? null : directionOf(t); if (found) return found; }
+  return 'ltr';
+}
+// Characters alone could be Chinese or Japanese: they are of the language of what stands above them, or else below.
+function around(state, line) {
+  const doc = state.doc, tell = (n) => { const lang = languageOf(doc.line(n).text); return EAST.test(lang) ? lang : null; }; let found = null;
+  for (let n = line.number - 1; !found && n >= Math.max(1, line.number - FAR); n--) found = tell(n);
+  for (let n = line.number + 1; !found && n <= Math.min(doc.lines, line.number + FAR); n++) found = tell(n);
+  return found || 'zh';
+}
+// all: what lines() gave. Fills in x.dir and x.lang for each that shows.
+export function directions(state, all) {
+  if (!all.length) return all; const first = all[0].line, over = first.number > 1 && state.doc.line(first.number - 1); let was = begins(state, first);
+  const whole = !!over && !all[0].e && !!over.text.trim() && !DEF.test(over.text) && !state.field(places).some((e) => e.pos === over.from);   // it goes on from the line above
+  let own = whole ? was : null;                     // the way of the paragraph we are in, once a letter has told it
+  for (const x of all) { if (x.hidden) continue; if (!(joins(x) || (x === all[0] && whole))) own = null; own ||= directionOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); x.dir = own || was; was = x.dir; x.lang = languageOf(x.e ? x.line.text.slice(x.e.len) : x.p ? x.p.caption : x.line.text); if (x.lang === 'zh') x.lang = around(state, x.line); }
+  return all;
+}
+// The way the paragraph at a position runs.
+export const directionAt = (state, pos) => directions(state, lines(state, pos, pos)).findLast((x) => !x.hidden)?.dir || 'ltr';
 
 // ---- what stands inside a line ----
 // em, strong: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
@@ -67,7 +98,7 @@ class Whole extends RangeValue {} const WHOLE = new Whole();
 export function setting(o = {}) {
   const draw = (view) => {
     const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = lines(st, from, to);
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to));
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
@@ -79,7 +110,7 @@ export function setting(o = {}) {
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
-      attributes.class = cls.join(' '); deco.push(Decoration.line({ attributes }).range(line.from));
+      attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
