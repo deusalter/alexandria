@@ -12,6 +12,8 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* What is only shown runs the way of its first letter; in a panel each line keeps its place at the left. */
+.desk-then :is(.cm-line, .ed-opening) { unicode-bidi: plaintext; } .desk-panel :is(.pp-t, .pp-line, .pp-what) { unicode-bidi: plaintext; text-align: left; } .desk-panel input, .pp-find { text-align: left; }
 /* A picture as it will stand in print, and its caption, written in place. */
 .writing-page .ed-picture { text-align: center; text-indent: 0; text-wrap: balance; font-size: .88em; line-height: 1.45; padding: var(--line) calc(6px + 1.5em); }
 .writing-page .ed-plate { display: block; margin: 0 -1.5em .7em; cursor: default; } .writing-page .ed-plate img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(var(--measure) * 1.1); margin: 0 auto; user-select: none; } .writing-page .ed-plate img.sized { width: min(calc(var(--w) * 1px), 100%, calc(var(--measure) * 1.1 * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); }
@@ -54,7 +56,8 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 
 /* While you write, nothing else is on the screen. */
 .desk-host .read-foot .middle, .desk-host .read-thread, .writing-page .margin > *, .writing-page .tethers, .writing-page .furniture { transition: opacity var(--m-2, 240ms) var(--ease); }
-.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; pointer-events: none; }
+.desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; }
+html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .read-foot .middle, .read-thread, .margin > :not(:focus-within), .tethers), :is(body.writing, body:has(.desk-host.waking)) #head:not(:focus-within) { pointer-events: none; }   /* what is not seen cannot be pressed */
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }
 
 /* Contents: the structure, each chapter with a line as long as it is. */

@@ -89,12 +89,14 @@ function settle() {
   closing = setTimeout(async () => {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
-    await show();
-    const n = added.length, left = asked().length;
-    const hlNote = highlightsLine(hlSummary);
+    // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
+    const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
     added = []; shown = 0;
     hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
-    const msg = [(!line && n) ? `${count(n, 'book')} added.` : '', hlNote, (!line && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    await drawn;
+    const away = !there && !line, left = asked().length;
+    const hlNote = highlightsLine(heard);
+    const msg = [(away && n) ? `${count(n, 'book')} added.` : '', hlNote, (away && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, 6000);
     tell();
   }, 200);
