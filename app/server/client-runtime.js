@@ -1,4 +1,5 @@
   // ---------------------------------------------------------------------------------------------
+  /* global A */ // what server/corpus.mjs puts before this
   // Helpers. All are non-enumerable, so JSON.stringify(ALEXANDRIA) is still pure data.
   // Every id in the corpus is globally unique; the helpers below resolve any of them.
   // ---------------------------------------------------------------------------------------------
