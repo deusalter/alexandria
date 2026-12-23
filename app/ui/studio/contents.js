@@ -71,10 +71,12 @@ export function makeContents(o) {
   // ---- changing it ----
   // A scene at the edge of its chapter goes on into the next one, however long you hold the key; leap: a chapter at a time.
   function next(r, d) { let i = r.i + d; const l = st().field(places); while (l[i] && l[i].kind !== 'chapter') i += d; return l[i] ? section(st(), i) : null; }
-  // What you move takes the place along that Esc goes back to, when that is in it.
+  // What you move takes the place along that Esc goes back to, when that is in it, and one undo gives it back too.
+  let trail = []; const mark = () => { if (was) trail.push({ doc: st().doc, sel: was.sel, top: was.top }); };
+  function wound() { const t = was && trail.findLast((x) => x.doc.eq(st().doc)); if (t) { was.sel = t.sel; was.top = t.top; } }
   function send(t, r) {
-    const s = section(st(), r.i), { from, to } = r.scene != null ? scenes(st(), s)[r.scene] : { from: s.name, to: section(st(), r.i + reach(st(), r.i) - 1).end }, at = was ? was.sel.main.head : -1;
-    view.dispatch({ ...t, scrollIntoView: false }); if (at >= from && at <= to) was.sel = EditorSelection.cursor(Math.min(st().selection.main.head + at - from, st().doc.length));
+    const s = section(st(), r.i), { from, to } = r.scene != null ? scenes(st(), s)[r.scene] : { from: s.name, to: section(st(), r.i + reach(st(), r.i) - 1).end }, at = was ? was.sel.main.head : -1; mark();
+    view.dispatch({ ...t, scrollIntoView: false }); if (at >= from && at <= to) { was.sel = EditorSelection.single(Math.min(st().selection.main.head + at - from, st().doc.length)); was.top = null; } mark();
   }
   function shift(d, leap) {
     const r = rows[on]; if (!r) return; const state = st(); let t = null, key = r.key;
@@ -90,7 +92,7 @@ export function makeContents(o) {
     const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); name.focus(); if (kind === 'chapter') names.fill();
   }
   // The word that was pressed goes away with its message: the list has the keys again.
-  const undone = (key) => { o.undo(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
+  const undone = (key) => { o.undo(); wound(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
   function take() {
     const r = rows[on]; if (!r || r.scene != null) return; const t = remove(st(), r.i), what = r.s.title.trim() || o.generic(r.i, st()); if (!t) return; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
     o.say(r.s.kind === 'part' ? 'Removed. Its chapters stay.' : `Removed ${what}.`, { word: 'Undo', fn: () => undone(r.key) });
@@ -100,7 +102,7 @@ export function makeContents(o) {
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
     if (k === 'Escape') { done(); if (drag) return drop(false); if (!inList && e.target.matches('input, textarea')) { e.target.blur(); list.focus({ preventScroll: true }); return; } if (was) o.back(was); was = null; return close(); }
-    if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); (k.toLowerCase() === 'y' || e.shiftKey ? o.redo : o.undo)(); draw(rows[on]?.key); return; }
+    if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(k) && inList) { done(); (k.toLowerCase() === 'y' || e.shiftKey ? o.redo : o.undo)(); wound(); draw(rows[on]?.key); return; }
     if (k === 'Enter' && e.target.matches('input')) { done(); e.target.blur(); if (e.target === name) { was = null; const r = rows[on]; close(true); o.go(into(r)); } else list.focus({ preventScroll: true }); return; }
     if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') was ||= o.spot();
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
@@ -129,7 +131,7 @@ export function makeContents(o) {
   list.addEventListener('focus', () => { gap.hidden = true; });
 
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; was = o.spot(); open = true; el.hidden = false; resize(); rows = []; draw(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; was = o.spot(); trail = []; open = true; el.hidden = false; resize(); rows = []; draw(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); open = false; clearTimeout(wait); el.hidden = true; if (!quiet) o.onClose(from); else o.onClose(null); }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); if (rows[on]?.s.n === n) names.fill(); };

@@ -98,7 +98,7 @@ export function mount(host, route, ctx) {
   const air = () => Math.round(geo.line * 2.75);
   function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
-  function back(p) { view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
+  function back(p) { if (p.top == null) return go(p.sel.main.head, { focus: false, y: geo.H * .42 }); /* it has gone elsewhere */ view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
 
   // ---- what stays while you write ----
