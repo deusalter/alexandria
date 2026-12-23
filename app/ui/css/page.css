@@ -73,7 +73,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .note-conflict .nc-acts button:hover, .book .note-conflict .nc-acts button:focus-visible { color: var(--ink); }
 .book .note:has(.note-conflict) .note-acts { display: none; } .book .note:focus-within .note-acts { position: static; }   /* while you write, the next note makes room for it */
 .book .fnote { font-family: var(--f-text); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; }
-.book .fpara { margin: 0; } .book .fpara + .fpara { text-indent: 1.2em; }
+.book .fpara { margin: 0; text-wrap: pretty; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
