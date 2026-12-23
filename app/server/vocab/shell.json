@@ -501,7 +501,7 @@
       "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
       "params": {
         "graph": {
-          "type": "enum",
+          "type": "enum", "mustHold": true,
           "required": false,
           "values": ["planet", "cloisonne", "murmuration"],
           "description": "Which graph; the open one if left out."
