@@ -13,7 +13,7 @@ import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '.
 import { findGone } from './gone.mjs';
 import { hasWords, mend } from './mend.mjs';
 import { nameFor } from './names.mjs';
-import { rebuildParts } from './rebuild.mjs';
+import { ownFileStamp, rebuildParts } from './rebuild.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
 
 export const STATE_REL = ['.alexandria', 'check.json'];
@@ -197,8 +197,9 @@ async function offerBooks(base, items, before, { full, until, backups }) {
   const asked = [];
   for (const item of items) {
     const was = known.get(item.id);
+    item.source = await ownFileStamp(base, item.dir);
     const ofOwn = was?.fix.kind === 'book' && !was.fix.whole && !Object.keys(was.fix.from).length;
-    if (!full && was && was.stamp === item.stamp && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
+    if (!full && was && was.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
     const own = item.whole ? [] : (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
     asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
@@ -335,7 +336,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   let was = new Map();
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
-    gone = await findGone(base, { files: all, unread, known: gone, settled, since: before.checkedAt, inCloud, now });
+    gone = await findGone(base, { files: all, unread, known: gone, settled, wasRead: (rel) => rel in before.files, since: before.checkedAt, inCloud, now });
     // A program that saves by moving files about may be in the middle of it.
     if (Object.keys(gone).length && retryMs > 0 && !doubtful.length) await new Promise((done) => setTimeout(done, retryMs));
     for (const rel of Object.keys(gone)) if (await statOrNull(path.join(base, rel))) delete gone[rel];
