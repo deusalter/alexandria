@@ -49,6 +49,16 @@ await put(dir, note("Alone (Work PC's conflicted copy 2024-05-01)"), 'The page i
 await put(dir, note('Tide'), 'High.\n');
 await put(dir, note("Tide (Work PC's conflicted copy 2024-05-01)"), 'Low.\n');
 await put(dir, note('Volume.part/Inside'), 'In a folder with an odd name.\n');
+await put(dir, note('Guide'), 'For all of them.\n');
+await put(dir, note('Guide-LAPTOP-GAMING'), 'For that one.\n');
+await put(dir, note('Guide-LAPTOP-4F7Q2K9B'), 'For all of them, as OneDrive kept it.\n');
+// A draft, with files that you put there yourself.
+const draft = (name) => `manuscripts/ms-salt/${name}`;
+await put(dir, draft('manuscript.json'), JSON.stringify({ id: 'ms-salt', title: 'Salt', kind: 'novel', parts: [], chapters: [{ id: 'ms-salt/01', n: 1, title: 'Quay', file: '01-quay.md' }] }));
+await put(dir, draft('manuscript (1).json'), JSON.stringify({ id: 'ms-salt', title: 'Salt, older', kind: 'novel', parts: [], chapters: [] }));
+await put(dir, draft('01-quay.md'), 'The quay.\n');
+await put(dir, draft('01-quay 2.md'), 'The quay, as iCloud kept it.\n');
+for (const [name, text] of [['Rome', 'The first time.'], ['Rome 2', 'The second time.'], ['Rome (3)', 'The third time.'], ['Rome-iMac', 'About a computer there.']]) await put(dir, draft(`${name}.md`), `${text}\n`);
 
 let srv = null;
 try {
@@ -85,19 +95,28 @@ try {
   await check('looking for two versions moves none of your entries away, and still finds the real copies', async () => {
     const { conflicts } = await ask('POST', '/api/sync/scan');
     assert.deepEqual(conflicts.map((c) => c.otherRelPath).sort(),
-      [note("Tide (Work PC's conflicted copy 2024-05-01)"), yours('2025-04-02-walk 2')].sort());
+      [note("Tide (Work PC's conflicted copy 2024-05-01)"), note('Guide-LAPTOP-4F7Q2K9B'), yours('2025-04-02-walk 2'), draft('01-quay 2.md'), draft('manuscript (1).json')].sort());
     const there = await fs.readdir(path.join(dir, 'memory', 'yours'));
     for (const name of own) assert.ok(there.includes(name), `${name} is still in its place`);
     assert.ok(!there.includes('2025-04-03-swim 2.md'), 'A copy that says the same goes to the trash, as before');
   });
 
   await check('a note is left out only beside the note it was copied from', async () => {
-    const expected = ["Alone (Work PC's conflicted copy 2024-05-01).md", 'Setup-iMac.md', 'Setup.md', 'Tide.md', 'Volume.part/Inside.md'];
+    const expected = ["Alone (Work PC's conflicted copy 2024-05-01).md", 'Guide-LAPTOP-GAMING.md', 'Guide.md', 'Setup-iMac.md', 'Setup.md', 'Tide.md', 'Volume.part/Inside.md'];
     assert.deepEqual(await notes(), expected);
     const labels = await until(inGraph, (l) => l.includes('Inside'));
     for (const label of ['Setup-iMac', 'Inside']) assert.ok(labels.includes(label), `${label} is in the graph: ${labels}`);
     assert.equal(labels.filter((l) => /^Alone/.test(l)).length, 1);
     assert.equal(labels.filter((l) => /^Tide/.test(l)).length, 1);
+  });
+
+  await check('files you put into a draft are chapters, whatever their names; a copy of a chapter the app named is not', async () => {
+    const { texts } = await ask('GET', '/api/manuscripts/ms-salt/draft');
+    assert.deepEqual(Object.values(texts).map((t) => t.text).sort(), ['About a computer there.\n', 'The first time.\n', 'The quay.\n', 'The second time.\n', 'The third time.\n']);
+    const corpus = await ask('GET', '/api/corpus.json');
+    assert.equal(corpus.manuscripts.find((m) => m.id === 'ms-salt').chapters.length, 5);
+    const { conflicts } = await ask('POST', '/api/sync/scan');
+    assert.deepEqual(conflicts.map((c) => c.otherRelPath).filter((p) => p.startsWith('manuscripts/')).sort(), [draft('01-quay 2.md'), draft('manuscript (1).json')]);
   });
 
   await check('a copy is shown once the page it came from is gone', async () => {
@@ -127,6 +146,7 @@ try {
     const rain = (l) => l.filter((s) => /rain/.test(s));
     assert.equal(rain(await until(entries, (l) => rain(l).length === 2)).length, 2);
     assert.deepEqual((await bringIn()).syncCopies, report.syncCopies, 'And again when nothing is new');
+    assert.equal(report.notesImported, here.length, 'as many as Notes shows');
   });
 
   await check('every copy kept beside an entry or a note that changed in both places is shown, also the third of one day', async () => {
