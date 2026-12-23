@@ -172,8 +172,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
-  const saved = store.get('last.' + surface, null);
-  if (canOpen(saved)) return saved;
+  const saved = [surface === 'reader' && store.get('visiting', null)?.textId, store.get('last.' + surface, null)].find(id => id && canOpen(id));
+  if (saved) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {
