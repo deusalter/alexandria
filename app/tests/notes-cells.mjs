@@ -1,7 +1,7 @@
 // A table in a note is written one cell at a time: the cell you press, and from there with Tab, Enter and the arrows. Only
 // that cell changes in the file. Real keys and a real mouse; then forty thousand cells at random. The words are invented.
 import { openBare, equal, ok } from './helpers/bare.mjs';
-import { addRow, begun, cellAt, placeIn, readCell, rowsOf, writeCell } from '../ui/js/mind/cells.js';
+import { addRow, begun, cellAt, fill, placeIn, readCell, rowsOf, writeCell } from '../ui/js/mind/cells.js';
 
 // → what went wrong, or ''
 function trial(seed, many) {
@@ -18,6 +18,8 @@ function trial(seed, many) {
     if (writeCell(src, r, c, readCell(rows[r], c)) !== src) return tell('the same words change it');
     if (rows[r].cells[c]) { const n = rnd(readCell(rows[r], c).length + 1), at = cellAt(src, placeIn(src, r, c, n)); if (at.r !== r || at.c !== c || at.n !== n) return tell('another place than letter ' + n + ', ' + JSON.stringify(at)); }
     if (rowsOf(addRow(src)).at(-1).cells.length !== rows.cols) return tell('an added line');
+    const lines = some(1 + rnd(3), () => some(1 + rnd(3), () => pick(NEW).replace(/\s*\n\s*/g, ' ').trim())), full = rowsOf(fill(src, r, c, lines)), row = (i) => (r || !i ? r + i : i + 1);
+    for (const [i, row0] of full.entries()) if (i !== 1) for (let j = 0; j < full.cols; j++) { const put = lines.findIndex((_, y) => row(y) === i), w = put < 0 ? undefined : lines[put][j - c], was = w ?? (rows[i] ? readCell(rows[i], j) : ''); if (readCell(row0, j) !== was.replaceAll('\\|', '|')) return tell(`pasted ${JSON.stringify(lines)}: the cell ${i},${j} reads ${JSON.stringify(readCell(row0, j))}`); }
   }
   return '';
 }
@@ -54,6 +56,7 @@ await Promise.all([
     await keys(p, 'Enter', 'Tab'); equal(await at(p), '|', 'a new line'); const more = BEDS.replace('| 12 |\n', '| 12 |\n|  |  |  |\n'); equal(await now(p), more, 'in the file'); await p.keyboard.type('Upper'); await keys(p, 'Tab'); await p.keyboard.type('garlic'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |'), 'written'); await keys(p, 'Enter'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |\n|  |  |  |'), 'the next one'); await p.keyboard.type('x'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |\n| x |  |  |'), 'it begins where this one began');
     await keys(p, 'Backspace', 'Enter'); equal(await now(p), more.replace('|  |  |  |', '| Upper | garlic |  |'), 'an empty one goes'); equal(await at(p), 'not a cell: |', 'and you are below the table'); await p.keyboard.type('So.'); equal(await now(p), more.replace('|  |  |  |\n', '| Upper | garlic |  |\n\nSo.\n'), 'writing on');
     await keys(p, 'Escape', ...Array(12).fill('Control+z')); equal(await now(p), BEDS, 'all of it undone');
+    await cell(p, '12').click(); await p.evaluate(() => { const data = new DataTransfer(); data.setData('text/plain', '14\tin June\r\n9\t\r\n'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }); equal(await now(p), 'Four beds.\n\n| Bed    | Spring      | Summer |  |\n| ------ | ----------- | -----: | --- |\n| Lower  | broad beans | **squash** |  |\n| Middle | onions      | 14 | in June |\n|  |  | 9 |  |\n\nThat is all.\n', 'cells of a spreadsheet go into cells'); await keys(p, 'Control+z'); equal(await now(p), BEDS, 'and one undo takes them back');
   }),
   t.runner.check('arrows go from cell to cell, into the table and out; an empty line goes with Backspace, and nothing is joined to a table', async () => {
     const p = await lay(BEDS); await p.click('.sheet > p'); await keys(p, 'Home', 'ArrowDown'); equal(await at(p), '|Bed', 'in from above'); await keys(p, 'ArrowDown', 'ArrowDown'); equal(await at(p), '|Middle', 'down'); await keys(p, 'End', 'ArrowRight'); equal(await at(p), '|onions', 'on'); await keys(p, 'ArrowLeft'); equal(await at(p), 'Middle|', 'and back');

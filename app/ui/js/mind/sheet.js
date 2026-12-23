@@ -176,6 +176,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       }
     });
     box.addEventListener('keydown', keys);
+    if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
   }
   function close() {
     if (!open) return void (stale && paint());

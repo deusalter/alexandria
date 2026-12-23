@@ -66,7 +66,7 @@ function put(src, rows, r, c, said) {
   if (!cells[c]) {
     // a line that ends before this cell
     const end = line.trimEnd().length,
-      shut = /(?<!\\)\|$/.test(line.trimEnd());
+      shut = end > cells.at(-1)[1];
     return over(end, line.length, (shut ? '' : ' |') + ' |'.repeat(c - cells.length) + ' ' + said + (shut ? ' |' : ''));
   }
   const [a, z] = cells[c],
@@ -90,6 +90,31 @@ function put(src, rows, r, c, said) {
 export function addRow(src) {
   const rows = rowsOf(src);
   return src + (src.includes('\r\n') ? '\r\n' : '\n') + '|' + '  |'.repeat(rows.cols);
+}
+/** The table with an empty column at its end. */
+export function addColumn(src) {
+  const { cols } = rowsOf(src);
+  return rowsOf(src)
+    .map(({ line, cells }, r) => {
+      const end = /\r?$/.exec(src.split('\n')[r])[0],
+        said = line.trimEnd(),
+        shut = said.length > cells.at(-1)[1],
+        more = Array(Math.max(1, cols + 1 - cells.length)).fill(r === 1 ? ' --- ' : '  ');
+      return said + (shut ? more.join('|') + '|' : ' |' + more.join('|') + (r === 1 ? '' : '|')) + end;
+    })
+    .join('\n');
+}
+/** The table with these lines of cells written into it from one cell on; it grows to hold them. */
+export function fill(src, r, c, lines) {
+  for (const [i, words] of lines.entries()) {
+    const at = r || !i ? r + i : i + 1; // from the head on past the line of dashes
+    while (rowsOf(src).length <= at) src = addRow(src);
+    for (const [k, w] of words.entries()) {
+      while (rowsOf(src).cols <= c + k) src = addColumn(src);
+      src = writeCell(src, at, c + k, w);
+    }
+  }
+  return src;
 }
 const dropRow = (src, r) => src.split('\n').toSpliced(r, 1).join('\n');
 /** Where the letter n of a cell is in the table. */
@@ -200,6 +225,19 @@ export function grid(page) {
       const i = at(start);
       if (page.blocks[i]?.kind === 'table') this.enter(i, pos);
       else if (i >= 0) page.edit(page.blocks[i], pos, el.children[i]);
+    },
+    /** What is pasted into a cell: lines of cells go into cells, other lines become one. → whether it was that. */
+    paste(e) {
+      const { r, c } = page.open.cell,
+        { start, end } = page.open,
+        words = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+      if (!words.includes('\t')) return false;
+      const lines = words.split('\n').map(l => l.split('\t')),
+        src = fill(page.src.slice(start, end), r, c, lines),
+        last = lines.length - 1;
+      e.preventDefault();
+      move(r || !last ? r + last : last + 1, c + lines.at(-1).length - 1, null, undefined, src);
+      return true;
     },
     /** A key in a cell. → whether it was for the table. */
     key(e) {
