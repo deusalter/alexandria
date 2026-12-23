@@ -15,7 +15,7 @@ import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
-import { startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
+import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -210,6 +210,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
             recordArchiveActivity(resolvedArchiveDir);
+            notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
