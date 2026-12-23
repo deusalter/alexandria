@@ -30,7 +30,7 @@ async function comesBack(app, name, places, warm) {
   const visit = async ([place, how], n) => { if (typeof how === 'string') await app.go(how); else await how(app, n); await app.quiet(place, drawn); };
   if (!(await leaves(app, name, async (n) => { for (const p of places) await visit(p, n); }, warm))) return;
   const by = [];
-  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n), 2); if (left) by.push(`${p[0]} (${left})`); }
+  for (const p of places) { const left = await leaves(app, p[0], (n) => visit(p, n), 2).catch((e) => `not tried: ${e.message.split('\n')[0]}`); if (left) by.push(`${p[0]} (${left})`); }
   assert.fail(`every round leaves something behind: ${by.join('; ') || 'no place by itself, only all together'}`);
 }
 
