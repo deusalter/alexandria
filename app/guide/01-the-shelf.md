@@ -4,7 +4,7 @@ Your books stand in the Library, each about as thick as it is long and bound in 
 
 ![The Library, with ten books on the shelf.](pictures/shelf.webp)
 
-To add books, let go of them anywhere on the window: one file, forty, or a whole folder. EPUB, PDF, Word, Markdown, HTML and plain text all become books here, and you can begin the first while the rest are still arriving. What you add is a copy. The file you dropped stays where it was.
+To add books, let go of them anywhere on the window: one file, forty, or a whole folder. EPUB, PDF, Word, Markdown, HTML and plain text all become books here, and you can begin the first while the rest are still arriving. What you add is a copy. The file you dropped stays where it was. *Add from* has *A web page* as well: give it the address, and an essay becomes a book like the rest.
 
 `E` opens a book’s details, where its title, its author, its year, its cloth and its cover can be put right.
 

@@ -49,7 +49,7 @@ try {
   await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => runner.check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
     const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); let last = '';
     try {
-      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { const { books, guide } = await (await r.fetch()).json(); await r.fulfill({ json: { books: books.slice(0, 6), guide } }); last = books[5].title; }); // two rows are enough here
+      await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { try { const { books, guide } = await (await r.fetch()).json(); last = books[5].title; await r.fulfill({ json: { books: books.slice(0, 6), guide } }); } catch (e) { if (!other.isClosed()) throw e; } }); // two rows are enough here
       await other.goto(`${one.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`); await ten(other);
       const yet = () => other.locator('.shelf .offered, .ten button:not(.here)').count(), title = () => other.locator('.lib-title').innerText(); ok(await yet() === 7, 'not all in outline');
       await other.locator('.shelf').focus(); await other.keyboard.press('End'); ok(await title() === last, 'End'); await other.keyboard.press('Home'); ok(await title() === 'The Guide', 'Home'); await other.keyboard.press('ArrowRight'); ok(/^Phaedrus/.test(await title()), 'the ten come after it');
