@@ -98,14 +98,36 @@ try {
     });
   }
 
-  await check('what an agent keeps opens by itself: only entries are in its lists, and the file stays as it was', async () => {
+  await check('what an agent keeps opens by itself: nothing in its lists stops the page, and the file stays as it was', async () => {
     for (const id of ['cl-u-01', 'cl-h-01', 'cl-r-01']) {
       const entry = JSON.parse((await get(`/api/agent-memory/${id}`)).text).item;
       assert.equal(entry.id, id);
-      for (const list of ['evidence', 'history', 'revisions', 'replies', 'sources']) assert.ok((entry[list] || []).every((x) => x && typeof x === 'object'), `${id}: ${list}`);
-      if (id === 'cl-r-01') assert.deepEqual([entry.sources.at(-1), entry.replies.at(-1).text, entry.findings], [{ ref: B }, 'I see.', ['a word', 'Found.']]);
+      for (const list of ['evidence', 'history', 'revisions', 'replies', 'sources']) assert.ok((entry[list] || []).every((x) => x != null && (typeof x === 'object' || /^re/.test(list))), `${id}: ${list}`);
+      if (id === 'cl-r-01') assert.deepEqual([entry.sources, entry.replies.at(-1).text, entry.findings], [[{ title: 'a word' }, { title: '7' }, {}, { ref: B }], 'I see.', ['a word', 7, {}, 'Found.']]);
     }
     assert.ok((await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', 'research.jsonl'), 'utf8')).includes(`"sources":[null,"a word",7,{},{"ref":"${B}"}]`));
+  });
+
+  await check('an agent’s entry that is forgotten and brought back has all that was written in it', async () => {
+    const file = path.join(dir, 'memory', 'agents', 'claude', 'research.jsonl');
+    const line = async () => (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((x) => x?.id === 'cl-r-02');
+    const post = async (method, url, body) => (await fetch(`http://127.0.0.1:${srv.port}${url}`, { method, headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).status;
+    const was = {
+      id: 'cl-r-02', kind: 'research', question: 'Is the coast drawn?', date: '2025-04-20', sources: odd({ title: 'A survey' }), findings: odd({ title: 'Coast', text: 'It is drawn twice.' }),
+      replies: odd({ text: 'I see.' }), evidence: odd({ ref: A, weight: 1, page: 3 }), of: 'mine',
+    };
+    await fs.appendFile(file, lines(was));
+    assert.equal(await post('DELETE', '/api/agent-memory/cl-r-02'), 200);
+    assert.equal(await line(), undefined);
+    assert.equal(await post('POST', '/api/agent-memory/restore', { id: 'cl-r-02' }), 200);
+    const now = await line();
+    for (const [key, value] of Object.entries(was)) assert.deepEqual(now[key], value, key);
+  });
+
+  await check('a list of an agent’s entry that is a single text is one', async () => {
+    await fs.appendFile(path.join(dir, 'memory', 'agents', 'claude', 'research.jsonl'), lines({ id: 'cl-r-03', kind: 'research', question: 'And here?', date: '2025-04-21', sources: 'One source', findings: 'One finding' }));
+    const { item } = JSON.parse((await get('/api/agent-memory/cl-r-03')).text);
+    assert.deepEqual([item.sources, item.findings], [[{ title: 'One source' }], ['One finding']]);
   });
 
   await check('the page opens, and knows what points at what', async () => {
