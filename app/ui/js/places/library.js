@@ -7,6 +7,7 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
 import { chapterCount, openLabel, openTarget, redraw, replace } from '../router.js';
+import { capitals } from '../script.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -85,7 +86,7 @@ function linesOf(w) {
 export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
   return [
-    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
+    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
     h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, openLabel(w)), more),
   ];

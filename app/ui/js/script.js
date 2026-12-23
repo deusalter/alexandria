@@ -58,6 +58,8 @@ export function languageOf(text, known = null) {
   if (['ja', 'zh', 'ko', 'yue'].includes(base)) return known;
   return ONLY_SIMPLE.test(t) ? 'zh-Hans' : ONLY_FULL.test(t) ? 'zh-Hant' : 'zh';
 }
+/** A name all in capitals says so: a theme whose names are in black letter sets it in another face, as printers do. */
+export const capitals = (name) => ({ 'data-capitals': /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$/u.test(name || '') ? '' : null });
 /** Writes the language on an element. Where the letters do not tell it, the page's own stands. */
 export const speak = (el, lang) => { if (lang) el.lang = lang; else el.removeAttribute('lang'); };
 /** What to write on an element that shows these words. */

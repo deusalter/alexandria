@@ -5,6 +5,7 @@ import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
+import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
@@ -46,7 +47,7 @@ function ocrLanguageLabel(raw) {
 /** For a theme that cannot draw one book alone. */
 export function plainBook(el, ctx) {
   el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
-    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', null, w.short || w.title), h('span', null, w.author)])); };
+    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', capitals(w.short || w.title), w.short || w.title), h('span', null, w.author)])); };
   el._update();
 }
 
