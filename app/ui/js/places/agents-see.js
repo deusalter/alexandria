@@ -2,7 +2,7 @@
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, pick, roam, toast } from '../pieces.js';
+import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import { keyLabel } from '../commands.js';
 import * as looks from '../discoveries-yes.js';
@@ -165,7 +165,7 @@ export function writing(host) {
     if (wanted === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
     if (change.allowed === false && waiting) send().catch(() => {});   // nor does it wait for what is slow; it is sent again after that
     waiting++;
-    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle); }).finally(() => { waiting--; });   // another agent may have been chosen since
+    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle).then(() => unread(host.querySelector('[data-id=yes]'))); }).finally(() => { waiting--; });   // another agent may have been chosen since
   };
   whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
@@ -183,7 +183,10 @@ export function discoveries(host) {
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
   };
   const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
-  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; }).catch(e => { toast(e.message, 6000); return read(); }).then(() => draw(id));
+  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; draw(id); }, async e => {
+    toast(e.message, 6000); await read(); draw(id);
+    if (s.asks) host.querySelectorAll('[role=radio]:not([data-id=off])').forEach(unread);   // it may ask something else now
+  });
   read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 

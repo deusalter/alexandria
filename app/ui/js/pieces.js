@@ -138,4 +138,6 @@ export function roam(row, choose) {
     next.focus({ preventScroll: true }); choose(next.dataset.id);
   });
 }
+/** The yes to a question that has just come up, perhaps in the place of another: the second half of a double click is no yes. */
+export function unread(yes) { yes.style.pointerEvents = 'none'; setTimeout(() => { yes.style.pointerEvents = ''; }, 600); return yes; }
 export function markChoice(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }

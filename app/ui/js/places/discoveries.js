@@ -14,7 +14,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -676,7 +676,8 @@ const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get
 function choose(page) {
   const books = A.works.filter(w => (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
-  if (books.length + known.notes < 2) {
+  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => String(c.rawText ?? (c.text || []).join('')).trim())).length;
+  if (books.length + known.notes + drafts < 2) {
     page.append(
       h(
         'div',
@@ -730,7 +731,7 @@ function choose(page) {
     const el = pile({
       side: k,
       label: k === 'l' ? 'On the left' : 'On the right',
-      any: known.folders.length ? 'Anything' : 'Any book',
+      any: known.folders.length || drafts ? 'Anything' : 'Any book',
       things,
       on: wanted[k],
       choose(id) {
@@ -887,7 +888,7 @@ function question(page) {
         'div',
         { class: 'thought' },
         h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, mayRead(s)),
-        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, b('Yes', () => answer(true), 'main big'), b('No', () => answer(false), 'big')),
+        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, unread(b('Yes', () => answer(true), 'main big')), b('No', () => answer(false), 'big')),
       ),
       blank('r'),
     ),
