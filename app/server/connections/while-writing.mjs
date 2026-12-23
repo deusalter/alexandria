@@ -405,7 +405,9 @@ async function itemAgain(archiveDir, idx, found, draft, rawParagraph, keep, mayb
   for (const p of passages) {
     if (p.ref !== found.ref || !keep(p)) continue;
     const sentences = splitSentencesWithOffsets(rawParagraph);
-    const at = sentences[sameSentence(draft, found.sentence, sentences.map((s) => parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean))] || null;
+    const words = sentences.map((s) => wordsAt(rawParagraph, s));
+    // The very sentence, or else the one most like it.
+    const at = found.sentence && (sentences.find((s, i) => wordForWord(draft, words[i]) === found.read) || sentences[sameSentence(draft, found.sentence, words)]) || null;
     // A word more can turn it round. The passage stays, but the agent signs only what it has read.
     const read = found.read === wordForWord(draft, wordsAt(rawParagraph, at));
     const item = read ? toItem(p, found.quote, found.relation, { judged: true, agent: found.agent, fit: found.fit }) : toItem(p, found.quote, null);

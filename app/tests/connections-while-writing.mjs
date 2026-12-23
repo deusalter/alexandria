@@ -706,6 +706,16 @@ async function run() {
       }
       assert.deepEqual((await again(a)).items[0], first, 'As it was, it is signed again');
       assert.equal(a.prompts.length, length, 'And nothing was asked');
+      // Sentences of little words, or alike at the beginning of each, are known again too.
+      for (const [paragraph, sentence] of [
+        ['I am the sum of all I do, and so are you. My notebook keeps the thoughts for many years.', 'I am the sum of all I do, and so are you.'],
+        ['Writing helps my memory stay sharp. Writing helped my memory stay sharp. It is what keeps the years in order.', 'Writing helped my memory stay sharp.'],
+      ]) {
+        const b = agentThat({ sentence });
+        const one = (await ask(b, { paragraph })).items[0];
+        assert.equal(paragraph.slice(one.sentence.start, one.sentence.end), sentence);
+        assert.deepEqual((await again(b, { paragraph })).items[0], one);
+      }
       const whole = agentThat({ sentence: 'words that stand nowhere' });
       const all = (await ask(whole)).items[0];
       assert.deepEqual([all.sentence, all.relation], [null, 'contradicts']);
