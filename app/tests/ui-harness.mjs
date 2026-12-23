@@ -308,17 +308,26 @@ export async function launchBrowser({ args = [] } = {}) {
 
 export function createRunner() {
   let failed = 0;
+  const open = new Set(); // the checks begun and not ended
   return {
     async check(name, fn) {
+      const begun = { name };
+      open.add(begun);
       try {
         await fn();
         console.log(`PASS ${name}`);
       } catch (err) {
         failed++;
         console.log(`FAIL ${name} — ${err && err.message ? err.message : String(err)}`);
+      } finally {
+        open.delete(begun);
       }
     },
     finish() {
+      for (const { name } of open) {
+        failed++;
+        console.log(`FAIL ${name} — still running when the suite ended`);
+      }
       console.log(`failed: ${failed}`);
       return failed;
     },

@@ -15,6 +15,8 @@ import {
   isBrowserSuite,
   readWindowsCommittedMemory,
 } from './helpers/run-guard.mjs';
+import { checksNamedIn, leftUndone } from './helpers/every-check.mjs';
+import { createRunner } from './ui-harness.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -31,6 +33,29 @@ await check('four and six parts together hold every suite exactly once', async (
     assert.ok(parts.every((p) => p.length));
     assert.deepEqual(parts.flat().sort(), all.sort());
   }
+});
+await check('a suite that stops early, or leaves a named check out, does not pass', async () => {
+  const c = 'check'; // so that the made-up checks below are not taken for this suite's own
+  const source = [
+    `await ${c}('the first', f);`,
+    `// ${c}('put aside', f);`,
+    `await runner.${c}("it's the second", f);`,
+    `await ${c}(\`made for \${theme}\`, f);`,
+  ].join('\n');
+  assert.deepEqual(checksNamedIn(source), ['the first', "it's the second"]);
+  assert.deepEqual(leftUndone(source, "PASS the first\nPASS: it's the second\nfailed: 0"), []);
+  assert.deepEqual(leftUndone(source, 'PASS the first'), ['the line that ends a suite, "failed: N"']);
+  assert.deepEqual(leftUndone(source, 'PASS the first\nfailed: 0'), ["it's the second"]);
+  assert.deepEqual(leftUndone(source, 'PASS the first\nSKIP the second, no window here\nfailed: 0'), []);
+  const runner = createRunner(), log = console.log, said = [];
+  console.log = (line) => said.push(line);
+  try {
+    runner[c]('never ends', () => new Promise(() => {}));
+    assert.equal(runner.finish(), 1);
+  } finally {
+    console.log = log;
+  }
+  assert.match(said[0], /^FAIL never ends/);
 });
 await check('a part that makes no sense is refused', async () => {
   for (const { code, out } of await Promise.all(['0/4', '5/4', '1.5/4', '1/Infinity', '1/2.5', '2/4/9', 'two', '-1/4'].map((p) => node(['run.mjs', '--list'], { ALEX_TEST_PART: p })))) {
