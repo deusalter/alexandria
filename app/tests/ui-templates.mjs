@@ -227,6 +227,7 @@ try {
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
     await names.getByRole('button', { name: 'Scene' }).waitFor();
+    await page.waitForSelector('.desk-host.away'); // you have written and stopped: the first Esc is still the names’
     await page.keyboard.press('Tab');
     must((await focused()) === 'Scene', 'Tab did not go to the names: ' + await focused());
     await page.keyboard.press('Escape');
