@@ -249,7 +249,7 @@ await check('a broken file is called what you call it, and brought back from the
   await runCheck(dir, { retryMs: 0, synced: false });
   const { items } = await getCheck(dir);
   assert.deepEqual(items.map((i) => [i.name, i.day].filter(Boolean).join(' · ')).sort(), ['A conversation · 2026-01-12', 'Tides, in The Harbour', 'Your notes · 2026-03-04', '“Why does the whale matter so…”'].sort());
-  assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
+  assert.ok(items.every((i) => i.fix.kind === 'restore' && /^Bring back, yesterday \d\d:\d\d$/.test(i.fix.label)), items.map((i) => i.fix.label).join());
   const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
   assert.equal(back.done, '4 files are back. The broken ones are in the trash.');
   assert.deepEqual(back.items, []);
@@ -290,7 +290,9 @@ await check('bringing back never takes away what can still be read', async () =>
   await runCheck(dir, { retryMs: 0, synced: false });
   const at = async () => Object.fromEntries((await getCheck(dir)).items.map((i) => [i.file, i]));
   let items = await at();
-  assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
+  const { label, ...fix } = items['notes/w.jsonl'].fix;
+  assert.deepEqual(fix, { kind: 'restore', mend: true });
+  assert.match(label, /^Mend from yesterday \d\d:\d\d$/);
   assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
   const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
   assert.equal(done.done, 'Part of it is mended; the rest is still listed. The old file is in the trash.');
