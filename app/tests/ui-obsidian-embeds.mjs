@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -211,6 +211,10 @@ try {
     fs.writeFileSync(path.join(root, 'Sub', 'Far.md'), 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'utf8');
     const at = '#human-memory/n/Around.md';
     fs.writeFileSync(path.join(root, 'Around.md'), '![[Tides#Evening#Low]]\n\n![[Tides#^big]]\n\n![[Tides#^mark]]\n\n[[Tides#Evening#Low|the evening]]\n\n![[Sub/Far]]\n', 'utf8');
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=Around.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 4 && note.embeds.every(x => x.resolvedPath);
+    }, 'the new files are not known yet');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
     const go = async (link, what) => {
       await page.evaluate(h => { location.hash = h; }, at);
