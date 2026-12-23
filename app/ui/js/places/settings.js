@@ -10,7 +10,7 @@ import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent, writing } from './agents-see.js';
+import { command, discoveries, mayRead, sent, writing } from './agents-see.js';
 import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
@@ -76,6 +76,7 @@ function agents(host) {
   });
   const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
   wide('While you write', writing);
+  wide('Discoveries', discoveries);
   wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));

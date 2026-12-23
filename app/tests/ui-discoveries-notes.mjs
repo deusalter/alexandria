@@ -222,8 +222,22 @@ try {
     must(!sent.length, 'one folder was looked at against itself');
     must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'it was turned on for nothing');
     await second.getByRole('radio', { name: book.name }).click();
+    const question = page.locator('.asking .th-working'),
+      settings = () => call('GET', '/api/discoveries/settings');
     await page.click('text=Look between them');
+    await question.waitFor();
+    must(/^To find something, Claude Code is sent up to eight passages you wrote or marked at a time, then up to 40 .* never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
+    await page.keyboard.press('Escape');
+    await first.waitFor();
+    must((await settings()).asks && !sent.length, 'leaving the question answered it');
+    await page.click('text=Look between them');
+    await page.click('.asking >> text=No');
+    await first.waitFor();
+    must((await settings()).asks && (await settings()).mode === 'off' && !sent.length, 'a no was not kept to');
+    await page.click('text=Look between them');
+    await page.click('.asking >> text=Yes');
     await page.waitForSelector('.th-working.ended');
+    must(!(await settings()).asks && sent.length === 1, 'a yes did not begin the look, once');
     must((await page.innerText('.th-working')) === 'Nothing worth your time.', 'it does not say how it ended');
     must(JSON.stringify(sent[0].between) === JSON.stringify(['note-folder:Reading', book.id]), `sent: ${JSON.stringify(sent[0])}`);
     must(sent[0].mode === 'ask', 'asking did not turn it on');
@@ -233,6 +247,23 @@ try {
     await page.click('text=Look between them');
     await page.waitForFunction(() => location.hash === '#discovery/d-002');
     await page.waitForSelector('.join .th-title');
+  });
+
+  await runner.check('a few a day without a yes to this much: you are asked once, by itself, and your finds stay', async () => {
+    const kept = JSON.parse(fs.readFileSync(file('discoveries/settings.json'), 'utf8'));
+    fs.writeFileSync(file('discoveries/settings.json'), JSON.stringify({ ...kept, mode: 'daily', yes: { agent: 'claude', passages: 2 } }));
+    await page.reload();
+    await at('discovery/d-001');
+    await page.waitForSelector('.asking');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.join:not(.asking) .th-title');
+    await page.click('.fd-look [aria-haspopup=menu]');
+    await page.locator('.mind-menu').getByText('A few a day').click();
+    await page.click('.asking >> text=Yes');
+    await page.waitForSelector('.join:not(.asking) .th-title');
+    const now = await call('GET', '/api/discoveries/settings');
+    must(!now.asks && now.mode === 'daily', 'the yes was not kept');
+    await call('PUT', '/api/discoveries/settings', { mode: 'ask' });
   });
 
   await runner.check('coming back from your notes, what you changed there is seen here', async () => {

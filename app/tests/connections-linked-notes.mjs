@@ -423,7 +423,7 @@ await test('note-folder and note exclusions never send text, title, or folder to
     assert.equal(seenPrompts.length, 0, 'Spy runner must never be called for excluded notes');
 
     // Start real HTTP server to verify GET /api/discoveries/candidates and POST /api/discoveries/look
-    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10 });
+    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', passages: 8 } });
     setConnectionsTestHooks({ runner: spyRunner });
     server = createAppServer({ archiveDir: dir, token });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

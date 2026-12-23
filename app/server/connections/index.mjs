@@ -55,6 +55,9 @@ export function isContestAnswerInFlight(archiveDir, discoveryId) {
 /**
  * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).
  */
+/** Why nothing is sent before you have said yes to this agent, or when it has become more than you said yes to. */
+export const NOT_ASKED = 'You have not said yes to this yet.';
+
 export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned off.') {
   const key = path.resolve(archiveDir);
   const set = activeLookControllers.get(key);
@@ -1023,6 +1026,8 @@ export async function updateDiscoverySettings(archiveDir, patch = {}, opts = {})
   const updated = await storeUpdateDiscoverySettings(archiveDir, patch, opts);
   if (updated.mode === 'off') {
     abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+  } else if ('agent' in patch && updated.asks) {
+    abortActiveLooks(archiveDir, NOT_ASKED);
   }
   return updated;
 }

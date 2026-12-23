@@ -70,7 +70,7 @@ async function anArchive(fill) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-look-'));
   dirs.push(dir);
   await ensureArchiveLayout(dir);
-  await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10 });
+  await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', passages: 8 } });
   await fill(dir);
   const archive = await loadArchive(dir);
   return { dir, archive, look: async (start, agent, extra = {}) => lookFromStart(dir, archive, start, { runner: agent.runner, ...extra }), used: async () => (await getDiscoverySettings(dir)).usedToday };
@@ -320,6 +320,31 @@ try {
     assert.equal((await one(dir, off)).modeOff, true); assert.equal(off.prompts.length, 1);
     await updateDiscoverySettings(dir, { mode: 'ask' }); await setExclusion(dir, 'w-river', true, { label: 'The Lower River' });
     const a = agentThat(), blocked = await one(dir, a, { about: 'w-river' }); assert.deepEqual([blocked.blocked, a.prompts.length], [true, 0]);
+  });
+
+  await check('nothing is sent without your yes, and it is to one agent and one number of passages', async () => {
+    const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const settings = path.join(dir, 'discoveries', 'settings.json'), keep = async (yes) => fs.writeFile(settings, JSON.stringify({ mode: 'daily', ceiling: 10, ...(yes ? { yes } : {}) }));
+    const a = agentThat(), quiet = async (more) => {
+      for (const way of [{}, { unasked: true }, { about: 'w-river' }, { between: ['w-river', 'w-roads'] }]) { const res = await one(dir, a, { ...way, ...more }); assert.deepEqual([res.status, res.asks, res.attempts], ['none', true, 0], JSON.stringify(way)); }
+      assert.deepEqual([a.prompts.length, await used(), (await listOutbound(dir, { limit: 9 })).length], [0, 0, 0]);
+    };
+    for (const yes of [null, { agent: 'claude', passages: 2 }, { agent: 'codex', passages: 8 }, { agent: 'claude' }, true]) { await keep(yes); assert.equal((await getDiscoverySettings(dir)).asks, true); await quiet(); }
+    // An older yes, a changed agent or a smaller number is refused with a sentence, and keeps nothing.
+    for (const [yes, statusCode] of [[{ agent: 'claude', passages: 2 }, 409], [{ agent: 'codex', passages: 8 }, 409], [{ agent: 'claude' }, 400], [true, 400], [null, 400]]) await assert.rejects(updateDiscoverySettings(dir, { yes }), { statusCode });
+    assert.equal((await getDiscoverySettings(dir)).asks, true);
+    const { asks, passages, mode } = await updateDiscoverySettings(dir, { yes: { agent: 'claude', passages: 8 } });
+    assert.deepEqual([asks, passages, mode], [false, 8, 'daily']);
+    await quiet({ agent: 'codex' }); // yours was to Claude Code, whoever asks for another
+    await updateDiscoverySettings(dir, { mode: 'off' }); await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 9 });
+    assert.equal((await one(dir, a)).status, 'found', 'It is still yes after Off and on again');
+  });
+
+  await check('a yes that ends between the two calls stops the second', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const settings = path.join(dir, 'discoveries', 'settings.json'), a = agentThat();
+    const res = await one(dir, { runner: async (c) => { const said = await a.runner(c); await fs.writeFile(settings, JSON.stringify({ mode: 'ask', agent: 'claude' })); return said; } });
+    assert.deepEqual([res.status, a.prompts.length], ['none', 1]);
   });
 
   await check('two looks at once do not begin with the same passage', async () => {

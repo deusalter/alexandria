@@ -11,6 +11,7 @@ import { todayIso } from '../fs-atomic.mjs';
 import { getPowerStatus } from './power.mjs';
 import { getDiscoverySettings } from './store.mjs';
 import { lookForOne } from './finding.mjs';
+import { NOT_ASKED } from './index.mjs';
 
 const DEFAULT_POLL_MS = 60_000;
 const schedulersByArchive = new Map();
@@ -44,7 +45,7 @@ export function createDiscoveryScheduler({
     const date = dateFn();
     const settings = await getDiscoverySettings(resolvedDir, { date });
     const needPower =
-      settings.mode === 'daily' &&
+      settings.mode === 'daily' && !settings.asks &&
       settings.respectBattery &&
       settings.usedToday < settings.ceiling &&
       settings.foundToday < settings.perDay;
@@ -60,6 +61,8 @@ export function createDiscoveryScheduler({
       pausedReason = 'Off until you turn discoveries on.';
     } else if (settings.mode === 'ask') {
       pausedReason = 'Only looks when you ask.';
+    } else if (settings.asks) {
+      pausedReason = NOT_ASKED;
     } else if (settings.usedToday >= settings.ceiling) {
       pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
     } else if (settings.foundToday >= settings.perDay) {

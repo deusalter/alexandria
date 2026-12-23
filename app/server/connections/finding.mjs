@@ -7,15 +7,15 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
+import { NOT_ASKED, isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
 import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
 import { buildLearningProfile } from './learning.mjs';
 import { SIGNAL, chooseStarts, findStart, lookFromStart, readIdeas, startKey } from './look.mjs';
-import { getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
+import { OWN_PASSAGES_A_CALL, getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
 
 // Most of what anybody writes down holds no idea to look for, so your agent reads several passages with one
 // call. Eight take it half a minute; when you are waiting it is four.
-const AT_ONCE = { asked: 4, unasked: 8 };
+const AT_ONCE = { asked: 4, unasked: OWN_PASSAGES_A_CALL };
 
 const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
 
@@ -40,15 +40,22 @@ const sideOf = (p) => ({
 
 /** The same options and answers as `lookForDiscovery`; `unasked` when nobody pressed anything. */
 export async function lookForOne(archiveDir, options = {}) {
-  const { between = null, about = null, maxAttempts = 4, unasked = false, onLooking = null, signal = null, runner = null, date = todayIso(), shouldContinue = null } = options;
-  const inPairs = () => lookForDiscovery(archiveDir, options);
+  const { between = null, about = null, maxAttempts = 4, unasked = false, onLooking = null, signal = null, runner = null, date = todayIso() } = options;
+  const settings = await getDiscoverySettings(archiveDir, { date });
+  const agent = normalizeAgentId(options.agent || settings.agent || 'claude');
+  // Nothing goes to an agent you haven't said yes to, asked or unasked, alone or in pairs. Read again before every call.
+  const mayAsk = (now) => !now.asks && now.agent === agent;
+  const shouldContinue = async () => {
+    if (!mayAsk(await getDiscoverySettings(archiveDir, { date }))) return { ok: false, reason: NOT_ASKED };
+    return typeof options.shouldContinue === 'function' ? options.shouldContinue() : true;
+  };
+  if (agent && settings.mode !== 'off' && !mayAsk(settings)) return { status: 'none', asks: true, reason: NOT_ASKED, attempts: 0 };
+  const inPairs = () => lookForDiscovery(archiveDir, { ...options, shouldContinue });
   if (Array.isArray(between) && between.length === 2) return inPairs();
   const from = (between?.[0] || about || '').trim() || null;
   const inside = from && isBroadContainerRef(from) ? within(from) : null;
   if (from && isBroadContainerRef(from) && !inside) return inPairs();
 
-  const settings = await getDiscoverySettings(archiveDir, { date });
-  const agent = normalizeAgentId(options.agent || settings.agent || 'claude');
   // Turned off, used up, private, or no such agent: said there, without a call.
   if (!agent || settings.mode === 'off' || settings.usedToday >= settings.ceiling) return inPairs();
   if (from && !(await checkRefsPrivacy(archiveDir, [{ ref: from }])).allowed) return inPairs();
@@ -85,7 +92,7 @@ export async function lookForOne(archiveDir, options = {}) {
           attempts = before + calls;
           const live = await getDiscoverySettings(archiveDir, { date });
           if (live.mode === 'off') return { modeOff: true, reason: 'Discoveries were turned off.' };
-          const go = typeof shouldContinue === 'function' ? await shouldContinue() : true;
+          const go = await shouldContinue();
           if (go === false || go?.ok === false) return { paused: true, reason: go?.reason || 'Discovery check paused.' };
           if (attempts >= most) return { enough: true };
           if (typeof onLooking === 'function') await onLooking({ left: sideOf(start), right: null, signal: SIGNAL, attempt: attempts + 1, total: most });

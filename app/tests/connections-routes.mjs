@@ -160,6 +160,12 @@ async function run() {
       // Enable daily mode (perDay: 1, ceiling: 5, idleSeconds: 60)
       await updateDiscoverySettings(tmpArch, { mode: 'daily', perDay: 1, ceiling: 5, idleSeconds: 60 }, { date: '2026-12-21' });
 
+      // Turned on, but without a yes to what is sent -> paused!
+      now += 120_000;
+      assert.match((await sched.tick()).skippedReason, /not said yes/i);
+      assert.equal(runnerCalls, 0);
+      await updateDiscoverySettings(tmpArch, { yes: { agent: 'claude', passages: 8 } });
+
       // Active / typing (0s elapsed < 60s) -> paused!
       sched.recordActivity(now);
       const tTyping = await sched.tick();
@@ -327,11 +333,19 @@ async function run() {
       assert.equal(offEvents.at(-1).data.modeOff, true);
       assert.equal(runnerCalls, 0);
 
+      // Turned on without a yes: nothing is sent, and the answer says that you are to be asked
+      const onOnly = await apiFetch(`${base}/api/discoveries/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'ask' }) });
+      assert.deepEqual((({ asks, passages }) => ({ asks, passages }))(await onOnly.json()), { asks: true, passages: 8 });
+      const askLook = await apiFetch(`${base}/api/discoveries/look`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ between: ['w-urns', 'w-walden'], agent: 'claude' }) });
+      const asked = parseSseEvents(await askLook.text());
+      assert.deepEqual(asked.map((e) => [e.event, e.data.asks]), [['none', true]]);
+      assert.equal(runnerCalls, 0);
+
       // Turn mode to 'ask' via PUT /api/discoveries/settings
       const askSet = await apiFetch(`${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'ask', ceiling: 10 }),
+        body: JSON.stringify({ mode: 'ask', ceiling: 10, yes: { agent: 'claude', passages: 8 } }),
       });
       assert.equal(askSet.status, 200);
       assert.equal((await askSet.json()).mode, 'ask');
@@ -526,7 +540,7 @@ async function run() {
         const noReply = JSON.stringify({ connect: false, reason: 'No.' });
 
         // 4a. Battery unplug mid-tick stops after call 1 (never runs calls 2 and 3)
-        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60 }, { date: '2026-12-28' });
+        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60, yes: { agent: 'claude', passages: 8 } }, { date: '2026-12-28' });
         let battery = false;
         let battCalls = 0;
         let fakeNow = 1_700_000_000_000;
@@ -621,7 +635,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', passages: 8 } }),
         });
 
         const lookPromise = authedFetch(regSrv, `${base}/api/discoveries/look`, {
@@ -681,7 +695,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', passages: 8 } }),
         });
         acceptNext = true;
         const bgRes = await lookForDiscovery(regDir, {

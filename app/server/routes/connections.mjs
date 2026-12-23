@@ -41,6 +41,7 @@ import {
 } from '../connections/store.mjs';
 import { canonicalPairKey } from '../connections/text-utils.mjs';
 import {
+  NOT_ASKED,
   abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
@@ -107,7 +108,7 @@ async function discoverySettingsPayload(archiveDir) {
   }
   const settings = await getDiscoverySettings(archiveDir);
   const needPower =
-    settings.mode === 'daily' &&
+    settings.mode === 'daily' && !settings.asks &&
     settings.respectBattery &&
     settings.usedToday < settings.ceiling &&
     settings.foundToday < settings.perDay;
@@ -117,6 +118,7 @@ async function discoverySettingsPayload(archiveDir) {
   let pausedReason = null;
   if (settings.mode === 'off') pausedReason = 'Off until you turn discoveries on.';
   else if (settings.mode === 'ask') pausedReason = 'Only looks when you ask.';
+  else if (settings.asks) pausedReason = NOT_ASKED;
   else if (settings.usedToday >= settings.ceiling) pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
   else if (settings.foundToday >= settings.perDay) pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
   else if (settings.respectBattery && power.onBattery) pausedReason = 'Paused while running on battery power.';
@@ -161,8 +163,10 @@ export const routes = [
       const updated = await updateDiscoverySettings(archiveDir, body);
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+      } else if ('agent' in body && updated.asks) {
+        abortActiveLooks(archiveDir, NOT_ASKED);
       }
-      if (updated.mode !== 'daily') {
+      if (updated.mode !== 'daily' || updated.asks) {
         const sched = getDiscoveryScheduler(archiveDir);
         if (sched && typeof sched.abortActive === 'function') sched.abortActive();
       }
@@ -381,6 +385,7 @@ export const routes = [
             ...(result.blocked ? { blocked: true } : {}),
             ...(result.ceilingReached ? { ceilingReached: true } : {}),
             ...(result.modeOff ? { modeOff: true } : {}),
+            ...(result.asks ? { asks: true } : {}),
             ...(result.aborted ? { aborted: true } : {}),
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
