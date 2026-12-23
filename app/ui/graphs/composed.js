@@ -214,6 +214,13 @@ const within = ([, place, hi = 1, lo = 0]) =>
 const NAME = /^[A-Za-z_]\w{0,23}$/;
 
 /* What a composition holds besides its parts. */
+/** As much of it as fits, to the end of a sentence, or else of a word. */
+const ended = (s, most) => {
+  if (s.length <= most) return s;
+  const whole = /^.*(?:[.!?](?=\s)|[。！？])/s.exec(s.slice(0, most))?.[0],
+    space = s.lastIndexOf(' ', most);
+  return whole || [...s.slice(0, space > 0 ? space : most)].filter(x => !/^[\ud800-\udfff]$/.test(x)).join(''); // no half of a letter
+};
 const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'groups', 'agent', 'made', 'id', 'wish'];
 const object = (v, where) =>
   v === undefined ? {} : v && typeof v === 'object' && !Array.isArray(v) ? v : problem(where, 'write it as { "name": … }');
@@ -252,7 +259,7 @@ export function compose(made) {
   const groups = Object.fromEntries(
     Object.entries(object(made.groups, 'groups')).filter(([, n]) => Number.isInteger(n) && n >= 0 && n < 48),
   );
-  return { graph: made.graph, title: line(made.title, 80), reason: line(made.reason, 240), parts: out, groups };
+  return { graph: made.graph, title: line(made.title, 80), reason: ended(line(made.reason, 1000), 300), parts: out, groups };
 }
 /** The same, for a graph that is to wear it. otherwise: what the parts are that it says nothing about. */
 export function composeFor(graph, made, otherwise = {}) {
