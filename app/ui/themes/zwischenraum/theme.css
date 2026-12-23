@@ -17,7 +17,7 @@ html[data-theme=zwischenraum] {
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
-  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e;
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -101,6 +101,8 @@ html[data-theme=zwischenraum] .mk-agent {
   border: 1px solid #353430;
 }
 html[data-theme=zwischenraum] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=zwischenraum] .mk-agent { --chosen-ink: var(--on-agent); --chosen: 22%; } /* words you choose on the film; your own stand on paper */
+html[data-theme=zwischenraum] .mk-agent :is(.your-reply, .contest) { --chosen-ink: initial; --chosen: initial; }
 html[data-theme=zwischenraum] .margin.left > .dlg { box-sizing: border-box; padding-right: calc(16 * var(--u)); } /* clear of the page's edge */
 html[data-theme=zwischenraum] .mk-agent::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px;
