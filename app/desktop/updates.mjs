@@ -673,7 +673,7 @@ export function createUpdater({ version, dir, configure = () => ({}), onState = 
   async function openIt({ filePath, sha256 }) {
     if (await sha256Of(filePath).catch(() => null) !== sha256) {
       file = null;
-      set({ phase: 'available', message: 'The installer is no longer as it was downloaded. Take it again.' });
+      set({ phase: 'available', message: 'The installer is no longer as it was downloaded. Download it again.' });
       return { ok: false, error: now.message };
     }
     if (known.isPortable) {

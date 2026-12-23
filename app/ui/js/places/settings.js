@@ -222,7 +222,7 @@ function builtWith() {
       });
       list.append(row);
     }
-  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  }).catch(() => list.remove()); // only a built app has the list
   return list;
 }
 
@@ -238,7 +238,7 @@ function newVersions(desktop) {
   function show(next) {
     if (!next) return;
     const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
-    go.textContent = { idle: 'Check for a new version', checking: 'Checking…', available: canTake ? `Take ${version}` : `See ${version} on GitHub`, downloading: `Downloading ${version}…`, ready: isPortable ? 'Show in folder' : 'Open installer' }[phase];
+    go.textContent = { idle: 'Check for a new version', checking: 'Checking…', available: canTake ? `Update to ${version}` : `See ${version} on GitHub`, downloading: `Downloading ${version}…`, ready: isPortable ? 'Show in folder' : 'Open installer' }[phase];
     go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
     said.setAttribute('aria-live', coming ? 'off' : 'polite');
     said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');

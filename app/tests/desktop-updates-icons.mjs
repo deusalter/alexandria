@@ -401,7 +401,7 @@ try {
       await fsp.appendFile(path.join(dir, name('0.3.0')), 'x');
       assert.equal((await updater.open()).ok, false);
       assert.equal(opened.length, 1, 'a changed file is not opened');
-      assert.deepEqual([updater.state().phase, updater.state().message], ['available', 'The installer is no longer as it was downloaded. Take it again.']);
+      assert.deepEqual([updater.state().phase, updater.state().message], ['available', 'The installer is no longer as it was downloaded. Download it again.']);
       go = null;
       const again = updater.take();
       await started();
@@ -507,18 +507,18 @@ try {
         const says = (label) => page.waitForFunction((t) => document.querySelector('.set-about button.word')?.textContent.trim() === t, label, { timeout: 20000, polling: 25 });
         const onButton = () => page.evaluate(() => document.activeElement === document.querySelector('.set-about button.word'));
 
-        // By keyboard: Check for a new version -> offers Take 0.9.0.
+        // By keyboard: Check for a new version -> offers Update to 0.9.0.
         await checkBtn.focus();
         await page.keyboard.press('Enter');
         await page.waitForFunction(
-          () => document.querySelector('.set-about button.word')?.textContent.trim() === 'Take 0.9.0',
+          () => document.querySelector('.set-about button.word')?.textContent.trim() === 'Update to 0.9.0',
           null,
           { timeout: 20000, polling: 25 }
         );
         assert.equal(feedHits, 1);
         const expectOpened = async () => { for (let i = 0; i < 400 && !await appInst.evaluate(() => globalThis.__openedUpdatePaths.length); i++) await new Promise((r) => setTimeout(r, 25)); };
 
-        // Take 0.9.0 -> it downloads; leaving Settings and coming back finds it still coming.
+        // Update to 0.9.0 -> it downloads; leaving Settings and coming back finds it still coming.
         assert.equal(await onButton(), true, 'the keyboard is still on the button');
         await page.keyboard.press('Enter');
         await says('Downloading 0.9.0…');
