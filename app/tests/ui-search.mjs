@@ -151,6 +151,13 @@ try {
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost'); await lean.close();
   });
+  await runner.check('the books do not wait for the notes, and Enter waits for both', async () => {
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list*q=lantern*', async (r) => { await held; await r.continue(); });
+    if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('lantern on');
+    await page.waitForSelector('.fi-list[aria-busy=true] .fi-hit .fi-line'); ok((await rows()).some((r) => /lantern on the quay/.test(r)), 'the passages are there while the notes are not');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(150); ok(await page.locator('#finder').isVisible(), 'nothing is opened before all has come');
+    go(); await page.waitForFunction(() => document.getElementById('finder').hidden); ok(/^#reader\//.test(await page.evaluate(() => location.hash)), 'then the first is opened'); await page.unroute('**/api/notes/list*q=lantern*');
+  });
   await runner.check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
     const onReq = (req) => {
@@ -226,7 +233,7 @@ try {
     await page.evaluate((id) => { location.hash = '#studio/' + id; }, msId);
     await page.waitForSelector('.cm-content');
     await page.click('.cm-content');
-    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
+    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table --> The harbour<!-- first --> <!-- second -->was dark.');
     // Open Search immediately without leaving Studio (and without waiting for a reload).
     const hitRows = await type('glacier creaked');
     ok(hitRows.some((r) => /The glacier creaked under starlight\./.test(r)), `new Studio words missing or glued: ${hitRows.join(' / ')}`);
@@ -242,6 +249,8 @@ try {
     // Searching a phrase immediately after an inline note finds it cleanly.
     const afterNote = await type('creaked under');
     ok(afterNote.some((r) => /The glacier creaked under starlight\./.test(r)), `phrase after inline note missing: ${afterNote.join(' / ')}`);
+    // Two comments with only a space between them leave that space.
+    const between = await type('harbour was dark'); ok(between.some((r) => /The harbour was dark\./.test(r)), `two notes glued their words: ${between.join(' / ')}`);
     // Pressing Enter on the already-open chapter restores focus to the editor.
     await type('starlight');
     await page.locator('#finder input').focus();
