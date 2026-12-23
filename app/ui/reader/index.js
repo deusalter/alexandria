@@ -155,7 +155,7 @@ export function mount(host, route, ctx) {
   thread.addEventListener('pointermove', (e) => { over = e.clientX - root.getBoundingClientRect().left; tellLine(); });
   thread.addEventListener('pointerleave', () => { over = null; label.hidden = true; });
   thread.addEventListener('click', async (e) => {
-    const x = e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
+    const x = over ?? e.clientX - root.getBoundingClientRect().left; if (scan) { original.go(Math.ceil(x / root.clientWidth * original.count)); return; }
     await book.words().catch(() => {}); if (!dead) jump(wordsAt(x) || { textId: chapterAt(x).id });
   });
 
