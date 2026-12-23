@@ -783,6 +783,8 @@ const UNAMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:colophon|uncopyright|copyright-?pag
 const AMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:imprint|copyright|license|licence|credits)\b/;
 const LEGAL_OR_CREDIT_SAMPLE_RE = /©|\(c\)|copyright\s+(?:©|\(c\)|\d{4}|by\b)|all\s+rights\s+reserved|no\s+part\s+of\s+this\s+(?:book|publication|work)\s+may\s+be\s+reproduced|without\s+(?:prior\s+)?written\s+permission|photograph\s+courtesy\s+of|illustration\s+credits|creative\s+commons|project\s+gutenberg|\bisbn\b|published\s+by\b|first\s+published\b|printed\s+in\b|public\s+domain\b|trademark\b/i;
 
+const OTHER_EDITIONS_RE = /^there are several editions of this ebook in the project gutenberg collection/i; // the site's own notice, before the book
+
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
   const pathLower = (sec.fullPath || '').toLowerCase();
   const labelLower = cleanHeadingTitle(sec.tocTitle || '').toLowerCase();
@@ -819,7 +821,8 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
-    /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
+    OTHER_EDITIONS_RE.test(firstText) ||
+    OTHER_EDITIONS_RE.test(firstHeading) ||
     /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
     /\b(?:bookcover|cover|spine)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
     (isPgLicenseText(combinedSample) && totalWords < 4500)
@@ -864,6 +867,35 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
   }
 
   return 'body';
+}
+
+const lettersOf = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/**
+ * The caption of a drawing that is set as a heading under it, and stands in the contents of the file like a chapter: no
+ * chapter begins there, in the middle of a scene. Three things have to say so: the picture right above it has the same words,
+ * the book names them in its list of illustrations, and the heading is smaller than that of the chapter whose words it interrupts.
+ */
+function captionsUnderPictures(docs) {
+  let list = '', inList = false;
+  for (const it of docs.flatMap((d) => d.items)) {
+    if (it.kind === 'h') inList = /^(?:(?:a )?list of )?(?:the )?(?:full[- ]page |colou?r(?:ed)? )?(?:illustrations|plates|drawings|pictures)$/i.test(cleanHeadingTitle(it.text));
+    else if (inList) list += ' ' + lettersOf(it.text);
+  }
+  if (!list) return;
+  for (const { items, noteHeads } of docs) {
+    let chapter = null, words = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind !== 'h') { if (it.kind !== 'break' && it.kind !== 'image' && it.kind !== 'fn-inline') words += countTextWords(it.text); continue; }
+      let j = i - 1; while (items[j]?.kind === 'break') j--;
+      const above = items[j], said = lettersOf(it.text), same = above && (above.kind === 'image' ? [above.alt, above.caption] : above.kind === 'p' ? [above.text] : []).some((s) => lettersOf(s) === said);
+      if (!same || said.length < 5 || !list.includes(said) || !chapter || chapter.level >= it.level || words < 100) { if (!chapter || words || it.level <= chapter.level) chapter = it; words = 0; continue; }   // a second heading under the first is its subtitle
+      for (const id of it.ids || []) noteHeads.ids.add(id);
+      above.ids = [...(above.ids || []), ...(it.ids || [])];
+      if (above.kind === 'image') above.caption = above.text = it.text;
+      items.splice(i--, 1);
+    }
+  }
 }
 
 function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
@@ -1081,6 +1113,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
     label = '';
   }
 
+  if (OTHER_EDITIONS_RE.test(title)) title = 'Other editions';
   title = cleanHeadingTitle(title) || `Section ${fallbackIndex}`;
   return { title, label, explicitNumber };
 }
@@ -1427,6 +1460,11 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     extractedDocs.push({ spineItem, docData, flags });
   }
 
+  // What a heading says without the caption of the picture in it: the contents of the file have both in one line.
+  const ownWords = new Map();
+  for (const { spineItem, docData } of extractedDocs) for (const it of docData.items) if (it.captioned) for (const id of it.ids || []) ownWords.set(`${spineItem.fullPath.toLowerCase()}#${id}`, it.text);
+  captionsUnderPictures(extractedDocs.map((d) => d.docData));
+
   // 4. Split documents into sections, merging spine-chunk continuations
   const rawSections = [];
   let passedBodymatter = !bodymatterPath;
@@ -1445,7 +1483,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       continue;
     }
 
-    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(sameTitle(te.label))));
+    const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(sameTitle(te.label))))
+      .map((te) => (te.fragment && ownWords.has(`${pathLower}#${te.fragment}`) ? { ...te, label: ownWords.get(`${pathLower}#${te.fragment}`) } : te));
     const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
@@ -2008,7 +2047,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     const children = (node.children || []).map(mapTocNode).filter(Boolean);
     if (!resolvedId && children.length === 0) return null;
     return {
-      label: cleanHeadingTitle(node.label) || 'Section',
+      label: OTHER_EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((node.fragment && ownWords.get(`${pLower}#${node.fragment}`)) || node.label) || 'Section',
       ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
       depth: node.depth || 0,
       ...(children.length ? { children } : {}),

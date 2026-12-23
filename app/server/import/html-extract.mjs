@@ -777,7 +777,8 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
-function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
+// times: how often a word stands in this document, where that is known.
+function normalizeSegmentList(segments, { preserveBreaks = false, times = null } = {}) {
   if (!preserveBreaks) {
     let out = '';
     const emRanges = [];
@@ -854,7 +855,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            const itsOwnWord = spaceOutsideDropcap && !spaceBreaksLine && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            // Where the source breaks its line there, the book's other words say whether it is one: "hope" is a word, "fter" is none.
+            const goesOn = spaceBreaksLine && times ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
+            const apart = !spaceBreaksLine || (goesOn !== '' && times(goesOn) - 1 > times(out.at(-1) + goesOn));
+            const itsOwnWord = spaceOutsideDropcap && apart && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
@@ -1212,7 +1216,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   for (const n of nodeList) {
     walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
-  const result = normalizeSegmentList(segments, { preserveBreaks });
+  const result = normalizeSegmentList(segments, { preserveBreaks, times: opts.times });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
     fnHrefs.push(...result.refMarks);
   }
@@ -2136,11 +2140,13 @@ export function extractHtmlDocument(html, {
     // Check for embedded vignette image + caption inside heading (e.g. pg1342 `<h2><img/><span class="caption">...</span>CHAPTER II</h2>`)
     const headingImgs = [];
     let headingCap = '';
+    let leftOut = false; // the place of a picture, in an e-book that is given out without its pictures
     function scanHeadingMedia(n) {
       if (!n || !n.children) return;
       for (const ch of n.children) {
         if (!isElement(ch)) continue;
         const ct = tagName(ch);
+        if (/^img_/.test(getAttr(ch, 'id')) && ct === 'span') leftOut = true;
         if (ct === 'img' || ct === 'svg') {
           const info = getImageSrcFromNode(ch, mergedCss);
           if (info && !info.isDropcap) headingImgs.push(info);
@@ -2161,7 +2167,7 @@ export function extractHtmlDocument(html, {
       cssHints: mergedCss,
       sourcePath,
       resolveImage,
-      skipCaptionNodes: headingImgs.length > 0,
+      skipCaptionNodes: headingImgs.length > 0 || leftOut,
     });
 
     if (rich.text) {
@@ -2177,8 +2183,10 @@ export function extractHtmlDocument(html, {
         ids,
         fnHrefs,
         ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
+        ...(headingCap && (headingImgs.length || leftOut) ? { captioned: true } : {}),
       }, node, curDir, curLang);
     }
+    if (leftOut && !headingImgs.length && headingCap) pushTextItem({ kind: 'p', text: headingCap, em: [], strong: [], sc: [], ids: rich.text ? [] : ids, fnHrefs: [] }, node, curDir, curLang);
 
     // Emit any vignette illustration that was nested inside the heading as a proper image block right after the heading
     for (let i = 0; i < headingImgs.length; i++) {
@@ -2344,6 +2352,7 @@ export function extractHtmlDocument(html, {
       sourcePath,
       resolveImage,
       pageAnchors,
+      times,
     });
     const ids = flushPendingIds(collectAnchorIds(node));
 
