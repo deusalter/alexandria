@@ -100,7 +100,7 @@ export function namesKept(was, now, before = {}) {
  * words stand once. A chapter that is no more is where the first of its paragraphs went. before: what an earlier time found.
  */
 function whereItWent(was, now, before = {}) {
-  const parts = (t) => [...t.blocks, ...(t.footnotes || [])], there = new Set(now.flatMap((t) => [t.id, ...parts(t).map((b) => b.id)])), says = new Map(), went = {};
+  const parts = (t) => [...t.blocks, ...(t.footnotes || [])].filter((b) => b.id), there = new Set(now.flatMap((t) => [t.id, ...parts(t).map((b) => b.id)])), says = new Map(), went = {};
   for (const t of now) for (const b of parts(t)) { const k = sayOf(b); says.set(k, says.has(k) ? null : b.id); }
   for (const t of was) {
     for (const b of parts(t)) { const to = !there.has(b.id) && says.get(sayOf(b)); if (to) went[b.id] = to; }
