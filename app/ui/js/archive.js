@@ -8,6 +8,16 @@ export const A = window.ALEXANDRIA;
 export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
 if (A) A.works.forEach(nameless);
 
+let read = 0; // how often the archive was read again
+/** Chapters on their way while the archive is read again would come into the list it had before: then they are fetched once more. */
+function fetchSurely() {
+  for (const name of ['loadText', 'loadWorkTexts']) {
+    const load = A[name]; if (!load) continue;
+    A[name] = async (...what) => { const at = read, got = await load(...what); return at === read ? got : A[name](...what); };
+  }
+}
+if (A) fetchSurely();
+
 export const AGENTS = ['claude', 'codex', 'antigravity'];
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 export const agentName = id => AGENT_NAMES[id] || id;
@@ -142,6 +152,7 @@ async function readAgain(changes, unless) {
     if (have && have.configurable === false) { if (have.writable) A[key] = fresh[key]; }
     else Object.defineProperty(A, key, descs[key]);
   }
+  read++; fetchSurely();
   window.ALEXANDRIA = A;
   emit('archive:changed', { changes });
   return A;
