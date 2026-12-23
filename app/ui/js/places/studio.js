@@ -1,7 +1,7 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
-import { askOpen, openAsk } from '../ask.js';
+import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
@@ -79,6 +79,7 @@ const context = shell => ({
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
+  letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
@@ -133,7 +134,7 @@ function close() {
 
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
-   localStorage under alexandria.unsaved.<manuscript>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
+   localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
 addEventListener('ax:save', async () => {
   const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;

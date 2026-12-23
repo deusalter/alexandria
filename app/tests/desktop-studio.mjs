@@ -38,7 +38,7 @@ else {
       await fill('.pp-about', 'The ferry is late.'); equal(kept().chapters[0].summary, 'The ferry is late.', 'what happens in it'); await fill('.pp-book', ' at Night'); equal(kept().title, 'The Ferry at Night', 'its title');
     });
     await runner.check('a question half typed beside the manuscript is asked about before the window closes', async () => {
-      t = await start(); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
+      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
       const asked = () => t.app.evaluate(() => globalThis.asked.map((d) => d.buttons.join())), answer = (n) => t.app.evaluate(({ dialog }, n) => { globalThis.asked = []; dialog.showMessageBoxSync = (_w, o) => { globalThis.asked.push(o); return n; }; }, n);
       await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(async () => (await asked()).length === 1, 'not asked about', 8000);
       equal([await asked(), await line.inputValue(), await line.evaluate((el) => el.readOnly)], [['Close Anyway,Stay'], 'Who saw the tide', false], 'you stay, and go on typing'); await answer(0); await close(t); t = null;
