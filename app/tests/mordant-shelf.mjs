@@ -54,6 +54,10 @@ await runner.check('group names never run into each other', () => {
   const groups = Array.from({ length: 26 }, (_, i) => ({ name: 'A long name ' + i, ids: ['w' + i] })), p = lay(26, { groups });
   for (const r of p.rows) r.names.forEach((n, i) => { if (i) ok(n.x >= r.names[i - 1].x + measure(r.names[i - 1].name, 13), n.name); });
 });
+await runner.check('every group is named at its first book, also when it is one thin spine', () => {
+  for (const n of [5, 10, 26]) { const groups = Array.from({ length: n }, (_, i) => ({ name: 'This month ' + i, ids: ['w' + i] })), p = lay(n, { groups, W: n === 10 ? 1800 : 1176 }), at = new Map(all(p).map((b) => [b.id, b.x]));
+    const named = p.rows.flatMap((r) => r.names); ok(named.length === n && named.every((x, i) => x.name === groups[i].name && x.x === at.get('w' + i)), n + ': ' + JSON.stringify(named)); }
+});
 await runner.check('a group that runs on is named again only where nothing else is named', () => {
   const books = shelf(200), p = lay(200, { groups: [{ name: 'A', ids: books.slice(0, 150).map((b) => b.id) }, { name: 'B', ids: books.slice(150).map((b) => b.id) }] });
   ok(p.rows.every((r) => r.names.length === 1 || r.names.map((n) => n.name).join() === 'B'), JSON.stringify(p.rows.map((r) => r.names.map((n) => n.name)))); ok(p.rows[1].names[0].name === 'A', 'the second row says nothing');
