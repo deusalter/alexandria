@@ -233,7 +233,7 @@ function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host
 const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
 /** A passage on its one line: what was found is in view, however short the line is. */
 const inLine = s => {
-  const room = list.clientWidth / 9, whole = marked(s, terms, 150), upTo = whole.slice(0, whole.findIndex(p => p[1]) + 1).map(p => p[0]).join('').length, some = upTo > room ? marked(s, terms, 150, Math.round(room / 2.7)) : whole;
+  const room = list.clientWidth / 8 - 10, whole = marked(s, terms, 150), upTo = whole.slice(0, whole.findIndex(p => p[1]) + 1).map(p => p[0]).join('').length, some = upTo > room ? marked(s, terms, 150, Math.max(6, Math.round(room / 2.3))) : whole; // room: about how many letters stand before its soft end
   return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)];
 };
 
