@@ -20,7 +20,8 @@ import { mergePreservedUserMeta } from '../import/common.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
-import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { filesOf } from './moved-outside.mjs';
+import { closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -1111,6 +1112,13 @@ export async function importObsidianVault(
     if (rootNoteExclusions.length > 0) {
       await setEntityAgentAccess(archiveDir, rootNoteExclusions);
       entityPrivacyEntries.push(...rootNoteExclusions);
+    }
+    // Nothing of it is opened to agents: then neither is what another program puts among the notes later, in a new folder
+    // or at the top, where none of the rules above reaches. Once for a vault: you may have opened it all since.
+    if (!vaultEntry.closedToCome && !isStopping() && notesBucket.length > 0 && notesBucket.every((x) => !x.allowAgents)) {
+      await closeNotesToCome(archiveDir, (await filesOf(archiveDir)).names);
+      vaultEntry.closedToCome = true;
+      await appendManifestJournal(archiveDir, { type: 'vaultMeta', vaultKey, closedToCome: true });
     }
 
     // ----- 1. Process `notes` bucket (concurrent atomic byte-for-byte copy) -----
