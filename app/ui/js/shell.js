@@ -10,6 +10,7 @@ import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
+import { renewGuide } from './guide.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
@@ -213,4 +214,5 @@ export async function start() {
   startUnsent();
   goOnAdding();
   look();
+  renewGuide();
 }
