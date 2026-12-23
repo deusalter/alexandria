@@ -90,6 +90,29 @@ try {
     await ready();
   });
 
+  await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
+    const said = await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const told = data => dispatchEvent(new MessageEvent('message', { data, source: graphHost.win() }));
+      const n = title => ({ id: 'nowhere', title, kind: 'passage', by: 'book', year: -370, tied: 0, ties: [] });
+      const card = document.querySelector('.gc');
+      const outside = () => [...card.querySelectorAll('h2, .gc-name')].filter(t => t.scrollWidth > t.clientWidth).length || card.scrollWidth > card.clientWidth;
+      const size = () => parseFloat(getComputedStyle(card.querySelector('h2, .gc-name')).fontSize);
+      const seen = [];
+      for (const title of ['The Sea', 'INTRODUCTION', 'INCOMPREHENSIBILITIES', 'x'.repeat(90)]) {
+        told({ type: 'graph.select', node: n('Phaedrus · ' + title) });
+        seen.push({ title, outside: outside(), size: size(), above: card.querySelector('.gc-kind').textContent });
+        told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: n('B · I') } });
+        seen.push({ title, outside: outside(), size: size() });
+      }
+      told({ type: 'graph.select', node: null });
+      return seen;
+    });
+    must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
+    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
+  });
+
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {
     await page.evaluate(async id => {
       const { graphHost } = await import('/ui/js/places/graph.js');

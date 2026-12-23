@@ -626,8 +626,10 @@ body.graph-wide :is(#main, #hand) { top: 0; }
 .gc[hidden] { display: none; }
 .gc-in { display: contents; }
 body.asking :is(.gc, .gc-over) { visibility: hidden; }
-.gc-head { display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
-.mind .gc-head h2 { font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
+.gc-head { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
+.mind .gc-head h2 { justify-self: stretch; font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
+.mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
+.gc [data-size=longer] { overflow-wrap: anywhere; }
 .gc-head .mbt.main { background: var(--ink); color: var(--leaf); margin-top: var(--s-2); }
 .gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
@@ -636,7 +638,7 @@ body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .gc-tie.same { visibility: hidden; }
 .gc-ties li.first:not(:first-child) { margin-top: var(--s-2); }
 /* A link stands upright: one end, why, the other end, and the thread between them. */
-.gc-end { display: grid; gap: var(--s-1); width: 100%; text-align: left; padding: var(--s-4) var(--s-5); color: inherit; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth); }
+.gc-end { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-1); width: 100%; text-align: left; padding: var(--s-4) var(--s-5); color: inherit; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth); }
 .gc-name { font: var(--title-weight, 400) var(--t-5)/1.15 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .gc-why { position: relative; padding: var(--s-4) var(--s-5) var(--s-4) calc(var(--s-5) + 24 * var(--u)); font: var(--t-3)/1.5 var(--f-text); }
 .gc-why::before { content: ""; position: absolute; left: calc(var(--s-5) + 3 * var(--u)); top: 0; bottom: 0; border-left: 2px solid var(--ink-soft); }
