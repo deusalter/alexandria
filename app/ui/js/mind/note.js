@@ -66,6 +66,7 @@ export async function note(P, at) {
     }
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
+  const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
   const link = (target, shown) => {
     const l = resolved(target),
       path = l && l.resolvedPath;
@@ -74,7 +75,7 @@ export async function note(P, at) {
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
+        href: path ? toNote(path) + spot(target) : '#',
         onclick: path
           ? null
           : e => {
@@ -93,11 +94,12 @@ export async function note(P, at) {
   };
   async function follow(target, l, from) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
+    if (!from && target.startsWith('#')) return arrive(target.slice(1));
     await save(); // a new note has its place only now
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || '' });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
-      if (path) return go(toNote(path));
+      if (path) return go(toNote(path) + spot(target));
       const to = target.split('#')[0].replace(/^\/+/, ''),
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
@@ -416,7 +418,8 @@ export async function note(P, at) {
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el);
   if (!P.path) title.focus({ preventScroll: true });
-  if (at) {
+  /** To a heading or a block of this note. */
+  function arrive(at) {
     const t = placeIn(body.el, body.text(), at);
     for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
@@ -425,6 +428,7 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
+  if (at) arrive(at);
   P.stop.push(async () => {
     clearTimeout(timer);
     body.close();
