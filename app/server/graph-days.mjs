@@ -4,6 +4,7 @@
 // daily copy in history/days/ that holds its file. Elsewhere in the app a missing date is filled in
 // with today or with the file's own time; those stand-ins are never used here: such a thing has no
 // day (null) and is there from the start.
+import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
@@ -93,12 +94,98 @@ async function readDates(archiveDir, idx, memo, rels, pick) {
   return out;
 }
 
+const CHAPTER = /^(manuscripts\/[^/]+)\/([^/]+\.md)$/i;
+
+const chapterSlug = (rel) => rel.replace(/^.*\//, '').replace(/^\d+-/, '').toLowerCase();
+const chapterNumber = (rel) => {
+  const m = /^(\d+)(?=[-.])/.exec(rel.replace(/^.*\//, ''));
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * Follow the chapters of a draft from Obsidian from one copy to the next. Every import numbers them again by
+ * their place, so a file's name may stand for another chapter than before. `before` and `now` are
+ * Map(path -> sha256, null for a chapter without words: those are all alike); `origin` is
+ * Map(path -> day or null) for everything seen so far. Gives the same for `now`; `day` is for chapters that
+ * are really new. Whatever cannot be told is null.
+ */
+export function followChapters(before, now, origin, day) {
+  const next = new Map([...now.keys()].map((rel) => [rel, null]));
+  const old = new Map(before);
+  const left = new Map(now);
+  const join = (a, b) => {
+    next.set(b, origin.get(a) ?? null);
+    old.delete(a);
+    left.delete(b);
+  };
+  /** Join what has the same mark on both sides, as long as only one on each side has it. */
+  const joinBy = (mark) => {
+    const byMark = (files) => {
+      const out = new Map();
+      for (const [rel, sha] of files) {
+        const m = mark(rel, sha);
+        if (m) out.set(m, out.has(m) ? null : rel);
+      }
+      return out;
+    };
+    const mine = byMark(left);
+    for (const [m, a] of byMark(old)) if (a && mine.get(m)) join(a, mine.get(m));
+  };
+  // The same words under the same name; then under another place or another title, if the name is gone.
+  joinBy((rel, sha) => sha && `${rel} ${sha}`);
+  const renamed = (rel) => !(before.has(rel) && now.has(rel));
+  joinBy((rel, sha) => sha && renamed(rel) && `${chapterSlug(rel)} ${sha}`);
+  joinBy((rel, sha) => sha && renamed(rel) && chapterNumber(rel) !== null && `${chapterNumber(rel)} ${sha}`);
+  // The name stands for other words now, and its old words stand under the same title at another number:
+  // moved, or begun from the same words. That cannot be told, so neither gets a day.
+  const unsure = new Set();
+  for (const [a, sha] of old) {
+    if (!sha || !left.has(a)) continue;
+    for (const [b, there] of left) if (b !== a && there === sha && chapterSlug(b) === chapterSlug(a)) unsure.add(a).add(b);
+  }
+  for (const rel of unsure) {
+    old.delete(rel);
+    left.delete(rel);
+  }
+  // The same name with other words is the same chapter, unless one with its title came, went or moved.
+  const moved = new Set();
+  for (const rel of old.keys()) if (!left.has(rel)) moved.add(chapterSlug(rel));
+  for (const rel of left.keys()) if (!old.has(rel)) moved.add(chapterSlug(rel));
+  joinBy((rel) => !moved.has(chapterSlug(rel)) && rel);
+  // What remains is new only if no chapter is missing that it could be, and its name was never used.
+  if (old.size === 0) for (const rel of left.keys()) if (!origin.has(rel)) next.set(rel, day);
+  return next;
+}
+
+/**
+ * The folders of the drafts that came from Obsidian, or null when the record of imports cannot be read and
+ * any draft may be one.
+ */
+async function draftsFromObsidian(archiveDir) {
+  let manifest;
+  try {
+    manifest = await readManifest(archiveDir);
+  } catch {
+    return null;
+  }
+  const dirs = new Set();
+  for (const vault of Object.values(manifest.vaults)) {
+    for (const id of Object.values((vault && vault.manuscriptsByFolder) || {})) dirs.add(`manuscripts/${id}`);
+    for (const f of Object.values((vault && vault.files) || {})) {
+      const m = f && f.action === 'manuscript' && CHAPTER.exec(f.destRelPath || '');
+      if (m) dirs.add(m[1]);
+    }
+  }
+  return dirs;
+}
+
 /**
  * The first day each wanted file is in a daily copy. What is already in the oldest copy was there
  * before the history begins, so its day is not known; the same goes for the copy after one that
- * cannot be read.
+ * cannot be read. A chapter's file gets a new name with a new title, but its number is its own for good:
+ * the app never gives it to another chapter. Only the drafts in `renumbered` (null: all) are followed instead.
  */
-async function firstDaysInHistory(archiveDir, wanted) {
+async function firstDaysInHistory(archiveDir, wanted, renumbered) {
   const first = new Map();
   if (wanted.size === 0) return first;
   const dir = path.join(archiveDir, 'history', 'days');
@@ -108,11 +195,27 @@ async function firstDaysInHistory(archiveDir, wanted) {
   } catch {
     return first;
   }
-  const left = new Set(wanted);
+  const chapters = new Map(); // folder of a renumbered draft -> { last: Map(path -> sha), origin: Map(path -> day) }
+  const left = new Map(); // name to look for: a path, or a draft's folder and a chapter's number -> [wanted paths]
+  const numbered = (rel) => {
+    const m = CHAPTER.exec(rel);
+    return m && chapterNumber(rel) !== null ? `${m[1]}/#${chapterNumber(rel)}` : rel;
+  };
+  for (const rel of wanted) {
+    const m = CHAPTER.exec(rel);
+    if (m && (!renumbered || renumbered.has(m[1]))) chapters.set(m[1], { last: new Map(), origin: new Map() });
+    else left.set(numbered(rel), [...(left.get(numbered(rel)) || []), rel]);
+  }
+  // Two chapters with one number, made on two computers: only the name tells them apart.
+  for (const [name, rels] of [...left]) {
+    if (rels.length < 2) continue;
+    left.delete(name);
+    for (const rel of rels) left.set(rel, [rel]);
+  }
   const beginning = names.length > 0 ? names[0].slice(0, 10) : null;
   let afterGap = false;
   for (const name of names) {
-    if (left.size === 0) break;
+    if (left.size === 0 && chapters.size === 0) break;
     let rec = null;
     try {
       rec = parse(await fsp.readFile(path.join(dir, name), 'utf8'));
@@ -125,12 +228,37 @@ async function firstDaysInHistory(archiveDir, wanted) {
     }
     const day = realDay(rec.day) || realDay(name);
     const known = day !== null && !afterGap && name.slice(0, 10) !== beginning;
+    const inCopy = new Map([...chapters.keys()].map((dir) => [dir, new Map()]));
     for (const f of rec.files) {
       const rel = f && typeof f.path === 'string' ? f.path.normalize('NFC') : '';
-      if (left.delete(rel) && known) first.set(rel, day);
+      for (const name of new Set([rel, numbered(rel)])) {
+        for (const found of left.get(name) || []) if (known) first.set(found, day);
+        left.delete(name);
+      }
+      const m = CHAPTER.exec(rel);
+      if (m && inCopy.has(m[1])) inCopy.get(m[1]).set(rel, f.words === 0 || f.size === 0 ? null : f.sha256);
+    }
+    for (const [dir, now] of inCopy) {
+      if (now.size === 0) continue; // Not begun yet, or put away for a while.
+      const draft = chapters.get(dir);
+      for (const [rel, d] of followChapters(draft.last, now, draft.origin, known ? day : null)) draft.origin.set(rel, d);
+      draft.last = now;
     }
     afterGap = false;
     await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  // The chapters as they are now, which may have got new names since the last copy.
+  for (const [dir, draft] of chapters) {
+    const files = [...wanted].filter((rel) => CHAPTER.exec(rel)?.[1] === dir);
+    const now = new Map(files.map((rel) => [rel, null]));
+    if (files.length !== draft.last.size || files.some((rel) => !draft.last.has(rel))) {
+      await eachAtOnce(files, async (rel) => {
+        const buf = await fsp.readFile(path.join(archiveDir, ...rel.split('/'))).catch(() => null);
+        if (buf && buf.toString('utf8').trim()) now.set(rel, crypto.createHash('sha256').update(buf).digest('hex'));
+      });
+    }
+    for (const [rel, day] of followChapters(draft.last, now, draft.origin, null)) if (day) first.set(rel, day);
   }
   return first;
 }
@@ -144,6 +272,7 @@ async function datesTakenFromFiles(archiveDir) {
       if (f && f.dateFromFile) taken.set(f.destRelPath, f.dateFromFile);
       if (f && f.copyDateFromFile) taken.set(f.lastConflictCopy, f.copyDateFromFile);
     }
+    for (const [rel, date] of Object.entries((vault && vault.datesFromFiles) || {})) taken.set(rel, date);
   }
   return taken;
 }
@@ -289,9 +418,10 @@ async function loadKnownDays(archiveDir, idx) {
   }
 
   const wanted = new Set(byFile.keys());
-  const wantedKey = `${histKey}#${[...wanted].join('|')}`;
+  const renumbered = await draftsFromObsidian(archiveDir);
+  const wantedKey = `${histKey}#${[...wanted].join('|')}#${renumbered ? [...renumbered].join('|') : 'any'}`;
   if (!memo.history || memo.history.key !== wantedKey) {
-    memo.history = { key: wantedKey, first: await firstDaysInHistory(archiveDir, wanted) };
+    memo.history = { key: wantedKey, first: await firstDaysInHistory(archiveDir, wanted, renumbered) };
   }
   for (const [rel, ids] of byFile) {
     const day = memo.history.first.get(rel);
