@@ -271,6 +271,8 @@ function parseStyles(zip) {
 
       let outlineLvl = undefined;
       let bidi = undefined;
+      let numId = undefined;
+      let ilvl = undefined;
       if (pPr) {
         const ol = findFirstChild(pPr, 'outlinelvl');
         if (ol) {
@@ -278,6 +280,16 @@ function parseStyles(zip) {
           if (Number.isFinite(v) && v >= 0 && v <= 9) outlineLvl = v;
         }
         bidi = readOoxmlToggle(pPr, 'bidi');
+        const numPr = findFirstChild(pPr, 'numpr');
+        if (numPr) {
+          const nidEl = findFirstChild(numPr, 'numid');
+          const ilvlEl = findFirstChild(numPr, 'ilvl');
+          if (nidEl) numId = String(getXmlAttr(nidEl, 'val') || '').trim();
+          if (ilvlEl) {
+            const iv = parseInt(getXmlAttr(ilvlEl, 'val') || '', 10);
+            if (Number.isFinite(iv) && iv >= 0 && iv <= 8) ilvl = iv;
+          }
+        }
       }
 
       let em = undefined;
@@ -291,7 +303,7 @@ function parseStyles(zip) {
         rtl = readOoxmlToggle(rPr, 'rtl');
       }
 
-      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, em, strong, sc, rtl });
+      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, numId, ilvl, em, strong, sc, rtl });
     }
   }
 
@@ -344,6 +356,8 @@ function parseStyles(zip) {
       role,
       headingLevel,
       bidi: raw.bidi !== undefined ? raw.bidi : Boolean(parent?.bidi),
+      numId: raw.numId !== undefined ? raw.numId : parent?.numId,
+      ilvl: raw.ilvl !== undefined ? raw.ilvl : parent?.ilvl,
       em: raw.em !== undefined ? raw.em : Boolean(parent?.em),
       strong: raw.strong !== undefined ? raw.strong : Boolean(parent?.strong),
       sc: raw.sc !== undefined ? raw.sc : Boolean(parent?.sc),
@@ -356,6 +370,299 @@ function parseStyles(zip) {
   return {
     get: (id) => resolveStyle(id),
   };
+}
+
+// ---------- Numbering (word/numbering.xml) ----------
+
+function toRomanNumeral(num) {
+  if (!Number.isInteger(num) || num <= 0 || num >= 4000) return String(num);
+  const table = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+    [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ];
+  let n = num;
+  let out = '';
+  for (const [val, sym] of table) {
+    while (n >= val) { out += sym; n -= val; }
+  }
+  return out;
+}
+
+function toAlphaNumeral(num, upper = false) {
+  if (!Number.isInteger(num) || num <= 0) return String(num);
+  // Word's OOXML lowerLetter/upperLetter repeats letters after 26: a..z, aa, bb, cc...
+  const ch = String.fromCharCode((upper ? 65 : 97) + ((num - 1) % 26));
+  return ch.repeat(Math.floor((num - 1) / 26) + 1);
+}
+
+function normalizeBulletGlyph(raw, ilvl = 0) {
+  const s = String(raw || '').trim();
+  if (!s) return ilvl === 0 ? '\u2022' : ilvl === 1 ? '\u25E6' : '\u25AA';
+  const code = s.charCodeAt(0);
+  if ((code >= 0xe000 && code <= 0xf8ff) || /^[onqv\u00A7]$/.test(s)) {
+    if (s === 'o' || code === 0xf06f) return '\u25E6';
+    if (code === 0xf0a7 || s === '\u00A7') return '\u25AA';
+    return '\u2022';
+  }
+  return s;
+}
+
+function formatNumberingValue(n, numFmt, ilvl = 0, lvlText = '') {
+  const fmt = String(numFmt || 'decimal').toLowerCase();
+  if (fmt === 'none') return '';
+  if (fmt === 'bullet') return normalizeBulletGlyph(lvlText, ilvl);
+  if (fmt === 'decimalzero') return n >= 0 && n < 10 ? `0${n}` : String(n);
+  if (fmt === 'lowerletter') return toAlphaNumeral(n, false);
+  if (fmt === 'upperletter') return toAlphaNumeral(n, true);
+  if (fmt === 'lowerroman') return toRomanNumeral(n).toLowerCase();
+  if (fmt === 'upperroman') return toRomanNumeral(n);
+  return String(n);
+}
+
+function parseLvlElement(lvlEl) {
+  const ilvl = parseInt(getXmlAttr(lvlEl, 'ilvl') || '0', 10);
+  const startEl = findFirstChild(lvlEl, 'start');
+  const startRaw = startEl ? parseInt(getXmlAttr(startEl, 'val') || '1', 10) : 1;
+  const numFmtEl = findFirstChild(lvlEl, 'numfmt');
+  const numFmt = numFmtEl ? String(getXmlAttr(numFmtEl, 'val') || 'decimal').trim() : 'decimal';
+  const lvlTextEl = findFirstChild(lvlEl, 'lvltext');
+  const lvlText = lvlTextEl ? String(getXmlAttr(lvlTextEl, 'val') ?? '') : (numFmt.toLowerCase() === 'bullet' ? '\u2022' : `%${ilvl + 1}.`);
+  const suffEl = findFirstChild(lvlEl, 'suff');
+  const suff = suffEl ? String(getXmlAttr(suffEl, 'val') || 'tab').trim().toLowerCase() : 'tab';
+  const isLgl = readOoxmlToggle(lvlEl, 'islgl') === true;
+  return {
+    ilvl: Number.isFinite(ilvl) && ilvl >= 0 && ilvl <= 8 ? ilvl : 0,
+    start: Number.isFinite(startRaw) ? startRaw : 1,
+    numFmt,
+    lvlText,
+    suff,
+    isLgl,
+  };
+}
+
+function parseNumbering(zip) {
+  const abstractNums = new Map();
+  const nums = new Map();
+  const xml = readZipText(zip, 'word/numbering.xml');
+  if (!xml) return { abstractNums, nums };
+
+  const doc = parseDocument(xml, { xmlMode: true, decodeEntities: true });
+  const root = findFirstDescendant(doc, 'numbering') || doc;
+
+  for (const absEl of childElements(root, 'abstractnum')) {
+    const absId = String(getXmlAttr(absEl, 'abstractnumid') || '').trim();
+    if (!absId) continue;
+    const levels = new Map();
+    for (const lvlEl of childElements(absEl, 'lvl')) {
+      const info = parseLvlElement(lvlEl);
+      levels.set(info.ilvl, info);
+    }
+    abstractNums.set(absId, { levels });
+  }
+
+  for (const numEl of childElements(root, 'num')) {
+    const numId = String(getXmlAttr(numEl, 'numid') || '').trim();
+    if (!numId) continue;
+    const absRef = findFirstChild(numEl, 'abstractnumid');
+    const abstractNumId = absRef ? String(getXmlAttr(absRef, 'val') || '').trim() : '';
+    const lvlOverrides = new Map();
+    for (const ov of childElements(numEl, 'lvloverride')) {
+      const ilvl = parseInt(getXmlAttr(ov, 'ilvl') || '0', 10);
+      if (!Number.isFinite(ilvl) || ilvl < 0 || ilvl > 8) continue;
+      const startOvEl = findFirstChild(ov, 'startoverride');
+      const startOverride = startOvEl ? parseInt(getXmlAttr(startOvEl, 'val') || '', 10) : undefined;
+      const inlineLvlEl = findFirstChild(ov, 'lvl');
+      lvlOverrides.set(ilvl, {
+        startOverride: Number.isFinite(startOverride) ? startOverride : undefined,
+        lvl: inlineLvlEl ? parseLvlElement(inlineLvlEl) : null,
+      });
+    }
+    nums.set(numId, { abstractNumId, lvlOverrides });
+  }
+
+  return { abstractNums, nums };
+}
+
+function resolveListMarker(numId, rawIlvl, numbering, state) {
+  if (!numId || numId === '0') return '';
+  const ilvl = Number.isFinite(rawIlvl) && rawIlvl >= 0 && rawIlvl <= 8 ? rawIlvl : 0;
+  const num = numbering?.nums?.get(numId);
+  if (!num) return '';
+
+  const absKey = num.abstractNumId ? `abs:${num.abstractNumId}` : `num:${numId}`;
+  const abs = numbering.abstractNums.get(num.abstractNumId);
+  const getLvlSpec = (k) => {
+    const ov = num.lvlOverrides.get(k);
+    const base = ov?.lvl || abs?.levels.get(k) || { ilvl: k, start: 1, numFmt: 'decimal', lvlText: `%${k + 1}.`, suff: 'tab', isLgl: false };
+    return {
+      ...base,
+      start: ov?.startOverride !== undefined ? ov.startOverride : base.start,
+      hasStartOverride: ov?.startOverride !== undefined,
+    };
+  };
+
+  const spec = getLvlSpec(ilvl);
+  if (!state.counters.has(absKey)) state.counters.set(absKey, new Array(9).fill(undefined));
+  const counters = state.counters.get(absKey);
+
+  for (let k = 0; k < ilvl; k++) {
+    if (counters[k] === undefined) {
+      counters[k] = getLvlSpec(k).start;
+    }
+  }
+  const overrideKey = `${numId}:${ilvl}`;
+  if (spec.hasStartOverride && !state.appliedOverrides.has(overrideKey)) {
+    state.appliedOverrides.add(overrideKey);
+    counters[ilvl] = spec.start;
+  } else if (counters[ilvl] === undefined) {
+    counters[ilvl] = spec.start;
+  } else {
+    counters[ilvl] += 1;
+  }
+  for (let k = ilvl + 1; k < 9; k++) {
+    counters[k] = undefined;
+  }
+
+  const fmtLow = String(spec.numFmt || 'decimal').toLowerCase();
+  if (fmtLow === 'none') return '';
+  if (fmtLow === 'bullet') {
+    const glyph = normalizeBulletGlyph(spec.lvlText, ilvl);
+    return glyph ? `${glyph}${spec.suff === 'nothing' ? '' : ' '}` : '';
+  }
+
+  const rawTpl = spec.lvlText || `%${ilvl + 1}.`;
+  const rendered = rawTpl.replace(/%([1-9])/g, (_, d) => {
+    const k = parseInt(d, 10) - 1;
+    const kSpec = getLvlSpec(k);
+    const val = counters[k] !== undefined ? counters[k] : kSpec.start;
+    const fmt = spec.isLgl && k <= ilvl ? 'decimal' : kSpec.numFmt;
+    return formatNumberingValue(val, fmt, k, kSpec.lvlText);
+  });
+  const trimmed = rendered.trim();
+  if (!trimmed) return '';
+  return `${trimmed}${spec.suff === 'nothing' ? '' : ' '}`;
+}
+
+// ---------- OMML Equation Formatting (m:oMath / m:oMathPara) ----------
+
+const MATH_OP_RE = /[\s+\-*/=<>^_\u2013\u2014\u2212\u2217\u00B1\u2213\u00D7\u00B7\u22C5\u00F7\u2227-\u222A\u2264\u2265\u2260\u2248\u2261\u2295\u2297\u2190-\u21FF,;]/;
+
+function isWrappedInSingleParens(s) {
+  if (!s || s.length < 2 || s[0] !== '(' || s[s.length - 1] !== ')') return false;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '(') depth += 1;
+    else if (s[i] === ')') {
+      depth -= 1;
+      if (depth === 0 && i < s.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function wrapMathPart(s) {
+  const t = String(s || '').trim();
+  if (!t) return '';
+  if (t.length <= 1) return t;
+  if (isWrappedInSingleParens(t)) return t;
+  return MATH_OP_RE.test(t) ? `(${t})` : t;
+}
+
+function formatOmmlNode(node, depth = 0) {
+  if (!node || depth > 64) return '';
+  if (node.type === 'text') return '';
+  if (!isEl(node)) return '';
+  const tag = localTag(node);
+  if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr') return '';
+  const fmt = (n) => formatOmmlNode(n, depth + 1);
+
+  if (tag === 't') return textContentRaw(node);
+  if (tag === 'r') {
+    return (node.children || []).map(fmt).join('');
+  }
+  if (tag === 'omathpara') {
+    const eqs = childElements(node, 'omath').map(fmt).filter(Boolean);
+    if (eqs.length) return eqs.join('; ');
+    return (node.children || []).map(fmt).join('');
+  }
+  if (tag === 'eqarr') {
+    const rows = childElements(node, 'e').map((e) => fmt(e).trim()).filter(Boolean);
+    return rows.join('; ');
+  }
+  if (tag === 'f') {
+    const num = fmt(findFirstChild(node, 'num')).trim();
+    const den = fmt(findFirstChild(node, 'den')).trim();
+    if (!num && !den) return '';
+    return `${wrapMathPart(num)}/${wrapMathPart(den)}`;
+  }
+  if (tag === 'ssup') {
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
+    return sup ? `${wrapMathPart(e, true)}^${wrapMathPart(sup)}` : e;
+  }
+  if (tag === 'ssub') {
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
+    return sub ? `${wrapMathPart(e, true)}_${wrapMathPart(sub)}` : e;
+  }
+  if (tag === 'ssubsup') {
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
+    return `${wrapMathPart(e, true)}${sub ? `_${wrapMathPart(sub)}` : ''}${sup ? `^${wrapMathPart(sup)}` : ''}`;
+  }
+  if (tag === 'rad') {
+    const deg = fmt(findFirstChild(node, 'deg')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    if (!deg || deg === '2') return `\u221A(${e})`;
+    if (deg === '3') return `\u221B(${e})`;
+    if (deg === '4') return `\u221C(${e})`;
+    return `root(${deg}, ${e})`;
+  }
+  if (tag === 'nary') {
+    const naryPr = findFirstChild(node, 'narypr');
+    const chrEl = naryPr ? findFirstChild(naryPr, 'chr') : null;
+    const chr = (chrEl && getXmlAttr(chrEl, 'val')) || '\u222B';
+    const sub = fmt(findFirstChild(node, 'sub')).trim();
+    const sup = fmt(findFirstChild(node, 'sup')).trim();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    return `${chr}${sub ? `_${wrapMathPart(sub)}` : ''}${sup ? `^${wrapMathPart(sup)}` : ''}${e ? ` ${e}` : ''}`;
+  }
+  if (tag === 'd') {
+    const dPr = findFirstChild(node, 'dpr');
+    const begEl = dPr ? findFirstChild(dPr, 'begchr') : null;
+    const endEl = dPr ? findFirstChild(dPr, 'endchr') : null;
+    const sepEl = dPr ? findFirstChild(dPr, 'sepchr') : null;
+    const beg = begEl ? (getXmlAttr(begEl, 'val') ?? '(') : '(';
+    const end = endEl ? (getXmlAttr(endEl, 'val') ?? ')') : ')';
+    const sep = sepEl ? (getXmlAttr(sepEl, 'val') ?? '|') : '|';
+    const parts = childElements(node, 'e').map((e) => fmt(e).trim());
+    return `${beg}${parts.join(sep)}${end}`;
+  }
+  if (tag === 'func') {
+    const fn = fmt(findFirstChild(node, 'fname')).trim();
+    const arg = fmt(findFirstChild(node, 'e')).trim();
+    if (!fn) return arg;
+    return arg ? (isWrappedInSingleParens(arg) ? `${fn}${arg}` : `${fn}(${arg})`) : fn;
+  }
+  if (tag === 'limlow') {
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const lim = fmt(findFirstChild(node, 'lim')).trim();
+    return lim ? `${e}_${wrapMathPart(lim)}` : e;
+  }
+  if (tag === 'limupp') {
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    const lim = fmt(findFirstChild(node, 'lim')).trim();
+    return lim ? `${e}^${wrapMathPart(lim)}` : e;
+  }
+  if (tag === 'm') {
+    const rows = childElements(node, 'mr').map((mr) =>
+      childElements(mr, 'e').map((e) => fmt(e).trim()).join(', ')
+    );
+    return `[${rows.join('; ')}]`;
+  }
+  return (node.children || []).map(fmt).join('');
 }
 
 // ---------- Rich Run Segment Normalization (Exact UTF-16 Offsets) ----------
@@ -487,7 +794,7 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
 
 // ---------- Paragraph Extraction ----------
 
-function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNote = false }) {
+function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNote = false, numbering = null, numState = null }) {
   const pPr = findFirstChild(pNode, 'ppr');
   const pStyleEl = pPr ? findFirstChild(pPr, 'pstyle') : null;
   const pStyleId = pStyleEl ? (getXmlAttr(pStyleEl, 'val') || '') : '';
@@ -497,9 +804,16 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   let headingLevel = pStyle ? pStyle.headingLevel : 0;
   let isBidi = Boolean(pStyle?.bidi);
   let hasBottomBorder = false;
-  let isListItem = false;
+  let numId = pStyle?.numId;
+  let ilvl = pStyle?.ilvl ?? 0;
+  let isListItem = Boolean(numId && numId !== '0');
+  let isParagraphDeleted = false;
 
   if (pPr) {
+    const pMarkRPr = findFirstChild(pPr, 'rpr');
+    if (pMarkRPr && (findFirstChild(pMarkRPr, 'del') || findFirstChild(pMarkRPr, 'movefrom'))) {
+      isParagraphDeleted = true;
+    }
     const ol = findFirstChild(pPr, 'outlinelvl');
     if (ol) {
       const v = parseInt(getXmlAttr(ol, 'val') || '', 10);
@@ -514,7 +828,17 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     const bidiToggle = readOoxmlToggle(pPr, 'bidi');
     if (bidiToggle !== undefined) isBidi = bidiToggle;
 
-    if (findFirstChild(pPr, 'numpr')) isListItem = true;
+    const numPr = findFirstChild(pPr, 'numpr');
+    if (numPr) {
+      const nidEl = findFirstChild(numPr, 'numid');
+      const ilvlEl = findFirstChild(numPr, 'ilvl');
+      if (nidEl) numId = String(getXmlAttr(nidEl, 'val') || '').trim();
+      if (ilvlEl) {
+        const iv = parseInt(getXmlAttr(ilvlEl, 'val') || '', 10);
+        if (Number.isFinite(iv) && iv >= 0 && iv <= 8) ilvl = iv;
+      }
+      isListItem = Boolean(numId && numId !== '0');
+    }
 
     const pBdr = findFirstChild(pPr, 'pbdr');
     if (pBdr) {
@@ -534,13 +858,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   let totalRunChars = 0;
 
   function collectMathText(mathNode) {
-    const tNodes = findAllDescendants(mathNode, 't');
-    const parts = [];
-    for (const tn of tNodes) {
-      const txt = textContentRaw(tn);
-      if (txt) parts.push(txt);
-    }
-    return parts.join('');
+    return collapseProseWhitespace(formatOmmlNode(mathNode));
   }
 
   function collectTextBoxes(node) {
@@ -730,6 +1048,27 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   }
 
   const normalized = normalizeDocxSegments(segments, { preserveBreaks: isVerse });
+  if (isListItem && numbering && numState && !isParagraphDeleted) {
+    // Advance the list counter for live numbered paragraphs (including truly empty ones, but never tracked-deleted/moved paragraphs),
+    // and always prepend the marker to non-empty items (including verse items, keeping their line breaks intact).
+    const marker = resolveListMarker(numId, ilvl, numbering, numState);
+    if (marker && normalized.text) {
+      const shift = marker.length;
+      normalized.text = marker + normalized.text;
+      if (Array.isArray(normalized.lines) && normalized.lines.length > 0) {
+        const first = normalized.lines[0];
+        if (typeof first === 'string') {
+          normalized.lines = [marker + first, ...normalized.lines.slice(1)];
+        } else if (first && typeof first === 'object') {
+          normalized.lines = [{ ...first, text: marker + (first.text || '') }, ...normalized.lines.slice(1)];
+        }
+      }
+      normalized.em = normalized.em.map(([s, e]) => [s + shift, e + shift]);
+      normalized.strong = normalized.strong.map(([s, e]) => [s + shift, e + shift]);
+      normalized.sc = normalized.sc.map(([s, e]) => [s + shift, e + shift]);
+      normalized.refPoints = normalized.refPoints.map((rp) => ({ ...rp, at: rp.at + shift }));
+    }
+  }
   const isRtl = isBidi || (totalRunChars > 0 && rtlChars / totalRunChars >= 0.5);
 
   return {
@@ -799,7 +1138,7 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles) {
 
 // ---------- Table Extraction ----------
 
-function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes }) {
+function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes, numbering = null, numState = null }) {
   const tblPr = findFirstChild(tblNode, 'tblpr');
   const tblLook = tblPr ? findFirstChild(tblPr, 'tbllook') : null;
   const lookFirstRow = tblLook && (getXmlAttr(tblLook, 'firstrow') === '1' || getXmlAttr(tblLook, 'firstrow') === 'true');
@@ -837,7 +1176,7 @@ function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes }) 
           const tag = localTag(ch);
           if (tag === 'del' || tag === 'movefrom') continue;
           if (tag === 'p') {
-            const pd = extractParagraphData(ch, { styles, rels, resolveRelImage });
+            const pd = extractParagraphData(ch, { styles, rels, resolveRelImage, numbering, numState });
             for (const img of pd.images) cellImages.push(img);
             if (pd.text || pd.refPoints.length > 0) {
               if (cellParts.length > 0) cellLen += 1; // space separator
@@ -855,7 +1194,7 @@ function extractDocxTable(tblNode, { styles, rels, resolveRelImage, allNotes }) 
             const content = findFirstChild(ch, 'sdtcontent');
             if (content) walkCellContainer(content);
           } else if (tag === 'tbl') {
-            const nested = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes });
+            const nested = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes, numbering, numState });
             if (nested && nested.table && (nested.table.text || (nested.table.resolvedRefSpecs && nested.table.resolvedRefSpecs.length > 0))) {
               if (cellParts.length > 0) cellLen += 1;
               const rawNested = nested.table.text || '';
@@ -976,6 +1315,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
 
   const core = parseCoreMetadata(zip);
   const styles = parseStyles(zip);
+  const numbering = parseNumbering(zip);
+  const numState = { counters: new Map(), appliedOverrides: new Set() };
   const rels = parseRels(zip, 'word/_rels/document.xml.rels', 'word');
   const footnotesMap = parseNotesXml(zip, 'word/footnotes.xml', 'fn', styles);
   const endnotesMap = parseNotesXml(zip, 'word/endnotes.xml', 'en', styles);
@@ -1052,7 +1393,7 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
       }
 
       if (tag === 'tbl') {
-        const tblRes = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes });
+        const tblRes = extractDocxTable(ch, { styles, rels, resolveRelImage, allNotes, numbering, numState });
         if (tblRes) {
           if (tblRes.table) {
             seenBodyContent = true;
@@ -1076,7 +1417,7 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
 
       if (tag !== 'p') continue;
 
-      const pd = extractParagraphData(ch, { styles, rels, resolveRelImage });
+      const pd = extractParagraphData(ch, { styles, rels, resolveRelImage, numbering, numState });
 
       // Emit any embedded images first
       for (const img of pd.images) {
