@@ -64,7 +64,7 @@ export function makeKeep(ctx) {
     for (let [key, w] of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
-      const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id) || list.find((a) => a.textId === w.textId && a.target === w.block && a.start === w.start && a.end === w.end && (w.note ? w.note.startsWith(a.note || '') : a.note === w.sent));   // sent: what a new note said when only the answer to it was lost
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
       if (!w.note && !was) { const all = read(); delete all[key]; write(all); continue; }   // emptied, and gone since

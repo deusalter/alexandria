@@ -91,6 +91,15 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Once'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(kept(15).map((a) => a.note), ['Once'], 'the archive has it');
     await p.keyboard.type(' only'); await until(() => kept(15).some((a) => a.note === 'Once only'), 'saved'); equal(kept(15).length, 1, 'one note'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Once only'); equal(await p.locator('.book[data-text="t-moby-dick-15"] .nt').count(), 1, 'one on the page');
   }),
+  () => check('a new note you empty or remove when only the answer to it was lost does not come back', async () => {
+    for (const [n, how] of [[52, 'emptied'], [53, 'removed'], [54, 'emptied, and the window loaded again before it can be told']]) {
+      const p = await open(n), book = `.book[data-text="t-moby-dick-${n}"]`; await words(p, n); let lost = 0, shut = false; await p.route('**/api/annotations*', async (r) => { if (shut) return r.abort(); if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
+      await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Never mind'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(kept(n).map((a) => a.note), ['Never mind'], 'the archive has it'); shut = n === 54;
+      if (n === 53) { await p.hover(book + ' .nt'); await p.click(book + ' .note-acts button:text-is("Remove")'); } else { await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); }
+      if (n === 54) { await p.waitForFunction(() => /"sent":"Never mind"/.test(localStorage.getItem('alexandria.unsaved-notes'))); shut = false; await p.reload(); }
+      await until(() => !kept(n)[0]?.note, how); await p.reload(); await p.waitForSelector(book + ' .blk'); await p.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes')); equal(await p.locator(book + ' .nt').count(), 0, how + ', also when you come back'); await p.close();
+    }
+  }),
   () => check('nothing typed is lost when the window closes at once, or when you leave after a save that failed', async () => {
     const p = await open(11); await words(p, 11); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.route('**/api/annotations*', (r) => r.abort()); await p.keyboard.type('Typed and gone'); await p.reload(); equal(kept(11).length, 0, 'the archive never heard of it');
     await p.unroute('**/api/annotations*'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-11"] .nt >> text=Typed and gone'); equal(kept(11).map((a) => a.note), ['Typed and gone'], 'kept after all, once'); equal(await p.evaluate(() => localStorage.getItem('alexandria.unsaved-notes')), null, 'nothing left behind');

@@ -88,7 +88,7 @@ export function makeNotes(o) {
       const other = () => { if (begun || m.id === was || m.gone) return false; save(page, m, m._words ? m._words.innerText.replace(/\n$/, '') : text, true); return true; };
       try {
         if (!text.trim()) {                          // emptied: the mark stays, the note goes, once you have left it
-          if (!done) return; if (m.draft) return discard(page, m);
+          if (!done) return; if (m.draft) { await unsend(page, m); return discard(page, m); }
           if (m.note || isEmptied(m)) { const { annotation } = await safe.fly(ctx.api('PATCH', url(m), { note: '', kind: 'mark', ...rev })); if (other()) return; m.note = ''; m.rev = annotation.rev; memory(m, { note: '', kind: 'mark', rev: annotation.rev }); }
           return drop(page, m);
         }
@@ -99,14 +99,14 @@ export function makeNotes(o) {
         const cur = e.status === 409 && e.data?.annotation;
         if (cur && cur.rev !== rev.rev && await safe.own(cur)) { Object.assign(m, { rev: cur.rev, note: cur.note || '', baseRev: null }); save(page, m, m._words ? m._words.innerText.replace(/\n$/, '') : text, done); return; }   // sent from here a moment ago: these are the later words of the same note
         if (cur) { showConflict(page, m, cur); return; }
-        if (!text.trim() && !m.draft && !m.gone) emptied(page, m);
+        if (!text.trim() && !m.gone) emptied(page, m);
         m._words?.setAttribute('data-unsaved', ''); refused(page, m, e, () => m._words && save(page, m, m._words.innerText.replace(/\n$/, ''), document.activeElement !== m._words));
       }
     }));
     return m.chain;
   }
   const isEmptied = (m) => { const w = safe.find(m.id)?.entry; return !!w && !w.note && !w.conflict; };
-  const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
+  const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}), ...(m.draft ? { sent: m.sent } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
   const BOTH = 'This note changed elsewhere. Both versions are kept here.';
   function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
   // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
@@ -149,8 +149,9 @@ export function makeNotes(o) {
   function kept(page, m, was, saved) { taken(m); m._words?.removeAttribute('data-unsaved'); if (!live(page) && (safe.find(was)?.entry.note ?? saved) !== saved) return; safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
+  const post = (page, m, note) => safe.fly(ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) }));
   async function create(page, m, note) {
-    let { annotation } = await safe.fly(ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) }));
+    const was = m.sent; m.sent = note || ''; let { annotation } = await post(page, m, note).catch((e) => { if (e.status) m.sent = was; throw e; });   // without an answer the archive may have it all the same
     // It was there already: sent before, and only the answer was lost. It has the words of that time.
     if ((annotation.note || '') !== (note || '')) {
       const patched = await safe.fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', ...(annotation.rev ? { rev: annotation.rev } : {}) }));
@@ -159,6 +160,8 @@ export function makeNotes(o) {
     rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
     ctx.remember?.('add', annotation);
   }
+  // You do not want it after all, and only the answer was lost: the same question tells what it is called there, and it goes.
+  async function unsend(page, m) { if (m.sent == null) return; const { annotation: a } = await post(page, m, m.sent); await ctx.api('DELETE', '/api/annotations/' + encodeURIComponent(a.id) + (a.rev ? '?rev=' + encodeURIComponent(a.rev) : '')); m.sent = null; }
   function memory(m, patch) { if (m.gone && !leaving.has(m)) return; ctx.remember?.('change', { id: m.id, ...patch }); }
   function rename(page, m, id) {
     const was = m.id; m.id = id;
@@ -269,7 +272,7 @@ export function makeNotes(o) {
           const res = await ctx.api('DELETE', delUrl);
           if (entry) { entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
           ctx.remember?.('remove', { id: m.id });
-        }
+        } else await unsend(page, m);
       } catch (e) {
         if (entry) { entry.failed = true; const i = removed.indexOf(entry); if (i >= 0) removed.splice(i, 1); }
         m.gone = false;
