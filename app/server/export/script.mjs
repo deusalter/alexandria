@@ -89,18 +89,27 @@ export function setChapterWays({ blocks, footnotes }, book) {
   for (const note of footnotes?.values() || []) setWays(note, book);
 }
 
-const LEFTWARD = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/gu, LATIN = /\p{Script=Latin}/gu, count = (text, re) => text.match(re)?.length || 0;
+const LATIN = /\p{Script=Latin}+/gu, SCRIPTS = [
+  [/\p{Script=Arabic}+/gu], [/\p{Script=Hebrew}+/gu], [/\p{Script=Greek}+/gu], [/\p{Script=Cyrillic}+/gu], [/\p{Script=Devanagari}+/gu], [/\p{Script=Thai}+/gu],
+  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu, 2], [/\p{Script=Thaana}+/gu, 1, 'dv'], [/\p{Script=Syriac}+/gu, 1, 'syr'],
+];
 /** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script.
-    Neither its title nor long quotations decide it. */
+    All of it is counted, so that neither its title nor what its chapters open with nor long quotations decide it. A
+    character of the East says more than a letter, and counts for two. */
 export function bookWay(ms) {
-  const said = normalizeBcp47(ms.language), chapters = ms.chapters || [];
-  // languageOf looks at the first two thousand letters: all chapters are asked, in equal parts.
-  const each = Math.max(60, Math.floor(1800 / Math.max(1, chapters.length)));
-  const text = [ms.title, ...chapters.map((c) => String(c.rawText || '').slice(0, each))].join('\n');
-  const found = languageOf(text, said), latin = count(text, LATIN), leftward = count(text, LEFTWARD);
-  // For one paragraph fewer letters are enough. One character of the East stands for several letters, so there they are enough here too.
-  const most = found && (found === said || isEastAsian(found) || count(text, /\p{L}/gu) - latin > latin);
-  if (most) return { lang: found, dir: runsLeft(found) ? 'rtl' : 'ltr' };
+  const said = normalizeBcp47(ms.language), all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || ''));
+  const count = (re, weight = 1) => { let n = 0; for (const t of all) for (const m of t.match(re) || []) n += m.length; return n * weight; };
+  const latin = count(LATIN); let most = [latin, null], leftward = 0;
+  for (const [re, weight, lang] of SCRIPTS) {
+    const n = count(re, weight), left = /Arabic|Hebrew|Thaana|Syriac/.test(re.source); if (left) leftward += n;
+    if (n > most[0]) most = [n, re, lang];
+  }
+  if (most[1]) {
+    // Its own letters tell the language, from ten places in the book.
+    const own = all.flatMap((t) => t.match(most[1]) || []).join(' '), part = Math.max(200, Math.floor(own.length / 10));
+    const found = most[2] || languageOf(Array.from({ length: 10 }, (_, k) => own.slice(k * part, k * part + 190)).join(' '), said) || said;
+    return { lang: found, dir: runsLeft(found) ? 'rtl' : 'ltr' };
+  }
   return { lang: said, dir: runsLeft(said) && (leftward || !latin) ? 'rtl' : 'ltr' };
 }
 

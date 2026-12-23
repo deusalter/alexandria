@@ -301,7 +301,8 @@ try {
     assert.match(en.get('OEBPS/content.opf'), /<spine>/); assert.match(one, /<html[^>]* lang="en">/); assert.match(one, /<p class="first-para" dir="rtl" lang="ar" xml:lang="ar">/); assert.match(one, /<p dir="rtl">1234|<p class="first-para" dir="rtl">1234/); assert.match(one, /<p>The translator/);
     // Neither a title nor long quotations turn an English book round.
     const about = await write('البيان: A Study', [['The translator', EN]], { language: 'en' }), quoting = await write('Between two houses', [['The translator', `${EN}\n\n${AR.replaceAll('*', '')}\n\n`.repeat(6)]], { language: 'en' });
-    for (const x of [about, quoting]) { assert.match(x.get('OEBPS/content.opf'), /<dc:language>en<[\s\S]*<spine>/); assert.match(x.get('OEBPS/ch001.xhtml'), /<html[^>]* lang="en">/); }
+    const opening = await write('Twenty houses', Array.from({ length: 20 }, (_, k) => ['House ' + k, `> ${k % 2 ? AR : HE} ${JA}\n\n${(EN + ' ').repeat(30)}`]), { language: 'en' });
+    for (const x of [about, quoting, opening]) { assert.match(x.get('OEBPS/content.opf'), /<dc:language>en<[\s\S]*<spine>/); assert.match(x.get('OEBPS/ch001.xhtml'), /<html[^>]* lang="en">/); }
     const parted = await write('كتاب', [['المترجم', AR]], { parts: [{ n: 1, title: 'بين بيتين' }], chapters: [{ n: 1, title: 'المترجم', part: 1, file: '01-c.md', status: 'drafting' }] });
     assert.match(parted.get('OEBPS/nav.xhtml'), /<li><a href="[^"]*">Part 1: بين بيتين/, 'a part in the contents runs as its own name');
     assert.match(en.get('OEBPS/ch002.xhtml'), /<p class="first-para" lang="ja" xml:lang="ja">私は/);
