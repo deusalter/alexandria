@@ -974,6 +974,40 @@ async function main() {
       const sTwoRowMost = JSON.stringify(chTwoRowMost.blocks);
       assert.ok(sTwoRowMost.includes('GraceHopper') && sTwoRowMost.includes('AlanTuring'), 'Linked names must survive in 2-row article data table');
 
+      // (a4) Two-row layout tables inside <article>/<main>, after 7 intro <p>s, or split across two tables all unwrap
+      const artColspanTbl = `<html><head><title>Article Table</title></head><body><article><h1>Title</h1><table>
+        <tr><td colspan="2">${essayBr}</td></tr>
+        <tr><td><a href="/p">Previous</a></td><td><a href="/n">Next</a></td></tr>
+      </table></article></body></html>`;
+      const rArtColspan = await importWebPage(dir, 'https://example.org/art-colspan', {
+        _prefetchedHtmlBuffer: Buffer.from(artColspanTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/art-colspan',
+      });
+      const chArtColspan = JSON.parse(await fs.readFile(path.join(dir, 'books', rArtColspan.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chArtColspan.blocks.some((b) => b.type === 'table'), 'Colspan 2-row layout table inside <article> must unwrap');
+
+      const mainHeadTbl = `<html><head><title>Main Table</title></head><body><main><table>
+        <tr><td><h1>On Things</h1></td><td>March 2003</td></tr>
+        <tr><td><a href="/">Home</a></td><td>${essayBr}</td></tr>
+      </table></main></body></html>`;
+      const rMainHead = await importWebPage(dir, 'https://example.org/main-head-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(mainHeadTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/main-head-tbl',
+      });
+      const chMainHead = JSON.parse(await fs.readFile(path.join(dir, 'books', rMainHead.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chMainHead.blocks.some((b) => b.type === 'table'), '2-row layout table with <h1> inside <main> must unwrap');
+
+      const longIntroTbl = `<html><head><title>Long Intro Table</title></head><body>
+        ${repeatP(7)}
+        <table><tr><td>Head</td><td>Sub</td></tr><tr><td>Aside</td><td>${essayBr}</td></tr></table>
+      </body></html>`;
+      const rLongIntro = await importWebPage(dir, 'https://example.org/long-intro-tbl', {
+        _prefetchedHtmlBuffer: Buffer.from(longIntroTbl, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/long-intro-tbl',
+      });
+      const chLongIntro = JSON.parse(await fs.readFile(path.join(dir, 'books', rLongIntro.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(!chLongIntro.blocks.some((b) => b.type === 'table'), '2-row essay layout table after 7 intro paragraphs must unwrap');
+
       // (b) One-column table mixing loose text and a list in each cell keeps rows separated (never glued together)
       const mixColHtml = `<html><head><title>Mixed Cell Rows</title></head><body><table>
         ${Array.from({ length: 10 }, (_, i) => `<tr><td>RowLead${i} ${p30}<ul><li>Item${i}</li></ul>RowTail${i}</td></tr>`).join('')}
@@ -1023,13 +1057,12 @@ async function main() {
       assert.ok(!txtInnerSidebar.includes('SIDEBAR_JUNK_MUST_DROP'), '#sidebar.widget-wrap inside content-area must be stripped');
       assert.ok(!txtInnerSidebar.includes('SIDEBAR_WRAP_JUNK_DROP'), '.sidebar.wrap inside content-area must be stripped');
 
-      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately,
+      // (d) Declared Windows-1252 / ISO-8859-1 charset decodes accented characters accurately (even after a meta mentioning <title>),
       //     and a meta description / HTML comment / data-charset mentioning shift_jis never garbles UTF-8.
-      const latin1Html = `<!doctype html><html><head><meta charset="windows-1252"><title>Caf\xE9 Essay</title></head><body><article>${repeatP(10)}<p>The caf\xE9 in Zur\xFCch served cr\xE8me br\xFBl\xE9e.</p></article></body></html>`;
+      const latin1Html = `<!doctype html><html><head><meta name="d" content="About <title> tags"><meta charset="windows-1252"><title>Caf\xE9 Essay</title></head><body><article>${repeatP(10)}<p>The caf\xE9 in Zur\xFCch served cr\xE8me br\xFBl\xE9e.</p></article></body></html>`;
       const rLatin = await importWebPage(dir, 'https://example.org/latin1', {
         _prefetchedHtmlBuffer: Buffer.from(latin1Html, 'latin1'),
         _prefetchedFinalUrl: 'https://example.org/latin1',
-        _prefetchedContentType: 'text/html; charset=windows-1252',
       });
       const chLatin = JSON.parse(await fs.readFile(path.join(dir, 'books', rLatin.work.id, 'text', '001.json'), 'utf8'));
       const txtLatin = chLatin.blocks.map((b) => b.text || '').join('\n');

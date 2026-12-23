@@ -1198,7 +1198,6 @@ const KEPT_ATTRS = new Set(['href', 'alt', 'title', 'lang', 'dir', 'colspan', 'r
 
 function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainArticle = false } = {}) {
   const seenImgSet = new Set();
-  const visibleRootChars = computeTextStats(rootNode, { pageHasMainArticle }).totalChars;
 
   function walk(node, isRoot, insideArticle, inCode) {
     if (!node) return '';
@@ -1249,11 +1248,17 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
     if (t === 'table') {
       let hasTh = false;
       let maxCols = 0;
+      let minCols = Infinity;
       let rowCount = 0;
       let hasNestedTable = false;
       let hasLongProseCell = false;
       let hasEmptyOrImgOnlyCell = false;
+      let hasColspan = false;
+      let hasHeadingTag = false;
       let hasVerticalNavCell = false;
+      let hasInlineLinkCell = false;
+      let maxCellChars = 0;
+      const NAV_CELL_WORDS_RE = /\b(?:home|about|contact|archive|blog|essays?|articles?|index|login|sign\s*in|subscribe|rss|feed|search|privacy|terms|menu|previous|next)\b/i;
       const cellHasProseBreaks = (cell) => {
         if (findFirstTag(cell, 'p') || findFirstTag(cell, 'div') || findFirstTag(cell, 'h1') || findFirstTag(cell, 'h2')) {
           return true;
@@ -1277,6 +1282,19 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
         scan(n);
         return count;
       };
+      const isNavLinkCell = (cell) => {
+        if (countLinks(cell) < 3) return false;
+        const st = computeTextStats(cell, { insideArticle, pageHasMainArticle });
+        if (st.linkDensity <= 0.6 || st.totalChars - st.linkChars >= 200 || st.pCount !== 0) return false;
+        const rawTxt = collapseProseWhitespace(extractPlainTextSimple(cell));
+        return Boolean(
+          findFirstTag(cell, 'br') ||
+            findFirstTag(cell, 'li') ||
+            findFirstTag(cell, 'div') ||
+            /[|·•»]/.test(rawTxt) ||
+            NAV_CELL_WORDS_RE.test(rawTxt)
+        );
+      };
       const walkTable = (n) => {
         if (!n || !n.children) return;
         for (const ch of n.children) {
@@ -1285,22 +1303,28 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
           if (ct === 'th') hasTh = true;
           else if (ct === 'tr') {
             const cells = (ch.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
-            if (cells.length > 0) rowCount += 1;
-            if (cells.length > maxCols) maxCols = cells.length;
+            if (cells.length > 0) {
+              rowCount += 1;
+              if (cells.length > maxCols) maxCols = cells.length;
+              if (cells.length < minCols) minCols = cells.length;
+            }
             for (const c of cells) {
               if (tagName(c) === 'th') hasTh = true;
-              const txtLen = collapseProseWhitespace(extractPlainTextSimple(c)).length;
+              const cs = parseInt(getAttr(c, 'colspan'), 10);
+              if (Number.isFinite(cs) && cs > 1) hasColspan = true;
+              if (findFirstTag(c, 'h1') || findFirstTag(c, 'h2')) hasHeadingTag = true;
+              const txt = collapseProseWhitespace(extractPlainTextSimple(c));
+              const txtLen = txt.length;
+              if (txtLen > maxCellChars) maxCellChars = txtLen;
               if (txtLen === 0) hasEmptyOrImgOnlyCell = true;
               if (txtLen > 500 && cellHasProseBreaks(c)) hasLongProseCell = true;
               if (findFirstTag(c, 'table')) hasNestedTable = true;
-              if (
-                !hasVerticalNavCell &&
-                countLinks(c) >= 3 &&
-                (findFirstTag(c, 'br') || findFirstTag(c, 'li') || findFirstTag(c, 'div'))
-              ) {
-                const st = computeTextStats(c, { insideArticle, pageHasMainArticle });
-                if (st.linkDensity > 0.6 && st.totalChars - st.linkChars < 200 && st.pCount === 0) {
+              const links = countLinks(c);
+              if (links >= 3) {
+                if (isNavLinkCell(c)) {
                   hasVerticalNavCell = true;
+                } else if (!findFirstTag(c, 'br') && !findFirstTag(c, 'li') && !findFirstTag(c, 'div')) {
+                  hasInlineLinkCell = true;
                 }
               }
             }
@@ -1310,20 +1334,23 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
         }
       };
       walkTable(node);
-      const tableVisibleChars = computeTextStats(node, { insideArticle, pageHasMainArticle }).totalChars;
       const isSingleColProseTable = !hasTh && maxCols <= 1 && extractPlainTextSimple(node).length > 300;
-      const isEmbeddedArticleTable =
-        insideArticle && visibleRootChars > 0 && tableVisibleChars < visibleRootChars * 0.55;
-      const isTwoRowLayoutFrame =
-        !isEmbeddedArticleTable &&
-        (hasEmptyOrImgOnlyCell ||
-          hasVerticalNavCell ||
-          (!insideArticle && visibleRootChars > 0 && tableVisibleChars >= visibleRootChars * 0.6));
+      // Decide purely from the table's own cells (never its surroundings) whether a 2-row table without <th>
+      // is a genuine data table (uniform columns, no colspan/headings/nav-list, holding inline linked names or
+      // compact non-empty cells) vs a 2-row page-layout frame.
+      const isPureDataTable2Row =
+        rowCount === 2 &&
+        !hasNestedTable &&
+        !hasColspan &&
+        !hasHeadingTag &&
+        !hasVerticalNavCell &&
+        minCols === maxCols &&
+        (hasInlineLinkCell || (!hasEmptyOrImgOnlyCell && maxCellChars < 1200));
       const isMultiColLayoutTable =
         !hasTh &&
         maxCols >= 2 &&
         rowCount <= 2 &&
-        (hasNestedTable || (hasLongProseCell && (rowCount === 1 || isTwoRowLayoutFrame)));
+        (hasNestedTable || (hasLongProseCell && !isPureDataTable2Row));
       if (isSingleColProseTable || isMultiColLayoutTable) {
         let unwrapped = '';
         const collectCells = (n) => {
@@ -1334,9 +1361,8 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut, { pageHasMainA
             if (ct === 'td') {
               if (isMultiColLayoutTable) {
                 const st = computeTextStats(ch, { insideArticle, pageHasMainArticle });
-                const nonLink = st.totalChars - st.linkChars;
                 if (st.totalChars === 0 && !findFirstTag(ch, 'img')) continue;
-                if (countLinks(ch) >= 3 && st.linkDensity > 0.6 && nonLink < 200 && st.pCount === 0) continue;
+                if (isNavLinkCell(ch)) continue;
               }
               let cellHtml = '';
               for (const c of ch.children || []) cellHtml += walk(c, false, insideArticle, inCode);
@@ -1486,17 +1512,20 @@ export function urlDisplayName(urlStr) {
 }
 
 function extractMetaCharset(headAscii) {
-  const clean = headAscii
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/<(script|style|title|textarea|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ');
   let i = 0;
-  while (i < clean.length) {
-    const lt = clean.indexOf('<', i);
+  const len = headAscii.length;
+  while (i < len) {
+    const lt = headAscii.indexOf('<', i);
     if (lt === -1) break;
+    if (headAscii.startsWith('<!--', lt)) {
+      const endComment = headAscii.indexOf('-->', lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
     let j = lt + 1;
     let quote = '';
-    while (j < clean.length) {
-      const ch = clean[j];
+    while (j < len) {
+      const ch = headAscii[j];
       if (quote) {
         if (ch === quote) quote = '';
       } else if (ch === '"' || ch === "'") {
@@ -1506,9 +1535,16 @@ function extractMetaCharset(headAscii) {
       }
       j++;
     }
-    if (j >= clean.length) break;
-    const inside = clean.slice(lt + 1, j);
+    if (j >= len) break;
+    const inside = headAscii.slice(lt + 1, j);
     i = j + 1;
+    const rawTag = /^(script|style|title|textarea|noscript)(?:\s|\/|$)/i.exec(inside);
+    if (rawTag && !/\/\s*$/.test(inside)) {
+      const closeRe = new RegExp(`</${rawTag[1]}\\s*>`, 'i');
+      const cm = closeRe.exec(headAscii.slice(i));
+      i = cm ? i + cm.index + cm[0].length : len;
+      continue;
+    }
     if (!/^meta(?:\s|\/|$)/i.test(inside)) continue;
     const attrs = {};
     const attrRe = /([a-z][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
