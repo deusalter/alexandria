@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { withArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { isExcluded } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents } from '../server/notes/privacy.mjs';
@@ -233,6 +234,59 @@ try {
       await until(['Jib']);
       const said = await told('search_archive', { query: 'zarf' });
       assert.ok(!said.includes('of Jib') && !said.includes('of Kite'), 'It finds the copy');
+    } finally {
+      mcp.close?.();
+    }
+  });
+
+  await check('an entry that says no date is dated by its file, so its mark stays when it is read, or changed, on another day', async () => {
+    const words = (more) => `---\ntitle: Kelp\n---\n\nThe qoph of Kelp${more}.\n`;
+    const dated = (day) => fs.utimes(at(yours('Kelp')), new Date(`${day}T12:00:00`), new Date(`${day}T12:00:00`));
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const tells = async () => JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'qoph' } } })).result).includes('of Kelp');
+    const is = async (id) => {
+      const end = Date.now() + 6000;
+      while ((await entries()).Kelp !== id && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
+      assert.equal((await entries()).Kelp, id);
+    };
+    try {
+      await srv.close();
+      await put(yours('Kelp'), words(''));
+      await dated('2025-04-26');
+      await open();
+      await is('h-2025-04-26');
+      assert.equal(await tells(), false, 'A mark that no entry has may be its own');
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-09-letter');
+      assert.equal(await tells(), true);
+      await shut('h-2025-04-26');
+      assert.equal(await tells(), false);
+      await srv.close();
+      await put(yours('Kelp'), words(' and more'));
+      await dated('2025-04-27');
+      await open();
+      await is('h-2025-04-27');
+      assert.equal(await tells(), false, 'Changed on another day');
+      assert.equal(await isExcluded(dir, 'h-2025-04-27'), true);
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27');
+      await allow('h-2025-04-27');
+      assert.equal(await tells(), true, 'It is opened like any other');
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27&allow=1');
+
+      // A mark from before names the day on which the entry was read then, and an index from before has that id.
+      await srv.close();
+      const file = at('privacy/exclusions.json');
+      const rules = JSON.parse(await fs.readFile(file, 'utf8'));
+      await fs.writeFile(file, JSON.stringify({ ...rules, items: [...rules.items, { ref: 'h-2025-04-28', kind: 'memory' }] }));
+      await withArchiveIndex(dir, (idx) => {
+        idx.db.exec("UPDATE memories SET id = 'h-2025-04-28', raw_id = 'h-2025-04-28', date = '2025-04-28' WHERE rel_path LIKE '%Kelp.md'");
+        idx.db.exec("UPDATE search_docs SET entity_id = 'h-2025-04-28' WHERE ref_key LIKE '%Kelp.md'");
+      });
+      await open();
+      assert.equal(await tells(), false, 'A mark from before');
+      await again();
+      assert.equal(await tells(), false, 'Also when the index is made again');
+      await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-28');
+      assert.equal(await tells(), true);
     } finally {
       mcp.close?.();
     }

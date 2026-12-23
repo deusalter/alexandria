@@ -15,7 +15,7 @@ import {
   retractMemoryEntry,
   getExclusions,
   entriesForRules,
-  entryIdNow,
+  entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
   isMemoryEntryExcluded,
@@ -392,18 +392,18 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     if (ftsKinds.length > 0) {
       const refused = new Set();
-      const idNow = entryIdNow(archiveMap);
+      const entry = entriesAsked(exclusions, archiveMap);
       const nowOf = new Map();
       // Asked before anything is read, so a private book takes no place from the others.
       const mayRead = (r) => {
         const meta = r.kind === 'book' ? { workId: r.work_id, textId: r.text_id, kind: 'text' }
           : r.kind === 'manuscript' ? { manuscriptId: r.work_id, kind: 'chapter' }
             : r.kind === 'note' ? { workId: r.work_id, textId: r.text_id, kind: 'note' } : { kind: 'memory' };
-        const ref = r.kind === 'book' ? r.text_id
-          : r.kind === 'memory' ? idNow(String(r.ref_key).replace(/^mem-file:/, ''), r.entity_id) : r.entity_id;
+        const own = r.kind === 'memory' ? entry(String(r.ref_key).replace(/^mem-file:/, ''), r.entity_id) : null;
+        const ref = own ? own.id : r.kind === 'book' ? r.text_id : r.entity_id;
         if (!ref) return false;
-        if (r.kind === 'memory') nowOf.set(r.entity_id, ref);
-        const ex = matchExclusion(exclusions, ref, meta, archiveMap) ||
+        if (own) nowOf.set(r.entity_id, ref);
+        const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
           (r.kind === 'note' && r.block_id ? matchExclusion(exclusions, r.block_id, { workId: r.work_id, textId: r.text_id }, archiveMap) : null);
         if (!ex) return true;
         const named = r.kind === 'book' ? ex.ref : ref;
@@ -736,13 +736,12 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
 
     // 5. Personal memory
-    const idNow = entryIdNow(archiveMap);
-    const mem = ref.startsWith('h-') || archive.memories.some((m) => m.id === ref)
-      ? await withArchiveIndex(resolvedArchiveDir, (idx) => memoryEntries(idx.db)
-        .map(({ rel_path: rel, m }) => ({ ...m, id: idNow(rel, m.id) })).find((m) => m.id === ref))
-      : null;
-    if (mem) {
-      const ex = matchExclusion(exclusions, mem.id, { kind: 'memory' }, archiveMap);
+    const asked = entriesAsked(exclusions, archiveMap);
+    const own = await withArchiveIndex(resolvedArchiveDir, (idx) => memoryEntries(idx.db)
+      .map(({ rel_path: rel, m }) => ({ m, now: asked(rel, m.id) })).find(({ now }) => now.id === ref));
+    if (own) {
+      const mem = { ...own.m, id: own.now.id };
+      const ex = own.now.hit;
       if (ex) return await blockAndLog(mem.id, ex, 'This memory is marked private and will not be sent to agents.');
       const body = (Array.isArray(mem.text) ? mem.text : []).join('\n\n');
       await recordOutbound(resolvedArchiveDir, {

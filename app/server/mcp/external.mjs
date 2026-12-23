@@ -13,7 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { entriesForRules, entryIdNow, getExclusions, matchExclusion } from '../memory/privacy.mjs';
+import { entriesAsked, entriesForRules, getExclusions, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
 import { getMcpServerEntrypoint } from './setup.mjs';
@@ -511,10 +511,10 @@ export async function summarizeReadableArchive(archiveDir) {
   // The person's own entries, as the archive reads them.
   let memories = 0;
   let excludedMemories = 0;
-  const idNow = entryIdNow(archiveMap);
+  const asked = entriesAsked(exclusions, archiveMap);
   for (const m of entries) {
-    const id = idNow(m.rel_path, m.id);
-    if (!id || matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap)) excludedMemories += 1;
+    const { id, hit } = asked(m.rel_path, m.id);
+    if (!id || hit) excludedMemories += 1;
     else memories += 1;
   }
 
