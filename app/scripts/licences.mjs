@@ -188,14 +188,14 @@ export function starterBooks() {
 const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
 
 function licenceOf(name, text) {
-  if (/Permission is hereby granted, free of charge/.test(squeeze(text))) return 'MIT';
-  if (/Permission to use, copy, modify, and\/or distribute/.test(squeeze(text))) return 'ISC';
+  const said = squeeze(text), all = [[/Permission is hereby granted, free of charge/, 'MIT'], [/Permission to use, copy, modify, and\/or distribute/, 'ISC'], [/Redistribution and use in source and binary forms/, 'BSD-3-Clause']].filter(([words]) => words.test(said)).map(([, id]) => id);
+  if (all.length) return all.join(' AND ');
   throw new Error(`ui/vendor/${name}: name its licence in scripts/licences.mjs`);
 }
 
 const OF_ELECTRON = 'Alexandria runs on Electron, which contains Chromium, Node.js and V8. Their many notices are in LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.';
 const OF_BOOKS = 'Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.';
-const VENDOR_NAMES = { codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
+const VENDOR_NAMES = { 'hyph-utf8': 'Hyphenation patterns of hyph-utf8', codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
 
 /**
  * The built-in dictionaries, from the licence file that stands beside them: one part to each
