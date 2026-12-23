@@ -544,6 +544,8 @@ export const hexOf = light =>
   written(fromLight(light))
     .map(v => v.toString(16).padStart(2, '0'))
     .join('');
+/** The seconds to look at a part at, to see all that it comes to: one, where it does not change. */
+export const moments = (part, reduced) => (part.uses.has('time') && !reduced ? [STILL, 0, 3, 8, 37, 59, 113, 211] : [STILL]);
 /** n places spread over a picture so many of its half heights wide, in no pattern a formula could fall in with: [x, y]. */
 export const spots = (n, wide = 1.5) =>
   Array.from({ length: n }, (_, i) => [wide * (2 * ((i * 0.754877666 + 0.5) % 1) - 1), 2 * ((i * 0.569840291 + 0.5) % 1) - 1]);
