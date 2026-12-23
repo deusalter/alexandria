@@ -2,7 +2,7 @@
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
-import { keyLabel } from '../js/commands.js';
+import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
@@ -29,7 +29,7 @@ export function mount(host, route, ctx) {
 
   // ---- the parts ----
   const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
-  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${keyLabel(key)})`, onclick: (e) => fn(e.currentTarget) }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', ...keyed(key, name), onclick: (e) => fn(e.currentTarget) }, name);
   const buttons = { contents: word('Contents', 'Alt C', (b) => toggle('contents', b)), find: word('Find', 'Ctrl F', (b) => toggle('find', b)), versions: word('Versions', 'Alt V', (b) => toggle('versions', b)), sources: word('Sources', 'Alt S', (b) => toggle('sources', b)), suggest: word('Edits', 'Alt G', (b) => toggle('suggest', b)), note: word('Note', 'Ctrl Alt M', () => sides?.note()), footnote: word('Footnote', 'Ctrl Alt F', () => sides?.foot()), picture: word('Picture', 'Ctrl Alt P', () => desk?.pictures.choose()), beside: word('Beside', 'Alt B', (b) => next(b)), type: word('Type', 'Alt Y', (b) => toggle('type', b)) };
   const far = h('div', { class: 'acts far' }, buttons.note, buttons.footnote, ctx.desk ? buttons.picture : '', buttons.beside, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.find, buttons.versions, ...(ctx.desk ? [buttons.sources, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), root = h('div', { class: 'reading-host desk-host' }, page, dock, foot, thread, label); host.append(root);
@@ -144,7 +144,11 @@ export function mount(host, route, ctx) {
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   function key(e) {
-    if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */ if (beside?.key(e)) return true; const k = [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', e.key.toLowerCase()].filter(Boolean).join('+');
+    if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
+    if (macsPress(e)) return false;
+    if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true;
+    const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
+    const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
     if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (desk?.near.hush(e.target)) return true; if (root.classList.contains('away')) { wake(); return true; } return false; }
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
