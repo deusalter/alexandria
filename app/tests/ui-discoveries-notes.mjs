@@ -320,13 +320,21 @@ try {
       puts.push(route.request().postDataJSON());
       return puts.length === 1 ? route.fulfill({ status: 409, json: { error: 'Another agent has been chosen since you were asked.' } }) : route.fallback();
     });
-    await page.evaluate(() => (document.querySelector('.asking').dataset.old = 'true'));
+    // What a click in the same place would meet, the moment each new question stands there.
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.evaluate(([x, y]) => {
+      window.__met = [];
+      new MutationObserver(() => {
+        if (document.querySelector('.asking')) window.__met.push(document.elementFromPoint(x, y)?.textContent);
+      }).observe(document.body, { childList: true, subtree: true });
+    }, [x, y]);
+    const again = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/api/discoveries/settings'));
     await page.mouse.click(x, y);
-    await page.waitForSelector('.asking:not([data-old])');
-    await page.mouse.click(x, y);
-    await page.waitForTimeout(150);
-    must(puts.length === 1 && (await settings()).asks, 'the second click said yes to the new question');
+    await again;
+    await yes.click({ trial: true });
+    const met = await page.evaluate(() => window.__met);
+    must(met.length && !met.includes('Yes'), `the second click would say yes to a new question: ${met.map(t => String(t).slice(0, 20))}`);
+    must(puts.length === 1 && (await settings()).asks, 'the refused yes was kept');
     await yes.click();
     await page.waitForSelector('.th-working.ended, .join .th-title');
     must(puts.length === 2 && !(await settings()).asks, 'the yes that was meant was not kept');
