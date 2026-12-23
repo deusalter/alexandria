@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces } from '../bare.mjs';
+import { bare, bareWithPlaces, plain } from '../bare.mjs';
+import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
@@ -1762,17 +1763,25 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
+const WORDS = new RegExp(`[${WORD}]+`, 'gu');
 /** What a note says around the first of the words asked for, from the text as it was written. */
 function saidAround(said, rawQuery) {
-  const { text, at, end } = bareWithPlaces(said.slice(0, 200_000));
-  const asked = [...bareWithPlaces(rawQuery).text.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}]+/gu)).filter(Boolean);
-  let first = null;
-  for (const words of asked) {
-    const m = new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'u').exec(text);
-    if (m && (!first || m.index < first.index)) first = m;
-  }
-  if (!first) return { text: said.slice(0, 160).trim(), start: 0, end: 0 };
-  const from = at[first.index], to = end[first.index + first[0].length - 1];
+  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean)
+    .map((words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'u'));
+  const firstIn = (text) => asked.map((rx) => rx.exec(text)).filter(Boolean).sort((a, b) => a.index - b.index)[0];
+  // Knowing where every letter stands is slow, so only the piece that holds the words is gone through that way.
+  const whole = said.slice(0, 200_000);
+  let from = -1, to = -1;
+  const lookIn = (piece, start) => {
+    if (!firstIn(plain(piece))) return false;
+    const { text, at, end } = bareWithPlaces(piece), m = firstIn(text);
+    if (m) { from = start + at[m.index]; to = start + end[m.index + m[0].length - 1]; }
+    return !!m;
+  };
+  let found = false;
+  for (const m of whole.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+/g)) if ((found = lookIn(m[0], m.index))) break;
+  // Words that stand on both sides of a cut are found in the whole.
+  if (!found && !lookIn(whole, 0)) return { text: said.slice(0, 160).trim(), start: 0, end: 0 };
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
   if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
