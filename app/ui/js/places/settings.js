@@ -235,6 +235,7 @@ function newVersions(desktop) {
     if (now.phase === 'available' && !now.canTake) return void window.open(now.releaseUrl, '_blank', 'noopener');
     show(await { idle: desktop.checkForUpdates, available: desktop.downloadUpdate, ready: desktop.openDownloadedUpdate }[now.phase]());
   });
+  const enough = word('Stop', async () => { go.focus(); show(await desktop.stopUpdate()); });
   function show(next) {
     if (!next) return;
     const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
@@ -242,6 +243,12 @@ function newVersions(desktop) {
     go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
     said.setAttribute('aria-live', coming ? 'off' : 'polite');
     said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');
+    if (phase === 'ready' && !message) said.append(h('span', { class: 'sr-only' }, ' downloaded')); // the button that changed is not read out
+    if (coming && !enough.isConnected) said.after(enough); // once: put there again it would lose the keyboard, and a press half done
+    else if (!coming) {
+      if (enough === document.activeElement) go.focus();
+      enough.remove();
+    }
   }
   const stop = desktop.onUpdateState(show); desktop.getUpdateState().then((s) => show(s && s.phase === 'idle' ? { ...s, message: '' } : s)); // "Up to date" was true when you asked
   return { row: line('Updates', go, said), stop };
