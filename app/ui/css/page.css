@@ -133,7 +133,7 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
 .reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
-@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .reading-host.telling > .page-run { --fade-end: calc(26 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
@@ -202,9 +202,9 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
 .book .flash, .book mark.hl.flash { outline: none; animation: page-flash 1.4s ease-out; } @keyframes page-flash { 0%, 30% { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
 @property --came { syntax: '<number>'; inherits: true; initial-value: 0; } .book .came { --came: 24; animation: page-came 1.4s ease-out forwards; } @keyframes page-came { 0%, 30% { --came: 24; } 100% { --came: 0; } }   /* without motion the light is there, and then it is not */
-::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
-::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
-::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
+.came::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
+.book::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }
+.book::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
 .folded-left .margin.left > .gloss > :not(.who, .gx) { display: none; }

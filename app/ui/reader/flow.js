@@ -56,17 +56,22 @@ export function makeFlow(scroller, o) {
 
   // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.
-  const HAIRS = [0, .01, -.01, .02, -.02, .03, .04, -.03];
+  // The first of them is next to nothing, and not nothing: the browser makes a large first letter a pixel or two wider the first
+  // time it sets it than ever after, so the copy and the paragraph are both set a second time.
+  const HAIRS = [.0001, .01, -.01, .02, -.02, .03, .04, -.03];
   function fill(P) {
-    const el = P.col.querySelector('p.first'); if (!el) return; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
-    const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; let best = 0, least = Infinity;
+    const own = P.col.querySelector('p.first'); if (!own) return; own.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
+    // Tried on a copy beside the chapter: in the chapter itself every try would set all of its pages again.
+    const el = own.cloneNode(true), head = own.previousElementSibling?.matches('.text-head') && h('div', { class: 'text-head' }), aside = h('article', { class: 'column', 'aria-hidden': 'true', style: 'position:absolute;visibility:hidden;columns:auto;width:auto;height:auto' }, head || '', el);
+    el.removeAttribute('data-block'); el.style.boxSizing = 'border-box'; el.style.width = own.getClientRects()[0].width + 'px'; P.body.append(aside);
+    const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; el.getClientRects(); let best = HAIRS[0], least = Infinity;
     for (const by of HAIRS) {
       el.style.setProperty('--open-by', by + 'em'); const b = el.getClientRects()[0], y = b.top + geo.line / 2;   // the first of several, when it runs over two pages
       let end = b.left;
       for (const r of all.getClientRects()) { if (r.top > y) break; if (Math.abs((r.top + r.bottom) / 2 - y) < geo.line * .6) end = Math.max(end, r.right); }
       const left = b.width - (end - b.left); if (left < least) { least = left; best = by; } if (left < geo.read * .8) break;
     }
-    el.style.textAlign = ''; if (best) el.style.setProperty('--open-by', best + 'em'); else el.style.removeProperty('--open-by');
+    aside.remove(); own.style.setProperty('--open-by', best + 'em');
   }
 
   const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -205,8 +210,9 @@ export function makeFlow(scroller, o) {
     }
   }
   function fillNotes(P) {
+    const refs = new Map(); for (const a of P.col.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);   // found once: a long chapter has hundreds
     for (const f of P.chapter.footnotes || []) {
-      const ref = P.col.querySelector(`.fnref[data-note="${CSS.escape(f.id)}"]`), el = setNote(f, { soften: P.soften, page: P.own });
+      const ref = refs.get(String(f.id)), el = setNote(f, { soften: P.soften, page: P.own });
       P.notes.set(f.id, el); if (!ref) { P.col.append(h('div', { class: 'under' }, el)); continue; }
       add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
     }
@@ -353,10 +359,10 @@ export function makeFlow(scroller, o) {
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
     const t = active.col.querySelector('.text-title')?.getBoundingClientRect(); if (t && t.bottom > (type.turned ? r.top : s.top) && t.left >= r.left - 9 && t.left < r.right) return { ...told, block: null, at: 0 };
-    for (const { el } of active.blocks.values()) {
-      const rects = [...el.getClientRects()]; const hit = rects.find((q) => type.turned ? q.right > r.left + 1 && q.left < r.right && q.bottom > r.top : q.bottom > y);
-      if (hit) { block = el; break; }
-    }
+    const all = [...active.blocks.values()], under = (q) => type.turned ? q.right > r.left + 1 && q.left < r.right && q.bottom > r.top : q.bottom > y;
+    let i = type.turned ? 0 : Math.max(0, Math.min(active.near || 0, all.length - 1));   // while you scroll it is close to where it was, however long the chapter
+    for (let b; i > 0 && (!(b = [...all[i - 1].el.getClientRects()]).length || b.some(under)); i--);
+    for (; i < all.length; i++) if ([...all[i].el.getClientRects()].some(under)) { block = all[i].el; active.near = i; break; }
     if (block) { const p = document.caretPositionFromPoint?.(x, Math.max(y, 0) + geo.line * .6); if (p && block.contains(p.offsetNode) && blockAt(p.offsetNode) === block) at = offsetAt(block, p.offsetNode, p.offset); }
     return { ...told, block: block?.dataset.block || null, at };
   }
