@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { bare } from '../bare.mjs';
+import { bare, plain } from '../bare.mjs';
 import {
   ensureNoteIndexReady,
   notesRootDir,
@@ -619,10 +619,7 @@ export async function searchAllowedLinkedNotes(
   }
 
   // 2. Also match folder/path/title tokens via files table (e.g., querying folder name "garden" + "code word")
-  const queryTokens = String(query)
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
+  const queryTokens = plain(query)
     .split(/\s+/)
     .filter((t) => t.length >= 2)
     .slice(0, 8);
@@ -634,7 +631,7 @@ export async function searchAllowedLinkedNotes(
       LIMIT 5000
     `).all();
     for (const r of fileRows) {
-      const metaHay = `${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`.toLowerCase();
+      const metaHay = plain(`${r.folder || ''} ${r.title || ''} ${r.path || ''} ${r.tags_json || ''}`);
       if (queryTokens.some((tok) => metaHay.includes(tok))) {
         considerPath(r.path);
       }
@@ -643,7 +640,7 @@ export async function searchAllowedLinkedNotes(
 
   // Read and score ONLY allowed candidate notes (bounded to 80 files for speed).
   const hits = [];
-  const normQuery = query.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const normQuery = plain(query);
   const scoreTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
 
   for (const relPath of [...candidatePaths].slice(0, 80)) {
@@ -664,7 +661,7 @@ export async function searchAllowedLinkedNotes(
     const haystack = `${n.folder} ${n.title} ${(n.tags || []).join(' ')} ${n.content}`;
     const score = typeof scoreText === 'function'
       ? scoreText(haystack, normQuery, scoreTokens)
-      : (haystack.toLowerCase().includes(normQuery) ? 10 : 0);
+      : (plain(haystack).includes(normQuery) ? 10 : 0);
     if (score <= 0) continue;
 
     const snippet = typeof makeSnippet === 'function'

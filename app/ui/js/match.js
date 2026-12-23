@@ -3,7 +3,7 @@
 const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ß': 's', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'æ': 'a', 'Æ': 'A', 'œ': 'o', 'Œ': 'O' };
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, c => PLAIN[c] || (LATIN.test(c) ? c.normalize('NFD')[0] : c)).toLowerCase().replace(/ς/g, 'σ');
-const LETTER = /[\p{L}\p{N}]/u;
+const LETTER = /(?!\ufe0f)[\p{L}\p{N}\p{M}]/u;   // with the signs that spell a vowel in Hindi; not the one that only makes a picture of a letter
 // Signs over and under letters, and the stroke that lengthens a word: they stay in the text, and a term is found through them.
 const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
 
@@ -11,7 +11,7 @@ const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5
 export function termsOf(typed) {
   const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
-    const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
     if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
   }
   return out;
@@ -19,10 +19,10 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(/[^\p{L}\p{N}]+/u).map(w => [...w].join(SIGN + '*')).join(`(?:[^\\p{L}\\p{N}]|${SIGN})+`), rx = new RegExp(`(?<![\\p{L}\\p{N}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[\\p{L}\\p{N}])` : ''}`, 'gu');
+    const letters = s.split(/[^\p{L}\p{N}\p{M}]+/u).map(w => [...w].join(SIGN + '*')).join(`(?:[^\\p{L}\\p{N}\\p{M}]|${SIGN})+`), rx = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[\\p{L}\\p{N}\\p{M}])` : ''}`, 'gu');
     rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
   }
-  if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}])${s.split(/[^\p{L}\p{N}]+/u).join('[^\\p{L}\\p{N}]+')}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
+  if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${s.split(/[^\p{L}\p{N}\p{M}]+/u).join('[^\\p{L}\\p{N}\\p{M}]+')}${whole ? '(?![\\p{L}\\p{N}\\p{M}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
   const cjk = CJK.test(s);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (!cjk && i && LETTER.test(text[i - 1])) continue;

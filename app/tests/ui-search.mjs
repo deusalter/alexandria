@@ -100,6 +100,11 @@ try {
     const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
     ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
   });
+  await runner.check('a Hindi word is not marked for another that differs only in its vowels, and is marked to its end', () => {
+    for (const [text, typed, want] of [['साथ café', 'सीथ', ''], ['साथ café', 'साथ', 'साथ'], ['हिन्दी भाषा', 'हिन्', 'हिन्दी'], ['हिन्दी भाषा', '"हिन्दी भाषा"', 'हिन्दी भाषा'], ['की बात', 'क ', ''], ['❤️love', 'love', 'love']]) {
+      const got = marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|'); ok(got === want, `${typed}: ${got}`);
+    }
+  });
   await runner.check('Korean, Japanese, Cyrillic with й, and accented Greek are folded in step with length and found in Search', async () => {
     for (const s of ['Café Émigré', 'İSTANBUL', 'край', 'КРАЙ', '한국어', 'がっこう', '図書館', 'λόγος', 'ΛΌΓΟΣ', 'ἀλήθεια']) {
       ok(fold(s).length === s.length, `length drifted for ${s}: ${fold(s)}`);

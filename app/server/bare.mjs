@@ -16,12 +16,15 @@ export function bare(text) {
   return s.normalize('NFC').replace(PIECE, strip);
 }
 
+/** The same in small letters and without any accents, to compare one text with another. */
+export const plain = (text) => bare(text).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ς/g, 'σ');
+
 /** The same in small letters, and for each of its letters where it stands in the text: from at[i] to end[i]. */
 export function bareWithPlaces(text) {
   const s = String(text || ''), at = [], end = [];
   let out = '';
   for (const m of s.matchAll(/(?:[\ud800-\udbff][\udc00-\udfff]|[\s\S])\p{M}*/gu)) {
-    const piece = bare(m[0]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const piece = bare(m[0]).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     for (let i = 0; i < piece.length; i++) { at.push(m.index); end.push(m.index + m[0].length); }
     out += piece;
   }
