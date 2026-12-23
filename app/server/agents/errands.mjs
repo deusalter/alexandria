@@ -446,7 +446,7 @@ class NotJson extends Error {}
 async function ask(archiveDir, id, controller, { prompt, items, excluded, key }) {
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
-  await recordOutbound(archiveDir, {
+  const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
     place: 'errand',
@@ -459,6 +459,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     prompt,
     typed: rec.question,
     archiveDir,
+    outboundId: sent.id,
     signal: controller.signal,
     useMcp: false,
     timeoutMs: CALL_TIMEOUT_MS,

@@ -8,6 +8,7 @@ import {
 } from '../fs-atomic.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -118,7 +119,12 @@ export async function readPrivacyDoc(archiveDir) {
  * Matching for `note:` and `note-folder:` exclusions is case-insensitive so
  * letter-case differences on Windows/macOS cannot bypass exclusions.
  */
-export function evaluateAgentAccess(privacyDoc, relPath, { isFolder = false } = {}) {
+export function evaluateAgentAccess(privacyDoc, relPath, options) {
+  return agentAccess(privacyDoc)(relPath, options);
+}
+
+/** The same for many notes: `(relPath, { isFolder })` asks the rules as they are now. */
+export function agentAccess(privacyDoc) {
   const excludedExact = new Set();
   const excludedLower = new Map();
   for (const x of privacyDoc?.items || []) {
@@ -142,32 +148,34 @@ export function evaluateAgentAccess(privacyDoc, relPath, { isFolder = false } = 
   const findAllowed = (ref) =>
     allowExact.has(ref) ? ref : (caseInsensitiveAllow ? allowLower.get(ref.toLowerCase()) || null : null);
 
-  if (!isFolder) {
-    const nRef = noteRef(relPath);
-    const ex = findExcluded(nRef);
-    if (ex) return { allowed: false, matchedRule: ex };
-    const al = findAllowed(nRef);
-    if (al) return { allowed: true, matchedRule: al };
-    // A sync program's copy is as private as the note it was made from, also when that one is gone.
-    for (const rel of originalsOfNote(normalizeNotePath(relPath))) {
-      const first = findExcluded(noteRef(rel));
-      if (first) return { allowed: false, matchedRule: first };
+  return (relPath, { isFolder = false } = {}) => {
+    if (!isFolder) {
+      const nRef = noteRef(relPath);
+      const ex = findExcluded(nRef);
+      if (ex) return { allowed: false, matchedRule: ex };
+      const al = findAllowed(nRef);
+      if (al) return { allowed: true, matchedRule: al };
+      // A sync program's copy is as private as the note it was made from, also when that one is gone.
+      for (const rel of originalsOfNote(normalizeNotePath(relPath))) {
+        const first = findExcluded(noteRef(rel));
+        if (first) return { allowed: false, matchedRule: first };
+      }
     }
-  }
 
-  for (const folder of ancestorFolders(relPath, isFolder)) {
-    const fRef = folderRef(folder);
-    const ex = findExcluded(fRef);
-    if (ex) return { allowed: false, matchedRule: ex };
-    const al = findAllowed(fRef);
-    if (al) return { allowed: true, matchedRule: al };
-  }
+    for (const folder of ancestorFolders(relPath, isFolder)) {
+      const fRef = folderRef(folder);
+      const ex = findExcluded(fRef);
+      if (ex) return { allowed: false, matchedRule: ex };
+      const al = findAllowed(fRef);
+      if (al) return { allowed: true, matchedRule: al };
+    }
 
-  for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
-    if (excludedExact.has(scope)) return { allowed: false, matchedRule: scope };
-  }
+    for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
+      if (excludedExact.has(scope)) return { allowed: false, matchedRule: scope };
+    }
 
-  return { allowed: true, matchedRule: null };
+    return { allowed: true, matchedRule: null };
+  };
 }
 
 export async function isNoteAllowedForAgents(archiveDir, relPath) {
@@ -277,6 +285,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
 }
@@ -359,8 +368,36 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
     return next;
   });
+}
+
+/** The rules after a note or folder got another name: `{ items, allow }`, the same lists when none is about it. */
+export function movedRules({ items, allow }, fromRel, toRel, isFolder) {
+  const swap = (ref, from, to) => (ref.toLowerCase().startsWith(from.toLowerCase()) ? to + ref.slice(from.length) : null);
+  const now = (ref) => {
+    if (!isFolder) return ref.toLowerCase() === `note:${fromRel}`.toLowerCase() ? `note:${toRel}` : ref;
+    if (ref.toLowerCase() === `note-folder:${fromRel}`.toLowerCase()) return `note-folder:${toRel}`;
+    return swap(ref, `note-folder:${fromRel}/`, `note-folder:${toRel}/`) || swap(ref, `note:${fromRel}/`, `note:${toRel}/`) || ref;
+  };
+  const list = (rules) => {
+    const next = rules.map((x) => {
+      const ref = now(x.ref);
+      return ref === x.ref ? x : { ...x, ref, label: ref.slice(ref.indexOf(':') + 1) };
+    });
+    if (next.every((x, i) => x === rules[i])) return rules;
+    return next.filter((x, i) => next.findIndex((y) => y.ref === x.ref) === i);
+  };
+  return { items: list(items), allow: list(allow) };
+}
+
+/** New rules for the copies that a sync program made of the note `from`, when its own rule goes elsewhere with it. */
+export function copiesLeft({ items, allow }, from, rels) {
+  const said = new Set([...items, ...allow].map((x) => x.ref.toLowerCase()));
+  return rels
+    .filter((rel) => !said.has(`note:${rel}`.toLowerCase()) && originalsOfNote(rel).some((r) => r.toLowerCase() === from.toLowerCase()))
+    .map((rel) => ({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() }));
 }
 
 /**
@@ -370,48 +407,10 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
   return enqueuePrivacy(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
-    let changed = false;
-
-    const rewriteRef = (ref) => {
-      const refLower = ref.toLowerCase();
-      if (isFolder) {
-        const fromPrefix = `note-folder:${fromRel}`;
-        const fromPrefixLower = fromPrefix.toLowerCase();
-        if (refLower === fromPrefixLower) {
-          changed = true;
-          return `note-folder:${toRel}`;
-        }
-        if (refLower.startsWith(`${fromPrefixLower}/`)) {
-          changed = true;
-          return `note-folder:${toRel}${ref.slice(fromPrefix.length)}`;
-        }
-        const fromNotePrefix = `note:${fromRel}/`;
-        const fromNotePrefixLower = fromNotePrefix.toLowerCase();
-        if (refLower.startsWith(fromNotePrefixLower)) {
-          changed = true;
-          return `note:${toRel}/${ref.slice(fromNotePrefix.length)}`;
-        }
-      } else if (refLower === `note:${fromRel}`.toLowerCase()) {
-        changed = true;
-        return `note:${toRel}`;
-      }
-      return ref;
-    };
-
-    const rewriteList = (list) =>
-      list.map((entry) => {
-        const nextRef = rewriteRef(entry.ref);
-        if (nextRef === entry.ref) return entry;
-        const label = nextRef.startsWith('note-folder:')
-          ? nextRef.slice('note-folder:'.length)
-          : nextRef.startsWith('note:')
-            ? nextRef.slice('note:'.length)
-            : entry.label;
-        return { ...entry, ref: nextRef, label };
-      });
-
-    const items = rewriteList(doc.items);
-    const allow = rewriteList(doc.allow);
+    const moved = movedRules(doc, fromRel, toRel, isFolder);
+    let changed = moved.items !== doc.items || moved.allow !== doc.allow;
+    const items = [...moved.items];
+    const allow = [...moved.allow];
 
     // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing.
     const { allowed, matchedRule } = isFolder ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
@@ -426,13 +425,8 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     const from = `note:${fromRel}`.toLowerCase();
     if (!isFolder && doc.items.some((x) => x.ref.toLowerCase() === from)) {
       const folder = path.posix.dirname(fromRel);
-      const said = new Set([...items, ...allow].map((x) => x.ref.toLowerCase()));
-      for (const name of await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => [])) {
-        const rel = folder === '.' ? name : `${folder}/${name}`;
-        if (said.has(`note:${rel}`.toLowerCase())) continue;
-        if (!originalsOfNote(rel).some((r) => `note:${r}`.toLowerCase() === from)) continue;
-        items.push({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() });
-      }
+      const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+      items.push(...copiesLeft({ items, allow }, fromRel, names.map((name) => (folder === '.' ? name : `${folder}/${name}`))));
     }
 
     items.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -448,5 +442,6 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
+    rulesChanged.emit('change', archiveDir);
   });
 }
