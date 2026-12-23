@@ -1637,7 +1637,9 @@ function placeCaptions(dt) {
     if (R) {
       if (f.aN > 0.005) { placed.push(R.name); now[c].push(R.name); }
       if (f.aL > 0.005) { placed.push(R.line); now[c].push(R.line); }
-      const tr = `translate3d(${R.x.toFixed(1)}px,${R.y.toFixed(1)}px,0)`;
+      const still = REDUCED || Math.abs(R.x - f.wasX) + Math.abs(R.y - f.wasY) < 1e-3, fine = window.devicePixelRatio || 1, px = (v) => (still ? Math.round(v * fine) / fine : v).toFixed(2);   // a still name stands on whole pixels, where its letters are sharp
+      f.wasX = R.x; f.wasY = R.y;
+      const tr = `translate3d(${px(R.x)}px,${px(R.y)}px,0)`;
       if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
       const dk = isDarkAt(R.y + f.hn * 0.5);
       if (el._dk !== dk) { el.classList.toggle('on-dark', dk); el._dk = dk; }
