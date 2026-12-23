@@ -120,6 +120,10 @@ const FLASHES = [
   '(abs((time * 10) % (0.2 + 9.8 * age) - 5) - 4.8) * 5',
   // eight greys further at once
   'pick(step(0.5, wave(time * 6)) * 8, #171717, #1f1f1f, #282828, #323232, #3c3c3c, #474747, #525252, #5d5d5d, #696969, #5d5d5d, #525252)',
+  // a ramp in a ramp: past every number three times, not twice
+  'ramp(lightness(ramp(time, #000000, #ffffff, #000000, #ffffff)), #000000, #ffffff, #000000, #ffffff)',
+  // divided by less than nothing it leaps to the other side
+  'abs((fract(time * 5.5) - 0.255) / (-1) - 0.245) * 0.105',
   // edges that change places
   'smoothstep(0.5, wave(time * 3), 0.7)',
   // two that go the same way, one of them in steps
