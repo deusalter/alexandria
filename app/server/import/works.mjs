@@ -568,6 +568,11 @@ export async function buildDuplicateWorkIndex(archiveDir) {
 export async function trashWork(archiveDir, workId) {
   const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
 
+  // Stop any active OCR helper on this book before moving its folder to trash so handles release cleanly
+  // and no background page write can recreate books/<workId>/ after deletion.
+  const { stopWorkOcr } = await import('./ocr.mjs');
+  await stopWorkOcr(archiveDir, safeId).catch(() => {});
+
   return withWorkLock(path.resolve(bookDir), async () => {
     let stat = null;
     try {

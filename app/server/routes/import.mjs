@@ -12,6 +12,12 @@ import {
   trashWaitingHighlight,
   restoreWaitingHighlight,
 } from '../import/highlights.mjs';
+import {
+  getOcrCapabilities,
+  getWorkOcrStatus,
+  startWorkOcr,
+  stopWorkOcr,
+} from '../import/ocr.mjs';
 import { dryRunCalibreLibrary, runCalibreImport, readCalibreBookCover } from '../import/calibre.mjs';
 
 const ASSET_MIME = {
@@ -69,6 +75,12 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
   if (contentType === 'application/json') {
     const body = await readJsonBody(req);
     const collections = Array.isArray(body.collections) ? body.collections : undefined;
+
+    if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
 
     if (typeof body.folder === 'string' && body.folder.trim()) {
       const result = await queue.enqueueFolder(body.folder.trim(), {
@@ -271,6 +283,21 @@ export const routes = [
   },
   {
     method: 'POST',
+    path: '/api/import/url',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body.url !== 'string' || !body.url.trim()) {
+        throw httpError(400, 'Enter a web address to save.');
+      }
+      const collections = Array.isArray(body.collections) ? body.collections : [];
+      const queue = getImportQueue(archiveDir);
+      // Never accept test network overrides from HTTP requests
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+    },
+  },
+  {
+    method: 'POST',
     path: '/api/import/cancel-all',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       let includeReading = false;
@@ -311,7 +338,13 @@ export const routes = [
         if (body && (body.queue === true || typeof body.folder === 'string' || Array.isArray(body.paths))) {
           const queue = getImportQueue(archiveDir);
           const collections = Array.isArray(body.collections) ? body.collections : undefined;
-          if (typeof body.folder === 'string' && body.folder.trim()) {
+          if (typeof body.url === 'string' && body.url.trim()) {
+      const item = await queue.enqueueUrl(body.url.trim(), { collections });
+      sendJson(res, 202, { item, items: [item] });
+      return;
+    }
+
+    if (typeof body.folder === 'string' && body.folder.trim()) {
             const result = await queue.enqueueFolder(body.folder.trim(), {
               collections,
               recursive: body.recursive !== false,
@@ -439,6 +472,49 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, httpError }) {
       const assetPath = safeResolve(archiveDir, 'books', params.id, 'assets', params.name);
       await sendImageFile(res, assetPath, httpError);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/ocr/capabilities',
+    async handler(_req, res, { sendJson }) {
+      const caps = await getOcrCapabilities();
+      sendJson(res, 200, caps);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/works/:id/ocr',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const status = await getWorkOcrStatus(archiveDir, params.id);
+      sendJson(res, 200, status);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/start',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      let body = {};
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        body = (await readJsonBody(req).catch(() => ({}))) || {};
+      }
+      const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
+      const force = Boolean(body.force);
+      const started = await startWorkOcr(archiveDir, params.id, { language, force });
+      const { _job, ...pub } = started;
+      sendJson(res, 202, pub);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/ocr/stop',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const stopped = await stopWorkOcr(archiveDir, params.id);
+      sendJson(res, 200, stopped);
     },
   },
 ];
