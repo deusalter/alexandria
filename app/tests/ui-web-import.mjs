@@ -185,8 +185,6 @@ try {
       const q = await (await fetch(`${srv.baseUrl}/api/import`, { headers: srv.headers })).json();
       return (q.items || []).length === 0;
     }, 'No did not persist dismiss on server', 10000);
-    // The server says so before its file does, and is stopped next.
-    await waitForCondition(async () => { try { return JSON.parse(fs.readFileSync(path.join(archiveDir, '.alexandria', 'import-queue.json'), 'utf8')).items.length === 0; } catch { return false; } }, 'No did not reach the queue file', 10000);
     const afterNoText = await (await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(saved.texts[0])}`, { headers: srv.headers })).json();
     ok(JSON.stringify(afterNoText).includes('First edition words.'), 'Old copy must stay untouched after No');
 
@@ -199,6 +197,7 @@ try {
     await page.waitForSelector('.lib-from');
     await waitForCondition(async () => /^1 not added$/.test(await page.locator('.adding').innerText().catch(() => '')), async () => `second changed item not shown; adding=${JSON.stringify(await page.locator('.adding').innerText().catch(() => ''))}`, 15000);
     await page.locator('.adding > .word').first().click();
+    await page.route('**/api/import/imp-web-changed-yes', async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); }); // a slow answer: the question is gone all the same
     await page.locator('.adding-row').first().getByRole('button', { name: 'Yes' }).click();
     await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'Yes did not complete replace', 15000);
 

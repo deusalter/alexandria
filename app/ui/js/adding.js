@@ -149,7 +149,8 @@ async function act(item, action) {
   if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
-    tell(); await api('POST', '/api/import/' + item.id, { action });
+    tell(); const { item: now } = await api('POST', '/api/import/' + item.id, { action });
+    if (now) { hear(now); if (waiting()) listen(); } // when the answer was slow, the queue had nothing to wait for meanwhile, and we no longer listened
   } catch (e) { over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
 }
 /** What was left when the window closed goes on, or is still asked. */
