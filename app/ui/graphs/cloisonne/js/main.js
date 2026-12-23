@@ -3061,7 +3061,8 @@ function frame(now, dt, wind) {
       if (Math.abs(arr.spotGoalPos[k] - arr.spotCur[k]) < 1e-3) arr.spotCur[k] = arr.spotGoalPos[k]; else easing = true;
     }
   }
-  state.sun = sunAt(state.hour);
+  const lightHour = R.made ? 12 : state.hour;   // what an agent composed is the same at any hour, as it was seen when it was made
+  state.sun = sunAt(lightHour);
   // semantic zoom: set alphas
   const zf = state.zoom / fitZoom;
   const focusOn = focusSeams.list.length > 0 && (state.selected >= 0 || zf >= 1.65);
@@ -3096,7 +3097,7 @@ function frame(now, dt, wind) {
   const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
-  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(state.hour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
+  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
   R.draw(lastView);
   updateHud(dt);
 }

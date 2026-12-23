@@ -56,8 +56,11 @@ const compare = (a, b) =>
     [a, b].map(p => p.toString('base64')),
   );
 
-async function wears(name) {
-  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+/** Does something with one of the graphs, where it is that hour of the day. */
+async function on(name, work, hour = 12) {
+  const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12,
+    timezoneId = `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce', timezoneId });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
@@ -79,6 +82,16 @@ async function wears(name) {
       }
       throw new Error('it never stands still');
     };
+    const got = await work({ page, wear, picture });
+    must(!errors.length, errors.join(' | '));
+    return got;
+  } finally {
+    await context.close();
+  }
+}
+
+const wears = name =>
+  on(name, async ({ page, wear, picture }) => {
     const [red, green] = MADE[name],
       plain = await picture();
 
@@ -113,11 +126,7 @@ async function wears(name) {
     must((await wear(null)) === true, 'it was not taken off');
     const again = await compare(plain, await picture());
     must(again.apart < 0.5, `taken off, it is not as it was: ${again.apart}`);
-    must(!errors.length, errors.join(' | '));
-  } finally {
-    await context.close();
-  }
-}
+  });
 
 try {
   srv = await startRealServer();
@@ -130,6 +139,19 @@ try {
   browser = await launchBrowser();
   desk = await (await browser.newContext()).newPage();
   for (const name of Object.keys(MADE)) await runner.check(`${name}: worn, refused, changed and taken off`, () => wears(name));
+  await runner.check('a window worn at midnight is as light as at noon', async () => {
+    const worn = await Promise.all(
+      [12, 0].map(hour =>
+        on(
+          'cloisonne',
+          async ({ wear, picture }) => (must(await wear({ pane: { colour: '#e01404' } }), 'it was not worn'), picture()),
+          hour,
+        ),
+      ),
+    );
+    const { apart, mean } = await compare(...worn);
+    must(apart < 0.5 && mean[0] > 40, `${apart} apart, ${mean.map(Math.round)} at midnight`);
+  });
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
