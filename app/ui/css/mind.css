@@ -305,10 +305,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
 .md-embed[data-kind="image"] { display: inline-block; max-width: 100%; }
-.md-table { overflow-x: auto; }
+.md-table { overflow-x: auto; padding-inline-end: 3px; margin-inline-end: -3px; } /* room for the caret after the last word */
 .md-table table { border-collapse: collapse; font-size: var(--t-3); }
 .md-table :is(th, td) { text-align: start; padding-block: var(--s-1); padding-inline: 0 var(--s-4); border-bottom: 1px solid var(--rule); font-weight: 400; vertical-align: top; }
+.md-table :is(th, td):last-child { padding-inline-end: 0; }
 .md-table th { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); }
+.md-table :is(th, td) { overflow-wrap: break-word; } .md-table a:not(.wl), .md-cell.long { overflow-wrap: anywhere; } /* a word stays whole and a wide table moves sideways; only an address breaks */
+/* the cell you write in: its words stand where they stood, and make the room */
+.md-table :is(th, td):has(> .md-cell) { border-bottom-color: var(--accent); }
+.md-cell { display: inline-block; position: relative; min-width: .5em; max-width: 100%; vertical-align: top; }
+.md-cell-as { display: block; visibility: hidden; white-space: pre-wrap; }
+.md-edit.is-cell { position: absolute; inset: 0 -3px; width: calc(100% + 6px); height: 100%; padding: 0 3px; box-sizing: border-box; text-align: inherit; letter-spacing: inherit; word-spacing: inherit; text-transform: inherit; overflow-wrap: inherit; }
 .md-front { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-4); }
 .md-front[hidden], .md-props:empty { display: none; }
 .md-prop { display: inline-flex; gap: var(--s-2); align-items: baseline; } .md-prop-key { flex: none; max-width: 14em; }
@@ -952,3 +959,27 @@ html .dk-pile .leaf p { text-decoration: none; }
 .det-names { grid-column: 2; }
 .det-row:not(.in) > .det-names { display: none; }
 .det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+
+/* ---------- beside a question ---------- */
+.terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }
+.terms p { margin: 0; }
+.et-rest { opacity: .78; }
+.et-most { font: inherit; color: inherit; padding: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.dl-slip { display: grid; gap: var(--s-2); font: var(--t-2)/1.4 var(--f-label); }
+.dlg .sl-reads { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.sl-what { padding: 0; min-width: 0; text-align: left; white-space: normal; font-weight: 600; }
+.dl-slip .terms { margin: 0; min-height: 1.5em; }
+.sl-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-1); }
+.sl-acts .mbt:disabled { opacity: .45; }
+.du-calls { font: 400 var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.threads g[data-agent=claude] { --thread: var(--p-claude); }
+.threads g[data-agent=codex] { --thread: var(--p-codex); }
+.threads g[data-agent=antigravity] { --thread: var(--p-antigravity); }
+/* In the margin: the objection is a slip of its own, hanging from the claim, in the colour and the letters of whoever makes it. */
+html .gloss > .gx-other.mk-agent[data-agent] { position: relative; box-sizing: border-box; z-index: 1; margin: var(--s-3) calc(-1 * var(--s-2)) 0 var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) calc(var(--s-4) + 2px); font-size: .94em; line-height: 1.45; }
+html[data-theme=mordant] .gloss > .gx-other.mk-agent[data-agent] { margin-bottom: calc(-1 * var(--s-5)); }
+html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline-start: calc(4 * var(--u)) solid var(--a); }
+.gx-other .mk-name { display: block; }
+.gloss a.gloss-toggle { text-decoration: none; }
+.dl-who .dl-two { color: inherit; }
+.dl-who .du-calls { flex-basis: 100%; padding: var(--s-2) 0; color: var(--ink-soft); }

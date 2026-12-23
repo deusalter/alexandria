@@ -286,6 +286,8 @@ try {
         if (proc && proc.exitCode === null) await appInst.close().catch(() => {});
       }
     });
+  } else {
+    console.log('SKIP quick-note live: needs Electron and a screen (windows-desktop.yml runs it)');
   }
 } finally {
   await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
