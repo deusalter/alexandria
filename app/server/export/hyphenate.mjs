@@ -58,8 +58,8 @@ export function hyphenateWord(word, { leftMin = 2, rightMin = 3, minLength = 6 }
 export function hyphenateText(text, options = {}) {
   const s = String(text ?? '');
   if (!s) return s;
-  return s.replace(/https?:\/\/\S+|\bwww\.\S+|\S+@\S+|[A-Za-z]{6,}/g, (token) => {
-    if (/:\/\/|@|^www\./.test(token)) return token;
+  return s.replace(/https?:\/\/\S+|\bwww\.\S+|\S+@\S+|[A-Za-z]{6,}/gi, (token) => {
+    if (/:\/\/|@|^www\./i.test(token)) return token;
     return hyphenateWord(token, options);
   });
 }
@@ -72,5 +72,5 @@ export function hyphenateText(text, options = {}) {
 export async function hyphenateIn(lang) {
   if (/^en\b/i.test(lang || 'en')) return hyphenateText;
   const { soften } = await hyphenatorFor(lang);
-  return (text) => String(text ?? '').split(/(https?:\/\/\S+|\bwww\.\S+|\S+@\S+|\S*\u00AD\S*)/).map((part, i) => (i % 2 ? part : soften(part, true))).join('');
+  return (text) => String(text ?? '').split(/(https?:\/\/\S+|\bwww\.\S+|\S+@\S+|\S*\u00AD\S*)/i).map((part, i) => (i % 2 ? part : soften(part, true))).join('');
 }
