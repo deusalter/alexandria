@@ -90,7 +90,7 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title }); P.title = title;
+    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang }); P.title = title;
     const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
@@ -105,7 +105,7 @@ export function makeFlow(scroller, o) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (i === 0 && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-      const el = setBlock(b, { soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
+      const el = setBlock(b, { soften, lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves }); els.push(el);
     }
     markOpening(els); col.append(...els);
     syncColophon(P);
@@ -166,7 +166,7 @@ export function makeFlow(scroller, o) {
             if (pn) pn.textContent = String(bn);
           }
         } else {
-          el = setBlock(b, { soften: P.soften, marks: marks.get(b.id), asset: o.asset, n: bn, leaves });
+          el = setBlock(b, { soften: P.soften, lang: P.chapter.lang, marks: marks.get(b.id), asset: o.asset, n: bn, leaves });
           if (old) old.el.replaceWith(el);
         }
         if (anchor && el.previousElementSibling !== anchor) {
@@ -204,7 +204,7 @@ export function makeFlow(scroller, o) {
   }
   function fillNotes(P) {
     for (const f of P.chapter.footnotes || []) {
-      const ref = P.col.querySelector(`.fnref[data-note="${CSS.escape(f.id)}"]`), el = setNote(f, { soften: P.soften });
+      const ref = P.col.querySelector(`.fnref[data-note="${CSS.escape(f.id)}"]`), el = setNote(f, { soften: P.soften, lang: P.chapter.lang });
       P.notes.set(f.id, el); if (!ref) { P.col.append(h('div', { class: 'under' }, el)); continue; }
       add(P, 'right', { el, anchor: ref, kind: 'book', id: f.id, order: 1 });
     }
@@ -220,7 +220,7 @@ export function makeFlow(scroller, o) {
 
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
-    const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
+    const el = setBlock(x.b, { soften: P.soften, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     x.el.replaceWith(el); x.el = el;
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);

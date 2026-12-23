@@ -1,6 +1,7 @@
 // The contents of the book, your bookmarks and notes in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { h } from './set.js';
+import { printed } from './printed.js';
 
 // o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), highlight(q), onClose() }
 export function makePanel(o) {
@@ -11,7 +12,7 @@ export function makePanel(o) {
   const NAMES = { contents: 'Contents', bookmarks: 'Bookmarks', notes: 'Notes' };
 
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
-  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t', style: c.depth ? `padding-inline-start:${c.depth}em` : null }, c.title || c.label));
+  const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t', style: c.depth ? `padding-inline-start:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)));
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function draw() {
@@ -24,7 +25,7 @@ export function makePanel(o) {
     else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note' }, x.note) : null, h('span', { class: 'pp-q' }, x.quote)) : head(x)));
     o.highlight(q);
   }
-  const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, [c?.label, c?.title].filter(Boolean).join('  ')); };
+  const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
   function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
 
   function find(q) {

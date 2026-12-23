@@ -2,6 +2,7 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { h } from './set.js';
+import { printed } from './printed.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
@@ -108,7 +109,7 @@ export function mount(host, route, ctx) {
     const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
     const name = top ? '' : c.title || c.label;
     if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
-    else place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
+    else place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' }, printed(name, book.lang))] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
     keep(); clearTimeout(sheetKept);
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
@@ -145,7 +146,7 @@ export function mount(host, route, ctx) {
     for (const m of bookmarks()) thread.append(h('i', { style: `left:${(upTo(m.textId, m.frac || 0) * 100).toFixed(2)}%` }));
   }
   const chapterAt = (x) => { const f = x / root.clientWidth; let i = starts.findLastIndex((s) => s <= f); return book.chapters[Math.max(0, i)]; };
-  thread.addEventListener('pointermove', (e) => { const r = root.getBoundingClientRect(), x = e.clientX - r.left, c = chapterAt(x); label.textContent = nameOf(c); label.hidden = false; const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(r.width - w - 8, x - w / 2)) + 'px'; });
+  thread.addEventListener('pointermove', (e) => { const r = root.getBoundingClientRect(), x = e.clientX - r.left, c = chapterAt(x); label.textContent = printed(nameOf(c), book.lang); label.hidden = false; const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(r.width - w - 8, x - w / 2)) + 'px'; });
   thread.addEventListener('pointerleave', () => { label.hidden = true; });
   thread.addEventListener('click', (e) => { if (scan) original.go(Math.ceil((e.clientX - root.getBoundingClientRect().left) / root.clientWidth * original.count)); else jump({ textId: chapterAt(e.clientX - root.getBoundingClientRect().left).id }); });
 

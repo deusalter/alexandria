@@ -1,6 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
+import { printed } from './printed.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -80,14 +81,14 @@ function spansFor(b, marks, textLen = 0) {
   return out;
 }
 
-// b: a block. o: { marks, soften, asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
+// b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it }
 export function setBlock(b, o = {}) {
-  const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
+  const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
-  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
+  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
   else if (kind === 'verse') {
@@ -101,14 +102,14 @@ export function setBlock(b, o = {}) {
     });
   } else if (kind === 'quote') {
     el = put(h('blockquote', { class: 'blk blk-quote' }));
-    if (b.attribution) el.append(h('footer', { class: 'attribution', 'data-x': '' }, b.attribution));
+    if (b.attribution) el.append(h('footer', { class: 'attribution', 'data-x': '' }, as(b.attribution)));
   } else if (kind === 'speech') {
     el = h('p', { class: 'blk speech' });
     if (b.speaker) el.append(h('span', { class: 'speaker', 'data-x': '' }, b.speaker + ' '));
     put(el);
   } else if (kind === 'letter') {
     el = h('div', { class: 'blk letter' });
-    const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, t));
+    const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, as(t)));
     // Its date, its greeting and its signature are among its lines, or beside them.
     const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
     beside('dateline'); beside('salutation');
@@ -119,11 +120,11 @@ export function setBlock(b, o = {}) {
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
     const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
-    el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
+    el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, as(b.caption)) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
-      b.caption ? h('caption', { 'data-x': '' }, b.caption) : null,
+      b.caption ? h('caption', { 'data-x': '' }, as(b.caption)) : null,
       b.headers?.length ? h('thead', null, b.headers.map((r) => row(r, 'th'))) : null,
       h('tbody', null, (b.rows || []).map((r) => row(r, 'td')))));
   } else if (kind === 'break') el = h('div', { class: 'blk break' + (text ? '' : ' bare'), role: 'separator' }, text ? put(h('span')) : '');
@@ -140,7 +141,8 @@ export function setBlock(b, o = {}) {
 }
 
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
-export function setOpening({ label, title }) {
+export function setOpening({ label, title, lang }) {
+  if (lang) [label, title] = [label, title].map((x) => x && printed(x, lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
@@ -158,7 +160,7 @@ export function opening(el, ...is) {
 export function markOpening(blocks) {
   const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
   opening(first, 'first');
-  if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
+  if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
 }
 
 // A footnote, beside its line or under it.
@@ -168,6 +170,6 @@ export function setNote(f, o = {}) {
     paras.map((p, i) => { const el = h('p', { class: 'fpara' });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
-      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, o.lang ? printed(p, o.lang) : p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
