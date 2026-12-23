@@ -888,10 +888,11 @@ function drawOverlay(v, sem, now) {
       const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
       const beside = 120 / bufToCss(v, 1);   // of the window’s pixels, not of the drawing’s
+      let little = 0;   // how much of a road it may cover, where there is no bare paper near its shape
       let roads = true, loose = false;   // whether it keeps off the roads, and whether, close to its shape, it may stand about as near to the edge of another as to its own
       const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
       const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > ROAD || covered(o) > BARE)) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
+      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > (little || ROAD) || covered(o) > (little || BARE))) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
       const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
@@ -945,7 +946,7 @@ function drawOverlay(v, sem, now) {
         return to || aside() || straight() || off(2, around);
       }
       const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = straight() || off(2, around) || between(); roads = false;
+      const to = straight() || off(2, around) || between() || (little = 0.08, between()); roads = false;
       return to || steps() || least();
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
