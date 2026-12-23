@@ -78,6 +78,13 @@ try {
     assert.equal(got.status, 'made', got.reason); assert.ok(!sent.includes('the tides') && !sent.includes('slate') && !sent.includes('Two books'), 'a private thing was sent');
   });
 
+  await check('what you wrote last may be a note: it can lead the page, and none of its words are sent', async () => {
+    const { dir, put } = archive(), state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), note = 'The green ones were never painted twice, and'; put('memory/notes/Sea/Buoys.md', note + '\n'); let sent = '';
+    const made = async (more) => { put('state.json', { ...state, ...more }); sent = ''; return composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent += prompt; return reply({ lead: 'writing', order: ['reading', 'question'], question: { text: 'What do you see from up there?', about: 't-sea-1' } }); } }); };
+    const last = { 'last.note': { path: 'Sea/Buoys.md', at: note.length } }, got = await made(last); assert.equal(got.status, 'made', got.reason); assert.match(sent, /writing:/); assert.ok(!/green ones|Buoys/.test(sent), 'the words of a note are sent'); assert.ok(!sent.includes(DRAFT), 'the draft is told as what you wrote last');
+    for (const d of ['manuscripts']) fs.rmSync(path.join(dir, d), { recursive: true }); assert.equal((await made(last)).status, 'made'); assert.equal((await made({})).status, 'none', 'there is nothing you wrote');
+  });
+
   await check('it is given no more than the question names, counted in what is sent', async () => {
     const { dir, put } = archive(), many = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1)), old = [];
     // Everything of yours says YOURS and a number, everything else THEIRS and a number.
