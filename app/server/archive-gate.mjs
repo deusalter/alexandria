@@ -61,6 +61,10 @@ export async function enterArchiveRequest(archiveDir) {
       gate.sharedWaiters.push(resolve);
     });
   }
+  return takeSlot(key, gate);
+}
+
+function takeSlot(key, gate) {
   gate.activeShared += 1;
   let released = false;
   return () => {
@@ -70,6 +74,19 @@ export async function enterArchiveRequest(archiveDir) {
     notifyDrainIfEmpty(gate);
     maybeCleanupGate(key, gate);
   };
+}
+
+/**
+ * Another slot while one is already held, also when a restore is waiting: for work a request hands on, which must not
+ * fall between the request and the restore. Returns its release, or null when nothing holds the archive.
+ */
+export function keepArchiveRequest(archiveDir) {
+  const { key, gate } = getGate(archiveDir);
+  if (gate.activeShared === 0) {
+    maybeCleanupGate(key, gate);
+    return null;
+  }
+  return takeSlot(key, gate);
 }
 
 /**

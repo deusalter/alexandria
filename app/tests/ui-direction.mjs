@@ -52,8 +52,14 @@ const checks = [
     const stops = () => p.evaluate(() => { const box = document.querySelector('.md-edit'), s = getComputedStyle(box), d = document.createElement('div'); for (const k of s) d.style.setProperty(k, s.getPropertyValue(k)); d.style.whiteSpace = 'pre-wrap'; d.dir = box.dir; d.textContent = box.value; document.body.append(d); const n = d.firstChild, r = document.createRange(), at = (i) => { r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); };
       const out = []; let from = 0; for (const l of box.value.split('\n')) { if (l.trim()) out.push(at(from + l.length - 1).left < at(from + l.search(/\p{L}/u)).left ? 'rtl' : 'ltr'); from += l.length + 1; } d.remove(); return out.join(' '); });
     await p.keyboard.type(EN + '\n\n' + AR + '.'); equal(await stops(), 'ltr rtl', 'an English paragraph and an Arabic one in one box'); await p.keyboard.press('Control+a'); await p.keyboard.type(AR + '.\n\n' + EN); equal(await stops(), 'rtl ltr', 'and the other way round');
-    await p.keyboard.press('Control+a'); await p.keyboard.type(AR + '.\nand on.'); equal(await stops(), 'rtl rtl', 'the second line of one paragraph runs with it');
+    await p.keyboard.press('Control+a'); await p.keyboard.type(AR + '.\nand on.'); equal(await stops(), 'rtl ltr', 'a line begun with a single Enter runs its own way');
     await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); await p.click('.sheet li'); await p.waitForSelector('.md-edit.is-list'); equal(await stops(), 'rtl ltr', 'the items of a list');
+  }),
+  () => check('a line begun with a single Enter stands at its own side once it is read, and a paragraph of one language is left alone', async () => {
+    const a = await t.archive(null); await a.api('POST', '/api/notes/file', { folder: '', title: 'Verses', content: EN + '\n' + AR + '\n\n' + AR + '\n' + HE + '\n\n' + AR + '\n' + EN + '\n' });
+    const p = await open(a, '#human-memory/n/Verses.md', '.sheet > .md-block');
+    const sides = await p.$$eval('.sheet > p.md-block', (all) => all.map((el) => { const box = el.getBoundingClientRect(); return [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim()).map((n) => { const r = document.createRange(); r.selectNodeContents(n); const at = r.getBoundingClientRect(); return Math.abs(at.left - box.left) < 3 ? 'left' : Math.abs(at.right - box.right) < 3 ? 'right' : 'neither'; }).join(' '); }));
+    equal(sides.join(', '), 'left right, right right, right left', 'where the lines stand');
   }),
   () => check('the daybook and Search show each text its own way, a found line from its beginning, and names stay in their column', async () => {
     const a = await t.archive(null), long = Array.from({ length: 12 }, () => AR).join('، ') + '.'; await a.api('POST', '/api/memory', { date: '2026-03-02', title: 'قراءة', body: AR + '\n\n' + EN }); await a.api('POST', '/api/notes/file', { folder: '', title: 'مكتبة', content: EN + '\n\n' + long + '\n' }); await a.api('POST', '/api/notes/file', { folder: '', title: 'Short', content: AR + '\n' });

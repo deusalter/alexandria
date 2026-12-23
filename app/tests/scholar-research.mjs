@@ -577,6 +577,21 @@ await check('Research projects and notes persist in plain files, preserve hand-w
   });
 });
 
+await check('A quotation, a title and a tag that hold a line separator (U+2028, U+2029) are kept whole, also when the note is saved again', async () => {
+  await withTempDir(async (dir) => {
+    const project = await createProject(dir, { title: 'Lines' }), quote = 'The lorries came down\u2028before light.\u2029Nobody spoke.', title = 'Two lines\u2028of a title', tags = ['a\u2028b'];
+    const note = await createResearchNote(dir, project.id, { kind: 'evidence', title, tags, links: [{ quote, workId: 'w-x', textId: 't-x-1' }, { workId: 'w-y', quote }] });
+    const same = (n) => assert.deepEqual([n.title, n.tags, n.links.map((l) => [l.workId, l.quote])], [title, tags, [['w-x', quote], ['w-y', quote]]]);
+    same(note);
+    same((await listResearchNotes(dir, project.id))[0]);
+    same(await updateResearchNote(dir, project.id, note.id, { body: 'Written later.' }));
+    const [file] = await fs.readdir(path.join(dir, 'scholar', 'projects', project.id, 'notes'));
+    const text = await fs.readFile(path.join(dir, 'scholar', 'projects', project.id, 'notes', file), 'utf8');
+    assert.equal(text.match(/^title:/gm).length, 1);
+    same((await listResearchNotes(dir, project.id))[0]);
+  });
+});
+
 await check('DOI and ISBN lookup validates offline, refuses without confirm: true, discloses service, and cleans Crossref HTML/null dates', async () => {
   assert.equal(normalizeDoi('https://doi.org/10.1016/j.jhg.2019.01.004'), '10.1016/j.jhg.2019.01.004');
   assert.equal(normalizeIsbn('978-0-521-84776-6'), '9780521847766');

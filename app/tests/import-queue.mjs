@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
-import { withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
+import { enterArchiveRequest, withExclusiveArchiveAccess } from '../server/archive-gate.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
 
@@ -190,6 +190,7 @@ async function run() {
 
     // 1. Unified POST /api/import handles EPUB, DOCX, Markdown, HTML, plain text (and PDF when pdf.mjs is present)
     let epubWorkId = '';
+    let epubAddedAt = '';
     await check('POST /api/import imports all available supported formats synchronously', async () => {
       let hasPdf = false;
       try {
@@ -219,7 +220,8 @@ async function run() {
         assert.ok(data.work && data.work.id, `Missing work for ${s.name}`);
         assert.equal(data.work.sourceFormat, s.fmt);
         assert.ok(Array.isArray(data.texts) && data.texts.length >= 1);
-        if (s.fmt === 'epub') epubWorkId = data.work.id;
+        assert.ok(Math.abs(Date.now() - Date.parse(data.work.addedAt)) < 60000, `The moment it came is not kept: ${data.work.addedAt}`);
+        if (s.fmt === 'epub') { epubWorkId = data.work.id; epubAddedAt = data.work.addedAt; }
         if (s.fmt === 'md') {
           // Verify lone H1 followed directly by H3s (no H2 between) is preserved in TOC when frontmatter title differs!
           assert.ok(JSON.stringify(data.work.toc).includes('Spring Tides'), 'Lone H1 before H3s must not be dropped');
@@ -351,6 +353,7 @@ async function run() {
         assert.equal(replaced.work.id, epubWorkId);
         assert.equal(replaced.work.note, 'Keep this personal note during replace.');
         assert.deepEqual(replaced.work.tags, ['arctic']);
+        assert.equal(replaced.work.addedAt, epubAddedAt, 'A replaced book has a new place in the order they came');
 
         // Enqueue exact-file duplicate of Southern Reef and choose keep-both
         const dup2 = await enqueue('southern-reef-second.md', freshMd);
@@ -946,6 +949,28 @@ async function run() {
       assert.equal(await refused, 409);
       // Once the books are in, a restore runs.
       assert.equal(await withExclusiveArchiveAccess(dir, async () => 'ran'), 'ran');
+    } finally {
+      clearInterval(open);
+      closeImportQueue(dir);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  await check('a restore asked for while a book is still uploading waits until the book is in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-queue-upload-'));
+    await ensureArchiveLayout(dir);
+    const open = setInterval(() => {}, 1000);
+    try {
+      const queue = getImportQueue(dir);
+      // The upload's request is open; the restore is asked for; then the upload arrives and its request ends.
+      const request = await enterArchiveRequest(dir);
+      let seen;
+      let id;
+      const restore = withExclusiveArchiveAccess(dir, async () => { seen = (await queue.list()).items.find((item) => item.id === id)?.state; });
+      id = (await queue.enqueueBuffer(Buffer.from('A made-up book about the weir.\n'), 'weir.txt')).id;
+      request();
+      await restore;
+      assert.equal(seen, 'done');
     } finally {
       clearInterval(open);
       closeImportQueue(dir);
