@@ -2,7 +2,7 @@
 // on the paragraph they have just written, or silence.
 //
 // 1. Free and local, always: an earlier passage that already says it in nearly the same words.
-// 2. Only when the person has allowed unasked agent work (or asks): their own agent puts the
+// 2. Only when the person has said yes to it (`whileWriting.allowed`): their own agent puts the
 //    paragraph's idea into plain sentences and names passages it remembers. Those words are only
 //    search terms: the archive's full-text index is searched with them on this computer, and
 //    nothing the agent remembers is ever shown.
@@ -12,19 +12,21 @@
 // - Every quote is an exact slice of the source (`sourceText.slice(start, end) === quote`).
 // - Only an agent's reading may say 'agrees' or 'contradicts'. The local check says 'earlier' or null.
 // - Excluded books, notes and drafts are never sent; everything sent is in privacy/outbound.jsonl.
+// - One question at a time, within its own daily ceiling, and never twice about the same paragraph
+//   unless it changed in substance. What can't be asked now is left: nothing waits in a queue.
 
 import path from 'node:path';
 import fsp from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { withArchiveIndex } from '../archive.mjs';
 import { safeResolve, todayIso } from '../fs-atomic.mjs';
+import { AGENT_DISPLAY_NAME, classifyCliError, getConversationRunner, probeSingleAgent } from '../agents/cli.mjs';
 import { recordOutbound } from '../memory/privacy.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
   assertIsolatedJudgeAgent,
   checkRefsPrivacy,
   extractJsonObjectWithPredicate,
-  normalizeAgentId,
   runIsolatedAgentPrompt,
 } from './judge.mjs';
 import {
@@ -32,8 +34,8 @@ import {
   isLinkedNoteRef,
   parseLinkedNoteContent,
 } from './linked-notes.mjs';
-import { getPowerStatus } from './power.mjs';
-import { getDiscoverySettings, releaseUsageSlot, reserveUsageSlot } from './store.mjs';
+import { getDiscoverySettings, releaseUsageSlot, reserveUsageSlot, WHILE_WRITING } from './store.mjs';
+import { forgetAsked, printOf, recallAsked, rememberAsked, sameSentence } from './while-writing-asked.mjs';
 import {
   countWords,
   createYieldBudget,
@@ -72,21 +74,28 @@ const NOTE_LRU_LIMIT = 512;
 const ANSWER_LIMIT = 100;
 const ANSWER_MS = 60 * 60 * 1000;
 
-const activeAgentCalls = new Map(); // resolvedArchiveDir -> Set<{ ac, reason, asked }>
-const answers = new Map(); // what the agent already said about a paragraph, for an hour, in memory only
+const TROUBLE_REST_MS = 5 * 60 * 1000;
 
-/**
- * Abort any in-flight while-writing agent calls for an archive
- * (for example when you turn Discoveries mode Off, or turn off unasked work).
- */
-export function abortActiveWhileWriting(archiveDir, reason = 'Discoveries were turned off.', { unaskedOnly = false } = {}) {
-  const set = activeAgentCalls.get(path.resolve(archiveDir));
-  if (!set) return;
-  for (const entry of [...set]) {
-    if (unaskedOnly && entry.asked) continue;
-    entry.reason = reason;
-    try { entry.ac.abort(); } catch {}
+const activeAgentCalls = new Map(); // resolvedArchiveDir -> Set<{ ac, off }>
+const answers = new Map(); // search lines for a paragraph whose second question was cut short, for an hour, in memory only
+const troubles = new Map(); // resolvedArchiveDir -> { at, message }: the agent failed, and is left alone for a while
+
+/** Stop a question under way: the person has turned "While you write" off. */
+export function abortActiveWhileWriting(archiveDir) {
+  for (const entry of activeAgentCalls.get(path.resolve(archiveDir)) || []) {
+    entry.off = true;
+    entry.ac.abort();
   }
+}
+
+/** Why the agent couldn't answer the last time, in a sentence for Settings, or null. */
+export function whileWritingTrouble(archiveDir) {
+  return troubles.get(path.resolve(archiveDir))?.message || null;
+}
+
+/** The person has just said yes, perhaps after mending it: try again at once. */
+export function forgetWhileWritingTrouble(archiveDir) {
+  troubles.delete(path.resolve(archiveDir));
 }
 
 const AGENT_TURN_IDS = new Set(['claude', 'codex', 'antigravity', 'claude-code']);
@@ -163,10 +172,11 @@ export function parseDraftParagraph(rawParagraph) {
   clean = clean
     .replace(CITE_BRACKET_RE, ' ')
     .replace(/\[\^[^\]\s]+\]/g, ' ')
-    .replace(/!\[\[[^\]\r\n]+\]\]/g, ' ')
-    .replace(/\[\[([^\]|\r\n]+)\|([^\]\r\n]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]\r\n]+)\]\]/g, '$1')
-    .replace(/\[([^\]\r\n]+)\]\([^)\r\n]+\)/g, '$1')
+    // Bounded, or a page of brackets would hold the server up.
+    .replace(/!\[\[[^[\]\r\n]{1,400}\]\]/g, ' ')
+    .replace(/\[\[([^[\]|\r\n]{1,400})\|([^[\]\r\n]{1,400})\]\]/g, '$2')
+    .replace(/\[\[([^[\]\r\n]{1,400})\]\]/g, '$1')
+    .replace(/\[([^[\]\r\n]{1,400})\]\([^)\r\n]{1,2000}\)/g, '$1')
     .replace(/^[ \t]*(?:#{1,6}[ \t]+|>[ \t]*)/gm, '')
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
@@ -601,15 +611,16 @@ function toItem(passage, quote, relation, extra = {}) {
   };
 }
 
-// The sentence of the raw paragraph that holds `words`; the longest one when that can't be told.
+// The sentence of the raw paragraph that holds `words`, or null when that can't be told: a guess would
+// underline words it has nothing to do with. The words were read without the paragraph's Markdown.
 function sentenceHolding(rawParagraph, words) {
+  if (!words) return null;
   const sentences = splitSentencesWithOffsets(rawParagraph);
-  const span = (s) => ({ start: s.start, end: s.end });
-  const hit = words ? locateVerbatimQuote(rawParagraph, words) : null;
-  const holding = hit && sentences.find((s) => hit.start < s.end && hit.end > s.start);
-  if (holding) return span(holding);
-  const longest = [...sentences].sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
-  return longest ? span(longest) : { start: 0, end: rawParagraph.length };
+  const hit = locateVerbatimQuote(rawParagraph, words);
+  const holding = hit
+    ? sentences.find((s) => hit.start < s.end && hit.end > s.start)
+    : sentences.find((s) => locateVerbatimQuote(parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean, words));
+  return holding ? { start: holding.start, end: holding.end } : null;
 }
 
 // ---------- 1. The free local check: nearly the same words, said before ----------
@@ -927,20 +938,11 @@ function readChoice(raw, rawParagraph, shortlist, agent) {
   const n = seen ? countWords(seen.quote) : 0;
   if (n < 4 || n > 60) return undefined;
   const item = toItem(picked.p, seen.quote, relation, { judged: true, agent, fit });
-  return item ? { ...item, sentence: sentenceHolding(rawParagraph, typeof sentence === 'string' ? sentence : null) } : undefined;
+  const words = typeof sentence === 'string' ? sentence.slice(0, 300) : null;
+  return item ? { ...item, sentence: sentenceHolding(rawParagraph, words) } : undefined;
 }
 
-// ---------- The agent, only within what the person has allowed ----------
-
-/** Why the agent may not be asked now, or null when it may. */
-async function whyNotAsk(archiveDir, { asked, powerProbe, date }) {
-  const settings = await getDiscoverySettings(archiveDir, { date });
-  if (settings.mode === 'off') return 'mode-off';
-  if (!asked && settings.mode !== 'daily') return 'unasked-disallowed';
-  if (settings.usedToday + CALLS_PER_PARAGRAPH > settings.ceiling) return 'ceiling';
-  if (!asked && settings.respectBattery && (await getPowerStatus({ probe: powerProbe })).onBattery) return 'battery';
-  return null;
-}
+// ---------- The agent, only once the person has said yes ----------
 
 class Stopped extends Error {
   constructor(reason) {
@@ -949,54 +951,90 @@ class Stopped extends Error {
   }
 }
 
-/** One agent call: counted against the day's ceiling, written to the outbound log, stopped by Off. */
+async function isInstalled(agent) {
+  return Boolean(getConversationRunner() || (await probeSingleAgent(agent)).installed);
+}
+
+const inTrouble = (root) => Date.now() - (troubles.get(root)?.at ?? -Infinity) < TROUBLE_REST_MS;
+
+/** One agent call: counted against the day's ceiling, written to the outbound log, stopped by No. */
 async function askAgent(archiveDir, ctx, prompt, items) {
-  const { agent, runner, asked, date, timeoutMs, entry } = ctx;
+  const { agent, runner, date, timeoutMs, entry } = ctx;
   const stopIfNotAllowed = async () => {
-    const mode = (await getDiscoverySettings(archiveDir, { date })).mode;
-    if (mode === 'off' || entry.reason) throw new Stopped('mode-off');
-    if (!asked && mode !== 'daily') throw new Stopped('unasked-disallowed');
+    if (entry.off || (await getDiscoverySettings(archiveDir, { date })).whileWriting.allowed !== true) throw new Stopped('off');
     if (entry.ac.signal.aborted) throw new Stopped('aborted');
+    if (!(await checkRefsPrivacy(archiveDir, ctx.draftEntries)).allowed) throw new Stopped('excluded');
   };
-  const slot = await reserveUsageSlot(archiveDir, { agent, purpose: 'while-writing', pairKey: ctx.draftRef, date });
+  const slot = await reserveUsageSlot(archiveDir, { agent, purpose: WHILE_WRITING, pairKey: ctx.draftRef, date });
   if (!slot.allowed) throw new Stopped('ceiling');
   let sent = false;
   try {
     await stopIfNotAllowed();
-    await recordOutbound(archiveDir, { agent, purpose: 'while-writing', place: 'studio', items, excluded: [], promptChars: prompt.length });
+    await recordOutbound(archiveDir, { agent, purpose: WHILE_WRITING, place: 'studio', items, excluded: [], promptChars: prompt.length });
     sent = true;
     const raw = typeof runner === 'function'
-      ? await runner({ agent, prompt, signal: entry.ac.signal, timeoutMs, purpose: 'while-writing' })
+      ? await runner({ agent, prompt, signal: entry.ac.signal, timeoutMs, purpose: WHILE_WRITING })
       : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal: entry.ac.signal, timeoutMs });
     await stopIfNotAllowed();
+    troubles.delete(path.resolve(archiveDir));
     return raw;
   } catch (err) {
     if (!sent || err?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
     if (err instanceof Stopped) throw err;
-    if (entry.ac.signal.aborted) throw new Stopped(entry.reason ? 'mode-off' : 'aborted');
-    throw err;
+    if (entry.off) throw new Stopped('off');
+    if (entry.ac.signal.aborted) throw new Stopped('aborted');
+    if (!sent) throw err;
+    // Not signed in, out of quota, no network: say so in Settings, and don't spend the day on it.
+    const message = err?.message || classifyCliError(agent).message;
+    troubles.set(path.resolve(archiveDir), { at: Date.now(), message });
+    console.warn(`While you write: ${AGENT_DISPLAY_NAME[agent] || agent} could not answer. ${message}`);
+    throw new Stopped('failed');
   }
 }
 
-function rememberAnswer(key, value) {
+function rememberSearch(key, value) {
   lruSet(answers, key, { at: Date.now(), value }, ANSWER_LIMIT);
   return value;
 }
 
-function recallAnswer(key) {
+function recallSearch(key) {
   const hit = lruGet(answers, key);
   return hit && Date.now() - hit.at < ANSWER_MS ? hit.value : undefined;
 }
 
-export function forgetWhileWritingAnswers() {
+export async function forgetWhileWritingAnswers(archiveDir) {
   answers.clear();
+  troubles.clear();
+  await forgetAsked(archiveDir);
+}
+
+/** What the agent chose before, read again from the archive as it is now: gone, private, dismissed or changed is silence. */
+async function itemAgain(archiveDir, idx, found, draft, rawParagraph, keep, maybeYield) {
+  const cache = getIndexCache(idx);
+  const holds = found.kind === 'book'
+    ? (d) => d.kind === 'book' && d.text_id === found.textId
+    : (d) => d.kind !== 'book' && d.entity_id === found.ref;
+  const passages = await loadPassages(archiveDir, idx, cache, [...cache.docs.values()].filter(holds), maybeYield);
+  for (const p of passages) {
+    if (p.ref !== found.ref || !keep(p)) continue;
+    const item = toItem(p, found.quote, found.relation, { judged: true, agent: found.agent, fit: found.fit });
+    if (!item) continue;
+    if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) return null;
+    const sentences = splitSentencesWithOffsets(rawParagraph);
+    const at = sentences[sameSentence(draft, found.sentence, sentences.map((s) => parseDraftParagraph(rawParagraph.slice(s.start, s.end)).clean))];
+    return { ...item, sentence: at ? { start: at.start, end: at.end } : null };
+  }
+  return null;
 }
 
 // ---------- The one thing the Studio calls ----------
 
 /**
  * One passage from the archive that bears on the paragraph where the caret has rested, or silence.
- * Without `judge` nothing leaves this computer and only an earlier passage in nearly the same words is shown.
+ * Until the person has said yes nothing leaves this computer, and only an earlier passage in nearly
+ * the same words is shown; `asks` then says that this is a paragraph their agent would be asked about.
+ *
+ * `measuring` is for scripts/eval-while-writing.mjs: many paragraphs at once, each asked afresh.
  */
 export async function findWhileWriting(archiveDir, opts = {}) {
   const t0 = performance.now();
@@ -1017,12 +1055,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   const parsed = parseDraftParagraph(rawParagraph);
   const { clean } = parsed;
   const tok = extractContentTokens(clean);
-  if (
-    countWords(clean) < MIN_PARAGRAPH_WORDS ||
-    new Set(tok.stems).size < 4 ||
-    isBoilerplateBlock(clean, { isHuman: true }) ||
-    isList(rawParagraph)
-  ) return answer(null);
+  if (countWords(clean) < MIN_PARAGRAPH_WORDS || isBoilerplateBlock(clean, { isHuman: true }) || isList(rawParagraph)) return answer(null);
 
   const dismissed = dismissedRefs(opts.dismissedRefs);
   const keep = (p) => !isDismissed(dismissed, p.ref) && !isAlreadyCitedInParagraph(parsed, p);
@@ -1035,84 +1068,93 @@ export async function findWhileWriting(archiveDir, opts = {}) {
     return fn(idx);
   });
 
-  const echo = await withIndex(async (idx) => {
+  // Too few telling words to compare is no echo, but it can still be a thought: "Nobody knows who they are alone."
+  const echo = new Set(tok.stems).size < 4 ? null : await withIndex(async (idx) => {
     const cache = getIndexCache(idx);
     const passages = await loadPassages(archiveDir, idx, cache, findEchoDocs(idx, cache, clean, tok), maybeYield);
     return findEcho(rawParagraph, clean, tok, passages.filter(keep));
   });
   // The very words, said before: there is nothing left to ask an agent.
-  if (!opts.judge || echo?.relation === 'earlier') return answer(echo);
-
-  const asked = Boolean(opts.asked);
-  const date = opts.date || todayIso();
-  const notNow = await whyNotAsk(archiveDir, { asked, powerProbe: opts.powerProbe || null, date });
-  if (notNow) return answer(echo, { agentSkippedReason: notNow });
-
-  const agent = normalizeAgentId(opts.agent || (await getDiscoverySettings(archiveDir, { date })).agent || 'claude');
-  if (!agent) {
-    const err = new Error('Invalid agent. Expected claude, codex, or antigravity.');
-    err.statusCode = 400;
-    throw err;
-  }
-  if (typeof opts.runner !== 'function') assertIsolatedJudgeAgent(agent);
-
-  const manuscriptId = typeof opts.manuscriptId === 'string' ? opts.manuscriptId.trim() : '';
-  const chapterId = typeof opts.chapterId === 'string' ? opts.chapterId.trim() : '';
-  const draftRef = chapterId || manuscriptId || 'all:manuscripts';
-  const draftEntries = [{ ref: draftRef, manuscriptId: manuscriptId || null, textId: chapterId || null, type: 'chapter' }];
-  if (manuscriptId && chapterId) draftEntries.push({ ref: manuscriptId, manuscriptId, type: 'manuscript' });
-  if (!(await checkRefsPrivacy(archiveDir, draftEntries)).allowed) return answer(echo, { agentSkippedReason: 'excluded' });
+  if (echo?.relation === 'earlier') return answer(echo);
 
   const root = path.resolve(archiveDir);
-  const entry = { ac: new AbortController(), reason: null, asked };
+  const date = opts.date || todayIso();
+  const { whileWriting: may, agent } = await getDiscoverySettings(archiveDir, { date });
+  if (may.allowed === false) return answer(echo, { agentSkippedReason: 'off' });
+
+  // A paragraph goes out only when the draft it stands in is known not to be private.
+  const manuscriptId = typeof opts.manuscriptId === 'string' ? opts.manuscriptId.trim() : '';
+  const chapterId = typeof opts.chapterId === 'string' ? opts.chapterId.trim() : '';
+  if (!manuscriptId || (chapterId && chapterId.split('/')[0] !== manuscriptId)) return answer(echo, { agentSkippedReason: 'no-draft' });
+  const draftRef = chapterId || manuscriptId;
+  const draftEntries = [{ ref: manuscriptId, manuscriptId, type: 'manuscript' }];
+  if (chapterId) draftEntries.push({ ref: chapterId, manuscriptId, textId: chapterId, type: 'chapter' });
+  if (!(await checkRefsPrivacy(archiveDir, draftEntries)).allowed) return answer(echo, { agentSkippedReason: 'excluded' });
+
+  const print = printOf(manuscriptId, clean);
+  const before = may.allowed && !opts.measuring ? await recallAsked(archiveDir, print) : null;
+  if (before) {
+    return answer(before.found && await withIndex((idx) => itemAgain(archiveDir, idx, before.found, manuscriptId, rawParagraph, keep, maybeYield)), { judged: true });
+  }
+
+  if (!opts.runner && !(await isInstalled(agent))) return answer(echo, { agentSkippedReason: 'not-installed' });
+  if (may.allowed === null) return answer(echo, { asks: true, agentSkippedReason: 'not-answered' });
+  if (may.remainingToday < CALLS_PER_PARAGRAPH) return answer(echo, { agentSkippedReason: 'ceiling' });
+  if (inTrouble(root)) return answer(echo, { agentSkippedReason: 'failed' });
+  if (!opts.runner) assertIsolatedJudgeAgent(agent);
+
+  // Nothing is awaited between this look and taking the place, so two can't both have it.
+  if (activeAgentCalls.has(root) && !opts.measuring) return answer(echo, { agentSkippedReason: 'busy' });
+  const entry = { ac: new AbortController(), off: false };
   const stop = () => entry.ac.abort();
   if (opts.signal?.aborted) stop();
   else opts.signal?.addEventListener('abort', stop, { once: true });
   if (!activeAgentCalls.has(root)) activeAgentCalls.set(root, new Set());
   activeAgentCalls.get(root).add(entry);
 
-  const ctx = {
-    agent,
-    asked,
-    date,
-    draftRef,
-    entry,
-    runner: opts.runner || null,
-    timeoutMs: opts.timeoutMs || AGENT_TIMEOUT_MS,
+  const ctx = { agent, date, draftRef, draftEntries, entry, runner: opts.runner || null, timeoutMs: opts.timeoutMs || AGENT_TIMEOUT_MS };
+  const draftItem = { ref: draftRef, kind: 'manuscript-paragraph', title: 'Current draft paragraph', text: clean };
+  const said = async (item) => {
+    if (!opts.measuring) {
+      // Of the draft only hashes are kept: which sentence it was, too.
+      const at = item?.sentence;
+      const sentence = at ? printOf(manuscriptId, parseDraftParagraph(rawParagraph.slice(at.start, at.end)).clean).words : null;
+      await rememberAsked(archiveDir, print, item && {
+        ref: item.ref, kind: item.kind, textId: item.textId, quote: item.quote, relation: item.relation, fit: item.fit, agent, sentence,
+      });
+    }
+    return item;
   };
-  const draftItem = { ref: chapterId || manuscriptId || null, kind: 'manuscript-paragraph', title: 'Current draft paragraph', text: clean };
   try {
-    // The caret often rests on the same paragraph again: the same words aren't paid for twice.
     const key = crypto.createHash('sha256').update(JSON.stringify([root, draftRef, agent, clean])).digest('hex');
-    let search = recallAnswer(key);
+    let search = recallSearch(key);
     if (search === undefined) {
       search = readSearchAnswer(await askAgent(archiveDir, ctx, buildSearchPrompt(clean), [draftItem]));
-      if (!search) return answer(echo, { agentSkippedReason: 'malformed' });
-      rememberAnswer(key, search);
+      if (search) rememberSearch(key, search);
     }
-    if (!search.idea) return answer(null, { judged: true });
+    if (!search) {
+      await said(null);
+      return answer(echo, { agentSkippedReason: 'malformed' });
+    }
+    if (!search.idea) return answer(await said(null), { judged: true });
 
     const shortlist = await withIndex((idx) => findShortlist(archiveDir, idx, search, keep, maybeYield));
-    if (shortlist.length === 0) return answer(null, { judged: true });
+    if (shortlist.length === 0) return answer(await said(null), { judged: true });
     const texts = shortlist.map(sentText);
-    const choiceKey = `${key}:${crypto.createHash('sha256').update(JSON.stringify(shortlist.map(({ p }, i) => [p.ref, texts[i]]))).digest('hex')}`;
-    let raw = recallAnswer(choiceKey);
-    if (raw === undefined) {
-      raw = await askAgent(archiveDir, ctx, buildChoicePrompt(clean, texts), [
-        draftItem,
-        ...shortlist.map(({ p }, i) => ({
-          ref: p.ref,
-          workId: p.sourceWorkId || p.workId || null,
-          kind: p.blockType || p.kind,
-          title: p.title || p.ref,
-          text: texts[i],
-        })),
-      ]);
-    }
-    const item = readChoice(raw, rawParagraph, shortlist, agent);
-    if (item === undefined) return answer(echo, { agentSkippedReason: 'malformed' });
-    rememberAnswer(choiceKey, raw);
-    return answer(item, { judged: true });
+    const raw = await askAgent(archiveDir, ctx, buildChoicePrompt(clean, texts), [
+      draftItem,
+      ...shortlist.map(({ p }, i) => ({
+        ref: p.ref,
+        workId: p.sourceWorkId || p.workId || null,
+        kind: p.blockType || p.kind,
+        title: p.title || p.ref,
+        text: texts[i],
+      })),
+    ]);
+    const choice = readChoice(raw, rawParagraph, shortlist, agent);
+    await said(choice || null);
+    if (choice === undefined) return answer(echo, { agentSkippedReason: 'malformed' });
+    return answer(choice, { judged: true });
   } catch (err) {
     if (err instanceof Stopped) return answer(echo, { agentSkippedReason: err.reason });
     throw err;

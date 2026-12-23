@@ -31,7 +31,12 @@ export const DEFAULT_DISCOVERY_SETTINGS = Object.freeze({
   respectBattery: true,
   idleSeconds: 90,
   localEmbeddings: { enabled: false, model: null },
+  // "While you write" has its own yes and its own day. `allowed` is null until the person has answered.
+  whileWriting: Object.freeze({ allowed: null, ceiling: 60 }),
 });
+
+export const WHILE_WRITING = 'while-writing';
+const MAX_WHILE_WRITING_CEILING = 500;
 
 const MODE_SET = new Set(VALID_MODES);
 const VERDICT_SET = new Set(VALID_VERDICTS);
@@ -83,7 +88,28 @@ function normalizeSettings(raw) {
     enabled: Boolean(le.enabled),
     model: typeof le.model === 'string' && le.model.trim() ? le.model.trim().slice(0, 64) : null,
   };
-  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings };
+  const ww = s.whileWriting && typeof s.whileWriting === 'object' ? s.whileWriting : {};
+  const whileWriting = {
+    allowed: typeof ww.allowed === 'boolean' ? ww.allowed : null,
+    ceiling: isWhileWritingCeiling(ww.ceiling) ? ww.ceiling : DEFAULT_DISCOVERY_SETTINGS.whileWriting.ceiling,
+  };
+  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting };
+}
+
+const isWhileWritingCeiling = (n) => Number.isInteger(n) && n >= 2 && n <= MAX_WHILE_WRITING_CEILING;
+
+function withUsage(settings, usage) {
+  const { whileWriting } = settings;
+  return {
+    ...settings,
+    whileWriting: {
+      ...whileWriting,
+      usedToday: usage.whileWritingToday,
+      remainingToday: Math.max(0, whileWriting.ceiling - usage.whileWritingToday),
+    },
+    usedToday: usage.usedToday,
+    remainingToday: Math.max(0, settings.ceiling - usage.usedToday),
+  };
 }
 
 async function readJsonl(filePath) {
@@ -582,7 +608,8 @@ export async function loadAllDiscoveries(archiveDir) {
 export async function getUsageForDate(archiveDir, date = todayIso()) {
   const filePath = safeResolve(archiveDir, 'discoveries', 'usage.jsonl');
   const rows = await readJsonl(filePath);
-  const matching = rows.filter((r) => r.date === date);
+  const today = rows.filter((r) => r.date === date);
+  const matching = today.filter((r) => r.purpose !== WHILE_WRITING);
   let judgedToday = 0;
   let answeredToday = 0;
   for (const r of matching) {
@@ -594,6 +621,7 @@ export async function getUsageForDate(archiveDir, date = todayIso()) {
     usedToday: matching.length,
     judgedToday,
     answeredToday,
+    whileWritingToday: today.length - matching.length,
     entries: matching,
   };
 }
@@ -613,12 +641,7 @@ export async function getDiscoverySettings(archiveDir, { date = todayIso() } = {
   const settings = normalizeSettings(raw);
   const usage = await getUsageForDate(archiveDir, date);
   const foundToday = await getFoundTodayCount(archiveDir, date);
-  return {
-    ...settings,
-    usedToday: usage.usedToday,
-    remainingToday: Math.max(0, settings.ceiling - usage.usedToday),
-    foundToday,
-  };
+  return { ...withUsage(settings, usage), foundToday };
 }
 
 export async function updateDiscoverySettings(archiveDir, patch, { date = todayIso() } = {}) {
@@ -628,7 +651,7 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
   return withArchiveLock(archiveDir, 'connections', async () => {
     const filePath = safeResolve(archiveDir, 'discoveries', 'settings.json');
     const prev = normalizeSettings(await readJsonIfExists(filePath, null).catch(() => null));
-    const next = { ...prev, localEmbeddings: { ...prev.localEmbeddings } };
+    const next = { ...prev, localEmbeddings: { ...prev.localEmbeddings }, whileWriting: { ...prev.whileWriting } };
 
     if ('mode' in patch) {
       if (!MODE_SET.has(patch.mode)) {
@@ -679,24 +702,36 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
         next.localEmbeddings.model = m ? m.trim() : null;
       }
     }
+    if ('whileWriting' in patch) {
+      const ww = patch.whileWriting;
+      if (!ww || typeof ww !== 'object' || Array.isArray(ww)) {
+        throw httpError(400, 'whileWriting must be an object.');
+      }
+      if ('allowed' in ww) {
+        if (typeof ww.allowed !== 'boolean') throw httpError(400, 'whileWriting.allowed must be true or false.');
+        next.whileWriting.allowed = ww.allowed;
+      }
+      if ('ceiling' in ww) {
+        if (!isWhileWritingCeiling(ww.ceiling)) {
+          throw httpError(400, `whileWriting.ceiling must be an integer between 2 and ${MAX_WHILE_WRITING_CEILING}.`);
+        }
+        next.whileWriting.ceiling = ww.ceiling;
+      }
+    }
 
     const beforeDirMtime = await readDirMtime(safeResolve(archiveDir, 'discoveries'));
     await atomicWriteJson(filePath, next);
     await syncDirMtimeOnly(archiveDir, beforeDirMtime);
     const usage = await getUsageForDate(archiveDir, date);
     const foundToday = await getFoundTodayCount(archiveDir, date);
-    return {
-      ...next,
-      usedToday: usage.usedToday,
-      remainingToday: Math.max(0, next.ceiling - usage.usedToday),
-      foundToday,
-    };
+    return { ...withUsage(next, usage), foundToday };
   });
 }
 
 /**
  * Atomically check and reserve one daily agent-call slot under archive lock so
- * concurrent requests can never exceed settings.ceiling.
+ * concurrent requests can never exceed settings.ceiling. Calls made while the person writes have
+ * a ceiling of their own (`whileWriting.ceiling`): neither kind uses up the other's day.
  */
 export async function reserveUsageSlot(
   archiveDir,
@@ -705,11 +740,13 @@ export async function reserveUsageSlot(
   return withArchiveLock(archiveDir, 'connections', async () => {
     const settingsPath = safeResolve(archiveDir, 'discoveries', 'settings.json');
     const settings = normalizeSettings(await readJsonIfExists(settingsPath, null).catch(() => null));
-    const ceiling = Number.isInteger(ceilingOverride) && ceilingOverride >= 1 ? ceilingOverride : settings.ceiling;
+    const ceiling = Number.isInteger(ceilingOverride) && ceilingOverride >= 1
+      ? ceilingOverride
+      : purpose === WHILE_WRITING ? settings.whileWriting.ceiling : settings.ceiling;
 
     const usagePath = safeResolve(archiveDir, 'discoveries', 'usage.jsonl');
     const rows = await readJsonl(usagePath);
-    const usedToday = rows.filter((r) => r.date === date).length;
+    const usedToday = rows.filter((r) => r.date === date && (r.purpose === WHILE_WRITING) === (purpose === WHILE_WRITING)).length;
     if (usedToday >= ceiling) {
       return { allowed: false, usedToday, ceiling, remainingToday: 0 };
     }
