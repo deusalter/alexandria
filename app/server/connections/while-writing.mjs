@@ -359,7 +359,7 @@ async function askAgent(archiveDir, ctx, prompt, items) {
     sent = true;
     const raw = typeof runner === 'function'
       ? await runner({ agent, prompt, signal: entry.ac.signal, timeoutMs, purpose: WHILE_WRITING })
-      : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal: entry.ac.signal, timeoutMs });
+      : await runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal: entry.ac.signal, timeoutMs, quick: true });
     await stopIfNotAllowed();
     troubles.delete(path.resolve(archiveDir));
     return raw;

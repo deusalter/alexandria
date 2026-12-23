@@ -45,6 +45,7 @@ import {
   setConnectionsTestHooks,
 } from '../server/routes/connections.mjs';
 import { printOf, recallAsked, rememberAsked } from '../server/connections/while-writing-asked.mjs';
+import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 
 let failed = 0;
@@ -758,6 +759,13 @@ async function run() {
       forgetWhileWritingTrouble(tmpArch);
       assert.equal((await again(agentThat())).items.length, 1, 'A failure is not an answer: the paragraph is asked about again');
       assert.equal(whileWritingTrouble(tmpArch), null);
+    });
+
+    await check('while you write an answer is wanted quickly, for both questions', async () => {
+      const a = agentThat(), quick = [];
+      setConversationRunner(async (call) => { quick.push(call.quick); return a.runner(call); });
+      try { assert.equal((await ask({})).items.length, 1); } finally { resetConversationRunner(); }
+      assert.deepEqual(quick, [true, true]);
     });
 
     await check('a dismissed passage is not even offered', async () => {

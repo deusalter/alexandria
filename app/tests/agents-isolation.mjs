@@ -114,6 +114,15 @@ async function main() {
       assert.ok(!args('--dangerous').includes('--model'));
     });
 
+    await check('only where an answer is wanted quickly is Antigravity told to think less, and nothing else changes', () => {
+      const bin = { executable: 'fake', prefixArgs: [] };
+      const args = (agent, more) => buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [], ...more }).args;
+      const quick = args('antigravity', { quick: true }), at = quick.indexOf('--effort');
+      assert.equal(quick[at + 1], 'low');
+      assert.deepEqual(quick.toSpliced(at, 2), args('antigravity'));
+      for (const agent of ['claude', 'codex']) assert.deepEqual(args(agent, { quick: true }), args(agent));
+    });
+
     await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer/pictures, web search, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
