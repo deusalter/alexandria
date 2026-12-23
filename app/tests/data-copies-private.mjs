@@ -261,8 +261,9 @@ try {
         await put(yours(stroll), day('Stroll', on));
         await until([mail, stroll]);
         await shut(`h-${on}`);
-        // Away for a moment, or renamed.
-        await fs.rename(at(yours(mail)), away ? path.join(root, 'mail.md') : at(yours(zeta)));
+        // Away for a moment, or under a new name and with other words, so that nobody can know it again.
+        await fs.rename(at(yours(mail)), path.join(root, 'mail.md'));
+        if (!away) await put(yours(zeta), `${day('Mail', on)}More.\n`);
         await learnt(`${stroll}.md`);
         assert.equal((await entries())[stroll], `h-${on}`);
         await open(`h-${on}`);
@@ -280,6 +281,51 @@ try {
         await is(away ? mail : zeta, false);
       }
     }
+  });
+
+  await check('a renamed entry is known again by its words: its mark and its opening go along, and nothing is left behind', async () => {
+    const day = (title, date, id = '') => `---\n${id}date: ${date}\ntitle: ${title}\n---\n\nWords of ${title}.\n`;
+    const rules = async () => JSON.parse(await fs.readFile(at('privacy/exclusions.json'), 'utf8'));
+    const named = async (file, list = 'items') => {
+      const end = Date.now() + 6000;
+      let rule = null;
+      while (!(rule = (await rules())[list].find((x) => x.files?.includes(file))) && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+      assert.ok(rule, `A rule names ${file}`);
+      return rule;
+    };
+    for (const [n, running, change] of [[1, true, day('Pact', '2025-06-20')], [2, false, day('Pact', '2025-06-02', 'id: h-pact-2\n')]]) {
+      const on = `2025-06-0${n}`;
+      const [pact, arch, zinc] = [`Pact${n}`, `Quill${n}`, `Zinc${n}`];
+      await put(yours(pact), day('Pact', on));
+      await put(yours(arch), day('Quill', on));
+      await until([pact, arch]);
+      await shut(`h-${on}`);
+      if (!running) await srv.close();
+      await fs.rename(at(yours(pact)), at(yours(zinc)));
+      if (!running) await open();
+      const rule = await named(`${zinc}.md`);
+      assert.deepEqual([rule.files, rule.was], [[`${zinc}.md`], undefined]);
+      await fs.writeFile(at(yours(zinc)), change);
+      const end = Date.now() + 6000;
+      while ((await entries())[zinc]?.startsWith(`h-${on}`) && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
+      const id = (await entries())[zinc];
+      assert.ok(!id.startsWith(`h-${on}`), id);
+      assert.equal(await isExcluded(dir, id), true, 'It is private after it was changed');
+      await allow(id);
+      assert.equal(await isExcluded(dir, id), false);
+      assert.ok(!(await rules()).items.some((x) => x.files?.some((f) => /^(Pact|Zinc)/.test(f)) || x.was === `h-${on}`), 'No rule waits for it');
+    }
+    // What you opened is open under its new name as well.
+    await put(yours('Vow'), day('Vow', '2025-06-03'));
+    await until(['Vow']);
+    await shut('all:memory');
+    await allow('h-2025-06-03');
+    await fs.rename(at(yours('Vow')), at(yours('Oath')));
+    await named('Oath.md', 'allow');
+    await put(yours('Elm'), day('Elm', '2025-06-03'));
+    const ids = await until(['Oath', 'Elm']);
+    assert.deepEqual([await isExcluded(dir, ids.Oath), await isExcluded(dir, ids.Elm)], [false, true]);
+    await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
   });
 
   await check('rules that cannot be read keep nobody from writing', async () => {
