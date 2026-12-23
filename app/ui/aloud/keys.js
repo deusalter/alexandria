@@ -11,5 +11,5 @@ export function makeKeys({ voice, media = navigator.mediaSession, Sound = window
     if (title !== now.text.title && window.MediaMetadata) media.metadata = new MediaMetadata({ title: title = now.text.title });
     if (now.on) still.play()?.catch(() => { /* then only the keys of the app */ }); else still.pause(); media.playbackState = now.on ? 'playing' : 'paused';
   }
-  voice.hear((what) => { if (what === 'state') draw(); });
+  voice.hear((what) => { if (what === 'state') draw(); }); draw();
 }

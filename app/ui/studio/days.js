@@ -29,7 +29,7 @@ export function makeDays(o) {
   }
   function draw() {
     if (!open) return; const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
-    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), slim = W < 1000 * o.scale(), R = Math.max(90, Math.min(W * (slim ? .4 : .43) - 34 * k, H - 172 * k)); const css = getComputedStyle(el), own = (n) => Number(css.getPropertyValue(n)) || undefined; place = { x: W / 2, y: H - 92 * k, R, k, slim, under: W < 1200 * o.scale(), bend: own('--leaf-bend'), pen: own('--leaf-pen') || 1 };
+    const k = o.scale() * Math.min(1.25, Math.max(.8, Math.min(W / 1280, H / 740))), slim = W < 1000 * o.scale(), R = Math.max(90, Math.min(W * (slim ? .4 : .43) - 34 * k, H - 172 * k)); const css = getComputedStyle(el), own = (n) => Number(css.getPropertyValue(n)) || undefined; place = { x: W / 2, y: H - 92 * k, R, k, slim, under: W < 1200 * o.scale() || !!el.closest('.desk-host.only'), bend: own('--leaf-bend'), pen: own('--leaf-pen') || 1 };
     colours = ink(); el.style.setProperty('--k', k); over.setAttribute('viewBox', `0 0 ${W} ${H}`); words.style.top = place.y + 26 * k + 'px'; said.style.top = place.y + 56 * k + 'px'; el.classList.toggle('under', place.under); frame();
   }
   function frame() { paint(); edge(el.clientWidth); choose(on); }

@@ -182,6 +182,7 @@ try {
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
     ['bring-in', '#bring-in', '.page'],
+    ['errands', '#errands', '.page h1, .mind-empty h1'],
     ['sources', '#sources', '.page'],
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],

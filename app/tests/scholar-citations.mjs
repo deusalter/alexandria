@@ -18,6 +18,8 @@ import {
   saveCustomStyle,
 } from '../server/scholar/styles.mjs';
 
+const AUTHOR_DATE = await fs.readFile(new URL('../server/scholar/styles/chicago-author-date.csl', import.meta.url), 'utf8');
+
 let failed = 0;
 
 async function check(name, fn) {
@@ -882,6 +884,22 @@ await check('CSL 1.0.2 ordinary-use rules: non-English title case, nocase spans,
   assert.equal(nProc.formatCitationCluster([{ key: 'fr1' }, { key: 'en1' }, { key: 'nd1' }]).text, '[1–3]');
   const nBib = nProc.formatBibliography(['fr1']);
   assert.equal(nBib[0].text, '1. L’ordre des livres : lecteurs en Europe');
+});
+
+await check('behind a name in the text, a footnote and another citation stand for themselves', () => {
+  const known = new Map(['plato', 'yates'].map((id) => [id, { id, type: 'book', title: id, author: [{ family: id === 'plato' ? 'Plato' : 'Yates' }], issued: { 'date-parts': [[1966]] } }]));
+  const read = (md) => parseCitations(md, { knownKeys: known }).map((c) => [c.raw, c.items.map((x) => x.key + (x.locator ? ' ' + x.locator : '')).join('; ')]);
+  assert.deepEqual(read('As @plato[^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @plato [^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @yates [@plato] says.'), [['@yates', 'yates'], ['[@plato]', 'plato']]);
+  assert.deepEqual(read('As @yates [see @plato, 5; -@yates] says.'), [['@yates', 'yates'], ['[see @plato, 5; -@yates]', 'plato 5; yates']]);
+  assert.deepEqual(read('As @plato [274b][^4] said.'), [['@plato [274b]', 'plato 274b']]);
+  assert.deepEqual(read('As @plato\n[274b] said.'), [['@plato\n[274b]', 'plato 274b']]);
+  assert.deepEqual(read('So says @plato\n\n[274b] begins another paragraph.'), [['@plato', 'plato']]);
+
+  const r = renderManuscriptCitationsSync('As @yates [@plato] says, and @plato[^4] too.\n\n[^4]: Mine.', { sources: known, styleId: 'chicago-author-date', styleXml: AUTHOR_DATE });
+  assert.equal(r.renderedMarkdown.split('\n')[0], 'As Yates (1966) (Plato 1966) says, and Plato (1966)[^4] too.');
+  assert.deepEqual(r.bibliography.map((b) => b.id), ['plato', 'yates']);
 });
 
 await check('CSL disambiguate-add-names rollback, English language variants, Unicode/quoted title case, second-field-align, sorted numeric collapse', async () => {

@@ -8,10 +8,12 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { loadArchive } from './archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, moveToTrash, readJsonIfExists, safeResolve, slugify } from './fs-atomic.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion, recordOutbound } from './memory/index.mjs';
+import { privateGroups } from './graph-private.mjs';
+import { getExclusions, recordOutbound } from './memory/index.mjs';
 
 const DIR = 'compositions';
 const LONGEST = 16_000; // characters of a composition; the longest an agent made so far was six thousand
+const MOST_SAID = 4 * LONGEST; // characters of an answer, with whatever else it says
 const PICTURE = 2 * 1024 * 1024;
 const PATIENCE = 420_000; // an agent that looks at a picture and thinks about it takes from half a minute to five
 export const MOST_BYTES = 4 * 1024 * 1024; // of a request that carries a picture
@@ -19,10 +21,19 @@ export const MOST_BYTES = 4 * 1024 * 1024; // of a request that carries a pictur
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const words = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 
+/** How long it is as JSON, or Infinity when it is nested deeper than can be written. */
+const lengthOf = made => {
+  try {
+    return JSON.stringify(made).length;
+  } catch {
+    return Infinity;
+  }
+};
+
 /** What is kept of a composition: what the app knows, checked, and nothing else that came with it. */
 export function readComposition(made) {
   if (!made || typeof made !== 'object' || Array.isArray(made)) throw refusal(400, 'That is not a composition.');
-  if (JSON.stringify(made).length > LONGEST) throw refusal(400, `A composition is at most ${LONGEST} characters long.`);
+  if (lengthOf(made) > LONGEST) throw refusal(400, `A composition is at most ${LONGEST} characters long.`);
   let c;
   try {
     c = compose(made);
@@ -73,7 +84,14 @@ export async function listCompositions(archiveDir) {
   );
   return all.filter(Boolean).sort((a, b) => (a.made < b.made ? 1 : a.made > b.made ? -1 : a.id < b.id ? -1 : 1));
 }
-export async function keepComposition(archiveDir, { composition, agent, wish, picture }) {
+// One after another: two of the same title at the same moment would take the same name.
+let turn = Promise.resolve();
+export function keepComposition(archiveDir, given) {
+  const mine = turn.then(() => keepNow(archiveDir, given));
+  turn = mine.catch(() => {});
+  return mine;
+}
+async function keepNow(archiveDir, { composition, agent, wish, picture }) {
   const made = readComposition(composition),
     jpeg = readPicture(picture),
     by = normalizeAgentId(agent);
@@ -105,25 +123,13 @@ export async function removeComposition(archiveDir, id) {
     what you asked for, and which of your books has which number stay with you. */
 export async function compositionToHandOn(archiveDir, id) {
   await known(archiveDir, id);
-  const kept = await readJsonIfExists(placeOf(archiveDir, id, 'json'));
+  const kept = await readJsonIfExists(placeOf(archiveDir, id, 'json')).catch(() => null);
+  if (!kept) throw refusal(422, 'Its file cannot be read any more.');
   const { groups: _groups, reason: _reason, ...made } = readComposition(kept);
   return { agent: normalizeAgentId(kept.agent), ...made };
 }
 
 // ---------- asking for one ----------
-/** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
-async function privateGroups(archiveDir, graph) {
-  const exclusions = await getExclusions(archiveDir),
-    out = new Set();
-  if (!exclusions.items.length) return out;
-  const map = await loadArchiveExclusionMap(archiveDir),
-    shut = ref => Boolean(ref && matchExclusion(exclusions, ref, {}, map));
-  graph.clusters.forEach((c, i) => {
-    if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
-  });
-  for (const n of graph.nodes) if (!out.has(n.cluster || 0) && shut(n.ref || n.id)) out.add(n.cluster || 0);
-  return out;
-}
 /** Whether a picture for an agent has to be made without the names, because something in the graph is private. */
 export const isNameless = async archiveDir => (await privateGroups(archiveDir, await getCachedGraph(archiveDir))).size > 0;
 
@@ -139,11 +145,27 @@ function objectIn(said) {
   }
 }
 
-/** Without the list of which group has which number: an id is made of a title, and that of a private group is told to nobody. */
-const unnumbered = made => {
+/** What an agent is told of a composition from before: without the list of which group has which number, for an id is made
+    of a title. As soon as anything here is private it is told only how it draws: a title, a reason or a name of its own may
+    be of something you have marked since. told() says the same of other words about it. */
+function fromBefore(made, graph, careful) {
   const { groups: _groups, ...rest } = made || {};
-  return rest;
-};
+  if (!careful) return { made: rest, told: text => text };
+  const plain = new Map();
+  for (const [k, letter] of [
+    ['colours', 'c'],
+    ['names', 'n'],
+  ])
+    Object.keys(rest[k] || {}).forEach((name, i) => plain.set(name, letter + (i + 1)));
+  const told = text => String(text).replace(/(?<![#\w])[A-Za-z_]\w*/g, word => plain.get(word) ?? word),
+    values = (of, name = k => k) =>
+      Object.fromEntries(Object.entries(of || {}).map(([k, v]) => [name(k), typeof v === 'number' ? v : told(v)])),
+    out = { graph };
+  for (const k of ['colours', 'names']) if (rest[k]) out[k] = values(rest[k], told);
+  for (const [k, part] of Object.entries(PARTS[graph]))
+    if (rest[k]) out[k] = Object.fromEntries(Object.entries(values(rest[k])).filter(([gives]) => Object.hasOwn(part.gives, gives)));
+  return { made: out, told };
+}
 
 /** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it.
     tell(event, data): 'colour' { name, hex } and 'title' { title } while it is still writing. Resolves to
@@ -154,22 +176,23 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (!Object.hasOwn(PARTS, body.graph)) throw refusal(400, `Graph must be one of ${Object.keys(PARTS).join(', ')}.`);
   const picture = readPicture(body.picture),
     before = body.composition ? readComposition(body.composition) : null,
-    refused = words(body.refused, 600),
-    attempt = refused && body.attempt && JSON.stringify(body.attempt).length <= LONGEST ? body.attempt : before, // its own words, back to it
+    refused = words(body.refused, 600), // why the app could not draw the one before
+    attempt = refused && body.attempt && lengthOf(body.attempt) <= LONGEST ? body.attempt : before, // its own words, back to it
     wish = words(body.wish, 400),
     rounds = Math.min(4, Math.max(1, Number(body.rounds) || 2)),
-    round = Math.min(rounds, Math.max(1, Number(body.round) || 1)),
-    notes = (Array.isArray(body.notes) ? body.notes : []).slice(0, 6).map(n => words(n, 240));
+    round = Math.min(rounds, Math.max(1, Number(body.round) || 1));
+  if (before && before.graph !== body.graph)
+    throw refusal(400, `That composition is for the ${before.graph}, and not for the ${body.graph}.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
   const withheld = await privateGroups(archiveDir, graph);
   if (withheld.size && !body.nameless) throw refusal(409, 'Something here is private: the picture has to be made without the names.');
   const groups = numbered(graph, before?.groups),
     how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish };
+  const was = fromBefore(attempt, body.graph, (await getExclusions(archiveDir)).items.length > 0),
+    why = refused && was.told(refused);
   const prompt =
-    before || refused
-      ? again(body.graph, graph, unnumbered(attempt), { ...how, round, rounds, refused, notes })
-      : ask(body.graph, graph, how);
+    before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
   const sent = await recordOutbound(archiveDir, {
     agent,
@@ -184,28 +207,36 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
         text: how.nameless ? '' : told.join('\n'),
       },
       ...(wish ? [{ ref: null, kind: 'wish', title: 'What you asked for', text: wish }] : []),
+      ...(before || refused
+        ? [{ ref: null, kind: 'composition', title: 'What it had made', text: [JSON.stringify(was.made), why].filter(Boolean).join('\n') }]
+        : []),
     ],
     excluded: [...withheld].slice(0, 30).map(i => ({ ref: graph.clusters[i].id, reason: 'Marked never to be sent.' })),
     promptChars: prompt.length,
   });
 
+  tell('asked', {});
   let said = '',
     title = '';
-  const mixed = new Set();
-  const said_ = await streamAgentReply({
+  const mixed = new Set(),
+    enough = new AbortController(); // it says more than anybody could use
+  const whole = await streamAgentReply({
     agent,
     outboundId: sent.id,
     prompt,
     typed: wish,
     archiveDir,
-    signal,
+    signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
     useMcp: false,
     timeoutMs: PATIENCE,
     image: picture,
     runner,
     onDelta(chunk) {
+      if (enough.signal.aborted) return;
+      const from = Math.max(0, said.length - 80); // a colour may be cut in two
       said += chunk;
-      for (const [, name, hex] of said.matchAll(/"(\w{1,24})"\s*:\s*"(#[0-9a-fA-F]{6})"/g)) {
+      if (said.length > MOST_SAID) return enough.abort();
+      for (const [, name, hex] of said.slice(from).matchAll(/"(\w{1,24})"\s*:\s*"(#[0-9a-fA-F]{6})"/g)) {
         if (mixed.has(name)) continue;
         mixed.add(name);
         tell('colour', { name, hex });
@@ -213,14 +244,18 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
       const named = !title && /"title"\s*:\s*"([^"\\]{1,80})"/.exec(said);
       if (named) tell('title', { title: (title = named[1]) });
     },
+  }).catch(e => {
+    if (enough.signal.aborted && !signal?.aborted) return '';
+    throw e;
   });
-  const made = objectIn(said_);
+  if (enough.signal.aborted) return { refused: `It was longer than ${MOST_SAID} characters.`, attempt };
+  const made = objectIn(whole);
   if (!made) return { refused: 'It was not one JSON object.', attempt };
   if (made.done && before) return { done: true };
   try {
     return { composition: { ...readComposition({ ...made, graph: body.graph, groups }), agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
-    return { refused: e.message, attempt: made };
+    return { refused: e.message, ...(lengthOf(made) <= LONGEST ? { attempt: made } : {}) };
   }
 }
 export const nameOf = agent => AGENT_DISPLAY_NAME[normalizeAgentId(agent)] || 'The agent';
