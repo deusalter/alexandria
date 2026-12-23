@@ -624,6 +624,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: res.reason });
           continue;
         }
+        if (res.quote) p.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(p);
@@ -674,6 +675,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: res.reason });
           continue;
         }
+        if (res.quote) s.quote = res.quote;
       }
       seenKeys.add(key);
       kept.push(s);
@@ -688,6 +690,21 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       return false;
     }
     cleanParams.stops = kept;
+    return true;
+  }
+
+  if (verb === 'morning.compose') {
+    const { day, lead, passage, question } = cleanParams;
+    const refuse = (param, value, reason) => { refused.push({ index, verb, param, value, reason }); return false; };
+    if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return refuse('day', day, 'A day is written YYYY-MM-DD.');
+    if (lead === 'passage' && !passage) return refuse('passage', null, 'A passage leads the page, but none was given.');
+    if (passage && archiveIdx) {
+      const res = archiveIdx.checkSpan(passage.ref, { quote: passage.quote, allowedTypes: new Set(['block']) });
+      if (!res.ok) return refuse('passage', passage, res.reason);
+    }
+    if (question && !/[?？؟]["”’')»]*$/.test(question.text.trim())) return refuse('question', question.text, 'The question has to be a question: one sentence that ends in a question mark.');
+    if (question && archiveIdx && !archiveIdx.has(question.about)) return refuse('question', question.about, `“${question.about}” is not in this archive, so the question would open nothing.`);
+    if (cleanParams.order) cleanParams.order = [...new Set(cleanParams.order)].filter((k) => k !== lead && (k !== 'passage' || passage));
     return true;
   }
 
@@ -1281,6 +1298,7 @@ export function validateDirectives(list, options = {}) {
         verb === 'page.fold' ||
         verb === 'library.group' ||
         verb === 'desk.set' ||
+        verb === 'morning.compose' ||
         (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
       const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);
