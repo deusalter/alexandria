@@ -565,7 +565,7 @@ function mirror(box, upTo) {
         visibility: 'hidden',
         whiteSpace: 'pre-wrap',
         overflowWrap: 'break-word',
-        width: box.clientWidth + 'px',
+        width: c.width, // to the fraction: a cell is as wide as its words
       },
     });
   for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];

@@ -281,6 +281,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-table table { border-collapse: collapse; font-size: var(--t-3); }
 .md-table :is(th, td) { text-align: start; padding-block: var(--s-1); padding-inline: 0 var(--s-4); border-bottom: 1px solid var(--rule); font-weight: 400; vertical-align: top; }
 .md-table th { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); }
+.md-table :is(th, td) { overflow-wrap: break-word; } .md-table a:not(.wl), .md-cell.long { overflow-wrap: anywhere; } /* a word stays whole and a wide table moves sideways; only an address breaks */
 /* the cell you write in: its words stand where they stood, and make the room */
 .md-table :is(th, td):has(> .md-cell) { border-bottom-color: var(--accent); }
 .md-cell { display: inline-block; position: relative; min-width: .5em; max-width: 100%; vertical-align: top; }

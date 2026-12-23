@@ -168,7 +168,7 @@ export function grid(page) {
       words,
       write: v => writeCell(was, r, c, v),
       put: box => (room.append(box), td.replaceChildren(room)),
-      fit: box => ((as.textContent = box.value + '\u200b'), (room.dir = box.dir)),
+      fit: box => ((as.textContent = box.value + '\u200b'), (room.dir = box.dir), room.classList.toggle('long', /\S{30}/.test(box.value))),
     });
     const [x, y] = [td.getBoundingClientRect(), d.getBoundingClientRect()];
     if (x.right > y.right) d.scrollLeft += Math.min(x.right - y.right, x.left - y.left);
