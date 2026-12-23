@@ -5513,6 +5513,7 @@ export class ArchiveIndex extends EventEmitter {
       if (filename && eventType === 'change' && this._wasOnlyOpened(toPosixRel(String(filename)))) return;
       invalidateSyncCache(this.archiveDir);
       if (!filename) {
+        this.emit('notes-or-rules');
         if (this._coldIndexing.active) {
           // Watcher buffer overflow while worker reads books/: only mark editable non-book scopes dirty.
           for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
@@ -5532,6 +5533,7 @@ export class ArchiveIndex extends EventEmitter {
     };
 
     const rescanAll = () => {
+      this.emit('notes-or-rules');
       if (this._coldIndexing.active) {
         for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
           this._watchDirtyPaths.add(scope);
@@ -5589,6 +5591,7 @@ export class ArchiveIndex extends EventEmitter {
           const w = fs.watch(target, { persistent: false }, (eventType, fn) => {
             if (this.closed) return;
             if (fn && eventType === 'change' && this._wasOnlyOpened(toPosixRel(sub ? `${sub}/${fn}` : String(fn)))) return;
+            if (sub === 'memory/notes' || !fn || fn === 'privacy') this.emit('notes-or-rules');
             if (!fn) {
               if (this._coldIndexing.active) {
                 if (sub === 'books') return;

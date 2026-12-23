@@ -305,7 +305,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (from === null) return true;
       if (from !== learnt.from || Date.now() >= learnt.again) {
         const now = { from, again: Infinity };
-        now.done = learn(resolvedArchiveDir).then(() => true, () => {
+        now.done = learn(resolvedArchiveDir).then((whole) => {
+          if (whole === false) now.again = 0; // not all could be read: with the next question again
+          return true;
+        }, () => {
           now.again = Date.now() + LEARN_AGAIN_MS;
           return false;
         });

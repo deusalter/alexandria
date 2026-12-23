@@ -15,6 +15,7 @@ const CACHE = ['.alexandria', 'note-prints.json'];
 const SHORT = 64; // bytes; many notes that are this short hold the same, like "# Untitled"
 const LONG = 4 * 1024 * 1024; // bytes; of a longer file, a film for example, only the beginning is read
 const SETTLE_MS = 80; // what another program does at once is told in several pieces
+const RETRY_MS = 1000; // then twice as long each time, up to a minute
 const NOTE = 'note:';
 const FOLDER = 'note-folder:';
 
@@ -187,17 +188,26 @@ export function followNoteRules(archiveDir, index) {
   let running = null;
   let again = false;
   let soon = null;
+  let retry = null;
+  let wait = RETRY_MS;
   const learn = () => {
     soon = null;
     again = true;
     running ||= (async () => {
+      let whole = true;
       while (again) {
         again = false;
-        await learnNoteRules(archiveDir).catch(() => {});
+        whole = await learnNoteRules(archiveDir).catch(() => false);
       }
       running = null;
+      // Another program held a file at that moment. Nothing need happen here before it lets go: so it is looked at again.
+      clearTimeout(retry);
+      retry = whole || stopped ? null : setTimeout(later, wait);
+      retry?.unref?.();
+      wait = whole ? RETRY_MS : Math.min(wait * 2, 60_000);
     })();
   };
+  let stopped = false;
   const later = () => { soon ||= setTimeout(learn, SETTLE_MS); };
   const onChange = (event) => {
     if ((event?.changes || []).some((c) => c.kind === 'note-doc')) later();
@@ -209,7 +219,9 @@ export function followNoteRules(archiveDir, index) {
   learn();
   return {
     async stop() {
+      stopped = true;
       clearTimeout(soon);
+      clearTimeout(retry);
       index.off('change', onChange);
       index.off('notes-or-rules', later);
       rulesChanged.off('change', onRules);
@@ -218,15 +230,18 @@ export function followNoteRules(archiveDir, index) {
   };
 }
 
-/** Lets the rules about notes follow them. `updated` stays as it is: two computers that learn the same write the same. */
+/**
+ * Lets the rules about notes follow them. `updated` stays as it is: two computers that learn the same write the same.
+ * False when a note that came could not be read, so that nobody knows yet whether it is one of the private ones.
+ */
 export async function learnNoteRules(archiveDir) {
   const cache = safeResolve(archiveDir, ...CACHE);
   if (!isAbout(await readPrivacyDoc(archiveDir))) {
     // Nothing is private by its name any more, so nothing is remembered of what was.
     await fs.rm(cache, { force: true }).catch(() => {});
-    return;
+    return true;
   }
-  await withArchiveLock(archiveDir, 'privacy', async () => {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
     const rules = await readPrivacyDoc(archiveDir);
     const all = await filesOf(archiveDir);
     const here = new Set(all.names);
@@ -234,6 +249,7 @@ export async function learnNoteRules(archiveDir) {
     let next = rules;
     let found = new Set();
     let opened = new Set();
+    const unread = new Set();
     if (prints) {
       const seen = new Set(prints.seen);
       const access = agentAccess(rules);
@@ -247,6 +263,7 @@ export async function learnNoteRules(archiveDir) {
           if (!sizes.has(st?.size)) return null;
         }
         const print = await printOf(archiveDir, rel);
+        if (!print) unread.add(rel);
         return print && { rel, print, isNew };
       });
       ({ next, found, opened } = followed(rules, come.filter(Boolean), all, prints));
@@ -270,10 +287,13 @@ export async function learnNoteRules(archiveDir) {
     await each(all.names, async (rel) => {
       const shut = byName(rel);
       if (!shut && !known[rel] && !opened.has(rel)) return;
-      const print = await printOf(archiveDir, rel, known[rel]);
+      // It may have got another name since the names were read: then what it held is still what it is known by.
+      const print = await printOf(archiveDir, rel, known[rel]) || known[rel];
       if (print) (shut ? files : open)[rel] = print;
     });
-    const now = { files, open, seen: all.names, folders: all.folders };
+    // One that could not be read counts as new the next time.
+    const now = { files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders };
     if (JSON.stringify(now) !== JSON.stringify(prints)) await atomicWriteJson(cache, now);
+    return !unread.size;
   });
 }
