@@ -416,6 +416,7 @@ export async function note(P, at) {
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = placeIn(body.el, body.text(), at);
+    for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
     if (t && at.startsWith('^')) {
       t.classList.add('arrived'); // in the middle of the page nothing else says which it is

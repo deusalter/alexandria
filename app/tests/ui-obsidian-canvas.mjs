@@ -278,7 +278,27 @@ try {
     await page.mouse.down();
     await page.mouse.move(at.x + 46, y + 20, { steps: 6 });
     await page.mouse.up();
-    must((await place()) !== was, 'and the card can be moved again');
+    const moved = await place();
+    must(moved !== was, 'and the card can be moved again');
+
+    const word2 = await node.locator('strong').first().boundingBox();
+    await page.mouse.dblclick(word2.x + 6, word2.y + word2.height / 2);
+    const card = await node.boundingBox();
+    await page.mouse.move(card.x + 4, card.y + card.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(card.x - 36, card.y + card.height / 2 - 20, { steps: 6 });
+    await page.mouse.up();
+    must((await place()) !== moved && (await chosen()) === '', 'by its edge it moves, also while it is read');
+
+    await node.focus();
+    await page.keyboard.press('Enter');
+    must(/^Bearings\s+Check compass and NestedNote\.$/.test(await chosen()), 'Enter chooses all its words: ' + (await chosen()));
+    const still = await place();
+    await page.keyboard.press('Shift+ArrowLeft');
+    must((await place()) === still, 'the arrows are for the words now');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowLeft');
+    must((await chosen()) === '' && (await place()) !== still, 'and for the card again after Esc');
   });
 
   await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {

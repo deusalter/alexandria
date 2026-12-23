@@ -246,6 +246,26 @@ try {
     must(fs.readFileSync(path.join(root, 'Sub', 'Far.md'), 'utf8') === 'See [[Not yet]].\n\n- [ ] Buy rope\n', 'Far.md was modified');
   });
 
+  await runner.check('a heading with a # in its name is found, and one in a folded callout is unfolded', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
+    fs.writeFileSync(path.join(root, 'Marks.md'), `# Marks\n\n${long}\n\n## C#\n\nSharp.\n\n${long}\n\n## Issue #4\n\nFour.\n\n${long}\n\n> [!note]- Box\n> ## Inside Call\n> Kept inside. ^kept\n\n${long}\n`, 'utf8');
+    fs.writeFileSync(path.join(root, 'To marks.md'), '![[Marks#C#]]\n\n![[Marks#Issue 4]]\n\n[[Marks#Inside Call|the call]]\n\n[[Marks#^kept|the words]]\n', 'utf8');
+    const at = '#human-memory/n/To%20marks.md';
+    await waitForCondition(async () => {
+      const { note } = await (await fetch(srv.baseUrl + '/api/notes/file?path=To%20marks.md', { headers: srv.headers })).json();
+      return note?.embeds?.length === 2 && note.embeds.every(x => x.resolvedPath);
+    }, 'the new files are not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${at}`);
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.md-embed')].map(x => x.textContent); return all.length === 2 && all[0].includes('Sharp.') && all[1].includes('Four.'); });
+    for (const [link, words, top] of [['.md-embed >> nth=0 >> .md-embed-from', 'C#', 60], ['.md-embed >> nth=1 >> .md-embed-from', 'Issue #4', 60], ['a.wl >> text="the call"', 'Inside Call', 120], ['a.wl >> text="the words"', 'Kept inside.', 900]]) {
+      await page.evaluate(h => { location.hash = h; }, at);
+      await page.locator(link).click();
+      await page.waitForFunction(() => location.hash.includes('/Marks.md') && document.querySelector('.sheet .md-call'));
+      const from = await page.evaluate(words => { const x = [...document.querySelectorAll('.sheet :is(h2, h3, p)')].find(x => x.textContent.trim().startsWith(words)); return x.checkVisibility() && x.getBoundingClientRect().top - document.querySelector('.ns.scroller').getBoundingClientRect().top; }, words);
+      must(from !== false && from > -4 && from < top, `${words}: ${from}`);
+    }
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

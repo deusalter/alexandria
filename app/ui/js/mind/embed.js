@@ -43,14 +43,20 @@ function normalizeHeading(s) {
     .toLowerCase();
 }
 
-/** Which block is the heading of a path (`Section` or `Parent#Child`), and how deep it is. */
-function headingAt(src, blocks, headingQuery) {
-  const parts = String(headingQuery || '')
+/** Obsidian leaves the # of a heading's own name out of a link to it: "C#" is linked as "C", "Issue #4" as "Issue 4". */
+const withoutHash = s => normalizeHeading(String(s || '').replace(/#/g, ' '));
+
+/** Which block is the heading of a path (`Section` or `Parent#Child`), and how deep it is. A # may also be part of its name. */
+function headingAt(src, blocks, query) {
+  const parts = String(query || '')
     .split('#')
     .map(normalizeHeading)
     .filter(Boolean);
   if (!parts.length) return null;
+  return headingAlong(src, blocks, [normalizeHeading(query)]) || headingAlong(src, blocks, parts) || headingAlong(src, blocks, [withoutHash(query)], withoutHash);
+}
 
+function headingAlong(src, blocks, parts, named = normalizeHeading) {
   let startIdx = -1;
   let startLevel = 0;
   let depth = 0;
@@ -62,7 +68,7 @@ function headingAt(src, blocks, headingQuery) {
     const m = HEAD_RE.exec(text);
     if (!m) continue;
     const level = m[1].length;
-    const title = normalizeHeading(m[2]);
+    const title = named(m[2]);
 
     if (parts.length === 1) {
       if (title === parts[0]) {
@@ -122,7 +128,12 @@ function idMarks(blockId) {
 /** Where `Section`, `Parent#Child` or `^id` stands in a note that is drawn: its heading, its block, or the item of a list. */
 export function placeIn(el, src, at) {
   const blocks = blocksOf(src);
-  if (!at.startsWith('^')) return el.children[headingAt(src, blocks, at)?.startIdx] || null;
+  if (!at.startsWith('^')) {
+    const found = headingAt(src, blocks, at);
+    if (found) return el.children[found.startIdx];
+    const drawn = [...el.querySelectorAll('[id^="h-"]')].filter(x => !x.closest('.md-embed')); // one in a callout, a quotation or a list
+    return drawn.find(x => normalizeHeading(x.textContent) === normalizeHeading(at)) || drawn.find(x => withoutHash(x.textContent) === withoutHash(at.split('#').pop() || at)) || null;
+  }
   const marks = idMarks(at);
   for (let i = 0; marks && i < blocks.length; i++) {
     const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),

@@ -733,10 +733,17 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
     }
 
     // Pressing a word twice opens the card for reading: its words are selected as anywhere, until you leave it.
+    // Enter does the same from the keyboard, with all its words selected.
+    const words = el.querySelector('.cv-body');
     const reads = on => el.classList.toggle('is-read', on);
     el.addEventListener('mousedown', e => e.detail > 1 && e.target.closest('.cv-body') && reads(true));
     el.addEventListener('focusout', e => !el.contains(e.relatedTarget) && reads(false));
     el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target === el && words?.textContent.trim()) {
+        e.preventDefault();
+        reads(true);
+        getSelection().selectAllChildren(words);
+      }
       if (e.key !== 'Escape' || !el.classList.contains('is-read')) return;
       e.stopPropagation();
       getSelection().removeAllRanges();
@@ -747,7 +754,12 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
     el.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('a, button')) return;
       e.stopPropagation();
-      if (el.classList.contains('is-read') && e.target.closest('.cv-body')) return;
+      const inWords = !!e.target.closest('.cv-body');
+      if (el.classList.contains('is-read')) {
+        if (inWords) return;
+        getSelection().removeAllRanges();
+        reads(false);
+      }
       el.focus({ preventScroll: true });
       const startX = e.clientX;
       const startY = e.clientY;
@@ -767,7 +779,7 @@ export async function canvasView(P, n, { saveCopy, raw, picture }) {
       let dragging = false;
 
       const onMove = ev => {
-        if (el.classList.contains('is-read')) return;
+        if (inWords && el.classList.contains('is-read')) return;
         const dx = (ev.clientX - startX) / zoom;
         const dy = (ev.clientY - startY) / zoom;
         if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
