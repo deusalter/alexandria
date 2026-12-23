@@ -201,7 +201,10 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  // What stands over it, a motto or a few verses, is not where it begins.
+  const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
+  if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
 }
