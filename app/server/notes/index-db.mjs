@@ -6,6 +6,7 @@ import { bare, bareWithPlaces, plain } from '../bare.mjs';
 import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
@@ -432,7 +433,7 @@ function attachNotesWatcher(archiveDir, entry) {
   try {
     let watcher;
     try {
-      watcher = fs.watch(root, { recursive: true, persistent: false }, onWatchEvent);
+      watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
         watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
