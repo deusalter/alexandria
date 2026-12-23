@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { closeArchiveIndex } from '../server/archive.mjs';
 import { getCheck, resolveCheck, runCheck, startCheckScheduler, stopCheckScheduler } from '../server/check/index.mjs';
+import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { atomicWriteFile, contentRevision, copyToTrash, lastWritten, todayIso } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { restoreArchiveToDay } from '../server/history/restore.mjs';
@@ -285,19 +286,24 @@ check('when the day a mark comes from has been let go meanwhile, only part of it
   await close(dir);
 });
 
-check('what goes after an earlier day was put back is seen, in the very same second too', async () => {
-  const dir = await archive('put-back'), rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md';
-  const [day] = await fs.readdir(path.join(dir, 'history/days'));
-  await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
-  await atomicWriteFile(path.join(dir, chapter), 'The sea stayed out.\n');
-  await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
-  await restoreArchiveToDay(dir, day.replace('.json', ''));
-  assert.deepEqual(await run(dir), [], 'putting it back is no damage');
-  await put(dir, rel, (await read(dir, rel)).replace(mark(1, 'salt'), ''));
-  await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'newer' });
-  await put(dir, chapter, '');
-  assert.deepEqual((await run(dir)).map((i) => [i.file, i.problem]).sort(), [[chapter, 'It is empty.'], [rel, 'A mark in it is gone.']]);
-  await close(dir);
+check('what goes after an earlier day or a backup was put back is seen, in the very same second too', async () => {
+  const rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md';
+  for (const which of ['day', 'backup']) {
+    const dir = await archive('put-back-' + which);
+    const [day] = await fs.readdir(path.join(dir, 'history/days'));
+    const backup = which === 'backup' && (await createArchiveBackup(dir)).buffer;
+    await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
+    await atomicWriteFile(path.join(dir, chapter), 'The sea stayed out.\n');
+    await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
+    if (backup) await restoreArchiveBackup(dir, backup); else await restoreArchiveToDay(dir, day.replace('.json', ''));
+    assert.equal(await read(dir, rel), MARKS, which);
+    assert.deepEqual(await run(dir), [], 'putting it back is no damage: ' + which);
+    await put(dir, rel, mark(2, 'foam') + mark(3, 'tide'));
+    await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'newer' });
+    await put(dir, chapter, '');
+    assert.deepEqual((await run(dir)).map((i) => [i.file, i.problem]).sort(), [[chapter, 'It is empty.'], [rel, 'A mark in it is gone.']], which);
+    await close(dir);
+  }
 });
 
 check('the copy a mending leaves in the trash hides no mark that goes afterwards, also after the app was closed', async () => {
