@@ -304,8 +304,10 @@ async function nextAnnotationId(archiveDir) {
       if (err && err.code === 'ENOENT') continue;
       throw err;
     }
-    for (const { obj } of readJsonlLines(raw)) {
+    for (const { raw: line, obj } of readJsonlLines(raw)) {
+      // A line that is torn keeps its number as well.
       if (obj) used.push(obj.id);
+      else used.push(...[...line.matchAll(/"id"\s*:\s*"(a-[a-z0-9-]+)"/gi)].map((found) => found[1]));
     }
   }
   return noteIds(used)();

@@ -575,6 +575,14 @@ const mark = (dir, quote, more = {}) =>
   createAnnotation(dir, { textId: 't-charts-1', block: '0', start: 0, end: quote.length, quote, kind: 'mark', ...more })
     .then((r) => r.annotation);
 const quotes = (r) => r.items.map((x) => x.quote).sort();
+/** Gives a note the id of another one, as happened before ids were given once only. */
+const giveId = async (dir, note, id) => {
+  const file = path.join(dir, 'notes', `${note.workId}.jsonl`);
+  const raw = await fs.readFile(file, 'utf8');
+  assert.ok(raw.includes(`"${note.id}"`));
+  await fs.writeFile(file, raw.replace(`"${note.id}"`, `"${id}"`));
+  return { ...note, id };
+};
 
 await check('a new mark never inherits the history of a removed one, and undo brings its own history back', async () => {
   await withTempArchive(async (dir) => {
@@ -582,9 +590,10 @@ await check('a new mark never inherits the history of a removed one, and undo br
     await actOnReturningMark(dir, first.id, { action: 'let-go' });
     const removed = await deleteAnnotation(dir, first.id);
 
-    // The id is given again, here even to the same passage
+    // A note from before may have the id of a removed one, here even on the same passage
     const again = await mark(dir, 'first');
-    assert.equal(again.id, first.id);
+    assert.notEqual(again.id, first.id);
+    await giveId(dir, again, first.id);
     assert.deepEqual((await listLetGoMarks(dir)).items, []);
     assert.deepEqual(quotes(await getReturningMarks(dir, { for: 'today', now: LATER })), ['first']);
 
@@ -621,15 +630,19 @@ async function withTwoComputers(shared, fn) {
 const notesOf = (r) => r.items.map((x) => x.note).sort();
 const back = (dir) => getReturningMarks(dir, { for: 'today', limit: 5, now: LATER });
 
-for (const passage of ['the same sentence', '']) {
-  await check(`two notes on ${passage ? 'one sentence' : 'one chapter'}, made on two computers and both kept: only the one let go stays away`, async () => {
+for (const [passage, sameId] of [['the same sentence', true], ['', true], ['the same sentence', false], ['', false]]) {
+  await check(`two notes on ${passage ? 'one sentence' : 'one chapter'}, made on two computers and both kept: only the one let go stays away${sameId ? ' (with one id, as before)' : ''}`, async () => {
     await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
-      await mark(dirA, passage, { note: 'A note', kind: 'note' });
-      const b = await mark(dirB, passage, { note: 'B note', kind: 'note' });
+      const a = await mark(dirA, passage, { note: 'A note', kind: 'note' });
+      let b = await mark(dirB, passage, { note: 'B note', kind: 'note' });
+      if (sameId) b = await giveId(dirB, b, a.id);
       await actOnReturningMark(dirB, b.id, { action: 'let-go' });
-      const [conflict] = await sync();
-      assert.deepEqual((await listLetGoMarks(dirA)).items, []);
-      await resolveSyncConflict(dirA, conflict.id, { choice: 'keep-both' });
+      const conflicts = await sync();
+      assert.equal(conflicts.length, sameId ? 1 : 0, 'Two ids are two notes, and nothing is asked');
+      if (sameId) {
+        assert.deepEqual((await listLetGoMarks(dirA)).items, []);
+        await resolveSyncConflict(dirA, conflicts[0].id, { choice: 'keep-both' });
+      }
       assert.deepEqual(notesOf(await back(dirA)), ['A note']);
       assert.deepEqual(notesOf(await listLetGoMarks(dirA)), ['B note']);
     });
@@ -662,10 +675,10 @@ for (const old of [false, true]) {
   });
 }
 
-await check('the same words marked on two computers become one mark with the history of both', async () => {
+await check('the same words marked on two computers under one id, as before, become one mark with the history of both', async () => {
   await withTwoComputers(async () => {}, async (dirA, dirB, sync) => {
-    await mark(dirA, 'the same sentence');
-    const b = await mark(dirB, 'the same sentence');
+    const a = await mark(dirA, 'the same sentence');
+    const b = await giveId(dirB, await mark(dirB, 'the same sentence'), a.id);
     await actOnReturningMark(dirB, b.id, { action: 'let-go' });
     assert.deepEqual(await sync(), []);
     assert.deepEqual(quotes(await listLetGoMarks(dirA)), ['the same sentence']);
@@ -680,15 +693,13 @@ await check('after two computers sync, what was let go stays let go and the othe
       await mark(dirA, 'on both');
       await fs.cp(dirA, dirB, { recursive: true });
 
-      // Offline, both computers give the same id to different passages, in one book and in two
+      // Offline, both computers gave the same id to different passages before, in one book and in two
       const aKeeps = await mark(dirA, 'A keeps this');
-      const bLets = await mark(dirB, 'B let this go');
-      assert.equal(aKeeps.id, bLets.id);
+      const bLets = await giveId(dirB, await mark(dirB, 'B let this go'), aKeeps.id);
       await actOnReturningMark(dirA, aKeeps.id, { action: 'keep' });
       await actOnReturningMark(dirB, bLets.id, { action: 'let-go' });
       const aBook = await mark(dirA, 'A in Phaedrus', { textId: 't-phaedrus-2' });
-      const bBook = await mark(dirB, 'B in the herbarium', { textId: 't-botany-1' });
-      assert.equal(aBook.id, bBook.id);
+      const bBook = await giveId(dirB, await mark(dirB, 'B in the herbarium', { textId: 't-botany-1' }), aBook.id);
       await actOnReturningMark(dirB, bBook.id, { action: 'let-go' });
 
       // A Dropbox-style sync brings B's files to A
