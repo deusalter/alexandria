@@ -7,7 +7,7 @@ import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
-import { standing } from './morning.js';
+import { dayOf, standing } from './morning.js';
 import { toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
@@ -91,8 +91,8 @@ const GENERAL_ARRANGE_RE = new RegExp(
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 // On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|begins?|starts?|compose|another|instead|without|leave\s+out|put)\b/i;
-const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
+const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
+const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
 /** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
@@ -315,25 +315,30 @@ async function carryOut(S, done) {
 
 // ---------- the morning page ----------
 let coming = null; // what a page was asked for with, until it comes
-const AWAY = new Set(['morning.compose', 'theme.switch']); // what is still wanted when you have gone on: the rest was about what was in front of you
 /** Nobody watches a page being made. The one you have stands, and the other takes its place when it comes. If you have
-    gone on by then, it stands there when you come back; if none comes, nothing changes. */
+    gone on by then, it stands there when you come back, and nothing else that comes with it is done: you may be in the
+    middle of a sentence, and the place you are in is never drawn again for this. If none comes, nothing changes. */
 function composeAnew(agent, request, lost) {
   if (coming) coming.abort();
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
-  const say = said => toast(said ? `${name}: “${said}”` : name + ' made no page.', said ? 9000 : undefined), none = () => { if (coming === ctrl) { coming = null; lost?.(); say(); } };
+  const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === ctrl) { coming = null; none(); } };
   toast('Asked ' + name + '.');
   const now = arrangeState('morning');
   if (standing) now.state.morningPage = standing;
   askServer('/api/arrange', { agent, request, ...now }, {
-    ctrl, otherwise: 'progress', onFail: none, unfinished: none,
+    ctrl, otherwise: 'progress', onFail: fail, unfinished: fail,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const list = ((data && Array.isArray(data.do) && data.do) || []).filter(d => d && (here() || AWAY.has(d.verb))).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
-      const lay = () => hand.direct(list, { stay: true });
+      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose';
+      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);
       coming = null;
-      Promise.resolve(here() ? travel(lay) : lay()).then(did => { if (!did.some(r => r.status === 'applied')) say(String(data?.say || '').trim()); });
+      Promise.resolve(here() ? travel(lay) : lay()).then(did => {
+        if (did.some(r => r.status === 'applied')) return;
+        if (said && !all.length) toast(`${name}: “${said}”`, 9000); // an answer in words; what it says of a change that was not made is not repeated
+        else none(all.length ? ' changed nothing.' : undefined);
+      });
       return true;
     },
   });
