@@ -362,6 +362,10 @@ await check('for=chapter: a mark comes back beside the one paragraph that answer
     chapter.blocks[1].text = 'Nothing of the kind is said here any more, and the page goes on about the price of nails and boards.';
     await fs.writeFile(file, JSON.stringify(chapter));
     assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items, []);
+    // The lines of a table of contents say nothing, whatever words stand in them
+    chapter.blocks[1].text = 'Causes of the general belief. Difficulties in the long run. The mark at which men aim, and hit. Transitions. Summary of the chapter. Conclusion.';
+    await fs.writeFile(file, JSON.stringify(chapter));
+    assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items, []);
   });
 });
 
@@ -386,6 +390,13 @@ await check('for=chapter: what you linked to a paragraph stands beside it, two a
     await actOnReturningMark(dir, 'a-linked', { action: 'keep' }, { now });
     for (const id of ['a-1', 'a-2']) await actOnReturningMark(dir, id, { action: 'let-go' }, { now });
     assert.deepEqual(await ids(), ['a-3'], 'a note answers as a mark does');
+    // What you linked yourself comes before any echo, also from the same book, and when that book came first the last time
+    await writeNotesFile(dir, 'w-walden', [marked('a-own', 'w-walden', 't-walden-2', 'An iron stove and an axe', { links: ['t-walden-1:2'] })]);
+    await writeNotesFile(dir, 'w-charts', [marked('a-4', 'w-charts', 't-charts-1', say)]);
+    const own = await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now, recordShown: true });
+    assert.deepEqual([own.items.length, own.items[0].annotationId, own.items[0].reason.label], [2, 'a-own', 'Elsewhere in this book']);
+    const later = new Date(now.getTime() + 30 * 864e5);
+    assert.equal((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now: later })).items[0].annotationId, 'a-own');
   });
 });
 

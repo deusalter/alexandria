@@ -17,6 +17,15 @@ try {
   const index = retainArchiveIndex(dir);
   await index.sync();
   let chapters = 0;
+  const flat = (s) => String(s || '').replace(/\s+/g, ' ');
+  for (const m of marks) { // the chapter a mark is from is found by its words
+    const texts = path.join(dir, 'books', m.workId, 'text');
+    for (const file of await fs.readdir(texts)) {
+      const chapter = JSON.parse(await fs.readFile(path.join(texts, file), 'utf8'));
+      if (chapter.blocks.some((b) => flat(b.text || (b.lines || []).map((l) => l.text ?? l).join(' ')).includes(flat(m.quote)))) { m.textId = chapter.id; break; }
+    }
+    if (!m.textId) throw new Error('Not in the book: ' + m.quote);
+  }
   const found = [];
   for (const work of await fs.readdir(path.join(dir, 'books'))) {
     if (!process.argv.includes('--all') && !readIn.includes(work)) continue;

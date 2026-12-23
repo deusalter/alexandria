@@ -31,6 +31,7 @@ const FEWEST = 2_000; // paragraphs: a small shelf says little about how rare a 
 const SAMPLE = 48; // chapters, to learn what all passages have in common
 const MAX_CHAPTERS = 12; // kept ready
 const MAX_VECTORS = 40_000;
+const MAX_PAIRS = 50_000;
 
 const shelves = new Map(); // archive -> what its books have in common, and the chapters read lately
 const vectors = new Map(); // word -> its vector
@@ -82,7 +83,7 @@ async function readShelf(archiveDir, idx, model, stamp, maybeYield) {
     }
     for (let d = 0; d < common.length; d++) common[d] /= taken || 1;
   }
-  return { stamp, model, counts, paragraphs: Math.max(FEWEST, total / PARAGRAPH), common, chapters: new Map() };
+  return { stamp, model, counts, paragraphs: Math.max(FEWEST, total / PARAGRAPH), common, chapters: new Map(), pairs: new Map() };
 }
 
 function wholeOf(shelf, text) {
@@ -107,6 +108,10 @@ function wordsOf(shelf, text) {
   }
   return [...out.values()];
 }
+
+// The lines of an index or of a table of contents have no verb between them: "Difficulties on the theory of descent. Transitions."
+const SAYS = /\b(?:is|are|was|were|be|been|am|has|have|had|do|does|did|will|would|shall|should|can|could|may|might|must|i|we|he|it|they|you|who|which|that)\b/i;
+const isIndex = (sentences) => sentences.length >= 5 && sentences.filter((s) => SAYS.test(s)).length < sentences.length / 4;
 
 // A sentence, two when the first is short, or a long part of one.
 function statementsOf(shelf, text, { pairs }) {
@@ -142,6 +147,7 @@ function readChapter(shelf, chapter) {
       const text = textOf(b);
       if (!text || isBoilerplateBlock(text, { kind: b.kind || 'p' })) return;
       const blockId = typeof b.id === 'string' && b.id ? b.id : `${chapter.id}:${Number.isFinite(b.n) ? b.n : i + 1}`;
+      if (isIndex(splitSentencesWithOffsets(text).map((s) => text.slice(s.start, s.end)))) return;
       for (const s of statementsOf(shelf, text, { pairs: true })) {
         s.blockId = blockId;
         statements.push(s);
@@ -186,25 +192,35 @@ function compare(shelf, mine, theirs) {
   return { cover: a + b ? (2 * a * b) / (a + b) : 0, meets, mass: meets.reduce((n, m) => n + m.weight, 0) };
 }
 
-// How many chapters have both words close together: what is often said together is no answer.
-function together(idx, a, b) {
-  const term = (w) => (w.stem.length >= 4 && w.word.startsWith(w.stem) ? `"${w.stem}"*` : `"${w.word}"`);
-  try {
-    return idx.db.prepare("SELECT count(*) AS n FROM search_fts JOIN search_docs ON search_docs.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND search_docs.kind = 'book'")
-      .get(`NEAR(${term(a)} ${term(b)}, 40)`).n;
-  } catch {
-    return Infinity;
+// How many passages have both words close together, counted no further than makes a difference: what is often said
+// together is no answer. Each pair is looked up once.
+function together(shelf, idx, a, b) {
+  const [x, y] = [a, b].map((w) => (w.stem.length >= 4 && w.word.startsWith(w.stem) ? `"${w.stem}"*` : `"${w.word}"`)).sort();
+  const pair = `NEAR(${x} ${y}, 40)`;
+  let n = shelf.pairs.get(pair);
+  if (n === undefined) {
+    try {
+      n = idx.db.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM search_fts JOIN search_docs ON search_docs.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND search_docs.kind = 'book' LIMIT ?)")
+        .get(pair, Math.ceil(2 + (shelf.paragraphs / 6_250) * 250)).n;
+    } catch {
+      n = Infinity;
+    }
+    if (shelf.pairs.size >= MAX_PAIRS) shelf.pairs.clear();
+    shelf.pairs.set(pair, n);
   }
+  return n;
 }
+const tooOften = (shelf, n) => 0.2 * Math.max(0, Math.log((Math.max(0, n - 2) / shelf.paragraphs) * 6_250));
 
-function answerTo(shelf, idx, chapter, text) {
+async function answerTo(shelf, idx, chapter, text, maybeYield) {
   const [cover, line] = shelf.model ? [COVER, LINE] : [COVER_BY_WORD, LINE_BY_WORD];
-  let best = null;
+  const close = [];
   for (const mine of statementsOf(shelf, text, { pairs: false })) {
     const seen = new Set();
     for (const w of mine.words) for (const theirs of chapter.byStem.get(w.stem) || []) {
       if (seen.has(theirs)) continue;
       seen.add(theirs);
+      if (seen.size % 64 === 0) await maybeYield();
       const c = compare(shelf, mine, theirs);
       if (c.cover < cover || c.meets.length < 2 || c.mass < MASS) continue;
       let near = 0;
@@ -212,24 +228,34 @@ function answerTo(shelf, idx, chapter, text) {
         near = dot(mine.whole ||= wholeOf(shelf, mine.text), theirs.whole ||= wholeOf(shelf, theirs.text));
         if (near < NEAR) continue;
       }
-      let score = c.cover + 0.6 * near + 0.03 * Math.min(c.mass, 14);
-      if (score < line || score <= (best?.score || 0)) continue;
-      let often = Infinity;
-      for (let i = 0; i < c.meets.length; i++) for (let j = i + 1; j < c.meets.length; j++) often = Math.min(often, together(idx, c.meets[i].y, c.meets[j].y));
-      score -= 0.2 * Math.max(0, Math.log((Math.max(0, often - 2) / shelf.paragraphs) * 6_250));
-      if (score < line || score <= (best?.score || 0)) continue;
-      const words = c.meets.map((m) => m.y).sort((a, b) => a.at[0] - b.at[0]);
-      best = {
-        score,
-        sharedWords: words.map((y) => y.word),
-        at: {
-          blockId: theirs.blockId,
-          start: theirs.start,
-          end: theirs.start + theirs.text.length,
-          words: words.map((y) => [theirs.start + y.at[0], theirs.start + y.at[1]]),
-        },
-      };
+      const score = c.cover + 0.6 * near + 0.03 * Math.min(c.mass, 14);
+      if (score >= line) close.push({ score, theirs, words: c.meets.map((m) => m.y) });
     }
+  }
+  // The closest first: looking a pair up takes time, and most need not be.
+  close.sort((a, b) => b.score - a.score);
+  let best = null;
+  for (const { score: before, theirs, words } of close) {
+    if (before <= (best?.score || 0)) break;
+    const rare = [...words].sort((a, b) => b.weight - a.weight);
+    let often = Infinity;
+    for (let i = 1; i < rare.length && tooOften(shelf, often) > 0; i++) for (let j = 0; j < i && tooOften(shelf, often) > 0; j++) {
+      await maybeYield();
+      often = Math.min(often, together(shelf, idx, rare[i], rare[j]));
+    }
+    const score = before - tooOften(shelf, often);
+    if (score < line || score <= (best?.score || 0)) continue;
+    words.sort((a, b) => a.at[0] - b.at[0]);
+    best = {
+      score,
+      sharedWords: words.map((y) => y.word),
+      at: {
+        blockId: theirs.blockId,
+        start: theirs.start,
+        end: theirs.start + theirs.text.length,
+        words: words.map((y) => [theirs.start + y.at[0], theirs.start + y.at[1]]),
+      },
+    };
   }
   return best;
 }
@@ -263,7 +289,7 @@ export async function answersIn(archiveDir, chapter, marks, { model = undefined 
         if (!text) continue;
         if (!read.found.has(text)) {
           await maybeYield();
-          read.found.set(text, answerTo(shelf, idx, read, text));
+          read.found.set(text, await answerTo(shelf, idx, read, text, maybeYield));
         }
         const got = read.found.get(text);
         if (got && got.score > (best?.score || 0)) best = got;

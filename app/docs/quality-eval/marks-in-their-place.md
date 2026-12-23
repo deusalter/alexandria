@@ -22,12 +22,22 @@ Drawn by chance from *Walden*, Emerson's *Essays* and *Moby-Dick*, then chosen b
 | Read in | Chapters | With a mark beside them | Answers |
 |---|---|---|---|
 | the three books | 169 | 2 | 1 clear, 1 fair |
-| all ten | 714 | 3 | 1 clear, 1 fair, 1 not |
-| all ten, without the model | 714 | 1 | 1 clear |
+| all ten | 713 | 3 | 1 clear, 1 fair, 1 not |
+| all ten, without the model | 713 | 1 | 1 clear |
 
 The clear one: "We aim above the mark, to hit the mark." comes back in *Walden* beside "In the long run men hit only what they aim at."
 
-On the 91 passages it was made with, seven chapters of 714 get one back, eight in all, and seven of the eight are answers: "Our strength grows out of our weakness" beside "Nature is as well adapted to our weakness as to our strength", or "Only that day dawns to which we are awake" beside "Morning is when I am awake and there is a dawn in me". That is no proof, since the rule was fitted to them.
+On the 91 passages it was made with, seven chapters of 713 get one back, eight in all, and seven of the eight are answers: "Our strength grows out of our weakness" beside "Nature is as well adapted to our weakness as to our strength", or "Only that day dawns to which we are awake" beside "Morning is when I am awake and there is a dawn in me". That is no proof, since the rule was fitted to them.
+
+## What others found
+
+Two people tried it with marks of their own. Among 46 marks and notes one got a good answer beside *Walden*, and three got something that only shares its words, among them the note "Friendship needs honesty more than agreement." beside "There will be an agreement in whatever variety of actions, so they be each honest and natural in their hour." With eleven marks in six books only the answer above came back.
+
+So a note in your own words brings back a wrong passage more often than a marked sentence does.
+
+## How long it takes
+
+The first time a chapter is opened, on a busy computer: 0.4 s for *Walden*, chapter 2, with 500 marks, and 2.5 s with 3,000. Nothing else waits longer than a tenth of a second meanwhile. After that a few milliseconds.
 
 ## What these numbers don't say
 

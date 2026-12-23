@@ -1001,12 +1001,12 @@ export async function getReturningMarks(archiveDir, options = {}) {
         bestCandidate = {
           mark,
           state: st,
-          tier: sameBook ? 2 : 1,
+          tier: linked ? 0 : sameBook ? 2 : 1, // what you put beside it yourself comes first
           weight: (answer?.score || 0) + (linked ? 3 : 0),
           at: linked || answer.at,
           reason: {
             kind: 'reading',
-            label: sameBook ? 'Earlier in this book' : 'Echoes this chapter',
+            label: sameBook ? 'Elsewhere in this book' : 'Echoes this chapter',
             ref: readingCtx.textId,
             title: readingCtx.chapterTitle || readingCtx.workTitle,
             route: readingCtx.route,
@@ -1150,7 +1150,7 @@ export async function getReturningMarks(archiveDir, options = {}) {
   // Rule: the same book or passage does not lead twice in a row while another one qualifies.
   const prevLead = logState.lastLead[surface] || logState.lastLead.any;
   const pickLead = () => {
-    if (!prevLead) return eligible[0];
+    if (!prevLead || eligible[0].tier === 0) return eligible[0];
     const diffBook = eligible.find(
       (c) => c.mark.workId !== prevLead.workId
     );
