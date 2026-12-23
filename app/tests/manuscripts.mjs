@@ -4,10 +4,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
 import { loadArchive } from '../server/archive.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import {
   clearSittingState,
@@ -786,6 +788,26 @@ async function run() {
       assert.equal(reloaded.status, 200);
       assert.equal(reloaded.json.texts['01'].text, 'Body for title #1');
       assert.equal(reloaded.json.manuscript.chapters[1].title, '   ');
+    });
+
+    await check('a draft has as many words in the list as in the Studio, also one that was indexed before', async () => {
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Counted', kind: 'novel' })).json.manuscript.id;
+      const text = 'The tide \u2014 at last \u2014 turned.<!-- was it low water? --> Nobody spoke[^1].\n\n***\n\n[^1]: They were tired.\n';
+      const saved = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/draft`, { base: {}, order: [{ n: 1, title: 'Tide' }], texts: { '01': text } });
+      const listed = async () => { const m = (await readArchive()).manuscripts.find((x) => x.id === id); return [m.words, m.chapters[0].words]; };
+      assert.equal(wordsIn(text), 10);
+      assert.equal(saved.json.words, 10);
+      assert.deepEqual(await listed(), [10, 10]);
+
+      // As an index has it that counted every sign between two spaces.
+      const inIndex = (sql, ...values) => {
+        const db = new DatabaseSync(path.join(tmpArchive, '.alexandria', 'index.db'));
+        try { db.exec('PRAGMA busy_timeout = 5000'); db.prepare(sql).run(...values); } finally { db.close(); }
+      };
+      inIndex("UPDATE manuscripts SET data_json = replace(data_json, '\"words\":10', '\"words\":21') WHERE id = ?", id);
+      assert.equal((await listed())[0], 21);
+      inIndex("DELETE FROM meta WHERE key LIKE 'words:%'");
+      assert.deepEqual(await listed(), [10, 10]);
     });
 
     // 8. Simulated crash between writes (before manuscript.json AND after manuscript.json before cleanup)

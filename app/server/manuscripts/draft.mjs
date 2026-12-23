@@ -6,7 +6,6 @@ import {
   readJsonIfExists,
   safeResolve,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import {
@@ -389,7 +388,7 @@ async function buildDraftResponse(archiveDir, msId) {
     const nn = formatChapterKey(n);
     const read = await readChapterBytes(msDir, ch, dirEntries);
     if (read.exists && read.file) usedMdFiles.add(read.file);
-    const words = wordCount(read.text);
+    const words = wordsIn(read.text);
     totalWords += words;
     texts[nn] = { text: read.text, rev: read.rev };
     if (read.exists && read.fullPath) {
@@ -610,7 +609,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     for (const ch of removedDeclared) {
       const n = Number(ch.n);
       const read = diskReadsByN.get(n);
-      const oldWords = read ? wordCount(read.text) : (Number(ch.words) || 0);
+      const oldWords = read ? wordsIn(read.text) : (Number(ch.words) || 0);
       if (oldWords > LARGE_DELETE_WORDS) largeWordDrop = true;
       hasTextChange = true;
     }
@@ -627,8 +626,8 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const oldText = read ? read.text : '';
         if (newText !== oldText) {
           hasTextChange = true;
-          const oldWords = wordCount(oldText);
-          const newWords = wordCount(newText);
+          const oldWords = wordsIn(oldText);
+          const newWords = wordsIn(newText);
           if (oldWords - newWords > LARGE_DELETE_WORDS) {
             largeWordDrop = true;
           }
@@ -652,7 +651,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     for (const [n, read] of diskReadsByN) {
       const gone = !textsByN.has(n);
       written.push({ n, before: read.text ?? '', after: gone ? '' : textsByN.get(n) });
-      foundElsewhere(existingByN.get(n), read.rev, wordCount(read.text));
+      foundElsewhere(existingByN.get(n), read.rev, wordsIn(read.text));
     }
     for (const [n, text] of textsByN) if (!diskReadsByN.has(n)) written.push({ n, before: '', after: text });
 
@@ -741,7 +740,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const newText = textsByN.get(n);
         const newBuf = Buffer.from(newText, 'utf8');
         chRev = hashBytes(newBuf);
-        chWords = wordCount(newText);
+        chWords = wordsIn(newText);
 
         const prevRead = diskReadsByN.get(n);
         const needsWrite =
@@ -775,7 +774,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         if (needsRename) {
           const read = await readChapterBytes(msDir, existing, dirEntries);
           chRev = read.rev;
-          chWords = wordCount(read.text);
+          chWords = wordsIn(read.text);
           if (isSameFileName(oldFile, targetFile)) {
             await renameCaseOnly(msDir, oldFile, targetFile);
             await cacheChapterStat(targetPath, chRev, chWords);
@@ -811,7 +810,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
         if (onDisk && onDisk.exists) {
           chRev = onDisk.rev;
-          chWords = wordCount(onDisk.text);
+          chWords = wordsIn(onDisk.text);
           if (onDisk.file !== targetFile) {
             if (isSameFileName(onDisk.file, targetFile)) {
               await renameCaseOnly(msDir, onDisk.file, targetFile);
@@ -827,7 +826,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           const trashed = await findLatestTrashedChapter(archiveDir, msId, n);
           const buf = trashed ? trashed.buf : Buffer.alloc(0);
           chRev = trashed ? trashed.rev : EMPTY_REV;
-          chWords = wordCount(buf.toString('utf8'));
+          chWords = wordsIn(buf.toString('utf8'));
           await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, null);
           await atomicWriteFile(targetPath, buf);
           await cacheChapterStat(targetPath, chRev, chWords);
@@ -1143,7 +1142,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const vEntry = versionEntriesByN.get(targetN);
       const buf = loaded.buffersByN.get(targetN) || Buffer.alloc(0);
       const rev = hashBytes(buf);
-      const words = wordCount(buf.toString('utf8'));
+      const words = wordsIn(buf.toString('utf8'));
       const existing = existingByN.get(targetN) || null;
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
       const targetFile = chapterFileName(targetN, vEntry.title);
@@ -1254,7 +1253,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const n = Number(vEntry.n);
         const buf = loaded.buffersByN.get(n) || Buffer.alloc(0);
         const rev = hashBytes(buf);
-        const words = wordCount(buf.toString('utf8'));
+        const words = wordsIn(buf.toString('utf8'));
         totalWords += words;
 
         const existing = existingByN.get(n) || null;
