@@ -81,7 +81,10 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.equal(called['notes/w-sea.jsonl'], 'Marks in The Sea');
   assert.equal(called['manuscripts/ms-door/manuscript.json'], 'The chapters of The Door');
   const { items: shown } = await getCheck(dir);
-  assert.equal(shown.find((i) => i.file === 'state.json').fix.label, 'Bring back yesterday’s');
+  const [kept] = await fs.readdir(path.join(dir, 'history', 'days'));
+  const at = new Date(JSON.parse(await read(dir, `history/days/${kept}`)).at);
+  const clock = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  assert.equal(shown.find((i) => i.file === 'state.json').fix.label, `Bring back, yesterday ${clock}`);
   const done = await resolveCheck(dir, { ids: items.map((i) => i.id) });
   assert.deepEqual(done.items, []);
   assert.equal(done.done, '9 files are back.');

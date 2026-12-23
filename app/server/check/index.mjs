@@ -117,13 +117,15 @@ export async function getCheck(archiveDir) {
   return { items: items.map(shown), checkedAt: state.checkedAt ? new Date(state.checkedAt).toISOString() : null, checking: a.running > 0 };
 }
 
-// Which day an earlier copy is from is said as it is today, not as it was when the file was read.
+// When an earlier copy is from is said as it is today, not as it was when the file was read.
 function shown({ stamp, ...item }) {
   if (item.fix.kind !== 'restore') return item;
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const y = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
-  const whose = item.fix.day === todayIso() ? 'today’s' : item.fix.day === y ? 'yesterday’s' : `${dayName(item.fix.day)}’s`;
-  return { ...item, fix: item.fix.mend ? { kind: 'restore', mend: true, label: `Mend from ${whose}` } : { kind: 'restore', label: `Bring back ${whose}` } };
+  const at = new Date(item.fix.at || NaN);
+  const time = Number.isNaN(at.getTime()) ? '' : ` ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const when = (item.fix.day === todayIso() ? 'today' : item.fix.day === y ? 'yesterday' : dayName(item.fix.day)) + time;
+  return { ...item, fix: item.fix.mend ? { kind: 'restore', mend: true, label: `Mend from ${when}` } : { kind: 'restore', label: `Bring back, ${when}` } };
 }
 
 /** Move a file without ever writing over another. */

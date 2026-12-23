@@ -679,7 +679,7 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here, hel
       if (!(await here(safeResolve(historyObjectsDir(base), ...entry.obj.split('/'))))) continue;
       const buf = await readHistoryObject(base, entry.obj, entry.sha256);
       if (!buf || !sound(relPath, buf)) continue;
-      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day });
+      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day, at: m.at });
       break;
     }
     if (found.has(relPath) || !declared) continue;
@@ -688,7 +688,7 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here, hel
     for (const v of kept) {
       const { buf } = await loadPageVersionBytes(base, relPath, v.id).catch(() => ({}));
       if (!buf || !sound(relPath, buf)) continue;
-      found.set(relPath, { versionId: v.id, day: v.day });
+      found.set(relPath, { versionId: v.id, day: v.day, at: v.at });
       break;
     }
   }

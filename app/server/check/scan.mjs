@@ -31,13 +31,13 @@ const CACHES = ['connections-cache.json', 'connections-notes-cache.json', 'disco
 // Sorted so that what may be lost comes first.
 export const KINDS = {
   restore: { rank: 0, problem: 'Bringing back a backup stopped partway.', fix: { kind: 'open', label: 'Put it back', href: '#settings/backup' } },
-  alone: { rank: 1, problem: 'Only an unfinished save of this is left.', many: 'Only unfinished saves of these are left.', fix: { kind: 'bring', label: 'Bring it back' } },
-  gone: { rank: 2, problem: 'It is gone.', many: 'They are gone.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
-  unreadable: { rank: 2, problem: 'It cannot be read.', many: 'They cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  part: { rank: 2, problem: 'Part of it cannot be read.', many: 'Part of each cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  empty: { rank: 2, problem: 'It is empty.', many: 'They are empty.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', many: 'Part of each is blank, as if the writing stopped.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
-  differs: { rank: 3, problem: 'A second version of it was never finished saving.', many: 'A second version of each was never finished saving.', fix: { kind: 'keep', label: 'Set it aside' } },
+  alone: { rank: 1, problem: 'Only an unfinished save of this is left.', head: 'Only an unfinished save is left', fix: { kind: 'bring', label: 'Bring it back' } },
+  gone: { rank: 2, problem: 'It is gone.', head: 'Gone', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
+  unreadable: { rank: 2, problem: 'It cannot be read.', head: 'Cannot be read', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  part: { rank: 2, problem: 'Part of it cannot be read.', head: 'Partly unreadable', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  empty: { rank: 2, problem: 'It is empty.', head: 'Empty', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  blank: { rank: 2, problem: 'Part of it is blank, as if the writing stopped.', head: 'Partly blank', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' } },
+  differs: { rank: 3, problem: 'A second version of it was never finished saving.', head: 'A second version, never finished saving', fix: { kind: 'keep', label: 'Set it aside' } },
 };
 
 export const byRisk = (a, b) => KINDS[a.code].rank - KINDS[b.code].rank || a.file.localeCompare(b.file);
@@ -49,7 +49,7 @@ export function makeItem(code, rel, extra = {}) {
   const name = path.posix.basename(target).replace(/\.(md|markdown|txt|json|jsonl)$/i, '');
   return {
     id: itemId(code, rel), code, file: rel, name, href: classifyArchiveFile(target).openRoute,
-    problem: KINDS[code].problem, ...(KINDS[code].many ? { many: KINDS[code].many } : {}), fix: { ...KINDS[code].fix }, ...(KINDS[code].leave ? { leave: KINDS[code].leave } : {}), ...extra,
+    problem: KINDS[code].problem, ...(KINDS[code].head ? { head: KINDS[code].head } : {}), fix: { ...KINDS[code].fix }, ...(KINDS[code].leave ? { leave: KINDS[code].leave } : {}), ...extra,
   };
 }
 

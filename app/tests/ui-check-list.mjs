@@ -35,8 +35,8 @@ try {
     ok(await rows() === 2, 'one line for the lost page, one for the five');
     await page.getByRole('button', { name: 'Show' }).press('Enter');
     ok(await rows() === 7, 'opened');
-    ok((await page.locator('.set-wrong').textContent()).includes('They cannot be read.'), 'said of one, for five');
-    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 2, 'said again under its own line');
+    ok((await page.locator('.set-wrong h2').allTextContents()).join() === 'Only an unfinished save is left,Cannot be read', 'one heading over each kind');
+    ok(await page.locator('.set-wrong .set-wrong-said > span:not(.set-path)').count() === 0, 'said again under its heading');
     ok((await page.locator('.set-wrong').textContent()).includes('“Question 3 about the sea”'), 'called by its number');
     ok(await page.evaluate(() => document.activeElement?.textContent) === 'Fold away', 'the keyboard stays on it');
   });
@@ -53,7 +53,7 @@ try {
   });
   await runner.check('all of them come back at once, and one Undo takes them all back', async () => {
     const whole = async () => (await Promise.all([1, 2, 3, 4, 5].map((i) => fs.readFile(path.join(dir, `summons/s-${i}.json`), 'utf8')))).every((t) => t === `{"id":"s-${t.match(/s-(\d)/)[1]}"}`);
-    ok(await page.getByRole('button', { name: 'Bring back yesterday’s' }).count() === 5, 'no single way');
+    ok(await page.getByRole('button', { name: /^Bring back, yesterday \d\d:\d\d$/ }).count() === 5, 'no single way');
     await page.getByRole('button', { name: 'Bring all back' }).click();
     await waitForCondition(whole, 'not brought back');
     await page.waitForFunction(() => !document.querySelector('.set-wrong').textContent.includes('Question'));
@@ -100,14 +100,15 @@ try {
     await check();
     await open('settings/archive'); await list.getByText('memory/notes/Pier.md').waitFor();
     ok(await rows() === 2, 'not one line each');
-    ok(await list.getByText('It is gone.').count() === 2, 'not said');
+    ok((await list.locator('h2').allTextContents()).join() === 'Gone' && await list.getByText('It is gone.').count() === 0, 'not said once');
     await page.locator('.set-line', { hasText: 'Pier' }).getByRole('button', { name: 'Leave it' }).press('Enter');
     await list.getByText('memory/notes/Pier.md').waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    ok(await list.getByText('It is gone.').count() === 1, 'one alone says it itself');
     await page.keyboard.press('Enter');
     await list.getByText('memory/notes/Pier.md').waitFor();
     ok(!(await there(path.join(dir, 'memory/notes/Pier.md'))), 'leaving it brought it back');
-    await page.locator('.set-line', { hasText: 'Quay' }).getByRole('button', { name: 'Bring back yesterday’s' }).click();
+    await page.locator('.set-line', { hasText: 'Quay' }).getByRole('button', { name: /^Bring back, yesterday \d\d:\d\d$/ }).click();
     await waitForCondition(() => there(path.join(dir, 'memory/notes/Quay.md')), 'not brought back');
     ok(await fs.readFile(path.join(dir, 'memory/notes/Quay.md'), 'utf8') === 'Quay by the sea.', 'other words');
   });

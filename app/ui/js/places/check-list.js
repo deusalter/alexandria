@@ -52,7 +52,7 @@ export function checkList(host) {
   const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
-  // Under a line that has already said what is wrong, it is not said again.
+  // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
     it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
     said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
@@ -64,11 +64,13 @@ export function checkList(host) {
   function rows() {
     const kinds = new Map();
     for (const it of items) kinds.set(it.code, [...(kinds.get(it.code) || []), it]);
+    const headed = [...kinds.values()].some(group => group.length > 1);
     return [...kinds].flatMap(([code, group]) => {
-      if (group.length <= MANY) return group.map(it => row(it));
+      const head = headed && group[0].head ? [h('h2', null, group[0].head)] : [];
+      if (group.length <= MANY) return [...head, ...group.map(it => row(it, !head.length))];
       const shown = open.has(code);
       const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].many || group[0].problem, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), null, null, h('div', { class: 'set-wrong-acts' }, all(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 
