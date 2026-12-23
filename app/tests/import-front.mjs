@@ -20,14 +20,16 @@ async function book(title, files, toc = [], contents = '#contents') {
   add('mimetype', 'application/epub+zip');
   add('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   add('book.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">${title}</dc:identifier><dc:title>${title}</dc:title><dc:creator>A. Maker</dc:creator><dc:language>en</dc:language></metadata>
-    <manifest>${names.map((n, i) => `<item id="f${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
+    <manifest>${names.map((n, i) => `<item id="f${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}<item id="pic" href="leaf.png" media-type="image/png"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
     <spine toc="ncx">${names.map((_, i) => `<itemref idref="f${i}"/>`).join('')}</spine>${contents ? `<guide><reference type="toc" title="Contents" href="${names[0]}${contents}"/></guide>` : ''}</package>`);
   add('toc.ncx', `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${toc.map(([label, src], i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${label}</text></navLabel><content src="${src}"/></navPoint>`).join('')}</navMap></ncx>`);
+  zip.addFile('leaf.png', LEAF);
   for (const n of names) add(n, `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body>${files[n]}</body></html>`);
   const { work } = await importEpubBuffer(archive, zip.toBuffer(), `${title}.epub`), dir = path.join(archive, 'books', work.id, 'text'), texts = [];
   for (const f of (await fs.readdir(dir)).filter((n) => n.endsWith('.json')).sort()) texts.push(JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')));
   return texts.map((t) => [t.title, t.blocks.map((b) => b.text).join(' / ')]);
 }
+const LEAF = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'); LEAF.writeUInt32BE(300, 16); LEAF.writeUInt32BE(120, 20);   // one of a single dot is left out
 const ROAD = 'The road over the hill was old, and the people of the valley kept it, each family its own part, from one spring to the next.';
 const WHY = 'This book was written because nobody else would write it, and because the road will not be there much longer for anybody to walk.';
 const link = (to, said) => `<a href="${to}">${said}</a>`;
@@ -59,6 +61,28 @@ try {
   await check('A chapter keeps its number when it follows the contents without an entry of its own', async () => {
     const front = `<h2 id="contents">Contents</h2><p>${link('#c0', 'Chapter I')}</p><p>${link('b.xhtml#c1', 'Chapter II')}</p><h2 id="c0">CHAPTER I</h2><h2>The Gate</h2><p>${WHY}</p>`;
     const got = await book('The Gate', { 'a.xhtml': front, ...CHAPTERS }, [['Contents', 'a.xhtml#contents'], ...TOC]); assert.deepEqual(got, [['The Gate', WHY], ...REST]);
+  });
+  {
+    const list = `<h3 id="contents">Contents</h3><p>${link('b.xhtml#c1', 'On Stones')}</p><p>${link('c.xhtml#c2', 'On Water')}</p>`, preface = `<h3>Preface</h3><p>${WHY}</p>`, kept = [['Preface', WHY], ...REST];
+    const said = "[Transcriber's Note: The spelling of the first printing was kept, also where two pages do not agree with each other about a name.]", long = Array(70).fill(ROAD);
+    const cases = {
+      'also when the list was marked as one': [`<div class="toc"><h2 id="contents">Contents</h2><p>${link('b.xhtml#c1', 'On Stones')}</p><p>${link('c.xhtml#c2', 'On Water')}</p><p>${link('c.xhtml#c2', 'On the way down')}</p></div>${preface}`, kept, [['Contents', 'a.xhtml']]],
+      'with an ornament under its name': [`<h1>The Hill</h1>${list}<h3>Preface</h3><div class="figcenter"><img src="leaf.png" alt="A leaf"/></div><p>${WHY}</p>`, [['Preface', `A leaf / ${WHY}`], ...REST]],
+      'before a list of the pictures': [`<h1>The Hill</h1>${list}${preface}<h3>List of Illustrations</h3>${['The gate', 'The wall', 'The ditch', 'The last house'].map((t) => `<p>${link('b.xhtml#c1', t)}</p>`).join('')}`, kept],
+      'when its name leads back to the list': [`<h1>The Hill</h1><h3 id="contents">Contents</h3>${['Preface', 'On Stones', 'On Water'].map((t) => `<h4>${link('b.xhtml#c1', t)}</h4>`).join('')}<h3>${link('#contents', 'Preface')}</h3><p>${WHY}</p>`, kept],
+      'when it is as long as a chapter': [`<h1>The Hill</h1>${list}<h3>Preface</h3>${long.map((t) => `<p>${t}</p>`).join('')}`, [['Preface', long.join(' / ')], ...REST]],
+      'after a note of its transcriber': [`<p>${said}</p><h1>The Hill</h1>${list}${preface}`, [...kept, ["Transcriber's Note", `${said} / The Hill`]], []],
+    };
+    for (const [name, [front, want, first = [['Contents', 'a.xhtml#contents']]]] of Object.entries(cases)) await check(`A preface is kept ${name}, and the contents are not`, async () => assert.deepEqual(await book(`The Hill ${name}`, { 'a.xhtml': front, ...CHAPTERS }, [...first, ...TOC]), want));
+    await check('A preface is kept when its name is no heading', async () => { const [[, words]] = await book('The Hill without a heading', { 'a.xhtml': `${list}<p><b>PREFACE</b></p><p>${WHY}</p>`, ...CHAPTERS }, [['Contents', 'a.xhtml#contents'], ...TOC]); assert.equal(words, `PREFACE / ${WHY}`); });
+  }
+  await check('A chapter that only speaks of its contents stays as it is', async () => {
+    const text = `<h2 id="c0">The Chest</h2><p>${ROAD}</p><h3>Contents</h3><p>A coat, two letters and a key.</p><p>${WHY}</p>`;
+    assert.deepEqual(await book('The Chest', { 'a.xhtml': text, ...CHAPTERS }, [['The Chest', 'a.xhtml#c0'], ...TOC], ''), [['The Chest', `${ROAD} / Contents / A coat, two letters and a key. / ${WHY}`], ...REST]);
+  });
+  await check('The notice about other editions of an e-book is not its first chapter', async () => {
+    const notice = 'There are several editions of this ebook in the Project Gutenberg collection. Click on a number to see one.', got = await book('The Hill in editions', { 'a.xhtml': `<h4 id="e">${notice}</h4><table><tr><td>46</td><td>With pictures</td></tr></table><h1 id="t">The Hill</h1><h3>Preface</h3><p>${WHY}</p><p>${ROAD}</p><h2 id="contents">Contents</h2><p>${link('b.xhtml#c1', 'On Stones')}</p>`, ...CHAPTERS }, [[notice, 'a.xhtml#e'], ['The Hill', 'a.xhtml#t'], ['Contents', 'a.xhtml#contents'], ...TOC]);
+    assert.deepEqual(got.map(([, words]) => words).slice(0, 3), [`${WHY} / ${ROAD}`, ROAD, ROAD]); assert.ok(got.length === 4 && got[3][0] === 'Section 4' && got[3][1].startsWith(notice), JSON.stringify(got[3]));
   });
 } finally { await fs.rm(archive, { recursive: true, force: true }); }
 console.log(`failed: ${failed}`);

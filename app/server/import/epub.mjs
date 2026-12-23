@@ -718,23 +718,44 @@ const isContentsHeading = (it) => it.kind === 'h' && CONTENTS_RE.test(cleanHeadi
 const readable = (it) => !/^(?:h|image|break|fn-inline|chapter-marker)$/.test(it.kind) && !it.isLinkOnly;
 const wordsIn = (items) => items.filter(readable).reduce((n, it) => n + countTextWords(it.text), 0);
 const SOME_WORDS = 20;
+const EDITIONS_RE = /^there are several editions of this ebook in the project gutenberg collection/i;
 
 // A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
 // are left out. What stands before their heading is kept when there is something to read, and what comes after them from
-// the heading that stands right above words to read.
+// the heading that stands right above words to read, or from the first words after a plain list of links. These are pieces
+// of their own: a transcriber's note before the contents is no part of the preface after them.
 function besideContents(items) {
-  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [];
-  const listed = items.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
-  let at = -1;
-  for (let i = Math.max(from, 0) + 1; i < items.length && at < 0; i++) {
-    if (items[i].kind !== 'h' || isContentsHeading(items[i]) || (listed && items[i].isLinkOnly)) continue;
-    const below = items.slice(i + 1).filter((it) => it.kind !== 'break' && it.kind !== 'fn-inline');
+  const from = items.findIndex(isContentsHeading), before = from > 0 ? items.slice(0, from) : [], next = items.findIndex((it, i) => i > Math.max(from, 0) && isContentsHeading(it) && isList(items, i));
+  const mine = next < 0 ? items : items.slice(0, next), rest = next < 0 ? [] : besideContents(items.slice(next));   // a list of the pictures after the preface
+  const listed = mine.filter((it) => it.kind === 'h' && it.isLinkOnly).length > 2;   // the contents are headings themselves
+  const said = new Set(); let at = -1;
+  for (let i = from + 1; i < mine.length && at < 0; i++) {
+    if (mine[i].kind !== 'h' || isContentsHeading(mine[i])) continue;
+    const name = cleanHeadingTitle(mine[i].text).toLowerCase(), again = said.has(name); said.add(name);
+    if (listed && mine[i].isLinkOnly && !again) continue;   // the second of that name is the chapter, though it leads back to the list
+    const below = mine.slice(i + 1).filter((it) => !/^(?:break|fn-inline|image)$/.test(it.kind));
     if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
   }
   // "CHAPTER I" over its name belongs to it.
-  while (at > 0 && items[at - 1].kind === 'h' && !isContentsHeading(items[at - 1]) && (items[at - 1].level < items[at].level || (parseExplicitChapterInfo(items[at - 1].text) && !parseExplicitChapterInfo(items[at - 1].text).rest))) at--;
-  return [...(wordsIn(before) >= SOME_WORDS ? before : []), ...(at >= 0 ? items.slice(at) : [])];
+  while (at > 0 && mine[at - 1].kind === 'h' && !isContentsHeading(mine[at - 1]) && (mine[at - 1].level < mine[at].level || (parseExplicitChapterInfo(mine[at - 1].text) && !parseExplicitChapterInfo(mine[at - 1].text).rest))) at--;
+  if (at < 0 && from >= 0) { const end = listEnd(mine, from); if (end > from && wordsIn(mine.slice(end)) >= SOME_WORDS) at = end; }
+  return [...(wordsIn(before) >= SOME_WORDS ? [before] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
+// Where a list of links under this heading ends: the heading itself when what follows is not one.
+function listEnd(items, from) {
+  let end = from, links = 0;
+  for (let i = from + 1; i < items.length; i++) { if (items[i].isLinkOnly && items[i].kind !== 'h') { links++; end = i + 1; } else if (!/^(?:break|image|fn-inline|chapter-marker)$/.test(items[i].kind)) break; }
+  return links > 1 ? end : from;
+}
+const isList = (items, from) => listEnd(items, from) > from;
+/** The contents of a book in the middle of its words are not words of it either: what stands before them and after them. */
+function withoutLists(items) {
+  const at = items.findIndex((it, i) => isContentsHeading(it) && (isList(items, i) || isBare(items, i))); if (at < 0) return [items];
+  const before = items.slice(0, at), [first, ...more] = withoutLists(items.slice(Math.max(listEnd(items, at), at + 1))), next = first.find((it) => it.kind !== 'break');
+  return !at || next?.kind !== 'h' ? [[...before, ...first], ...more] : [before, first, ...more];   // only a heading begins something new
+}
+// "Contents" with nothing under it: the list was marked as one, and is gone already.
+const isBare = (items, i) => /contents$/i.test(cleanHeadingTitle(items[i].text)) && (items.slice(i + 1).find((it) => it.kind !== 'break')?.kind || 'h') === 'h';
 
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
@@ -816,7 +837,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
-    /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
+    EDITIONS_RE.test(firstText) ||
     /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
     /\b(?:bookcover|cover|spine)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
     (isPgLicenseText(combinedSample) && totalWords < 4500)
@@ -864,7 +885,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
 }
 
 function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
-  const { items, footnoteEntries, footnoteById } = docData;
+  const { footnoteEntries, footnoteById } = docData, items = docData.items.map((it) => it.kind === 'h' && EDITIONS_RE.test(it.text) ? { ...it, kind: 'p' } : it);   // a notice set large is no title
 
   const tocByFrag = new Map();
   let fileTocEntry = null;
@@ -968,15 +989,14 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
     rawSections.push(current);
   }
 
-  const validSections = rawSections.filter((sec) => {
-    const nonMeta = sec.items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
-    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) {
-      const kept = besideContents(sec.items);
-      if (!kept.length) return false;
-      sec.items = kept;
-      return true;
-    }
-    return nonMeta.some((it) => it.kind !== 'h' && it.kind !== 'break');
+  const validSections = rawSections.flatMap((sec) => {
+    const nonMeta = (items) => items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
+    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
+    if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items }));
+    // Its entry in the book's own contents goes with the words it leads to.
+    const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : 0;
+    const frags = pieces.map((items) => new Set(items.flatMap((it) => it.ids || []))); for (const frag of sec.matchedFrags) if (!frags.some((of) => of.has(frag))) frags[mine].add(frag);
+    return pieces.map((items, i) => ({ ...sec, items, matchedFrags: frags[i], ...(i === mine ? {} : { tocEntry: null, tocTitle: '' }) }));
   });
 
   return validSections.map((sec) => {
@@ -1010,7 +1030,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 function deriveChapterHeading(sec, fallbackIndex) {
   const headings = sec.leadingHeadings.map(cleanHeadingTitle).filter((h) => h && !/^(?:contents|table of contents)$/i.test(h));
   const rawToc = cleanHeadingTitle(sec.tocTitle || '');
-  const cleanToc = /^(?:contents|table of contents)$/i.test(rawToc) ? '' : rawToc;
+  const cleanToc = /^(?:contents|table of contents)$/i.test(rawToc) || EDITIONS_RE.test(rawToc) ? '' : rawToc;
   let rawHeading = '';
   let explicit = null;
 
