@@ -544,6 +544,7 @@ export function sheet({ text, ctx, onChange, complete }) {
         `stay`: you are busy elsewhere, so it is where you begin when you come into the page.
         `again`: the same text with another name in it, which is no step of its own and nothing to save yet. */
     fill(t, at, stay, again) {
+      const here = open && el.contains(document.activeElement); // you have come into the page already
       close();
       if (!again) remember();
       src = plain(t);
@@ -552,7 +553,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (!again) change();
       if (at == null) return;
       const to = plain(t.slice(0, at)).length;
-      if (stay) next = { to, src };
+      if (stay && !here) next = { to, src };
       else write(to);
     },
     isOpen: () => !!open,

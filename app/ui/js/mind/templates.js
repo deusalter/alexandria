@@ -12,9 +12,10 @@ export const KINDS = [['note', 'Notes', 'Every note'], ['day', 'Days', 'Every da
 const USED = 'templates.used'; // id → when you last used it
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
 
-/** The name of a page that has none yet: the server leaves it where it stands, and the page puts the name there. */
-export const OPEN = { title: '{{title}}', chapter: '{{chapter}}' };
-export const SPOT = /\{\{(?:title|chapter)\}\}/g;
+/** The name of a page that has none yet: a sign nobody writes comes back from the server in its place, and the page puts
+    the name there. */
+export const OPEN = { title: '\uE000', chapter: '\uE000' };
+export const SPOT = /\uE000/g;
 /** What a template says on a page of this name, and where to begin in it. */
 export const withName = ({ text, at }, name) => {
   const put = s => s.replace(SPOT, () => name);

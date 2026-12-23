@@ -363,9 +363,11 @@ export async function note(P, at) {
    *  and so is a name you gave after the one that was asked for: it is next. */
   function sayName(asked = title.value) {
     if (!P.path || document.activeElement === title || title.value !== asked) return;
-    title.value = untitled ? '' : stem(P.path);
+    title.value = called();
     fit();
   }
+  /** The name it has; nothing while that is only what the file had to be called. */
+  const called = () => (P.path && !untitled ? stem(P.path) : '');
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
@@ -397,7 +399,7 @@ export async function note(P, at) {
       aside.say(now);
     } catch (e) {
       if (title.value === asked) {
-        title.value = stem(P.path);
+        title.value = called();
         nameIn();
         await write();
       }
@@ -415,7 +417,7 @@ export async function note(P, at) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
-      title.value = P.path ? stem(P.path) : '';
+      title.value = called();
       nameIn();
       fit();
       title.blur();

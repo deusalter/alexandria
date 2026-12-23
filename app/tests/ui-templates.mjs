@@ -190,6 +190,14 @@ try {
     await page.locator('#toast', { hasText: 'already a note called Waders' }).waitFor();
     await page.waitForFunction(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')));
     await until(() => note('Untitled') != null && !note('Untitled').includes('Waders'), 'the file has a name that is another note’s: ' + JSON.stringify(note('Untitled')));
+    must((await title.inputValue()) === '', 'the name that is taken is still there');
+    // You had gone on into the page, and are there still. Asked for again, it leaves the note as nameless as it was.
+    await title.fill('Waders');
+    await title.press('Enter');
+    await page.waitForFunction(() => document.querySelector('textarea.ns-title').value === '');
+    await page.keyboard.type('and the tide');
+    await until(() => note('Untitled').includes('and the tide'), 'words written after a name that was taken are lost: ' + JSON.stringify(note('Untitled')));
+    must(note('Untitled').replace(/\s+/g, ' ').startsWith('# Seen on the walk and the tide'), 'the page was changed: ' + JSON.stringify(note('Untitled')));
     // One step back takes the template and the name in it.
     await begin();
     await page.keyboard.type('Knots');
@@ -255,8 +263,7 @@ try {
     await until(() => list(ms).some(f => f.startsWith('04') && chapter('04').startsWith('Where:')), 'Ctrl+Enter made an empty chapter: ' + list(ms));
     // Its name, written on the page, stands in it too, and Enter goes on to where the template left a place for you.
     const heading = page.locator('.writing-page .cm-line.ed-opening').last();
-    await heading.click();
-    await page.keyboard.type('Pier');
+    await page.keyboard.type('Pier'); // you are still at its name
     await until(() => chapter('04').replaceAll('\r', '') === 'Where: Pier\n\n', 'the name you wrote on the page is not in its chapter: ' + JSON.stringify(chapter('04')));
     await page.keyboard.press('Enter');
     await page.keyboard.type('YY');
@@ -280,6 +287,22 @@ try {
     goOn();
     await until(() => chapter('05').startsWith('Where:'), 'the first of two new chapters is empty');
     must((await page.evaluate(() => document.activeElement.className)).includes('pp-name'), 'the name is not ready to type');
+    await page.unroute('**/api/templates/render');
+    // Named, and gone into, before the template is there: you are at the place it leaves for you all the same.
+    let comes = null;
+    const late = new Promise(r => (comes = r));
+    await page.route('**/api/templates/render', async r => (await late, r.continue()));
+    await page.locator('.pp-foot').getByRole('button', { name: 'New chapter' }).click();
+    await page.waitForFunction(() => document.activeElement.className.includes('pp-name') && !document.activeElement.value);
+    await page.keyboard.type('Cove');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    comes();
+    const cove = () => list(ms).filter(f => /^07/.test(f)).map(f => read(ms, f).replaceAll('\r', ''))[0] || '';
+    await until(() => cove().startsWith('Where: Cove'), 'the seventh chapter did not start with it: ' + list(ms));
+    await page.keyboard.type('ZZ');
+    await until(() => cove().includes('ZZ'), 'the words went to another chapter');
+    must(cove().startsWith('Where: Cove\nZZ'), 'the words went elsewhere: ' + JSON.stringify(cove()));
     await page.unroute('**/api/templates/render');
   });
 

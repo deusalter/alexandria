@@ -5,7 +5,7 @@ import { EditorState, Prec, StateEffect, StateField } from '../vendor/codemirror
 import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror/view.js';
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
 import { h } from '../reader/set.js';
-import { indexAt, section, sectionOf } from './text.js';
+import { indexAt, section, sectionOf, structural } from './text.js';
 
 // The chapter at a place in the draft, while nothing is written in it.
 function emptyAt(state, pos) {
@@ -22,7 +22,7 @@ const said = (t, title) => withName(t, title.trim());
 
 // A template goes into an empty chapter as one change, so one undo takes it back. here: the caret goes to the place it left for you
 export function writeIn(view, s, text, at, { here = true, scrollIntoView = false } = {}) {
-  const plain = (x) => x.replaceAll('\r\n', '\n'), t = { n: s.n, text: plain(text), at: plain(text.slice(0, at)).length }, now = said(t, s.title);
+  const plain = (x) => x.replace(/\r\n?/g, '\n'), t = { n: s.n, text: plain(text), at: plain(text.slice(0, at)).length }, now = said(t, s.title);
   // A step of its own to take back: what you type straight after is not taken with it.
   view.dispatch({ changes: { from: s.body, to: s.end, insert: now.text }, ...(here && { selection: { anchor: s.body + now.at } }), effects: begins.of(t), scrollIntoView, userEvent: 'input.template', annotations: isolateHistory.of('full') });
 }
@@ -31,9 +31,10 @@ export function beginIn(state, s) {
   const t = s?.kind === 'chapter' && state.field(begun).get(s.n), now = t && said(t, s.title);
   return now && s.end - s.body === now.text.length && state.sliceDoc(s.body, s.end) === now.text ? s.body + now.at : null;
 }
-// Such a chapter's name stands where its template asks for it, as you write it, and one undo takes back both.
+// Such a chapter's name stands where its template asks for it, as you write it, and one undo takes back both. A version
+// brought back has a name and words of its own.
 const named = EditorState.transactionFilter.of((tr) => {
-  const st = tr.startState; if (!tr.docChanged || !st.field(begun).size) return tr; const more = [];
+  const st = tr.startState; if (!tr.docChanged || tr.annotation(structural) || !st.field(begun).size) return tr; const more = [];
   for (const t of st.field(begun).values()) {
     const s = sectionOf(st, 'chapter', t.n); if (beginIn(st, s) == null || tr.changes.touchesRange(s.body, s.end)) continue;
     const body = tr.changes.mapPos(s.body, -1), line = tr.newDoc.lineAt(body - 1).text, mark = st.sliceDoc(s.pos, s.name), was = s.title.trim(), now = line.slice(mark.length).trim(); if (was === now || !line.startsWith(mark)) continue;
@@ -83,5 +84,5 @@ export function blank(meta) {
     update: (was, tr) => tr.docChanged || tr.selection ? rooms(tr.state, was.seen.map((at) => tr.changes.mapPos(at, -1))) : was,
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });
-  return [begun, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
+  return [begun, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into, shift: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
 }

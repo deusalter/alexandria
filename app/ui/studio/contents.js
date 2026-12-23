@@ -27,7 +27,7 @@ export function makeContents(o) {
     vars: () => ({ chapter: OPEN.chapter, manuscript: o.meta().title }),
     give: (text, at, own, n) => {
       const s = chapter(n); if (!s) return;
-      writeIn(view, s, text, at, { here: !own || (!s.title.trim() && indexAt(st(), st().selection.main.head) === s.i) });
+      const { head } = st().selection.main; writeIn(view, s, text, at, { here: !own || (head >= s.body && head <= s.end) }); // at its name you stay there, and Enter goes on
       draw(rows[on]?.key); if (!own) list.focus({ preventScroll: true });
     },
     back: () => list.focus({ preventScroll: true }),
