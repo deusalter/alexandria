@@ -43,6 +43,7 @@ import {
   splitSentencesWithOffsets,
   STOP_WORDS,
 } from './text-utils.mjs';
+import { NOTES } from '../../ui/desk/withheld.js';
 
 const MAX_PARAGRAPH_CHARS = 20_000;
 const MIN_PARAGRAPH_WORDS = 10;
@@ -76,7 +77,7 @@ export function forgetWhileWritingTrouble(archiveDir) {
 }
 
 const AX_QUOTE_RE = /<!--\s*ax-quote\s+([^\r\n]*?)-->/g;
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+const HTML_COMMENT_RE = NOTES;   // also one whose end is not in this paragraph
 const OBS_COMMENT_RE = /%%[\s\S]*?%%/g;
 const CITE_BRACKET_RE = /\[[^\[\]\r\n]*@[A-Za-z0-9_.:-]+[^\[\]\r\n]*\]/g;
 const CITE_KEY_RE = /@([A-Za-z0-9_.:-]+)/g;
