@@ -55,14 +55,14 @@ export function tocOf(meta) {
   return of;
 }
 
-/** Which file each chapter should be in. The number in its name counts from 1, unless the ones that are here say otherwise. */
+/** Which file each chapter should be in. The number in its name counts from 1, unless most of the ones here say otherwise. */
 export function chapterPlaces(ids, here) {
   const count = new Map();
   for (const [name, id] of here) {
     const n = /^(\d+)\.json$/i.exec(name)?.[1];
     if (n && ids.includes(id)) count.set(n - ids.indexOf(id), (count.get(n - ids.indexOf(id)) || 0) + 1);
   }
-  const from = [...count].sort((a, b) => b[1] - a[1] || Math.abs(a[0] - 1) - Math.abs(b[0] - 1))[0]?.[0] ?? 1;
+  const from = [...count].find(([, n]) => n * 2 > here.size)?.[0] ?? 1;
   return new Map(ids.map((id, i) => [id, `${String(i + from).padStart(3, '0')}.json`]));
 }
 

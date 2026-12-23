@@ -126,6 +126,13 @@ await check('chapters that changed places go back to their own, in one book or b
   assert.deepEqual(items.map((i) => i.problem), ['Its chapters are out of order.']);
   await resolveCheck(dir, { id: items[0].id });
   assert.deepEqual(await all(path.join(dir, book)), files);
+  const two = await importBuffer(dir, epub({ title: 'Two', chapters: CHAPTERS.slice(0, 2) }), 'two.epub');
+  const short = await all(path.join(dir, 'books', two.work.id));
+  await swap(`books/${two.work.id}/text/001.json`, `books/${two.work.id}/text/002.json`);
+  ({ items } = await run(dir));
+  assert.deepEqual(items.map((i) => i.problem), ['Its chapters are out of order.'], 'also when there are only two');
+  await resolveCheck(dir, { id: items[0].id });
+  assert.deepEqual(await all(path.join(dir, 'books', two.work.id)), short);
   await swap(`${book}/text/002.json`, `${second}/text/002.json`);
   ({ items } = await run(dir));
   assert.deepEqual(items.map((i) => i.problem), ['A chapter in it is of another book.', 'A chapter in it is of another book.']);
