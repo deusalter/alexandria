@@ -138,7 +138,7 @@ export function makeNotes(o) {
     if (body) body.textContent = m.note || '(emptied)'; flow().settle(page);
   }
   // The archive has them. What was typed meanwhile is still only here.
-  function kept(page, m, was, saved) { taken(m); m._words?.removeAttribute('data-unsaved'); if (!live(page) && (safe.find(was)?.entry.note ?? saved) !== saved) return; safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
+  function kept(page, m, was, saved) { taken(m); m._words?.removeAttribute('data-unsaved'); if (!live(page) && (safe.words(was) ?? saved) !== saved) return; safe.drop(was, m._keepKey); m._keepKey = null; if (m.gone) { safe.drop(m.id); return; } const now = m._words?.innerText.replace(/\n$/, ''); if (now?.trim() && now !== saved) m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: now, ...(m.rev ? { rev: m.rev } : {}) }); }
   const url = (m) => '/api/annotations/' + encodeURIComponent(m.id);
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   async function create(page, m, note) {
@@ -393,7 +393,7 @@ export function makeNotes(o) {
       if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date, rev: a.rev || null }); flow().add(page, 'right', item(page, n)); }
       else if (m.conflict) { m.note = a.note; m.rev = a.rev || m.rev; m.baseRev = null; clearConflict(m); m._words.removeAttribute('data-unsaved'); save(page, m, m._words.innerText.replace(/\n$/, ''), true); }   // it was no longer so
       else {   // what you have written since stays: only where it begins from is new
-        Object.assign(m, { note: a.note, rev: a.rev || m.rev, baseRev: null }); if (!m._words) flow().add(page, 'right', item(page, m)); else if ((safe.find(m.id)?.entry.note ?? a.note) === a.note) { m._words.removeAttribute('data-unsaved'); if (m._words !== document.activeElement) m._words.textContent = a.note; }
+        Object.assign(m, { note: a.note, rev: a.rev || m.rev, baseRev: null }); if (!m._words) flow().add(page, 'right', item(page, m)); else if ((safe.words(m.id) ?? a.note) === a.note) { m._words.removeAttribute('data-unsaved'); if (m._words !== document.activeElement) m._words.textContent = a.note; }
       }
       flow().settle(page);
     }

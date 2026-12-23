@@ -220,7 +220,7 @@ try {
     equal([await mine.count(), await mine.locator('.note-conflict').count()], [1, 0], 'Your note, with nothing left to choose');
     await mine.locator('.nt').click(); await page.keyboard.press('Control+End'); await page.keyboard.type('!'); await page.keyboard.press('Escape');
     await keeps('Slack water now, mine!', 'Your note');
-    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes')); // nothing is still to be saved
+    await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes'))); // nothing is still to be saved
     await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
@@ -255,7 +255,7 @@ try {
       await send('DELETE', '/api/annotations/' + id);
       await page.waitForSelector(`.note[data-a="${id}"]`, { state: 'detached' });
       equal(await words.innerText(), 'Late, and mine', 'Your words meanwhile');
-      answer(); await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"]'));
+      answer(); await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes')) && !document.querySelector('.note[data-a^="draft-"]'));
       await page.unroute(url);
       equal([await onDisk(), await words.allInnerTexts(), await page.evaluate(() => window.ALEXANDRIA.annotations.filter(a => /^Late/.test(a.note || '')).length)], [['Late, and mine'], ['Late, and mine'], 1], 'On disk, on the page and in the window');
       const now = await page.locator('.note', { hasText: 'Late' }).getAttribute('data-a');
@@ -268,7 +268,7 @@ try {
     const words = page.locator('.note .nt', { hasText: 'Last' }); await words.waitFor(); await words.click(); await page.keyboard.press('Control+End');
     await page.route('**/api/annotations/' + id + '*', r => r.abort()); await page.keyboard.type(' of all'); await page.locator('.note .nt[data-unsaved]').waitFor();
     await send('DELETE', '/api/annotations/' + id); await page.unroute('**/api/annotations/' + id + '*'); await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"], .nt[data-unsaved]')); // the new one may be given the old id
+    await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes')) && !document.querySelector('.note[data-a^="draft-"], .nt[data-unsaved]')); // the new one may be given the old id
     equal(await words.allInnerTexts(), ['Last of all'], 'Your words');
     const now = await page.locator('.note', { hasText: 'Last of all' }).getAttribute('data-a'), { annotations } = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
     equal(annotations.filter(a => a.note === 'Last of all').map(a => a.id), [now], 'On disk');

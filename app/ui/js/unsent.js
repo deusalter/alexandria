@@ -1,21 +1,23 @@
 /* Words the archive does not have yet: a manuscript's, and notes in the margins of books. This browser keeps them
-   (ui/studio/draft.js, ui/reader/keep.js). From here they are sent as soon as the archive answers, wherever you are, and
+   (ui/studio/draft.js, ui/reader/unsaved.js). From here they are sent as soon as the archive answers, wherever you are, and
    until then the bar says that there are some. */
 import { A, api, putNote, refresh } from './archive.js';
 import { state } from './state.js';
+import { allEntries } from '../reader/unsaved.js';
 
 const MANUSCRIPT = 'alexandria.unsaved.', NOTES = 'alexandria.unsaved-notes', AGAIN = [2000, 5000, 15000, 30000];
 const local = window.localStorage, told = () => dispatchEvent(new Event('ax:unsaved'));
 let timer = 0, tries = 0, sending = false, both = null; // both: the manuscript in which a chapter was changed elsewhere too
 const tried = new Map(); // what could not be sent, as it was: { how, raw }
 
+const rawOf = notes => notes.map(x => x.raw).join('\n');
 function left() {
-  const out = [];
+  const out = [], notes = allEntries(local), last = (notes.find(x => x.w.conflict) || notes.at(-1))?.w;
+  if (last) out.push({ key: NOTES, raw: rawOf(notes), notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title });
   for (let i = 0; i < local.length; i++) {
-    const key = local.key(i); if (!key?.startsWith(MANUSCRIPT) && key !== NOTES) continue;
+    const key = local.key(i); if (!key?.startsWith(MANUSCRIPT)) continue;
     const raw = local.getItem(key); let it = null; try { it = JSON.parse(raw); } catch { /* cut short */ }
-    if (key === NOTES) { const all = Object.values(it || {}), last = all.find(w => w.conflict) || all.at(-1); if (last) out.push({ key, raw, notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title }); }
-    else if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length); out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
+    if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length); out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
   }
   return out;
 }
@@ -41,7 +43,7 @@ async function one(x) {
   const { makeKeep } = await import('../reader/keep.js');
   await makeKeep({ A, api, local, remember: (action, a) => putNote(a.id, action === 'remove' ? null : a), unsaved: told }).recover();
   // A note that was changed somewhere else too waits for you, in the book: both texts are shown there.
-  const raw = local.getItem(NOTES), rest = Object.values(JSON.parse(raw) || {}); return { raw, how: !rest.length ? 'sent' : rest.every(w => w.conflict) ? 'refused' : 'no' };
+  const rest = allEntries(local); return { raw: rawOf(rest), how: !rest.length ? 'sent' : rest.every(x => x.w.conflict) ? 'refused' : 'no' };
 }
 async function send() {
   clearTimeout(timer); timer = 0; if (sending) { timer = setTimeout(send, 1500); return; } sending = true; let again = false, sent = false;
