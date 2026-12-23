@@ -99,21 +99,36 @@ async function readJsonBomSafe(filePath) {
   }
 }
 
-function addSourceRecord(map, record, fallbackId = '', { overwrite = true } = {}) {
+function addSourceRecord(map, record, fallbackId = '', { overwrite = true, tier = 0 } = {}) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return;
   const id = String(record.id || record['citation-key'] || record.citationKey || record.key || fallbackId || '').trim();
   if (!id) return;
   const normalized = { ...record, id };
-  if (overwrite || !map.has(id)) map.set(id, normalized);
+  const usePrecedence = map instanceof CaseInsensitiveSourceMap;
+  if (usePrecedence) {
+    map.setWithPrecedence(id, normalized, { tier, primary: true, overwrite });
+  } else if (overwrite || !map.has(id)) {
+    map.set(id, normalized);
+  }
+  const idLower = id.toLowerCase();
   for (const alias of [record['citation-key'], record.citationKey, record.key]) {
     if (typeof alias === 'string' && alias.trim()) {
       const ck = alias.trim();
-      if (overwrite || !map.has(ck)) map.set(ck, normalized);
+      if (ck.toLowerCase() === idLower) continue;
+      if (usePrecedence) {
+        map.setWithPrecedence(ck, normalized, { tier, primary: false, overwrite: false });
+      } else if (!map.has(ck)) {
+        map.set(ck, normalized);
+      }
     }
   }
   if (id.startsWith('w-') && id.length > 2) {
     const bare = id.slice(2);
-    if (overwrite || !map.has(bare)) map.set(bare, normalized);
+    if (usePrecedence) {
+      map.setWithPrecedence(bare, normalized, { tier, primary: false, overwrite: false });
+    } else if (!map.has(bare)) {
+      map.set(bare, normalized);
+    }
   }
 }
 
@@ -121,16 +136,60 @@ export class CaseInsensitiveSourceMap extends Map {
   constructor(entries = null) {
     super();
     this._lower = new Map();
+    this._keyByLower = new Map();
+    this._meta = new Map();
     this.__axCanonicalMap = true;
-    if (entries) {
+    if (entries instanceof CaseInsensitiveSourceMap) {
+      for (const [k, v] of entries.entries()) {
+        const meta = typeof k === 'string' ? entries._meta.get(k.toLowerCase()) : null;
+        this.set(k, v, meta || undefined);
+      }
+    } else if (entries) {
       for (const [k, v] of entries) this.set(k, v);
     }
   }
 
-  set(key, value) {
+  set(key, value, { tier = 0, primary = true } = {}) {
+    if (typeof key === 'string') {
+      const lower = key.toLowerCase();
+      const prevKey = this._keyByLower.get(lower);
+      if (prevKey !== undefined && prevKey !== key) {
+        super.delete(prevKey);
+      }
+      this._keyByLower.set(lower, key);
+      this._lower.set(lower, value);
+      this._meta.set(lower, { tier, primary });
+    }
     super.set(key, value);
-    if (typeof key === 'string') this._lower.set(key.toLowerCase(), value);
     return this;
+  }
+
+  setWithPrecedence(key, value, { tier = 0, primary = true, overwrite = true } = {}) {
+    if (typeof key !== 'string') {
+      super.set(key, value);
+      return true;
+    }
+    const lower = key.toLowerCase();
+    const prev = this._meta.get(lower);
+    if (!prev) {
+      this.set(key, value, { tier, primary });
+      return true;
+    }
+    if (tier < prev.tier) return false;
+    if (tier > prev.tier) {
+      this.set(key, value, { tier, primary });
+      return true;
+    }
+    if (primary && !prev.primary) {
+      this.set(key, value, { tier, primary: true });
+      return true;
+    }
+    if (!primary && prev.primary) return false;
+    if (primary && prev.primary && overwrite) {
+      this.set(key, value, { tier, primary: true });
+      return true;
+    }
+    return false;
   }
 
   has(key) {
@@ -145,12 +204,23 @@ export class CaseInsensitiveSourceMap extends Map {
   }
 
   delete(key) {
-    if (typeof key === 'string') this._lower.delete(key.toLowerCase());
+    if (typeof key === 'string') {
+      const lower = key.toLowerCase();
+      const canonical = this._keyByLower.get(lower);
+      this._lower.delete(lower);
+      this._keyByLower.delete(lower);
+      this._meta.delete(lower);
+      if (canonical !== undefined && canonical !== key) {
+        super.delete(canonical);
+      }
+    }
     return super.delete(key);
   }
 
   clear() {
     this._lower.clear();
+    this._keyByLower.clear();
+    this._meta.clear();
     super.clear();
   }
 }
@@ -180,63 +250,362 @@ function buildBookCslRecord(meta, fallbackWorkId) {
   return rec;
 }
 
+const MAX_FALLBACK_CACHES = 16;
+const READ_CONCURRENCY = 24;
+const INLINE_STAT_LIMIT = 64;
+const SWEEP_INTERVAL_MS = 2000;
+const SWEEP_CHUNK_SIZE = 64;
+const FALLBACK_CACHE = new Map();
+
+function fallbackCacheKey(archiveDir) {
+  const resolved = path.resolve(String(archiveDir || ''));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+async function safeStat(filePath) {
+  try {
+    return await fs.stat(filePath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+function dirStatSnapshot(st) {
+  if (!st) return { exists: false, mtimeMs: 0, ctimeMs: 0, ino: 0, birthtimeMs: 0 };
+  return {
+    exists: true,
+    mtimeMs: st.mtimeMs || 0,
+    ctimeMs: st.ctimeMs || 0,
+    ino: st.ino || 0,
+    birthtimeMs: st.birthtimeMs || 0,
+  };
+}
+
+function dirStatEqual(a, b) {
+  if (!a || !b) return false;
+  if (a.exists !== b.exists) return false;
+  if (!a.exists) return true;
+  return a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs;
+}
+
+async function runPool(items, worker, concurrency = READ_CONCURRENCY) {
+  let cursor = 0;
+  const count = Math.min(concurrency, Math.max(items.length, 1));
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (cursor < items.length) {
+        const i = cursor++;
+        await worker(items[i], i);
+      }
+    })
+  );
+}
+
+function rebuildFallbackSourceMap(cache) {
+  const map = new CaseInsensitiveSourceMap();
+  // 1. Shelf books (tier 1 — lowest precedence)
+  const bookNames = [...cache.bookFiles.keys()].sort((a, b) => a.localeCompare(b));
+  for (const name of bookNames) {
+    const entry = cache.bookFiles.get(name);
+    if (entry?.rec) addSourceRecord(map, entry.rec, name, { overwrite: false, tier: 1 });
+  }
+  // 2. Legacy `<archive>/sources/*.json` (tier 2)
+  const legacyNames = [...cache.legacyFiles.keys()].sort((a, b) => a.localeCompare(b));
+  for (const name of legacyNames) {
+    const entry = cache.legacyFiles.get(name);
+    if (!entry?.records) continue;
+    for (const { rec, fallbackId } of entry.records) {
+      addSourceRecord(map, rec, fallbackId, { overwrite: true, tier: 2 });
+    }
+  }
+  cache.sourceMap = map;
+  cache.version += 1;
+}
+
+async function readBookEntryIfChanged(booksDir, dirName, prev) {
+  const metaPath = safeResolve(booksDir, dirName, 'meta.json');
+  const st = await safeStat(metaPath);
+  if (!st || !st.isFile()) {
+    return { changed: Boolean(prev), entry: null };
+  }
+  if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+    return { changed: false, entry: prev };
+  }
+  try {
+    const meta = await readJsonBomSafe(metaPath);
+    const rec = meta && typeof meta === 'object' && !Array.isArray(meta)
+      ? buildBookCslRecord(meta, dirName)
+      : null;
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec } };
+  } catch {
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, rec: null } };
+  }
+}
+
+async function readLegacyEntryIfChanged(legacyDir, fileName, prev) {
+  const filePath = safeResolve(legacyDir, fileName);
+  const st = await safeStat(filePath);
+  if (!st || !st.isFile()) {
+    return { changed: Boolean(prev), entry: null };
+  }
+  if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+    return { changed: false, entry: prev };
+  }
+  try {
+    const data = await readJsonBomSafe(filePath);
+    const records = [];
+    if (Array.isArray(data)) {
+      for (const item of data) records.push({ rec: item, fallbackId: '' });
+    } else if (data && typeof data === 'object') {
+      if (Array.isArray(data.items)) {
+        for (const item of data.items) records.push({ rec: item, fallbackId: '' });
+      } else {
+        records.push({ rec: data, fallbackId: path.basename(fileName, '.json') });
+      }
+    }
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, records } };
+  } catch {
+    return { changed: true, entry: { mtimeMs: st.mtimeMs, size: st.size, records: [] } };
+  }
+}
+
+function getOrCreateFallbackCache(archiveDir) {
+  const key = fallbackCacheKey(archiveDir);
+  let cache = FALLBACK_CACHE.get(key);
+  if (cache) {
+    FALLBACK_CACHE.delete(key);
+    FALLBACK_CACHE.set(key, cache);
+    return cache;
+  }
+  if (FALLBACK_CACHE.size >= MAX_FALLBACK_CACHES) {
+    const oldestKey = FALLBACK_CACHE.keys().next().value;
+    const oldest = FALLBACK_CACHE.get(oldestKey);
+    if (oldest) oldest.closed = true;
+    FALLBACK_CACHE.delete(oldestKey);
+  }
+  cache = {
+    key,
+    archiveDir,
+    booksDir: safeResolve(archiveDir, 'books'),
+    legacyDir: safeResolve(archiveDir, 'sources'),
+    closed: false,
+    initialized: false,
+    booksDirStat: null,
+    legacyDirStat: null,
+    bookFiles: new Map(),
+    legacyFiles: new Map(),
+    sourceMap: new CaseInsensitiveSourceMap(),
+    version: 0,
+    loadPromise: null,
+    sweepRunning: false,
+    lastSweepAt: 0,
+  };
+  FALLBACK_CACHE.set(key, cache);
+  return cache;
+}
+
+async function syncDirEntries(cache, booksSt, legacySt, { refreshBooksDir, refreshLegacyDir }) {
+  let dirty = !cache.initialized;
+
+  if (refreshBooksDir) {
+    const nextBookDirs = new Set();
+    if (booksSt) {
+      let entries = [];
+      try {
+        entries = await fs.readdir(cache.booksDir, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      for (const d of entries) {
+        if (d.isDirectory()) nextBookDirs.add(d.name);
+      }
+    }
+    for (const existing of [...cache.bookFiles.keys()]) {
+      if (!nextBookDirs.has(existing)) {
+        cache.bookFiles.delete(existing);
+        dirty = true;
+      }
+    }
+    const dirList = [...nextBookDirs];
+    await runPool(dirList, async (dirName) => {
+      const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, cache.bookFiles.get(dirName));
+      if (changed) dirty = true;
+      if (entry) cache.bookFiles.set(dirName, entry);
+      else cache.bookFiles.delete(dirName);
+    });
+    const postBooksSt = await safeStat(cache.booksDir).catch(() => booksSt);
+    cache.booksDirStat = dirStatSnapshot(postBooksSt);
+  }
+
+  if (refreshLegacyDir) {
+    const nextLegacyFiles = new Set();
+    if (legacySt) {
+      let entries = [];
+      try {
+        entries = await fs.readdir(cache.legacyDir, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      for (const d of entries) {
+        if (d.isFile() && d.name.toLowerCase().endsWith('.json')) nextLegacyFiles.add(d.name);
+      }
+    }
+    for (const existing of [...cache.legacyFiles.keys()]) {
+      if (!nextLegacyFiles.has(existing)) {
+        cache.legacyFiles.delete(existing);
+        dirty = true;
+      }
+    }
+    const fileList = [...nextLegacyFiles];
+    await runPool(fileList, async (fileName) => {
+      const { changed, entry } = await readLegacyEntryIfChanged(cache.legacyDir, fileName, cache.legacyFiles.get(fileName));
+      if (changed) dirty = true;
+      if (entry) cache.legacyFiles.set(fileName, entry);
+      else cache.legacyFiles.delete(fileName);
+    });
+    const postLegacySt = await safeStat(cache.legacyDir).catch(() => legacySt);
+    cache.legacyDirStat = dirStatSnapshot(postLegacySt);
+  }
+
+  cache.initialized = true;
+  cache.lastSweepAt = Date.now();
+  if (dirty) rebuildFallbackSourceMap(cache);
+}
+
+function scheduleFallbackStatSweep(cache) {
+  if (cache.closed || cache.sweepRunning || cache.loadPromise) return;
+  if (Date.now() - cache.lastSweepAt < SWEEP_INTERVAL_MS) return;
+  if (cache.bookFiles.size === 0 && cache.legacyFiles.size === 0) return;
+
+  cache.sweepRunning = true;
+  (async () => {
+    try {
+      let dirty = false;
+      const bookNames = [...cache.bookFiles.keys()];
+      for (let i = 0; i < bookNames.length; i += SWEEP_CHUNK_SIZE) {
+        if (cache.closed) return;
+        const chunk = bookNames.slice(i, i + SWEEP_CHUNK_SIZE);
+        await runPool(chunk, async (dirName) => {
+          const prev = cache.bookFiles.get(dirName);
+          if (!prev) return;
+          const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, prev);
+          if (changed) {
+            dirty = true;
+            if (entry) cache.bookFiles.set(dirName, entry);
+            else cache.bookFiles.delete(dirName);
+          }
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const legacyNames = [...cache.legacyFiles.keys()];
+      for (let i = 0; i < legacyNames.length; i += SWEEP_CHUNK_SIZE) {
+        if (cache.closed) return;
+        const chunk = legacyNames.slice(i, i + SWEEP_CHUNK_SIZE);
+        await runPool(chunk, async (fileName) => {
+          const prev = cache.legacyFiles.get(fileName);
+          if (!prev) return;
+          const { changed, entry } = await readLegacyEntryIfChanged(cache.legacyDir, fileName, prev);
+          if (changed) {
+            dirty = true;
+            if (entry) cache.legacyFiles.set(fileName, entry);
+            else cache.legacyFiles.delete(fileName);
+          }
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      if (dirty && !cache.closed) rebuildFallbackSourceMap(cache);
+    } finally {
+      cache.sweepRunning = false;
+      cache.lastSweepAt = Date.now();
+    }
+  })().catch(() => {
+    cache.sweepRunning = false;
+  });
+}
+
+/**
+ * Return cached `{ sourceMap, version }` for shelf books (`<archive>/books/<id>/meta.json`) and
+ * legacy `<archive>/sources/*.json`. Callers must treat `sourceMap` as read-only.
+ */
+export async function getCachedFallbackSourcesMap(archiveDir) {
+  if (!archiveDir) {
+    return { sourceMap: new CaseInsensitiveSourceMap(), version: 0 };
+  }
+  const cache = getOrCreateFallbackCache(archiveDir);
+  if (cache.loadPromise) {
+    await cache.loadPromise;
+  }
+
+  const [booksSt, legacySt] = await Promise.all([
+    safeStat(cache.booksDir),
+    safeStat(cache.legacyDir),
+  ]);
+  const booksSnap = dirStatSnapshot(booksSt);
+  const legacySnap = dirStatSnapshot(legacySt);
+
+  const booksDirChanged = !cache.initialized || !dirStatEqual(cache.booksDirStat, booksSnap);
+  const legacyDirChanged = !cache.initialized || !dirStatEqual(cache.legacyDirStat, legacySnap);
+  // For small shelves, also verify existing files inline so immediate in-place meta.json edits are never stale.
+  const inlineBookCheck = !booksDirChanged && cache.bookFiles.size > 0 && cache.bookFiles.size <= INLINE_STAT_LIMIT;
+  const inlineLegacyCheck = !legacyDirChanged && cache.legacyFiles.size > 0 && cache.legacyFiles.size <= INLINE_STAT_LIMIT;
+
+  if (booksDirChanged || legacyDirChanged || inlineBookCheck || inlineLegacyCheck) {
+    if (cache.loadPromise) {
+      await cache.loadPromise;
+      return getCachedFallbackSourcesMap(archiveDir);
+    }
+    const p = (async () => {
+      if (booksDirChanged || legacyDirChanged) {
+        await syncDirEntries(cache, booksSt, legacySt, {
+          refreshBooksDir: booksDirChanged || inlineBookCheck,
+          refreshLegacyDir: legacyDirChanged || inlineLegacyCheck,
+        });
+      } else {
+        let dirty = false;
+        if (inlineBookCheck) {
+          await runPool([...cache.bookFiles.keys()], async (dirName) => {
+            const { changed, entry } = await readBookEntryIfChanged(cache.booksDir, dirName, cache.bookFiles.get(dirName));
+            if (changed) {
+              dirty = true;
+              if (entry) cache.bookFiles.set(dirName, entry);
+              else cache.bookFiles.delete(dirName);
+            }
+          });
+        }
+        if (inlineLegacyCheck) {
+          await runPool([...cache.legacyFiles.keys()], async (fileName) => {
+            const { changed, entry } = await readLegacyEntryIfChanged(cache.legacyDir, fileName, cache.legacyFiles.get(fileName));
+            if (changed) {
+              dirty = true;
+              if (entry) cache.legacyFiles.set(fileName, entry);
+              else cache.legacyFiles.delete(fileName);
+            }
+          });
+        }
+        if (dirty) rebuildFallbackSourceMap(cache);
+      }
+    })().finally(() => {
+      if (cache.loadPromise === p) cache.loadPromise = null;
+    });
+    cache.loadPromise = p;
+    await p;
+  } else {
+    scheduleFallbackStatSweep(cache);
+  }
+
+  return { sourceMap: cache.sourceMap, version: cache.version };
+}
+
 /**
  * Load shelf books (`<archive>/books/<id>/meta.json`) and legacy `<archive>/sources/*.json`
- * (single object, top-level array, or `{ items: [...] }`) into a case-insensitive map.
+ * (single object, top-level array, or `{ items: [...] }`) into a fresh case-insensitive map.
  * Used as fallback behind `<archive>/scholar/sources/` by both exports and Studio citations.
  */
 export async function loadFallbackSourcesMap(archiveDir) {
-  const map = new CaseInsensitiveSourceMap();
-  if (!archiveDir) return map;
-
-  // 1. Shelf books (lowest precedence)
-  const booksDir = safeResolve(archiveDir, 'books');
-  let bookEntries = [];
-  try {
-    bookEntries = await fs.readdir(booksDir, { withFileTypes: true });
-  } catch {
-    bookEntries = [];
-  }
-  for (const d of bookEntries) {
-    if (!d.isDirectory()) continue;
-    try {
-      const meta = await readJsonBomSafe(safeResolve(booksDir, d.name, 'meta.json'));
-      if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
-        const rec = buildBookCslRecord(meta, d.name);
-        if (rec) addSourceRecord(map, rec, d.name, { overwrite: false });
-      }
-    } catch {
-      // Ignore unreadable book metadata
-    }
-  }
-
-  // 2. Legacy `<archive>/sources/*.json` (single object, array, or `{ items: [...] }`)
-  const legacyDir = safeResolve(archiveDir, 'sources');
-  let legacyEntries = [];
-  try {
-    legacyEntries = await fs.readdir(legacyDir, { withFileTypes: true });
-  } catch {
-    legacyEntries = [];
-  }
-  for (const d of legacyEntries) {
-    if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
-    try {
-      const data = await readJsonBomSafe(safeResolve(legacyDir, d.name));
-      if (Array.isArray(data)) {
-        for (const item of data) addSourceRecord(map, item);
-      } else if (data && typeof data === 'object') {
-        if (Array.isArray(data.items)) {
-          for (const item of data.items) addSourceRecord(map, item);
-        } else {
-          addSourceRecord(map, data, path.basename(d.name, '.json'));
-        }
-      }
-    } catch {
-      // Ignore malformed JSON source files
-    }
-  }
-
-  return map;
+  if (!archiveDir) return new CaseInsensitiveSourceMap();
+  const { sourceMap } = await getCachedFallbackSourcesMap(archiveDir);
+  return new CaseInsensitiveSourceMap(sourceMap);
 }
 
 /**
@@ -253,12 +622,15 @@ export async function loadScholarSourcesMap(archiveDir, extraSources = null) {
     } catch {
       entries = [];
     }
-    for (const d of entries) {
-      if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
+    const jsonFiles = entries
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b));
+    for (const fileName of jsonFiles) {
       try {
-        const data = await readJsonBomSafe(safeResolve(dir, d.name));
+        const data = await readJsonBomSafe(safeResolve(dir, fileName));
         if (data && typeof data === 'object' && !Array.isArray(data)) {
-          addSourceRecord(map, data, path.basename(d.name, '.json'));
+          addSourceRecord(map, data, path.basename(fileName, '.json'), { overwrite: true, tier: 3 });
         }
       } catch {
         // Ignore malformed JSON source files
@@ -269,12 +641,12 @@ export async function loadScholarSourcesMap(archiveDir, extraSources = null) {
   if (extraSources instanceof Map) {
     for (const [k, v] of extraSources.entries()) {
       if (v && typeof v === 'object') {
-        addSourceRecord(map, v, k);
-        if (!map.has(k)) map.set(k, v);
+        addSourceRecord(map, v, k, { overwrite: true, tier: 4 });
+        if (!map.has(k)) map.setWithPrecedence(k, v, { tier: 4, primary: false, overwrite: false });
       }
     }
   } else if (Array.isArray(extraSources)) {
-    for (const rec of extraSources) addSourceRecord(map, rec);
+    for (const rec of extraSources) addSourceRecord(map, rec, '', { overwrite: true, tier: 4 });
   }
 
   return map;
