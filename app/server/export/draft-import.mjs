@@ -9,8 +9,8 @@ import {
   safeResolve,
   slugify,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
+import { wordsIn as wordCount } from '../../ui/studio/count.js'; // as the Studio counts
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
