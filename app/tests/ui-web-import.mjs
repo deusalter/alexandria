@@ -144,7 +144,7 @@ try {
     const qPath = path.join(archiveDir, '.alexandria', 'import-queue.json');
     const injectChangedItem = async (id, extraText) => {
       // The server says that an item is gone a moment before its file does. Stopped in between, it would bring the item back.
-      await waitForCondition(async () => { try { return JSON.parse(fs.readFileSync(qPath, 'utf8')).items.every((x) => x.state === 'done'); } catch { return false; } }, 'the queue file still has an item that was dismissed', 10000);
+      await waitForCondition(async () => { try { return !fs.existsSync(qPath) || JSON.parse(fs.readFileSync(qPath, 'utf8')).items.every((x) => x.state === 'done'); } catch { return false; } }, 'the queue file still has an item that was dismissed', 10000);
       await srv.stop();
       const stageFile = path.join(stageDir, `${id}.html`);
       fs.writeFileSync(stageFile, makePageHtml('On Harbor Light', extraText), 'utf8');
