@@ -20,13 +20,19 @@ export function copyOfNote(name, siblingNames) {
   return copy && copy.matchedSibling ? copy : null;
 }
 
-/** The `id`, `date` and `title` at the head of an entry's file, each null where there is none. */
+/**
+ * The `id`, `date` and `title` at the head of an entry's file, each null where there is none, and the `day` the
+ * file was last changed: an entry that says no date has that one, here and in the index.
+ */
 async function entryHead(filePath) {
   let file = null;
   try {
     file = await fs.open(filePath, 'r');
     const { bytesRead, buffer } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(buffer.toString('utf8', 0, bytesRead));
+    const HEAD = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/;
+    const start = buffer.toString('utf8', 0, bytesRead);
+    let head = HEAD.exec(start);
+    if (!head && bytesRead === HEAD_BYTES && /^\uFEFF?---\r?\n/.test(start)) head = HEAD.exec(await fs.readFile(filePath, 'utf8'));
     const field = (re) => {
       const m = head && re.exec(head[1]);
       return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null;
@@ -35,9 +41,10 @@ async function entryHead(filePath) {
       id: field(/^id[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
       date: field(/^date[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
       title: field(/^title[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
+      day: todayIso((await file.stat()).mtime),
     };
   } catch {
-    return { id: null, date: null, title: null };
+    return { id: null, date: null, title: null, day: null };
   } finally {
     await file?.close().catch(() => {});
   }
@@ -102,7 +109,8 @@ export function giveIds(entries) {
 /**
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
- * `given`, by the id an entry has now, its file and, when that has no id in it, its long id: `{ file, long }`;
+ * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
+ * date: `{ file, long, undated }`;
  * `names`, the names of all the files.
  */
 export async function idsOfEntries(dirAbs) {
@@ -130,13 +138,13 @@ export async function idsOfEntries(dirAbs) {
   for (const name of names) {
     const copy = copyOfNote(name, names) || (own(name) && own(lookedLike(name, siblings) || '') === own(name));
     if (copy) continue;
-    const { date: said, title } = heads.get(name);
+    const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
-    const date = said || dated?.[1] || todayIso();
-    shown.push({ rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title || stem(name), 'entry')}` });
+    const date = said || dated?.[1] || day || todayIso();
+    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title || stem(name), 'entry')}` });
   }
   const given = new Map();
-  for (const [id, { rel, long }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long });
+  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
   return { carried, besides, given, names: new Set(names) };
 }
 
