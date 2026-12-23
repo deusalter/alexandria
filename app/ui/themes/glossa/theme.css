@@ -730,7 +730,7 @@ html[data-theme=glossa] .page.you .entry {
     border-right: 0;
     padding-right: 8px;
   }
-  html[data-theme=glossa] .page.you .entry:has(.appears) > :not(.appears) {
+  html[data-theme=glossa] .page.you .entry > :not(.appears) {
     grid-column: 1;
   }
   html[data-theme=glossa] .page.you .entry:has(.appears) > .appears {

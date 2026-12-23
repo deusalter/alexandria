@@ -21,20 +21,28 @@ async function told(p, doing) {
     if (e.name === 'UpdateLayoutTree' && e.ph === 'X') { const n = e.args.elementCount || 0, k = (e.args.beginData?.stackTrace || []).slice(0, 3).map((f) => `${f.functionName || '-'}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') || 'a frame', x = by.get(k) || { ms: 0, times: 0, n: 0 }; x.ms += e.dur / 1000; x.times++; x.n += n; by.set(k, x); styled += n; spent += e.dur / 1000; }
     if (e.name === 'StyleRecalcInvalidationTracking') { const d = e.args.data, k = [d.reason, d.extraData, d.nodeName, d.stackTrace?.[0] ? `${d.stackTrace[0].functionName}:${d.stackTrace[0].lineNumber}` : ''].join(' | '); why.set(k, (why.get(k) || 0) + 1); }
   }
+  const names = new Map(); for (const e of events) if (e.ph === 'X' && ['Layout', 'UpdateLayoutTree', 'FunctionCall', 'EvaluateScript', 'Paint', 'PrePaint', 'Layerize', 'Commit', 'RunTask', 'ParseHTML', 'MinorGC', 'MajorGC', 'HitTest', 'v8.run', 'FireAnimationFrame', 'IntersectionObserverController::computeIntersections'].includes(e.name)) { const x = names.get(e.name) || { ms: 0, n: 0 }; x.ms += (e.dur || 0) / 1000; x.n++; names.set(e.name, x); }
+  console.log('  kinds: ' + [...names].sort((a, b) => b[1].ms - a[1].ms).map(([k, x]) => `${k} ${Math.round(x.ms)} ms/${x.n}`).join(', '));
   return { ms, styled, spent: Math.round(spent), by: [...by].sort((a, b) => b[1].ms - a[1].ms).slice(0, 10).map(([k, x]) => `${Math.round(x.ms)} ms, ${x.times} times, ${x.n} elements: ${k}`), why: [...why].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${n} × ${k}`) };
 }
 const say = (name, r) => console.log(`${name}: ${r.ms} ms, ${r.styled} elements in ${r.spent} ms\n  ${r.by.join('\n  ')}\n  why: ${r.why.join('\n  why: ')}`);
 
 const open = (p, id) => p.evaluate(async (id) => { const t = performance.now(); location.hash = '#reader/' + id; while (!(AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`))) await new Promise((r) => setTimeout(r)); await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return Math.round(performance.now() - t); }, id);
-await check('how long it takes', async () => {
-  const p = await t.page('#reader/t-moby-dick-60'); p.setDefaultTimeout(60000); const usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); console.log('UNTRACED an ordinary chapter', usual, 'ms; the long one', took, 'ms'); await p.close();
+const OLD = fs.readdirSync(new URL('./before/', import.meta.url));
+async function fresh(old) {
+  const p = await t.page('#library', { ready: '#main > *' }); p.setDefaultTimeout(60000);
+  if (old) for (const f of OLD) { const at = f.slice(0, -4).replaceAll('~', '/'), body = fs.readFileSync(new URL('./before/' + f, import.meta.url), 'utf8'); await p.route('**/ui/' + at + '*', (r) => r.fulfill({ body, contentType: at.endsWith('.js') ? 'text/javascript' : 'text/css' })); }
+  await p.goto(t.base + '/ui/index.html#reader/t-moby-dick-60'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-60"] .blk'); return p;
+}
+const settled = async (p) => { await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(600); };
+const scroll = (p, ms = 2000) => p.evaluate((ms) => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + ms; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); }), ms);
+await check('how long it takes, untraced', async () => {
+  for (let i = 0; i < 3; i++) for (const old of [true, false]) { const p = await fresh(old), usual = await open(p, 't-moby-dick-42'), took = await open(p, ID); await settled(p); const f = await scroll(p); console.log(old ? 'BEFORE' : 'AFTER ', 'an ordinary chapter', usual, 'ms; the long one', took, 'ms; frames in 2 s', f.n, 'worst', f.worst, 'ms'); await p.context().close(); }
 });
-await check('a chapter of 2,300 paragraphs and 380 notes', async () => {
-  const p = await t.page('#reader/t-moby-dick-60'); p.setDefaultTimeout(60000);
-  say('opening', await told(p, async () => { await p.evaluate((id) => { location.hash = '#reader/' + id; }, ID); await p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`), ID); }));
-  await p.waitForSelector('.book[data-text="t-moby-dick-38"] .blk'); await p.waitForSelector('.book[data-text="t-moby-dick-36"] .blk'); await p.waitForTimeout(500);
-  const nodes = await p.evaluate(() => document.querySelectorAll('.page-run *').length); console.log('elements on the page', nodes);
-  let frames = null; say('scrolling', await told(p, async () => { frames = await p.evaluate(() => new Promise((done) => { const s = document.querySelector('.page-run'), end = performance.now() + 2000; let last = performance.now(), n = 0, worst = 0; const f = (now) => { worst = Math.max(worst, now - last); last = now; n++; s.scrollTop += 24; if (now < end) requestAnimationFrame(f); else done({ n, worst: Math.round(worst) }); }; requestAnimationFrame(f); })); })); console.log('frames', JSON.stringify(frames));
+await check('what the browser does', async () => {
+  const p = await fresh(false);
+  say('opening', await told(p, async () => { await open(p, ID); })); await settled(p);
+  console.log('elements on the page', await p.evaluate(() => document.querySelectorAll('.page-run *').length)); say('scrolling', await told(p, () => scroll(p)));
   ok(false, 'red on purpose, while measuring');
 });
 await t.finish();
