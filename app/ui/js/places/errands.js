@@ -158,6 +158,7 @@ function one(page, id, chosenId, note) {
     return e.findings.filter(x => !used.has(x.id));
   };
   function take(next) {
+    const read = e && busy(e) && !busy(next); // it has just come back
     e = next;
     if (!chosenId && note) follows = !(chosenId = e.answer?.claims.find(x => x.proposalId === note)?.id);
     note = null;
@@ -172,7 +173,7 @@ function one(page, id, chosenId, note) {
       if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
     } else {
       draw();
-      if (chosen !== had && !busy(e)) left.querySelector('.ec.on')?.scrollIntoView({ block: 'nearest' }); // the answer came while you were further down
+      if (read) left.querySelector('.ec.on')?.scrollIntoView({ block: 'nearest' });
     }
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
