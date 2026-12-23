@@ -152,5 +152,21 @@
         }
       ]
     }
+  },
+  "draft.aim": {
+    "agent": "claude",
+    "place": "studio",
+    "request": "I want this to be ninety thousand words by the first of March.",
+    "reply": {
+      "say": "The target is set: 90,000 words by 1 March 2027.",
+      "do": [
+        {
+          "verb": "draft.aim",
+          "target": { "surface": "studio" },
+          "params": { "manuscript": "ms-field-notes", "words": 90000, "until": "2027-03-01" },
+          "why": "The length and the day you asked for."
+        }
+      ]
+    }
   }
 }
