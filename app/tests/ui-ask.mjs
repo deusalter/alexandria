@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { handleSummon } from '../server/agents.mjs';
+import { getConversation, handleSummon } from '../server/agents.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -36,6 +36,11 @@ const start = () =>
     agents = createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      // Only who writes an answer knows that it is still coming.
+      if (req.method === 'GET')
+        return getConversation(srv.archiveDir, path.basename(req.url)).then(conversation =>
+          res.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ conversation })),
+        );
       let raw = '';
       req.on('data', c => (raw += c));
       req.on('end', () => {
@@ -74,7 +79,10 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(port => {
     const real = window.fetch;
-    window.fetch = (url, o) => real(String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+    window.fetch = (url, o) => {
+      const [, kept] = (!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url) || [];
+      return real(kept ? `http://127.0.0.1:${port}${kept}` : String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+    };
   }, port);
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r =>
